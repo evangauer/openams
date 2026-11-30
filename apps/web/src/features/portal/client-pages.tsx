@@ -7,6 +7,7 @@ import {
   ChevronRight,
   FileBadge,
   FileText,
+  Download,
   HardHat,
   IdCard,
   Mail,
@@ -21,6 +22,7 @@ import {
   date,
   money,
   initials,
+  downloadAccount,
   type NewRequest,
   type PortalActions,
   type PortalSnapshot,
@@ -381,6 +383,8 @@ export function AccountPage({
   create: (input: NewRequest) => void;
 }) {
   const account = data.accounts[0];
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState("");
   return (
     <div className="cp-account-layout">
       <section className="cp-panel">
@@ -413,6 +417,29 @@ export function AccountPage({
           <Pencil size={16} />
           Request an account update
         </button>
+        <p className="cp-help-text">
+          Download a copy of your account details, policies, and conversations.
+          Download document files individually from Documents.
+        </p>
+        <button
+          className="cp-button"
+          disabled={exporting}
+          onClick={() => {
+            setExporting(true);
+            setError("");
+            void downloadAccount()
+              .catch((error) => setError(error.message))
+              .finally(() => setExporting(false));
+          }}
+        >
+          <Download size={16} />
+          {exporting ? "Preparing export…" : "Download account data"}
+        </button>
+        {error && (
+          <p className="cp-error" role="alert">
+            {error}
+          </p>
+        )}
       </section>
       <section className="cp-panel">
         <UserRound size={24} />

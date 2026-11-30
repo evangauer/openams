@@ -721,7 +721,7 @@
   margin-top: 48px;
   padding: 16px 0;
   font-size: 11px;
-  color: #71716b;
+  color: var(--cp-muted);
 }
 .cp-toolbar {
   display: flex;
@@ -1670,4 +1670,15 @@
     animation: none !important;
     transition: none !important;
   }
+}
+.cp-message-internal {
+  background: #fff8df;
+  border: 1px dashed #9a7a25;
+}
+.cp-upload-activity {
+  margin: 24px 0;
+}
+.cp-upload-activity h2 {
+  font-size: 17px;
+  margin: 0 0 8px;
 }

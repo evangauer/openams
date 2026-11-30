@@ -22,6 +22,7 @@ import {
   type PortalRequest,
   type PortalGrant,
   type PortalSnapshot,
+  type PortalBrand,
 } from "@openams/contracts";
 import { AmsError, type AmsRepository } from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
@@ -34,10 +35,40 @@ import type {
 } from "./portal-persistence.js";
 import type { AmsRouterDependencies } from "./routes.js";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
+import type { PortalUploads } from "./firebase/portal-uploads.js";
+import { clientPortalRequest } from "./portal-projection.js";
 
 export type PortalDependencies = {
   store: PortalPersistence;
   identity?: HostedPortalIdentity;
+  uploads?: PortalUploads;
+  mail?: {
+    signIn(
+      tenant: string,
+      brand: PortalBrand,
+      input: { email: string; invitation?: string },
+      appCheck?: string,
+    ): Promise<void>;
+    deliveries: {
+      list(tenant: string): Promise<unknown[]>;
+      retry(
+        tenant: string,
+        actor: string,
+        id: string,
+        acknowledgeDuplicate: boolean,
+      ): Promise<void>;
+      report(
+        tenant: string,
+        actor: string,
+        id: string,
+        input: {
+          outcome: "delivered" | "bounced" | "complained";
+          reference: string;
+        },
+      ): Promise<void>;
+      resume(tenant: string, actor: string, id: string): Promise<void>;
+    };
+  };
   hosted?: {
     sites: PortalSites;
     origin: string;
@@ -126,6 +157,7 @@ async function snapshot(
     members,
     setup,
     grants,
+    pendingUploads,
   ] = await Promise.all([
     accountId
       ? activeAccount(deps, tenant, accountId).then((x) => [x])
@@ -143,6 +175,9 @@ async function snapshot(
     actor
       ? deps.store.list<PortalGrant>(tenant, "grants")
       : Promise.resolve([]),
+    deps.uploads
+      ? deps.uploads.list(tenant, accountId)
+      : Promise.resolve(undefined),
   ]);
   const shared = new Set(shares.map((x) => x.id));
   const visibleAccounts = accounts.filter(
@@ -205,6 +240,7 @@ async function snapshot(
       })),
     requests: requests
       .filter((r) => ids.has(r.accountId))
+      .map((r) => (actor ? r : clientPortalRequest(r)))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     members: members
       .filter(
@@ -212,6 +248,13 @@ async function snapshot(
       )
       .map((m) => ({ id: m.id, name: m.name, role: m.role })),
     grants,
+    ...(pendingUploads
+      ? {
+          pendingUploads: pendingUploads.filter((row) =>
+            ids.has(row.accountId),
+          ),
+        }
+      : {}),
   };
 }
 async function portalInfo(deps: PortalDependencies, tenant: string) {
@@ -220,7 +263,9 @@ async function portalInfo(deps: PortalDependencies, tenant: string) {
   return {
     site: brand.site,
     url: `${deps.hosted!.origin}/portal/${brand.site}`,
-    uploads: false,
+    uploads: Boolean(deps.uploads),
+    mail: Boolean(deps.mail),
+    readOnly: (await deps.hosted!.access(tenant)) === "read_only",
     brand,
   };
 }
@@ -230,6 +275,7 @@ async function download(
   tenant: string,
   accountId: string,
   id: string,
+  actor: string,
 ) {
   const document = await deps.repository.get(tenant, "documents", id);
   if (
@@ -251,13 +297,13 @@ async function download(
       "file_integrity",
       "This file could not be verified. Contact your agency.",
     );
-  res
-    .set({
-      "Content-Type": document.data.mediaType,
-      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(document.data.name).replace(/'/g, "%27")}`,
-      "X-Content-Type-Options": "nosniff",
-    })
-    .send(bytes);
+  res.set({
+    "Content-Type": document.data.mediaType,
+    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(document.data.name).replace(/'/g, "%27")}`,
+    "X-Content-Type-Options": "nosniff",
+  });
+  await deps.store.recordAccess(tenant, actor, "document_download", id);
+  res.send(bytes);
 }
 export function createPortalRouter(
   deps: PortalDependencies,
@@ -288,7 +334,9 @@ export function createPortalRouter(
         if (
           state === "read_only" &&
           req.method !== "GET" &&
-          !["/session", "/logout", "/account"].includes(req.path)
+          !["/sign-in-link", "/session", "/logout", "/account"].includes(
+            req.path,
+          )
         )
           throw new AmsError(
             403,
@@ -306,6 +354,36 @@ export function createPortalRouter(
       }),
     );
   }
+  router.post(
+    "/portal/sign-in-link",
+    rateLimit(requestLimitOptions(20)),
+    safe(async (req, res) => {
+      if (!deps.hosted || !deps.mail) {
+        res.json({ sent: false });
+        return;
+      }
+      const input = parseAms(
+        z
+          .object({
+            email: z.email().max(254),
+            invitation: z
+              .string()
+              .regex(/^[A-Za-z0-9_-]{43}$/)
+              .optional(),
+          })
+          .strict(),
+        req.body,
+      );
+      const site = res.locals.portalSite;
+      await deps.mail.signIn(
+        site.tenantId,
+        site.brand,
+        input,
+        req.header("x-firebase-appcheck"),
+      );
+      res.json({ sent: true });
+    }),
+  );
   router.post(
     "/portal/session",
     rateLimit(requestLimitOptions(20)),
@@ -393,7 +471,8 @@ export function createPortalRouter(
         await activeAccount(deps, access.tenantId, access.accountId);
       await deps.hosted?.admit?.(
         access.tenantId,
-        req.method !== "GET" && req.path !== "/logout",
+        req.method !== "GET" &&
+          !["/logout", "/account", "/upload-check"].includes(req.path),
       );
       res.locals.portal = access;
       next();
@@ -483,25 +562,27 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
       }
       const now = new Date().toISOString();
       res.json(
-        await deps.store.create(a.tenantId, a.id, {
-          ...input,
-          accountId: a.accountId,
-          clientName: a.name,
-          status: "open",
-          ownerId: null,
-          version: 1,
-          createdAt: now,
-          updatedAt: now,
-          messages: [
-            {
-              id: input.id,
-              author: a.name,
-              audience: "client",
-              body: input.body,
-              at: now,
-            },
-          ],
-        }),
+        clientPortalRequest(
+          await deps.store.create(a.tenantId, a.id, {
+            ...input,
+            accountId: a.accountId,
+            clientName: a.name,
+            status: "open",
+            ownerId: null,
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+            messages: [
+              {
+                id: input.id,
+                author: a.name,
+                audience: "client",
+                body: input.body,
+                at: now,
+              },
+            ],
+          }),
+        ),
       );
     }),
   );
@@ -510,15 +591,44 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
     safe(async (req, res) => {
       const a = res.locals.portal as PortalAccess;
       res.json(
-        await deps.store.update(
-          a.tenantId,
-          a.id,
-          a.accountId,
-          parseAms(AmsId, req.params.id),
-          parseAms(PortalReplyInput, req.body),
-          a.name,
+        clientPortalRequest(
+          await deps.store.update(
+            a.tenantId,
+            a.id,
+            a.accountId,
+            parseAms(AmsId, req.params.id),
+            parseAms(PortalReplyInput, req.body),
+            a.name,
+          ),
         ),
       );
+    }),
+  );
+  router.get(
+    "/portal/export",
+    safe(async (_req, res) => {
+      const a = res.locals.portal as PortalAccess;
+      const data = await snapshot(deps, a.tenantId, a);
+      await deps.store.recordAccess(
+        a.tenantId,
+        a.id,
+        "account_export",
+        a.accountId,
+      );
+      res
+        .set(
+          "Content-Disposition",
+          'attachment; filename="client-portal-export.json"',
+        )
+        .json({
+          format: "openams-client-portal-v1",
+          exportedAt: new Date().toISOString(),
+          agencyName: data.portal?.brand.name || data.agencyName,
+          accounts: data.accounts,
+          policies: data.policies,
+          documents: data.documents,
+          requests: data.requests,
+        });
     }),
   );
   router.get(
@@ -531,24 +641,34 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
         a.tenantId,
         a.accountId,
         parseAms(AmsId, req.params.id),
+        a.id,
       );
     }),
   );
-  router.post(
-    "/portal/documents",
-    express.raw({ type: "application/octet-stream", limit: "20mb" }),
-    safe(async (req, res) => {
-      const a = res.locals.portal as PortalAccess;
-      // Client files remain disabled in hosted mode until a quarantine/scanning and
-      // orphan-recovery pipeline is configured. Local evaluation uses fictional files.
-      if (deps.hosted)
-        throw new AmsError(
+  const uploadEnabled = (_req: Request, _res: Response, next: NextFunction) => {
+    if (deps.hosted && !deps.uploads)
+      return next(
+        new AmsError(
           403,
           "portal_uploads_off",
           "Ask your agency how to send a file securely.",
-        );
+        ),
+      );
+    next();
+  };
+  // The web proxy checks authorization before buffering a potentially large body.
+  router.post("/portal/upload-check", uploadEnabled, (_req, res) => {
+    res.json({ ok: true });
+  });
+  router.post(
+    "/portal/documents",
+    uploadEnabled,
+    express.raw({ type: "application/octet-stream", limit: "20mb" }),
+    safe(async (req, res) => {
+      const a = res.locals.portal as PortalAccess;
       const commandId = parseAms(z.uuid(), req.query.id);
-      if (!Buffer.isBuffer(req.body))
+      const bytes: unknown = req.body;
+      if (!Buffer.isBuffer(bytes))
         throw new AmsError(415, "invalid_file", "Choose a file to upload.");
       let name = "";
       try {
@@ -556,9 +676,14 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
       } catch {
         throw new AmsError(400, "invalid_name", "Invalid file name.");
       }
-      const meta = verifiedFile(name, req.body);
+      if (deps.uploads) {
+        const upload = await deps.uploads.upload(a, commandId, name, bytes);
+        res.status(202).json({ upload });
+        return;
+      }
+      const meta = verifiedFile(name, bytes);
       const key = `ams-documents/${a.tenantId}/portal_${a.id}_${commandId}/${meta.sha256}`;
-      await deps.files.put(key, req.body, meta.mediaType);
+      await deps.files.put(key, bytes, meta.mediaType);
       const actor: AmsActor = {
         tenantId: a.tenantId,
         userId: `portal_${a.id}`,
@@ -577,7 +702,7 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
           accountId: a.accountId,
           policyId: null,
           ...meta,
-          bytes: req.body.length,
+          bytes: Buffer.byteLength(bytes),
           storageKey: key,
           category: "other",
           supersedesId: null,
@@ -638,6 +763,81 @@ export function mountPortalTeamRoutes(
       }),
     );
   }
+  if (deps.mail) {
+    router.get(
+      "/ams/portal/deliveries",
+      handle(async (_req, res, a) => {
+        res.json({ deliveries: await deps.mail!.deliveries.list(a.tenantId) });
+      }),
+    );
+    router.post(
+      "/ams/portal/deliveries/:id/retry",
+      handle(async (req, res, a) => {
+        if (!["admin", "manager"].includes(a.role))
+          throw new AmsError(
+            403,
+            "permission_denied",
+            "An administrator or manager reviews delivery retries.",
+          );
+        const input = parseAms(
+          z.object({ acknowledgeDuplicate: z.boolean() }).strict(),
+          req.body,
+        );
+        await deps.mail!.deliveries.retry(
+          a.tenantId,
+          a.userId,
+          parseAms(AmsId, req.params.id),
+          input.acknowledgeDuplicate,
+        );
+        res.json({ ok: true });
+      }),
+    );
+    router.post(
+      "/ams/portal/deliveries/:id/report",
+      handle(async (req, res, a) => {
+        if (!["admin", "manager"].includes(a.role))
+          throw new AmsError(
+            403,
+            "permission_denied",
+            "An administrator or manager reviews delivery outcomes.",
+          );
+        const input = parseAms(
+          z
+            .object({
+              outcome: z.enum(["delivered", "bounced", "complained"]),
+              reference: z.string().trim().min(1).max(200),
+            })
+            .strict(),
+          req.body,
+        );
+        await deps.mail!.deliveries.report(
+          a.tenantId,
+          a.userId,
+          parseAms(AmsId, req.params.id),
+          input,
+        );
+        res.json({ ok: true });
+      }),
+    );
+    router.post(
+      "/ams/portal/deliveries/:id/resume",
+      handle(async (req, res, a) => {
+        if (!["admin", "manager"].includes(a.role))
+          throw new AmsError(
+            403,
+            "permission_denied",
+            "An administrator or manager reviews blocked mail.",
+          );
+        parseAms(z.object({ reviewed: z.literal(true) }).strict(), req.body);
+        await deps.mail!.deliveries.resume(
+          a.tenantId,
+          a.userId,
+          parseAms(AmsId, req.params.id),
+        );
+        res.json({ ok: true });
+      }),
+    );
+  }
   router.post(
     "/ams/portal/invitations",
     handle(async (req, res, a) => {
@@ -659,6 +859,7 @@ export function mountPortalTeamRoutes(
       const invitation = await deps.store.invite(a.tenantId, a.userId, input);
       res.json({
         ...invitation,
+        delivery: deps.mail ? "queued" : "manual",
         ...(portal ? { url: `${portal.url}#invite=${invitation.token}` } : {}),
       });
     }),
@@ -666,12 +867,33 @@ export function mountPortalTeamRoutes(
   router.post(
     "/ams/portal/invitations/:id/revoke",
     handle(async (req, res, a) => {
+      if (deps.hosted && !["admin", "manager"].includes(a.role))
+        throw new AmsError(
+          403,
+          "permission_denied",
+          "An agency administrator or manager revokes client access.",
+        );
       await deps.store.revoke(
         a.tenantId,
         a.userId,
         parseAms(AmsId, req.params.id),
       );
       res.json({ ok: true });
+    }),
+  );
+  router.post(
+    "/ams/portal/requests/:id/notes",
+    handle(async (req, res, a) => {
+      res.json(
+        await deps.store.update(
+          a.tenantId,
+          a.userId,
+          null,
+          parseAms(AmsId, req.params.id),
+          { ...parseAms(PortalReplyInput, req.body), internal: true },
+          a.name,
+        ),
+      );
     }),
   );
   router.post(

@@ -1,0 +1,407 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { randomUUID } from "node:crypto";
+import { initializeApp, deleteApp } from "firebase-admin/app";
+import { getFirestore, Timestamp } from "firebase-admin/firestore";
+import { FirestorePortal } from "../../dist/firebase/firestore-portal.js";
+import { FirestorePortalUploads } from "../../dist/firebase/portal-uploads.js";
+import { FirestoreAmsRepository } from "../../dist/firebase/firestore-repository.js";
+import { AmsService } from "../../dist/service.js";
+import { AmsError } from "../../dist/repository.js";
+
+if (
+  !/^(127\.0\.0\.1|localhost):\d+$/.test(
+    process.env.FIRESTORE_EMULATOR_HOST || "",
+  )
+)
+  throw new Error("Upload tests require the local Firestore emulator.");
+
+test("portal uploads quarantine, scan and recover atomically", async (t) => {
+  const app = initializeApp(
+    { projectId: "demo-openams-auth" },
+    `uploads-${randomUUID()}`,
+  );
+  const db = getFirestore(app);
+  t.after(() => deleteApp(app));
+  async function fixture() {
+    const tenant = randomUUID(),
+      objects = new Map();
+    let now = new Date(),
+      enabled = true,
+      identity = true,
+      scan = async () => ({ status: "clean", engine: "fixture/1" });
+    let failCopy = false,
+      failDelete = false,
+      failQuarantine = false;
+    const principal = {
+      subject: "client",
+      issuer: "fixture",
+      email: "client@example.test",
+      authTime: Math.floor(now.getTime() / 1000),
+      secondFactor: true,
+    };
+    const proof = {
+      verify: async () => principal,
+      active: async () => {
+        if (!identity) throw new AmsError(401, "revoked", "Revoked");
+      },
+    };
+    const store = new FirestorePortal(db, proof, () => now);
+    const repository = new FirestoreAmsRepository(db),
+      members = async () => [];
+    const service = new AmsService({ repository, members });
+    const actor = {
+      tenantId: tenant,
+      userId: "staff",
+      name: "Avery Example",
+      role: "admin",
+    };
+    const account = (
+      await service.execute(actor, {
+        id: randomUUID(),
+        action: "create",
+        kind: "accounts",
+        data: { name: "Fictional Workshop" },
+      })
+    ).records[0];
+    await store.save(tenant, "staff", {
+      site: `meadow-${tenant.slice(0, 8)}`,
+      name: "Meadow Insurance",
+      shortName: "Meadow",
+      accent: "forest",
+      logo: null,
+      supportEmail: "help@meadow.example",
+      supportPhone: "",
+      privacyUrl: "https://meadow.example/privacy",
+      termsUrl: "https://meadow.example/terms",
+      published: true,
+      version: 0,
+    });
+    const invite = await store.invite(tenant, "staff", {
+      accountId: account.id,
+      name: "Fictional Client",
+      email: principal.email,
+    });
+    const token = await store.session(tenant, {
+      idToken: "fixture",
+      invitation: invite.token,
+    });
+    const access = await store.authenticate(token);
+    const files = {
+      async put(key, bytes) {
+        if (key.startsWith("portal-quarantine/") && failQuarantine)
+          throw new Error("Interrupted before bytes were written");
+        if (objects.has(key)) assert.deepEqual(objects.get(key), bytes);
+        else objects.set(key, Buffer.from(bytes));
+        if (key.startsWith("ams-documents/") && failCopy)
+          throw new Error("Process stopped after object creation");
+      },
+      async get(key) {
+        if (!objects.has(key)) throw new Error("Missing object");
+        return objects.get(key);
+      },
+      async remove(key) {
+        if (failDelete)
+          throw Object.assign(new Error("Delete forbidden"), { code: 403 });
+        objects.delete(key);
+      },
+    };
+    const jobs = db
+      .collection("portal_agencies")
+      .doc(tenant)
+      .collection("uploads");
+    const options = {
+      namespace: "fixture-bucket",
+      quarantine: files,
+      permanent: files,
+      scanner: { scan: (bytes) => scan(bytes) },
+      storageLimit: 1000000,
+      members,
+      enabled: async () => enabled,
+      identityActive: proof.active,
+      now: () => now,
+      outbox: {
+        enqueue(tx, selected, event) {
+          tx.create(
+            db
+              .collection("portal_agencies")
+              .doc(selected)
+              .collection("mail_events")
+              .doc(event.id),
+            event,
+          );
+        },
+      },
+    };
+    const uploads = new FirestorePortalUploads(db, options);
+    const bytes = Buffer.from("Fictional document contents");
+    return {
+      tenant,
+      access,
+      store,
+      service,
+      actor,
+      account,
+      repository,
+      objects,
+      jobs,
+      uploads,
+      bytes,
+      options,
+      scan(fn) {
+        scan = fn;
+      },
+      failCopy(value) {
+        failCopy = value;
+      },
+      failDelete(value) {
+        failDelete = value;
+      },
+      failQuarantine(value) {
+        failQuarantine = value;
+      },
+      disableIdentity() {
+        identity = false;
+      },
+      disableAgency() {
+        enabled = false;
+      },
+      advance(ms) {
+        now = new Date(now.getTime() + ms);
+      },
+      quota: async () =>
+        Number(
+          (
+            await db
+              .collection("identity_limits")
+              .doc(`agency_storage_${tenant}`)
+              .get()
+          ).get("count") || 0,
+        ),
+      documents: async () =>
+        (await repository.list(tenant, "documents", { limit: 100 })).items,
+      upload: async (id = randomUUID()) =>
+        uploads.upload(access, id, "document.txt", bytes),
+    };
+  }
+  await t.test(
+    "concurrent retries reserve once; only a scanned file, share, request and notification commit",
+    async () => {
+      const f = await fixture(),
+        id = randomUUID();
+      await Promise.all([f.upload(id), f.upload(id)]);
+      assert.equal(await f.quota(), f.bytes.length * 2);
+      assert.equal((await f.documents()).length, 0);
+      assert.equal(
+        (await f.uploads.list(f.tenant, f.account.id))[0].state,
+        "queued",
+      );
+      assert.equal((await f.uploads.list(f.tenant, "other-account")).length, 0);
+      assert.equal((await f.uploads.list(randomUUID())).length, 0);
+      await assert.rejects(
+        f.uploads.upload(f.access, id, "changed.txt", f.bytes),
+        { code: "retry_mismatch" },
+      );
+      await Promise.all([f.uploads.run([f.tenant]), f.uploads.run([f.tenant])]);
+      const documents = await f.documents();
+      assert.equal(documents.length, 1);
+      assert.equal(await f.store.shared(f.tenant, documents[0].id), true);
+      assert.equal((await f.store.list(f.tenant, "requests")).length, 1);
+      assert.equal(
+        (
+          await db
+            .collection("portal_agencies")
+            .doc(f.tenant)
+            .collection("mail_events")
+            .get()
+        ).size,
+        1,
+      );
+      assert.equal(await f.quota(), f.bytes.length);
+      assert.equal(f.objects.size, 1);
+      assert.equal((await f.uploads.list(f.tenant)).length, 0);
+      await f.upload(id);
+      await f.uploads.run([f.tenant]);
+      assert.equal((await f.documents()).length, 1);
+    },
+  );
+  await t.test(
+    "a crash after copying bytes is retried without duplicate documents or storage charges",
+    async () => {
+      const f = await fixture(),
+        job = await f.upload();
+      f.failCopy(true);
+      await f.uploads.run([f.tenant]);
+      assert.equal((await f.documents()).length, 0);
+      assert.equal(f.objects.size, 2);
+      f.failCopy(false);
+      f.advance(121000);
+      await f.uploads.run([f.tenant]);
+      assert.equal((await f.jobs.doc(job.id).get()).get("state"), "published");
+      assert.equal((await f.documents()).length, 1);
+      assert.equal(await f.quota(), f.bytes.length);
+    },
+  );
+  await t.test(
+    "infected bytes never acquire a document or share; confirmed cleanup releases quota once",
+    async () => {
+      const f = await fixture();
+      f.scan(async () => ({ status: "infected", engine: "fixture/1" }));
+      const job = await f.upload();
+      await f.uploads.run([f.tenant]);
+      assert.equal((await f.jobs.doc(job.id).get()).get("state"), "rejected");
+      assert.equal((await f.documents()).length, 0);
+      assert.equal(await f.quota(), f.bytes.length * 2);
+      f.advance(48 * 3600000 + 1);
+      await f.uploads.run([f.tenant]);
+      await f.uploads.run([f.tenant]);
+      assert.equal(f.objects.size, 0);
+      assert.equal(await f.quota(), 0);
+    },
+  );
+  await t.test(
+    "quota is not released when deletion is forbidden; a later cleanup preserves published bytes",
+    async () => {
+      const f = await fixture();
+      await f.upload();
+      f.failDelete(true);
+      await f.uploads.run([f.tenant]);
+      assert.equal((await f.documents()).length, 1);
+      assert.equal(await f.quota(), f.bytes.length * 2);
+      f.failDelete(false);
+      await f.uploads.run([f.tenant]);
+      assert.equal(await f.quota(), f.bytes.length);
+      assert.equal(f.objects.size, 1);
+    },
+  );
+  await t.test(
+    "revocation during scanning rolls back the document, share, receipt and request together",
+    async () => {
+      const f = await fixture();
+      const job = await f.upload();
+      f.scan(async () => {
+        await f.store.revoke(f.tenant, "staff", f.access.id);
+        return { status: "clean", engine: "fixture/1" };
+      });
+      await f.uploads.run([f.tenant]);
+      assert.equal((await f.documents()).length, 0);
+      assert.equal((await f.store.list(f.tenant, "requests")).length, 0);
+      assert.equal((await f.jobs.doc(job.id).get()).get("state"), "cancelled");
+      f.advance(48 * 3600000 + 1);
+      await f.uploads.run([f.tenant]);
+      assert.equal(f.objects.size, 0);
+      assert.equal(await f.quota(), 0);
+    },
+  );
+  await t.test(
+    "archiving during scanning and provider revocation prevent publication",
+    async () => {
+      for (const mode of ["archive", "identity", "agency"]) {
+        const f = await fixture();
+        const job = await f.upload();
+        if (mode === "identity") f.disableIdentity();
+        if (mode === "agency") f.disableAgency();
+        if (mode === "archive")
+          f.scan(async () => {
+            await f.service.execute(f.actor, {
+              id: randomUUID(),
+              action: "archive",
+              kind: "accounts",
+              recordId: f.account.id,
+              expectedVersion: f.account.version,
+              reason: "Fictional archival test",
+            });
+            return { status: "clean", engine: "fixture/1" };
+          });
+        await f.uploads.run([f.tenant]);
+        assert.equal((await f.documents()).length, 0);
+        assert.equal(
+          (await f.jobs.doc(job.id).get()).get("state"),
+          "cancelled",
+        );
+      }
+    },
+  );
+  await t.test(
+    "scanner outages, abandoned ingestion and stale worker leases remain recoverable",
+    async () => {
+      const f = await fixture();
+      const job = await f.upload();
+      f.scan(async () => {
+        throw new Error("Scanner offline");
+      });
+      await f.uploads.run([f.tenant]);
+      assert.equal((await f.documents()).length, 0);
+      f.advance(121000);
+      f.scan(async () => ({ status: "clean", engine: "fixture/1" }));
+      await f.jobs.doc(job.id).update({
+        state: "processing",
+        lease: "dead-worker",
+        availableAt: Timestamp.fromMillis(1),
+      });
+      await f.uploads.run([f.tenant]);
+      assert.equal((await f.documents()).length, 1);
+      const abandoned = await fixture();
+      abandoned.failQuarantine(true);
+      await assert.rejects(abandoned.upload());
+      assert.equal(await abandoned.quota(), abandoned.bytes.length * 2);
+      abandoned.advance(48 * 3600000 + 1);
+      await abandoned.uploads.run([abandoned.tenant]);
+      assert.equal(await abandoned.quota(), 0);
+    },
+  );
+  await t.test(
+    "storage limits, changed restore namespace and cross-account reuse fail closed",
+    async () => {
+      const f = await fixture();
+      const constrained = new FirestorePortalUploads(db, {
+        ...f.options,
+        storageLimit: 1,
+      });
+      await assert.rejects(
+        constrained.upload(f.access, randomUUID(), "document.txt", f.bytes),
+        { code: "storage_quota_exceeded" },
+      );
+      const job = await f.upload();
+      const restored = new FirestorePortalUploads(db, {
+        ...f.options,
+        namespace: "isolated-restore-bucket",
+      });
+      await restored.run([f.tenant]);
+      assert.equal((await f.documents()).length, 0);
+      await assert.rejects(
+        f.uploads.upload(
+          { ...f.access, accountId: "foreign" },
+          job.id,
+          "document.txt",
+          f.bytes,
+        ),
+        { code: "upload_closed" },
+      );
+    },
+  );
+  await t.test(
+    "a scan finishing after the worker deadline cannot publish with its expired lease",
+    async () => {
+      const f = await fixture(),
+        job = await f.upload();
+      let finish;
+      f.scan(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const worker = new FirestorePortalUploads(db, {
+        ...f.options,
+        operationTimeoutMs: 2000,
+      });
+      await worker.run([f.tenant]);
+      assert.equal((await f.jobs.doc(job.id).get()).get("state"), "queued");
+      assert.equal(typeof finish, "function");
+      finish({ status: "clean", engine: "fixture/1" });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal((await f.documents()).length, 0);
+    },
+  );
+});

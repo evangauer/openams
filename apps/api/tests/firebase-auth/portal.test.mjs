@@ -399,6 +399,8 @@ test("hosted client identity, durable transactions and tenant isolation", async 
       assert.equal((await call("/portal/demo", site, {})).status, 404);
       state = "read_only";
       assert.equal((await call("/portal/snapshot")).status, 200);
+      assert.equal((await call("/portal/export")).status, 200);
+      assert.equal((await call("/portal/sign-in-link", site, {})).status, 200);
       assert.equal((await call("/portal/requests", site, {})).status, 403);
       state = "suspended";
       assert.equal((await call("/portal/snapshot")).status, 404);

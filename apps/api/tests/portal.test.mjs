@@ -259,6 +259,45 @@ test("portal isolates accounts, projects only client fields, shares immutable fi
     ),
   );
   assert.deepEqual(races.map((r) => r.status).sort(), [200, 409]);
+  const privateNote = {
+    id: randomUUID(),
+    version: 4,
+    body: "PRIVATE STAFF CONVERSATION",
+  };
+  const withNote = await post(
+    `/ams/portal/requests/${request.id}/notes`,
+    "staff",
+    privateNote,
+  );
+  assert.equal(withNote.version, 5);
+  assert.equal(withNote.status, "open");
+  assert.equal(withNote.messages.at(-1).audience, "internal");
+  await post(`/ams/portal/requests/${request.id}/notes`, "staff", privateNote);
+  await post(
+    `/portal/requests/${request.id}/reply`,
+    token,
+    { id: randomUUID(), version: 5, body: "Client", internal: true },
+    400,
+  );
+  assert.ok(
+    !JSON.stringify(await post("/portal/requests", token, input)).includes(
+      "PRIVATE STAFF",
+    ),
+  );
+  const afterNote = await post(`/portal/requests/${request.id}/reply`, token, {
+    id: randomUUID(),
+    version: 5,
+    body: "Thanks",
+  });
+  assert.ok(!JSON.stringify(afterNote).includes("PRIVATE STAFF"));
+  const portalView = await (await call("/portal/snapshot", token)).json();
+  assert.ok(!JSON.stringify(portalView).includes("PRIVATE STAFF"));
+  const exported = await (await call("/portal/export", token)).json();
+  assert.equal(exported.format, "openams-client-portal-v1");
+  assert.equal(exported.accounts.length, 1);
+  assert.ok(!JSON.stringify(exported).includes("PRIVATE STAFF"));
+  assert.ok(!JSON.stringify(exported).includes("INTERNAL"));
+  assert.equal(exported.grants, undefined);
   await post(
     `/ams/portal/requests/${request.id}/update`,
     "foreign",

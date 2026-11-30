@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Shield,
   Palette,
+  Mail,
   Users,
   UserRound,
   X,
@@ -32,6 +33,7 @@ import { RequestComposer, RequestConversation } from "./request-panels";
 import type { PortalBrand } from "@openams/contracts";
 import { PortalSignIn } from "./portal-sign-in";
 import { BrandSettings } from "./brand-settings";
+import { DeliveryPage } from "./delivery-page";
 import { PortalAccent } from "./portal-theme";
 import "./portal.css";
 
@@ -52,11 +54,13 @@ export function PortalApp({
   phonePreview = false,
   hosted = false,
   brand,
+  sourceUrl,
 }: {
   team?: boolean;
   phonePreview?: boolean;
   hosted?: boolean;
   brand?: PortalBrand;
+  sourceUrl?: string;
 }) {
   const [data, setData] = useState<PortalSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -207,7 +211,16 @@ export function PortalApp({
     setNotice("");
     void refresh();
   };
-  const actions = { navigate, create: setComposer, select: setSelected };
+  const create = (request: NewRequest) => {
+    if (data?.portal?.readOnly) {
+      setNotice(
+        "Your agency is temporarily unable to accept changes. Contact your team for help.",
+      );
+      return;
+    }
+    setComposer(request);
+  };
+  const actions = { navigate, create, select: setSelected };
   const changed = async (message: string) => {
     await refresh();
     setNotice(message);
@@ -296,6 +309,11 @@ export function PortalApp({
               <a href={`mailto:${identity.supportEmail}`}>Contact your team</a>
               <a href={identity.privacyUrl}>Privacy</a>
               <a href={identity.termsUrl}>Terms</a>
+              {sourceUrl && (
+                <a href={sourceUrl} rel="noreferrer">
+                  Software source
+                </a>
+              )}
             </div>
           )}
         </div>
@@ -314,15 +332,17 @@ export function PortalApp({
           : "Your requests"
         : view === "access"
           ? "Client access"
-          : view === "branding"
-            ? "Your portal"
-            : view === "documents"
-              ? team
-                ? "Shared documents"
-                : "Your documents"
-              : view === "account"
-                ? "Your account"
-                : "Your policies";
+          : view === "delivery"
+            ? "Email delivery"
+            : view === "branding"
+              ? "Your portal"
+              : view === "documents"
+                ? team
+                  ? "Shared documents"
+                  : "Your documents"
+                : view === "account"
+                  ? "Your account"
+                  : "Your policies";
   const subtitles: Record<View, string> = {
     overview: "Your insurance, all in one place.",
     policies: "The details that matter. Always close at hand.",
@@ -335,6 +355,7 @@ export function PortalApp({
     account: "Your information and the people looking after it.",
     access: "Invite clients to their own account. Stay in control of access.",
     branding: "Make the client experience your own.",
+    delivery: "Know which notifications need attention.",
   };
   return (
     <PortalAccent.Provider value={identity?.accent || "saffron"}>
@@ -435,6 +456,15 @@ export function PortalApp({
                 <span>Portal settings</span>
               </button>
             )}
+            {team && data.portal?.mail && (
+              <button
+                aria-current={view === "delivery" ? "page" : undefined}
+                onClick={() => navigate("delivery")}
+              >
+                <Mail size={20} />
+                <span>Email delivery</span>
+              </button>
+            )}
           </nav>
           {team && (
             <a className="cp-back" href="/">
@@ -487,7 +517,8 @@ export function PortalApp({
               {!team && (
                 <button
                   className="cp-button cp-primary"
-                  onClick={() => setComposer({ kind: "message" })}
+                  onClick={() => create({ kind: "message" })}
+                  disabled={data.portal?.readOnly}
                 >
                   <Plus size={18} />
                   New request
@@ -499,6 +530,12 @@ export function PortalApp({
             <div className="cp-error" role="alert">
               {error}
               <button onClick={() => void refresh()}>Try again</button>
+            </div>
+          )}
+          {data.portal?.readOnly && (
+            <div className="cp-callout" role="status">
+              Your agency is temporarily unable to accept changes. You can still
+              view and export your records. Contact your team for help.
             </div>
           )}
           {notice && (
@@ -516,20 +553,17 @@ export function PortalApp({
           {view === "overview" && (
             <ClientOverview data={data} actions={actions} />
           )}
-          {view === "policies" && (
-            <PoliciesPage data={data} create={setComposer} />
-          )}
+          {view === "policies" && <PoliciesPage data={data} create={create} />}
           {view === "documents" && (
             <DocumentsPage data={data} team={team} changed={changed} />
           )}
           {view === "requests" && (
             <RequestsPage data={data} team={team} select={setSelected} />
           )}
-          {view === "account" && (
-            <AccountPage data={data} create={setComposer} />
-          )}
+          {view === "account" && <AccountPage data={data} create={create} />}
           {view === "access" && <AccessPage data={data} changed={changed} />}
           {view === "branding" && <BrandSettings changed={changed} />}
+          {view === "delivery" && <DeliveryPage data={data} />}
           <footer className="cp-footer">
             <Shield size={14} />
             <span>
@@ -544,6 +578,11 @@ export function PortalApp({
                 </a>
                 <a href={identity.privacyUrl}>Privacy</a>
                 <a href={identity.termsUrl}>Terms</a>
+                {sourceUrl && (
+                  <a href={sourceUrl} rel="noreferrer">
+                    Software source
+                  </a>
+                )}
               </>
             )}
           </footer>

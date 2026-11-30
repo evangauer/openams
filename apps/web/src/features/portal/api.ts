@@ -67,9 +67,16 @@ export async function api<T>(url: string, input?: unknown): Promise<T> {
   return data as T;
 }
 export async function download(id: string, team: boolean, name: string) {
-  const res = await fetch(
-    portalUrl(`/api/${team ? "agency" : "portal"}/documents/${id}/content`),
+  return downloadFile(
+    `/api/${team ? "agency" : "portal"}/documents/${id}/content`,
+    name,
   );
+}
+export async function downloadAccount() {
+  return downloadFile("/api/portal/export", "client-portal-export.json");
+}
+async function downloadFile(path: string, name: string) {
+  const res = await fetch(portalUrl(path));
   if (!res.ok) {
     const data = await res.json();
     throw new Error(data.message || "This file is no longer available.");
@@ -101,6 +108,7 @@ export type View =
   | "requests"
   | "account"
   | "branding"
+  | "delivery"
   | "access";
 export type NewRequest = { kind: RequestKind; policyId?: string };
 export type PortalActions = {

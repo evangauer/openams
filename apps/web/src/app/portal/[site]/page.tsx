@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { PortalApp } from "@/features/portal/portal-app";
-import { portalBrand } from "@/lib/server/portal-context";
+import { portalBrand, portalSourceUrl } from "@/lib/server/portal-context";
 
 export const dynamic = "force-dynamic";
 type Props = { params: Promise<{ site: string }> };
@@ -35,5 +35,5 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 export default async function AgencyPortalPage(props: Props) {
   const brand = await load(props);
   if (!brand) notFound();
-  return <PortalApp hosted brand={brand} />;
+  return <PortalApp hosted brand={brand} sourceUrl={portalSourceUrl()} />;
 }

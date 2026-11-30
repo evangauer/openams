@@ -32,39 +32,75 @@ function cookies(header = "") {
 }
 function allowed(method, path) {
   if (method === "GET" || method === "HEAD") {
-    return path === "/portal" || path === "/brand/openams-mark.svg" || path === "/icon.svg" ||
+    return (
+      path === "/portal" ||
+      path === "/brand/openams-mark.svg" ||
+      path === "/icon.svg" ||
       path === "/favicon.ico" ||
-      /^\/_next\/static\/[A-Za-z0-9_./%\[\]()+,@~-]+\.(js|css|woff2?|ttf|png|svg)$/.test(path) ||
-      /^\/api\/portal\/(snapshot|documents\/[A-Za-z0-9_-]{1,128}\/content)$/.test(path);
+      /^\/_next\/static\/[A-Za-z0-9_./%\[\]()+,@~-]+\.(js|css|woff2?|ttf|png|svg)$/.test(
+        path,
+      ) ||
+      /^\/api\/portal\/(snapshot|export|documents\/[A-Za-z0-9_-]{1,128}\/content)$/.test(
+        path,
+      )
+    );
   }
-  return method === "POST" &&
-    /^\/api\/portal\/(demo|session|logout|requests|requests\/[A-Za-z0-9_-]{1,128}\/reply|documents)$/.test(path);
+  return (
+    method === "POST" &&
+    /^\/api\/portal\/(demo|session|logout|requests|requests\/[A-Za-z0-9_-]{1,128}\/reply|documents)$/.test(
+      path,
+    )
+  );
 }
 
 export function createPortalPreviewGateway(config) {
   const upstream = new URL(config.upstream);
   const uiUpstream = new URL(config.uiUpstream || config.upstream);
   for (const target of [upstream, uiUpstream])
-    if (target.protocol !== "http:" || target.hostname !== "127.0.0.1" ||
-        target.pathname !== "/" || target.search || target.username || target.password)
+    if (
+      target.protocol !== "http:" ||
+      target.hostname !== "127.0.0.1" ||
+      target.pathname !== "/" ||
+      target.search ||
+      target.username ||
+      target.password
+    )
       throw new Error("The preview upstream must be an HTTP loopback origin.");
-  if (!TOKEN.test(config.entryToken) || !TOKEN.test(config.cookieToken) ||
-      !Number.isFinite(config.expiresAt)) throw new Error("Invalid preview configuration.");
+  if (
+    !TOKEN.test(config.entryToken) ||
+    !TOKEN.test(config.cookieToken) ||
+    !Number.isFinite(config.expiresAt)
+  )
+    throw new Error("Invalid preview configuration.");
   const server = http.createServer(async (request, response) => {
     const finish = (status, message = "Not found.") => {
-      response.writeHead(status, { ...securityHeaders, "content-type": "text/plain; charset=utf-8" });
+      response.writeHead(status, {
+        ...securityHeaders,
+        "content-type": "text/plain; charset=utf-8",
+      });
       response.end(message);
     };
     try {
-      const origin = typeof config.publicOrigin === "function"
-        ? await config.publicOrigin() : config.publicOrigin;
-      if (!origin || new URL(origin).protocol !== "https:" ||
-          request.headers.host !== new URL(origin).host || Date.now() >= config.expiresAt)
+      const origin =
+        typeof config.publicOrigin === "function"
+          ? await config.publicOrigin()
+          : config.publicOrigin;
+      if (
+        !origin ||
+        new URL(origin).protocol !== "https:" ||
+        request.headers.host !== new URL(origin).host ||
+        Date.now() >= config.expiresAt
+      )
         return finish(404);
-      if (!request.url?.startsWith("/") || request.url.startsWith("//")) return finish(404);
+      if (!request.url?.startsWith("/") || request.url.startsWith("//"))
+        return finish(404);
       const url = new URL(request.url, origin);
       const entry = url.pathname.match(/^\/preview\/([A-Za-z0-9_-]{43})$/);
-      if (request.method === "GET" && entry && equalToken(entry[1], config.entryToken)) {
+      if (
+        request.method === "GET" &&
+        entry &&
+        equalToken(entry[1], config.entryToken)
+      ) {
         const maxAge = Math.floor((config.expiresAt - Date.now()) / 1000);
         response.writeHead(303, {
           ...securityHeaders,
@@ -74,21 +110,39 @@ export function createPortalPreviewGateway(config) {
         return response.end();
       }
       const jar = cookies(request.headers.cookie);
-      if (!equalToken(jar[ACCESS_COOKIE], config.cookieToken) || !allowed(request.method, url.pathname))
+      if (
+        !equalToken(jar[ACCESS_COOKIE], config.cookieToken) ||
+        !allowed(request.method, url.pathname)
+      )
         return finish(404);
-      if (request.headers["sec-fetch-site"] === "cross-site") return finish(403, "Request refused.");
+      if (request.headers["sec-fetch-site"] === "cross-site")
+        return finish(403, "Request refused.");
       // Validate the public browser origin before adapting it to the local API.
       if (request.method === "POST" && request.headers.origin !== origin)
         return finish(403, "Request refused.");
 
-      const headers = { "x-openams-phone-preview": "1", "accept-encoding": "identity" };
-      for (const name of ["accept", "accept-language", "content-type", "x-file-name", "user-agent"])
+      const headers = {
+        "x-openams-phone-preview": "1",
+        "accept-encoding": "identity",
+      };
+      for (const name of [
+        "accept",
+        "accept-language",
+        "content-type",
+        "x-file-name",
+        "user-agent",
+      ])
         if (request.headers[name]) headers[name] = request.headers[name];
-      if (TOKEN.test(jar[PORTAL_COOKIE] || "")) headers.cookie = `${PORTAL_COOKIE}=${jar[PORTAL_COOKIE]}`;
+      if (TOKEN.test(jar[PORTAL_COOKIE] || ""))
+        headers.cookie = `${PORTAL_COOKIE}=${jar[PORTAL_COOKIE]}`;
       let body;
       if (request.method === "POST") {
-        const limit = url.pathname === "/api/portal/documents" ? 20 * 1024 * 1024 : 300 * 1024;
-        if (Number(request.headers["content-length"] || 0) > limit) return finish(413, "File is too large.");
+        const limit =
+          url.pathname === "/api/portal/documents"
+            ? 20 * 1024 * 1024
+            : 300 * 1024;
+        if (Number(request.headers["content-length"] || 0) > limit)
+          return finish(413, "File is too large.");
         const chunks = [];
         let size = 0;
         for await (const chunk of request) {
@@ -101,25 +155,43 @@ export function createPortalPreviewGateway(config) {
         headers.origin = upstream.origin;
         headers["sec-fetch-site"] = "same-origin";
       }
-      const target = url.pathname.startsWith("/api/portal/") ? upstream : uiUpstream;
-      const proxy = http.request(new URL(url.pathname + url.search, target), {
-        method: request.method,
-        headers,
-        timeout: 60000,
-      }, (result) => {
-        const output = { ...securityHeaders };
-        for (const name of ["content-type", "content-disposition", "content-security-policy", "permissions-policy", "retry-after"])
-          if (result.headers[name]) output[name] = result.headers[name];
-        const portalCookies = (result.headers["set-cookie"] || [])
-          .filter((cookie) => cookie.startsWith(`${PORTAL_COOKIE}=`))
-          .map((cookie) => /;\s*Secure(?:;|$)/i.test(cookie) ? cookie : `${cookie}; Secure`);
-        if (portalCookies.length) output["set-cookie"] = portalCookies;
-        response.writeHead(result.statusCode || 502, output);
-        result.on("error", () => response.destroy());
-        result.pipe(response);
-      });
+      const target = url.pathname.startsWith("/api/portal/")
+        ? upstream
+        : uiUpstream;
+      const proxy = http.request(
+        new URL(url.pathname + url.search, target),
+        {
+          method: request.method,
+          headers,
+          timeout: 60000,
+        },
+        (result) => {
+          const output = { ...securityHeaders };
+          for (const name of [
+            "content-type",
+            "content-disposition",
+            "content-security-policy",
+            "permissions-policy",
+            "retry-after",
+          ])
+            if (result.headers[name]) output[name] = result.headers[name];
+          const portalCookies = (result.headers["set-cookie"] || [])
+            .filter((cookie) => cookie.startsWith(`${PORTAL_COOKIE}=`))
+            .map((cookie) =>
+              /;\s*Secure(?:;|$)/i.test(cookie) ? cookie : `${cookie}; Secure`,
+            );
+          if (portalCookies.length) output["set-cookie"] = portalCookies;
+          response.writeHead(result.statusCode || 502, output);
+          result.on("error", () => response.destroy());
+          result.pipe(response);
+        },
+      );
       proxy.on("timeout", () => proxy.destroy(new Error("Upstream timeout")));
-      proxy.on("error", () => response.headersSent ? response.destroy() : finish(502, "The preview is reconnecting. Please try again."));
+      proxy.on("error", () =>
+        response.headersSent
+          ? response.destroy()
+          : finish(502, "The preview is reconnecting. Please try again."),
+      );
       response.on("close", () => proxy.destroy());
       proxy.end(body);
     } catch {
@@ -133,17 +205,25 @@ export function createPortalPreviewGateway(config) {
   return server;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
   const file = process.argv[2];
-  if (!file) throw new Error("Pass the path to a private preview configuration file.");
+  if (!file)
+    throw new Error("Pass the path to a private preview configuration file.");
   const config = JSON.parse(await readFile(file, "utf8"));
   // The externally assigned origin can be saved after the gateway starts.
   const server = createPortalPreviewGateway({
     ...config,
-    publicOrigin: async () => JSON.parse(await readFile(file, "utf8")).publicOrigin,
+    publicOrigin: async () =>
+      JSON.parse(await readFile(file, "utf8")).publicOrigin,
   });
   server.listen(config.port || 4640, "127.0.0.1", () => {
-    console.log(`Client preview gateway listening on 127.0.0.1:${server.address().port}`);
+    console.log(
+      `Client preview gateway listening on 127.0.0.1:${server.address().port}`,
+    );
   });
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => server.close());
+  for (const signal of ["SIGINT", "SIGTERM"])
+    process.on(signal, () => server.close());
 }

@@ -18,6 +18,7 @@ import {
   date,
   download,
   kindLabels,
+  portalUrl,
   statusLabels,
   type PortalRequest,
   type PortalSnapshot,
@@ -185,19 +186,26 @@ export function DocumentsPage({
   async function upload() {
     if (!file) return;
     await run("upload", async () => {
-      const res = await fetch(`/api/portal/documents?id=${uploadId.current}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/octet-stream",
-          "x-file-name": encodeURIComponent(file.name),
+      const res = await fetch(
+        portalUrl(`/api/portal/documents?id=${uploadId.current}`),
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "x-file-name": encodeURIComponent(file.name),
+          },
+          body: file,
         },
-        body: file,
-      });
+      );
       const result = await res.json();
       if (!res.ok) throw new Error(result.message || "Upload failed.");
       setFile(null);
       uploadId.current = crypto.randomUUID();
-      await changed("Your file was uploaded and is available to your agency.");
+      await changed(
+        res.status === 202
+          ? "File received. It will appear after the security scan completes."
+          : "Your file was uploaded and is available to your agency.",
+      );
     });
   }
   return (
@@ -237,21 +245,23 @@ export function DocumentsPage({
               ),
             )}
           </select>
-          {!team && (!data.portal || data.portal.uploads) && (
-            <label className="cp-button cp-upload-label">
-              <Upload size={16} />
-              Choose a file
-              <input
-                type="file"
-                accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.eml,.docx,.xlsx"
-                onChange={(e) => {
-                  setFile(e.target.files?.[0] || null);
-                  uploadId.current = crypto.randomUUID();
-                  e.target.value = "";
-                }}
-              />
-            </label>
-          )}
+          {!team &&
+            !data.portal?.readOnly &&
+            (!data.portal || data.portal.uploads) && (
+              <label className="cp-button cp-upload-label">
+                <Upload size={16} />
+                Choose a file
+                <input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.eml,.docx,.xlsx"
+                  onChange={(e) => {
+                    setFile(e.target.files?.[0] || null);
+                    uploadId.current = crypto.randomUUID();
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            )}
         </div>
       </div>
       {file && (
@@ -284,6 +294,53 @@ export function DocumentsPage({
         <p role="alert" className="cp-error">
           {error}
         </p>
+      )}
+      {Boolean(data.pendingUploads?.length) && (
+        <section className="cp-upload-activity" aria-label="Upload activity">
+          <h2>Upload activity</h2>
+          <p className="cp-help-text">
+            Files become available after scanning. Refresh the portal to check
+            progress. Showing the latest 50 uploads awaiting review or removal.
+          </p>
+          <div className="cp-table-wrap">
+            <table className="cp-table">
+              <thead>
+                <tr>
+                  <th>File</th>
+                  {team && <th>Account</th>}
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data
+                  .pendingUploads!.filter(
+                    (row) => !account || row.accountId === account,
+                  )
+                  .map((row) => (
+                    <tr key={row.id}>
+                      <td>{row.name}</td>
+                      {team && <td>{accountName(data, row.accountId)}</td>}
+                      <td>
+                        {
+                          {
+                            uploading:
+                              "Interrupted upload — select the file again",
+                            queued: "Waiting for scan",
+                            processing: "Scanning",
+                            rejected: "File rejected — contact your agency",
+                            failed: "Scan unavailable — contact your agency",
+                            cancelled: "Upload cancelled",
+                            recovering: "Removing incomplete upload",
+                            published: "Available",
+                          }[row.state]
+                        }
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
       <div className="cp-table-wrap">
         <table className="cp-table">
@@ -390,25 +447,33 @@ export function AccessPage({
   const [copied, setCopied] = useState(false);
   const [query, setQuery] = useState("");
   const [revoke, setRevoke] = useState<string | null>(null);
+  const [delivery, setDelivery] = useState<"manual" | "queued">("manual");
+  const canManage =
+    !data.portal?.readOnly &&
+    (!data.portal || ["admin", "manager"].includes(data.actor?.role || ""));
   async function invite(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
     try {
-      const result = await api<{ token: string; url?: string }>(
-        "/api/agency/portal/invitations",
-        {
-          accountId: form.get("accountId"),
-          name: form.get("name"),
-          email: form.get("email"),
-        },
-      );
+      const result = await api<{
+        token: string;
+        url?: string;
+        delivery?: "manual" | "queued";
+      }>("/api/agency/portal/invitations", {
+        accountId: form.get("accountId"),
+        name: form.get("name"),
+        email: form.get("email"),
+      });
       setLink(
         result.url || `${window.location.origin}/portal#invite=${result.token}`,
       );
+      setDelivery(result.delivery || "manual");
       await changed(
-        "Invitation created. Share the link directly with the invited contact.",
+        result.delivery === "queued"
+          ? "Invitation created and email queued. Check Email delivery for its status."
+          : "Invitation created. Share the link directly with the invited contact.",
       );
     } catch (e) {
       setError((e as Error).message);
@@ -445,6 +510,12 @@ export function AccessPage({
         />
         <button
           className="cp-button cp-primary"
+          disabled={!canManage}
+          title={
+            canManage
+              ? undefined
+              : "An administrator or manager manages client access."
+          }
           onClick={() => {
             setOpen(true);
             setLink("");
@@ -493,7 +564,7 @@ export function AccessPage({
                 </td>
                 <td className="cp-nowrap">{date(g.expiresAt)}</td>
                 <td>
-                  {!g.revokedAt && (
+                  {!g.revokedAt && canManage && (
                     <button
                       className="cp-text-button cp-danger"
                       onClick={() => setRevoke(g.id)}
@@ -516,7 +587,9 @@ export function AccessPage({
         {data.portal
           ? "Invitation links are single use and expire in 24 hours. Clients verify their email before accessing an account. Inviting the same email again replaces its previous access to that account. Access expires after one year; sessions after eight hours."
           : "Invitation links are single use and expire in 24 hours. Local access expires after 30 days; sessions after 12 hours."}{" "}
-        No invitation email is sent automatically.
+        {data.portal?.mail
+          ? "Invitation emails are queued for delivery; their status appears in Email delivery."
+          : "No invitation email is sent automatically."}
       </p>
       {open && (
         <Drawer
@@ -564,7 +637,9 @@ export function AccessPage({
                 </p>
               )}
               <p className="cp-muted">
-                The link is shown only now. No invitation email has been sent.
+                {delivery === "queued"
+                  ? "An invitation email is queued. This does not yet confirm delivery. You may also share this link directly."
+                  : "The link is shown only now. No invitation email has been sent."}
               </p>
             </div>
           ) : (

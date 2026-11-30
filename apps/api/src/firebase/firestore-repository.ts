@@ -58,7 +58,9 @@ const MAX_SEQUENCE_DIGITS = 16; // Number.MAX_SAFE_INTEGER has 16 digits.
 function hydrate<K extends AmsKind>(value: string): AmsRecord<K> {
   const record = JSON.parse(value) as AmsRecord<K>;
   if (record.kind === "certificates")
-    record.data = AmsCertificateSchema.parse(record.data) as AmsRecord<K>["data"];
+    record.data = AmsCertificateSchema.parse(
+      record.data,
+    ) as AmsRecord<K>["data"];
   if (record.kind === "accounts")
     record.data = AmsAccountSchema.parse(record.data) as AmsRecord<K>["data"];
   if (record.kind === "policies")
@@ -85,7 +87,9 @@ function assertKind(kind: string): asserts kind is AmsKind {
 const recordDocId = (id: string) => `i_${id}`;
 /** Opaque ids: safe ones stay readable; anything else is hashed (distinct prefix, so no collisions). */
 const opaqueDocId = (id: string) =>
-  typeof id === "string" && SAFE_ID.test(id) ? `i_${id}` : `h_${sha256(String(id))}`;
+  typeof id === "string" && SAFE_ID.test(id)
+    ? `i_${id}`
+    : `h_${sha256(String(id))}`;
 const sequenceDocId = (sequence: number) => {
   if (!Number.isSafeInteger(sequence) || sequence < 1)
     throw new AmsError(500, "invalid_sequence", "Invalid audit sequence.");
@@ -116,14 +120,27 @@ const HISTORY_SCAN_LIMIT = 500;
 /** Production adapter for Cloud Firestore. The Firestore instance is injected; this module never initializes firebase-admin. */
 export class FirestoreAmsRepository implements AmsRepository {
   private root: string;
+  private commitGuard?: (
+    tenant: string,
+    tx: Transaction,
+    result: unknown,
+  ) => Promise<() => void>;
   constructor(
     private db: Firestore,
-    options: { root?: string } = {},
+    options: {
+      root?: string;
+      commitGuard?: (
+        tenant: string,
+        tx: Transaction,
+        result: unknown,
+      ) => Promise<() => void>;
+    } = {},
   ) {
     const root = options.root ?? "tenants";
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(root) || RESERVED_ID.test(root))
       throw new Error("Invalid Firestore root collection name.");
     this.root = root;
+    this.commitGuard = options.commitGuard;
   }
   private tenant(tenantId: string): DocumentReference {
     assertTenant(tenantId);
@@ -277,24 +294,30 @@ export class FirestoreAmsRepository implements AmsRepository {
     // The SDK may run this callback more than once (contention retries), so every
     // buffer is created per attempt. Nothing reaches Firestore until the action
     // resolves; a thrown error discards the attempt with no writes.
-    return this.db.runTransaction(async (tx) => {
-      const attempt = new BufferedAttempt(tx, refs, (kind, id) =>
-        this.recordRef(tenantId, kind, id),
-      );
-      const result = await action(attempt.api());
-      await attempt.flush();
-      return result;
-    }).catch((error: unknown) => {
-      // A create-only document (revision, receipt, audit, unique key) already
-      // existed at commit time: another writer got there first. Nothing was written.
-      if ((error as { code?: unknown })?.code === 6)
-        throw new AmsError(
-          409,
-          "write_conflict",
-          "Another change was saved at the same time. Reload and try again.",
+    return this.db
+      .runTransaction(async (tx) => {
+        const attempt = new BufferedAttempt(tx, refs, (kind, id) =>
+          this.recordRef(tenantId, kind, id),
         );
-      throw error;
-    });
+        const result = await action(attempt.api());
+        // A trusted background workflow may bind its journal to the same commit.
+        // The guard performs reads first and returns only its buffered writes.
+        const finish = await this.commitGuard?.(tenantId, tx, result);
+        await attempt.flush();
+        finish?.();
+        return result;
+      })
+      .catch((error: unknown) => {
+        // A create-only document (revision, receipt, audit, unique key) already
+        // existed at commit time: another writer got there first. Nothing was written.
+        if ((error as { code?: unknown })?.code === 6)
+          throw new AmsError(
+            409,
+            "write_conflict",
+            "Another change was saved at the same time. Reload and try again.",
+          );
+        throw error;
+      });
   }
 }
 
@@ -334,14 +357,26 @@ class BufferedAttempt {
       consumeFormPromotion: async (attempt, submissionId) => {
         const ref = this.refs.promotion(attempt);
         const entry = await this.read(ref);
-        if (!entry.exists || entry.get("recovering") || entry.get("tenantId") !== this.refs.tenantId ||
-            entry.get("submissionId") !== submissionId)
-          throw new AmsError(409, "upload_expired", "The file reservation expired. Send the form again.");
+        if (
+          !entry.exists ||
+          entry.get("recovering") ||
+          entry.get("tenantId") !== this.refs.tenantId ||
+          entry.get("submissionId") !== submissionId
+        )
+          throw new AmsError(
+            409,
+            "upload_expired",
+            "The file reservation expired. Send the form again.",
+          );
         this.consumedPromotion = ref;
       },
       revision: async (kind, id, revision) => {
         assertKind(kind);
-        if (!SAFE_ID.test(id) || !Number.isSafeInteger(revision) || revision < 1)
+        if (
+          !SAFE_ID.test(id) ||
+          !Number.isSafeInteger(revision) ||
+          revision < 1
+        )
           return null;
         const key = revisionKey({ kind, id, revision });
         const buffered = this.revisions.get(key);

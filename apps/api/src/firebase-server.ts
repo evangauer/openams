@@ -1,4 +1,5 @@
 import express from "express";
+import { randomUUID } from "node:crypto";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
 import { initializeApp } from "firebase-admin/app";
@@ -15,6 +16,12 @@ import {
 import { portalConfig } from "./portal-config.js";
 import { FirestorePortal } from "./firebase/firestore-portal.js";
 import { firebasePortalIdentity } from "./firebase/portal-identity.js";
+import { FirestorePortalOutbox } from "./firebase/portal-outbox.js";
+import { portalMailFromEnv, portalSignInLink } from "./portal-mail.js";
+import { portalScannerFromEnv } from "./portal-scanner.js";
+import { GoogleAuth } from "google-auth-library";
+import { FirestorePortalUploads } from "./firebase/portal-uploads.js";
+import { portalDeadline } from "./portal-deadline.js";
 import { AmsService } from "./service.js";
 import { FirestoreMailboxStore } from "./mailbox-store.js";
 import { mailboxRuntime } from "./mailbox-oauth.js";
@@ -175,26 +182,184 @@ const accessControl = createAccessControl({
 // Off unless AMS_SESSION_CACHE_SECONDS is set (docs/hosted-identity.md).
 const sessions = new SessionCache(sessionCacheSecondsFromEnv());
 const portalSettings = portalConfig();
+if (process.env.AMS_PORTAL_MAIL_ENABLED === "1" && !portalSettings)
+  throw new Error("Portal mail requires an enabled portal rollout.");
+if (process.env.AMS_PORTAL_UPLOADS_ENABLED === "1" && !portalSettings)
+  throw new Error("Portal uploads require an enabled portal rollout.");
+const portalProof = firebasePortalIdentity(
+  auth,
+  appCheck,
+  process.env.AMS_REQUIRE_MFA === "1",
+);
+const portalMail = portalSettings ? portalMailFromEnv(process.env) : undefined;
+const portalOutbox =
+  portalMail && portalSettings
+    ? new FirestorePortalOutbox(db, {
+        ...portalMail,
+        origin: portalSettings.origin,
+        enabled: async (tenant) =>
+          portalSettings.enabled(tenant) &&
+          !["pending", "suspended"].includes(
+            (await accessControl.access(tenant))?.state ?? "active",
+          ),
+        accountActive: async (tenant, id) => {
+          const account = await repository.get(tenant, "accounts", id);
+          return Boolean(
+            account &&
+            !account.archivedAt &&
+            !account.data.consolidation &&
+            account.data.status !== "archived",
+          );
+        },
+        members,
+        identityActive: portalProof.active,
+        memberActive: async (id, email) => {
+          try {
+            const user = await auth.getUser(id);
+            return (
+              !user.disabled &&
+              user.emailVerified &&
+              user.email?.toLowerCase() === email.toLowerCase()
+            );
+          } catch (error) {
+            if ((error as { code?: string }).code === "auth/user-not-found")
+              return false;
+            throw error;
+          }
+        },
+      })
+    : undefined;
+const scannerAuth = new GoogleAuth();
+const scannerClients = new Map<
+  string,
+  ReturnType<GoogleAuth["getIdTokenClient"]>
+>();
+const portalScanner = portalSettings
+  ? portalScannerFromEnv(process.env, async (audience) => {
+      let pending = scannerClients.get(audience);
+      if (!pending) {
+        pending = scannerAuth.getIdTokenClient(audience);
+        scannerClients.set(audience, pending);
+        void pending.catch(() => scannerClients.delete(audience));
+      }
+      return (
+        (await (await pending).getRequestHeaders()).get("authorization") ?? ""
+      );
+    })
+  : undefined;
+const portalUploads =
+  portalScanner && portalSettings
+    ? new FirestorePortalUploads(db, {
+        namespace: bucket.name,
+        quarantine: new CloudStorageAmsFiles(bucket, {
+          prefix: "portal-quarantine",
+          strictRemoval: true,
+        }),
+        permanent: new CloudStorageAmsFiles(bucket, { strictRemoval: true }),
+        scanner: portalScanner,
+        storageLimit: agencyLimits.storageBytes,
+        members,
+        enabled: async (tenant) =>
+          portalSettings.enabled(tenant) &&
+          ((await accessControl.access(tenant))?.state ?? "active") ===
+            "active",
+        identityActive: async (access) => {
+          const row = await db
+            .collection("portal_agencies")
+            .doc(access.tenantId)
+            .collection("grants")
+            .doc(access.id)
+            .get();
+          const principal = row.get("principal");
+          if (!principal)
+            throw new AmsError(
+              401,
+              "portal_session_ended",
+              "Sign in again before uploading.",
+            );
+          await portalProof.active(principal);
+        },
+        outbox: portalOutbox,
+      })
+    : undefined;
 const portalRequestBudget = agencyRequestBuckets(agencyLimits);
 const portalWriteBudget = new AgencyWriteQuota({
   store: counters,
   limit: agencyLimits.writesPerDay,
 });
 const portalStore = portalSettings
-  ? new FirestorePortal(
-      db,
-      firebasePortalIdentity(
-        auth,
-        appCheck,
-        process.env.AMS_REQUIRE_MFA === "1",
-      ),
-    )
+  ? new FirestorePortal(db, portalProof, () => new Date(), {
+      outbox: portalOutbox,
+    })
   : undefined;
 const portal: PortalDependencies | undefined =
   portalStore && portalSettings
     ? {
         store: portalStore,
         identity: portalStore,
+        uploads: portalUploads,
+        mail:
+          portalMail && portalOutbox
+            ? {
+                deliveries: portalOutbox,
+                signIn: async (tenant, brand, input, check) => {
+                  if (appCheck) {
+                    if (!check || check.length > 4096)
+                      throw new AmsError(
+                        401,
+                        "invalid_app",
+                        "Refresh the page before requesting a sign-in link.",
+                      );
+                    try {
+                      await appCheck.verifyToken(check);
+                    } catch {
+                      throw new AmsError(
+                        401,
+                        "invalid_app",
+                        "Refresh the page before requesting a sign-in link.",
+                      );
+                    }
+                  }
+                  if (!(await portalOutbox.admitSignIn(tenant, input.email)))
+                    throw new AmsError(
+                      429,
+                      "mail_limit",
+                      "A link was requested recently. Check your inbox before trying again.",
+                    );
+                  try {
+                    const generated = await auth.generateSignInWithEmailLink(
+                      input.email,
+                      {
+                        url: `${portalSettings.origin}/portal/${brand.site}`,
+                        handleCodeInApp: true,
+                      },
+                    );
+                    await portalDeadline(
+                      () =>
+                        portalMail.send({
+                          id: randomUUID(),
+                          to: input.email,
+                          brand,
+                          kind: "sign_in",
+                          link: portalSignInLink(
+                            generated,
+                            portalSettings.origin,
+                            brand.site,
+                            input.invitation,
+                          ),
+                        }),
+                      45000,
+                    );
+                  } catch {
+                    throw new AmsError(
+                      503,
+                      "sign_in_mail_unconfirmed",
+                      "Email acceptance could not be confirmed. Check your inbox before requesting another link.",
+                    );
+                  }
+                },
+              }
+            : undefined,
         repository,
         files,
         members,
@@ -219,6 +384,37 @@ const portal: PortalDependencies | undefined =
       }
     : undefined;
 if (portal) app.use(createPortalRouter(portal));
+app.post(
+  "/internal/portal/run",
+  rateLimit(requestLimitOptions(20)),
+  createSchedulerAuthorization({
+    serviceAccount: process.env.AMS_SCHEDULER_SERVICE_ACCOUNT,
+    audience: appOrigin ? `${appOrigin}/api/internal/portal` : undefined,
+  }),
+  async (_req, res, next) => {
+    if ((!portalOutbox && !portalUploads) || !portalSettings) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    try {
+      const mail = await portalOutbox?.run(portalSettings.agencies, 60000);
+      const uploads = await portalUploads?.run(portalSettings.agencies, 120000);
+      const result = { mail, uploads };
+      console.info(JSON.stringify({ event: "portal_worker_run", ...result }));
+      res.setHeader("Cache-Control", "no-store");
+      res.json(result);
+    } catch {
+      console.error(JSON.stringify({ event: "portal_worker_error" }));
+      next(
+        new AmsError(
+          503,
+          "portal_worker_unavailable",
+          "Portal background work is temporarily unavailable.",
+        ),
+      );
+    }
+  },
+);
 app.use(
   createIdentityRouter({
     auth,

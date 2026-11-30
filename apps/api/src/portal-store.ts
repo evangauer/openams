@@ -7,6 +7,7 @@ import type {
   PortalAccess,
   PortalListOptions,
   PortalPersistence,
+  PortalUpdate,
 } from "./portal-persistence.js";
 export type { PortalAccess } from "./portal-persistence.js";
 
@@ -100,6 +101,14 @@ export class PortalStore implements PortalPersistence {
         )
         .slice(0, options.limit ?? Number.MAX_SAFE_INTEGER),
     );
+  }
+  async recordAccess(
+    tenant: string,
+    actor: string,
+    action: "document_download" | "account_export",
+    target: string,
+  ) {
+    await this.run((db) => this.audit(db, tenant, actor, action, target));
   }
   async invite(
     tenant: string,
@@ -274,17 +283,17 @@ export class PortalStore implements PortalPersistence {
     actor: string,
     accountId: string | null,
     id: string,
-    command: {
-      id: string;
-      version: number;
-      body: string;
-      status?: PortalRequest["status"];
-      ownerId?: string | null;
-    },
+    command: PortalUpdate,
     name: string,
   ) {
     return this.run((db) =>
       this.atomic(db, () => {
+        if (accountId && command.internal)
+          throw new AmsError(
+            403,
+            "permission_denied",
+            "Only staff can add internal notes.",
+          );
         const request = this.read<PortalRequest>(db, tenant, "requests", id);
         if (!request || (accountId && request.accountId !== accountId))
           throw new AmsError(404, "not_found", "Request not found.");
@@ -322,10 +331,18 @@ export class PortalStore implements PortalPersistence {
             id: command.id,
             body: command.body,
             author: name,
-            audience: accountId ? "client" : "team",
+            audience: command.internal
+              ? "internal"
+              : accountId
+                ? "client"
+                : "team",
             at,
           });
-        const status = accountId ? "open" : command.status!;
+        const status = command.internal
+          ? request.status
+          : accountId
+            ? "open"
+            : command.status!;
         if (status !== request.status)
           request.messages.push({
             id: randomUUID(),
@@ -335,9 +352,16 @@ export class PortalStore implements PortalPersistence {
             at,
           });
         request.status = status;
-        if (!accountId) request.ownerId = command.ownerId ?? null;
+        if (!accountId && !command.internal)
+          request.ownerId = command.ownerId ?? null;
         request.version++;
         request.updatedAt = at;
+        if (Buffer.byteLength(JSON.stringify(request)) > 256 * 1024)
+          throw new AmsError(
+            422,
+            "conversation_full",
+            "Start a new request to continue this conversation.",
+          );
         this.put(db, tenant, "requests", id, request);
         this.put(db, tenant, "receipts", command.id, { actor, fingerprint });
         this.audit(db, tenant, actor, "request_updated", id);

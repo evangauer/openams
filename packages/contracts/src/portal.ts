@@ -56,7 +56,7 @@ export const PortalInviteInput = z
 export type PortalMessage = {
   id: string;
   author: string;
-  audience: "client" | "team" | "event";
+  audience: "client" | "team" | "event" | "internal";
   body: string;
   at: string;
 };
@@ -109,14 +109,38 @@ export type PortalPolicy = {
   coverages: { name: string; limit: string; deductible: string }[];
 };
 export type PortalMember = { id: string; name: string; role: string };
+export type PortalUpload = {
+  id: string;
+  accountId: string;
+  name: string;
+  bytes: number;
+  state:
+    | "uploading"
+    | "queued"
+    | "processing"
+    | "published"
+    | "rejected"
+    | "failed"
+    | "cancelled"
+    | "recovering";
+  createdAt: string;
+};
 export type PortalSnapshot = {
-  portal?: { site: string; url: string; uploads: boolean; brand: PortalBrand };
+  portal?: {
+    site: string;
+    url: string;
+    uploads: boolean;
+    mail?: boolean;
+    readOnly?: boolean;
+    brand: PortalBrand;
+  };
   agencyName: string;
   client: { name: string; email: string } | null;
   actor: { name: string; role: string } | null;
   accounts: PortalAccount[];
   policies: PortalPolicy[];
   documents: PortalDocument[];
+  pendingUploads?: PortalUpload[];
   requests: PortalRequest[];
   members: PortalMember[];
   grants: PortalGrant[];

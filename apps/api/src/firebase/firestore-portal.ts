@@ -11,6 +11,7 @@ import type {
   PortalRequest,
 } from "@openams/contracts";
 import { AmsError, digest } from "../repository.js";
+import type { PortalOutboxWriter } from "./portal-outbox.js";
 import type {
   HostedPortalIdentity,
   PortalAccess,
@@ -66,6 +67,7 @@ export class FirestorePortal
     private db: Firestore,
     private proof: Proof,
     private now = () => new Date(),
+    private options: { outbox?: PortalOutboxWriter } = {},
   ) {}
   private agency(tenant: string) {
     return this.db.collection("portal_agencies").doc(tenant);
@@ -198,6 +200,13 @@ export class FirestorePortal
         expires: this.expires(24 * 3600000),
       });
       this.audit(tx, tenant, actor, "invite", grant.id);
+      this.options.outbox?.enqueue(tx, tenant, {
+        id: `invite_${grant.id}`,
+        kind: "invitation",
+        accountId: grant.accountId,
+        grantId: grant.id,
+        token,
+      });
     });
     return { token, grant };
   }
@@ -262,10 +271,11 @@ export class FirestorePortal
       if (!this.valid(grant)) throw ended();
       if (invitationRef) {
         tx.delete(invitationRef);
-        tx.update(this.collection(tenant, "grants").doc(grant.id), {
-          principalKey: key,
-        });
       }
+      tx.update(this.collection(tenant, "grants").doc(grant.id), {
+        principalKey: key,
+        principal,
+      });
       tx.create(this.credential(session), {
         tenant,
         grantId: grant.id,
@@ -393,6 +403,12 @@ export class FirestorePortal
       });
       tx.create(receipt, { actor, fingerprint });
       this.audit(tx, tenant, actor, "request_created", request.id);
+      this.options.outbox?.enqueue(tx, tenant, {
+        id: `request_${request.id}`,
+        kind: "team_update",
+        accountId: request.accountId,
+        requestId: request.id,
+      });
       return request;
     });
   }
@@ -405,6 +421,12 @@ export class FirestorePortal
     name: string,
   ) {
     const ref = this.collection(tenant, "requests").doc(id);
+    if (accountId && command.internal)
+      throw new AmsError(
+        403,
+        "permission_denied",
+        "Only staff can add internal notes.",
+      );
     const receipt = this.collection(tenant, "receipts").doc(command.id);
     const fingerprint = digest({ id, command });
     const eventId = randomUUID();
@@ -417,13 +439,21 @@ export class FirestorePortal
       if (this.retry(previous, actor, fingerprint)) return request;
       if (request.version !== command.version) throw conflict();
       const at = this.now().toISOString();
-      const status = accountId ? "open" : command.status!;
+      const status = command.internal
+        ? request.status
+        : accountId
+          ? "open"
+          : command.status!;
       if (command.body)
         request.messages.push({
           id: command.id,
           body: command.body,
           author: name,
-          audience: accountId ? "client" : "team",
+          audience: command.internal
+            ? "internal"
+            : accountId
+              ? "client"
+              : "team",
           at,
         });
       if (status !== request.status)
@@ -435,7 +465,8 @@ export class FirestorePortal
           at,
         });
       request.status = status;
-      if (!accountId) request.ownerId = command.ownerId ?? null;
+      if (!accountId && !command.internal)
+        request.ownerId = command.ownerId ?? null;
       request.version++;
       request.updatedAt = at;
       const value = JSON.stringify(request);
@@ -451,12 +482,29 @@ export class FirestorePortal
       tx.update(ref, { value });
       tx.create(receipt, { actor, fingerprint });
       this.audit(tx, tenant, actor, "request_updated", id);
+      if (!command.internal)
+        this.options.outbox?.enqueue(tx, tenant, {
+          id: `update_${command.id}`,
+          kind: accountId ? "team_update" : "client_update",
+          accountId: request.accountId,
+          requestId: id,
+        });
       return request;
     });
   }
   async get(tenant: string): Promise<PortalBrand | null> {
     const doc = await this.agency(tenant).get();
     return doc.exists ? decode<PortalBrand>(doc) : null;
+  }
+  async recordAccess(
+    tenant: string,
+    actor: string,
+    action: "document_download" | "account_export",
+    target: string,
+  ) {
+    await this.db.runTransaction(async (tx) => {
+      this.audit(tx, tenant, actor, action, target);
+    });
   }
   async resolve(site: string) {
     if (!/^[a-z][a-z0-9-]{2,39}$/.test(site)) return null;

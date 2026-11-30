@@ -53,8 +53,8 @@ async function proxy(
   if (
     !(
       request.method === "GET"
-        ? /^(snapshot|accounts|documents\/[A-Za-z0-9_-]{1,128}\/content)$/
-        : /^(session|account|demo|logout|requests|requests\/[A-Za-z0-9_-]{1,128}\/reply|documents)$/
+        ? /^(snapshot|accounts|export|documents\/[A-Za-z0-9_-]{1,128}\/content)$/
+        : /^(sign-in-link|session|account|demo|logout|requests|requests\/[A-Za-z0-9_-]{1,128}\/reply|documents)$/
     ).test(path)
   )
     return NextResponse.json({ message: "Not found." }, { status: 404 });
@@ -66,6 +66,7 @@ async function proxy(
   if (
     path !== "demo" &&
     path !== "session" &&
+    path !== "sign-in-link" &&
     !/^[A-Za-z0-9_-]{43}$/.test(token)
   )
     return NextResponse.json(
@@ -107,6 +108,42 @@ async function proxy(
         { message: "File is too large." },
         { status: 413 },
       );
+    if (binary && hosted) {
+      try {
+        const admission = await fetch(`${apiUrl}/portal/upload-check`, {
+          method: "POST",
+          headers,
+          cache: "no-store",
+          redirect: "error",
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!admission.ok) {
+          const denied = new NextResponse(admission.body, {
+            status: admission.status,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "private, no-store",
+            },
+          });
+          if (admission.status === 401)
+            denied.cookies.set(cookie, "", {
+              httpOnly: true,
+              sameSite: "strict",
+              secure: true,
+              path: "/",
+              maxAge: 0,
+            });
+          return denied;
+        }
+      } catch {
+        return NextResponse.json(
+          {
+            message: "Uploads are temporarily unavailable. Try again shortly.",
+          },
+          { status: 503 },
+        );
+      }
+    }
     const reader = request.body?.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;

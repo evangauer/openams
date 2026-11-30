@@ -5,10 +5,11 @@ recommended first release is an agency-branded website that clients can add to t
 phone's home screen, connected to OpenAMS. A shared app-store application can use the
 same client API later. Agencies receive configuration and releases, not separate code forks.
 
-This is a proposed implementation plan, based on the local build reviewed November 29,
-2026. The initial distribution and AMS integration choices remain product decisions.
-The current portal is a working fictional-data evaluation; this plan does not mark it
-ready for real client information.
+This document describes the white-label direction and later expansion. The November 30,
+2026 candidate implements the path-based invited-client pilot described in the
+[hosted candidate guide](hosted-client-portal.md). The domain and app-store examples
+below are future distribution options. Local verification does not mark the candidate
+accepted for real client information.
 
 ## The experience to deliver
 
@@ -56,11 +57,11 @@ and emulator tests do not establish a deployed production portal.
 | Area | Implemented candidate | Work still required |
 | --- | --- | --- |
 | Client interface | Responsive policies, documents, requests, conversations, account view | Full accessibility and real agency acceptance |
-| Branding | Agency settings, pre-login branding, metadata, PNG icons and manifest | Branded mail, custom domains and version rollback |
-| Agency workflow | Service inbox, assignment, replies, sharing and access revocation | Native service-queue integration and notifications |
-| Client access | Verified identity plus invitation; issuer/subject binding; multiple account grants; separate sessions | Recovery policy, invitation delivery/replacement and deployed MFA acceptance |
-| Portal persistence | Firestore transactions, receipts, audit, scoped and bounded reads | Pagination for larger agencies, retention/export procedures and restore drill |
-| Documents | Explicit sharing and authorized integrity-checked downloads | Hosted uploads remain disabled pending scanning and recovery |
+| Branding | Agency settings, pre-login branding, metadata, PNG icons, manifest and optional transactional mail | Custom domains and version rollback |
+| Agency workflow | Service inbox, assignment, replies, sharing and access revocation | Native service-queue integration and deployed notification acceptance |
+| Client access | Verified identity plus invitation; issuer/subject binding; multiple account grants; separate sessions | Deployed recovery, delivery and MFA acceptance |
+| Portal persistence | Firestore transactions, receipts, audit, scoped and bounded reads | Pagination for larger agencies, agency retention policy and cloud restore drill |
+| Documents | Explicit sharing, audited downloads, quarantined uploads and client export | Hosted scanner isolation, resource limits and recovery acceptance |
 | Operations | Default-off rollout with explicit agency selection; isolation tests in CI | Cloud deployment, monitoring, delivery and pilot acceptance |
 | Phone URL | Temporary gateway to fictional local data | Stable hosting independent of a developer's computer |
 
@@ -69,7 +70,7 @@ operations, billing, deployment evidence, and hosted release controls belong out
 Generic optional configuration is the only connection to those systems. Clients are
 never added to the staff membership model to gain portal access.
 
-## Branding architecture
+## Branding architecture and later expansion
 
 Add a versioned `PortalBrand` configuration owned by the agency, separate from its
 legal/operational workspace profile. Agency administrators can preview and publish

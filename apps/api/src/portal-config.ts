@@ -30,6 +30,7 @@ export function portalConfig(
     );
   return {
     origin: origin.origin,
+    agencies,
     enabled: (tenant: string) => agencies.includes(tenant),
   };
 }

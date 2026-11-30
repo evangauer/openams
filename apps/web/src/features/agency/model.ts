@@ -10,6 +10,7 @@ import type {
 } from "@openams/contracts";
 export type { AmsKind, AmsRecord, AmsCommand, AmsMember };
 export interface AgencySession {
+  portalEnabled?: boolean;
   actor: AmsActor;
   workspaceName: string;
   timeZone?: string;
@@ -173,9 +174,15 @@ export interface SessionEndedDetail {
   reason: SessionEndReason;
 }
 /** Why a refusal ends the session in this tab, or null when it doesn't. */
-export function sessionEndReason(status: number, code: string): SessionEndReason | null {
+export function sessionEndReason(
+  status: number,
+  code: string,
+): SessionEndReason | null {
   if (status === 401) return "signed_out";
-  if (status === 403 && (code === "membership_inactive" || code === "agency_required"))
+  if (
+    status === 403 &&
+    (code === "membership_inactive" || code === "agency_required")
+  )
     return "access_ended";
   return null;
 }
@@ -183,7 +190,9 @@ export function sessionEndReason(status: number, code: string): SessionEndReason
 export function announceSessionEnded(reason: SessionEndReason) {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
-    new CustomEvent<SessionEndedDetail>(SESSION_ENDED_EVENT, { detail: { reason } }),
+    new CustomEvent<SessionEndedDetail>(SESSION_ENDED_EVENT, {
+      detail: { reason },
+    }),
   );
 }
 /** A signed-in person coming back is the same one only with the same agency. */
@@ -207,20 +216,27 @@ export type SessionRecovery =
 export async function checkSessionRecovery(
   actor: Pick<AmsActor, "userId" | "tenantId">,
 ): Promise<SessionRecovery> {
-  const response = await fetch("/api/agency/session", { cache: "no-store" }).catch(() => null);
+  const response = await fetch("/api/agency/session", {
+    cache: "no-store",
+  }).catch(() => null);
   if (!response) return { kind: "unknown" };
   const next = (await response.json().catch(() => null)) as
     | (Partial<AgencySession> & { error?: string; code?: string })
     | null;
   if (!response.ok)
     return {
-      kind: sessionEndReason(response.status, next?.error || next?.code || "") ? "signed_out" : "unknown",
+      kind: sessionEndReason(response.status, next?.error || next?.code || "")
+        ? "signed_out"
+        : "unknown",
     };
-  if (!next?.actor || typeof next.actor.userId !== "string") return { kind: "unknown" };
+  if (!next?.actor || typeof next.actor.userId !== "string")
+    return { kind: "unknown" };
   if (!sameActor(actor, next.actor)) return { kind: "other_person" };
   return {
     kind: "resume",
-    ...(typeof next.sessionSecondsLeft === "number" ? { secondsLeft: next.sessionSecondsLeft } : {}),
+    ...(typeof next.sessionSecondsLeft === "number"
+      ? { secondsLeft: next.sessionSecondsLeft }
+      : {}),
   };
 }
 /** Used when a refusal carries no message of its own; the API's messages take precedence. */
@@ -236,9 +252,16 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const value = await response.json().catch(() => ({}));
   // A change refused because of the agency's access state (external access control):
   // tell the hosted shell so it can explain why and offer a way to restore access.
-  if (response.status === 402 && typeof value.error === "string" && value.error.startsWith("access_") && typeof window !== "undefined")
+  if (
+    response.status === 402 &&
+    typeof value.error === "string" &&
+    value.error.startsWith("access_") &&
+    typeof window !== "undefined"
+  )
     window.dispatchEvent(
-      new CustomEvent(ACCESS_REFUSED_EVENT, { detail: { code: value.error, message: value.message } }),
+      new CustomEvent(ACCESS_REFUSED_EVENT, {
+        detail: { code: value.error, message: value.message },
+      }),
     );
   if (!response.ok) {
     const code = value.error || value.code || "request_failed";
@@ -247,7 +270,10 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new AgencyRequestError(
       response.status,
       code,
-      value.message || STATUS_MESSAGES[response.status] || value.error || "The request failed.",
+      value.message ||
+        STATUS_MESSAGES[response.status] ||
+        value.error ||
+        "The request failed.",
     );
   }
   return value as T;
@@ -290,27 +316,37 @@ export async function readBook(
   const pairs = [];
   for (let start = 0; start < session.readableKinds.length; start += 4) {
     const batch = session.readableKinds.slice(start, start + 4);
-    pairs.push(...await Promise.all(batch.map(async (kind) => {
-      const records: AmsRecord[] = [];
-      let cursor: string | null = null;
-      do {
-        const path = `records/${kind}?limit=100${kind === "accounts" ? "&includeArchived=true" : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-        const read = () => request<AmsPage<AmsRecord>>(path, { signal });
-        const page: AmsPage<AmsRecord> = await read().catch(async (error: unknown) => {
-          if (!(error instanceof AgencyRequestError) || error.status !== 503) throw error;
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          signal.throwIfAborted();
-          return read();
-        });
-        records.push(...page.items);
-        cursor = page.nextCursor;
-        if (records.length > 10_000)
-          throw new Error(
-            `${titles[kind]} exceeds the workspace's current 10,000-record interactive limit. Use managed export; totals have not been displayed from incomplete data.`,
-          );
-      } while (cursor);
-      return [kind, records] as const;
-    })));
+    pairs.push(
+      ...(await Promise.all(
+        batch.map(async (kind) => {
+          const records: AmsRecord[] = [];
+          let cursor: string | null = null;
+          do {
+            const path = `records/${kind}?limit=100${kind === "accounts" ? "&includeArchived=true" : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+            const read = () => request<AmsPage<AmsRecord>>(path, { signal });
+            const page: AmsPage<AmsRecord> = await read().catch(
+              async (error: unknown) => {
+                if (
+                  !(error instanceof AgencyRequestError) ||
+                  error.status !== 503
+                )
+                  throw error;
+                await new Promise((resolve) => setTimeout(resolve, 250));
+                signal.throwIfAborted();
+                return read();
+              },
+            );
+            records.push(...page.items);
+            cursor = page.nextCursor;
+            if (records.length > 10_000)
+              throw new Error(
+                `${titles[kind]} exceeds the workspace's current 10,000-record interactive limit. Use managed export; totals have not been displayed from incomplete data.`,
+              );
+          } while (cursor);
+          return [kind, records] as const;
+        }),
+      )),
+    );
   }
   const book: Book = Object.fromEntries(pairs);
   if (book.accounts) {

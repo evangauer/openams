@@ -12,6 +12,7 @@ export type PortalUpdate = {
   body: string;
   status?: PortalRequest["status"];
   ownerId?: string | null;
+  internal?: true;
 };
 export type PortalListOptions = {
   accountId?: string;
@@ -33,6 +34,12 @@ export interface PortalPersistence {
   exchange(token: string): Promise<string>;
   authenticate(token: string): Promise<PortalAccess>;
   logout(token: string): Promise<void>;
+  recordAccess(
+    tenant: string,
+    actor: string,
+    action: "document_download" | "account_export",
+    target: string,
+  ): Promise<void>;
   revoke(tenant: string, actor: string, id: string): Promise<void>;
   share(
     tenant: string,

@@ -31,8 +31,8 @@ async function proxy(
         localAmsEnabled() &&
         !process.env.AMS_PREVIEW)) &&
     (request.method === "GET"
-      ? /^portal\/(snapshot|brand)$/
-      : /^portal\/(brand|invitations|invitations\/[A-Za-z0-9_-]+\/revoke|requests\/[A-Za-z0-9_-]+\/update|documents\/[A-Za-z0-9_-]+\/share)$/
+      ? /^portal\/(snapshot|brand|deliveries)$/
+      : /^portal\/(brand|invitations|invitations\/[A-Za-z0-9_-]+\/revoke|requests\/[A-Za-z0-9_-]+\/(update|notes)|documents\/[A-Za-z0-9_-]+\/share|deliveries\/[A-Za-z0-9_-]+\/(retry|report|resume))$/
     ).test(path);
   if (
     !portalPath &&

@@ -183,7 +183,7 @@ export function RequestComposer({
               : kind === "certificate"
                 ? "Your team will review this request and share the approved document. This request is not a certificate of insurance."
                 : kind === "billing"
-                  ? "Your team can help with billing questions. Payments are not collected in this local portal."
+                  ? "Your team can help with billing questions. Payments are not collected in this portal."
                   : "Your team will review your request. Coverage changes take effect only when confirmed by your agency or carrier."}
           </div>
           {error && (
@@ -231,6 +231,7 @@ export function RequestConversation({
   const [commandId, setCommandId] = useState(() => crypto.randomUUID());
   const [draftVersion, setDraftVersion] = useState(request.version);
   const [editing, setEditing] = useState(false);
+  const [internal, setInternal] = useState(false);
   useEffect(() => {
     if (!editing) {
       setDraftVersion(request.version);
@@ -244,12 +245,12 @@ export function RequestConversation({
     setError("");
     try {
       await api(
-        `/api/${team ? "agency/portal" : "portal"}/requests/${request.id}/${team ? "update" : "reply"}`,
+        `/api/${team ? "agency/portal" : "portal"}/requests/${request.id}/${team ? (internal ? "notes" : "update") : "reply"}`,
         {
           id: commandId,
           version: draftVersion,
           body,
-          ...(team ? { status, ownerId: owner || null } : {}),
+          ...(team && !internal ? { status, ownerId: owner || null } : {}),
         },
       );
       await onSaved();
@@ -288,7 +289,11 @@ export function RequestConversation({
                   <span className="cp-avatar">{initials(m.author)}</span>
                   <strong>{m.author}</strong>
                   <span>
-                    {m.audience === "team" ? "Agency team" : "Client"}
+                    {m.audience === "internal"
+                      ? "Internal note · staff only"
+                      : m.audience === "team"
+                        ? "Agency team"
+                        : "Client"}
                   </span>
                 </div>
                 <p>{m.body}</p>
@@ -330,6 +335,22 @@ export function RequestConversation({
           </div>
         )}
         {team && (
+          <label>
+            Message visibility
+            <select
+              value={internal ? "internal" : "client"}
+              disabled={busy}
+              onChange={(event) => {
+                setInternal(event.target.value === "internal");
+                setBody("");
+              }}
+            >
+              <option value="client">Client update</option>
+              <option value="internal">Internal note · staff only</option>
+            </select>
+          </label>
+        )}
+        {team && !internal && (
           <div className="cp-form-row">
             <label>
               Assigned to
@@ -361,17 +382,21 @@ export function RequestConversation({
           </div>
         )}
         <label>
-          {team ? "Client update" : "Your reply"}
+          {internal ? "Internal note" : team ? "Client update" : "Your reply"}
           <textarea
             rows={3}
             maxLength={10000}
             value={body}
             onChange={(e) => setBody(e.target.value)}
-            required={!team || ["waiting", "completed"].includes(status)}
+            required={
+              internal || !team || ["waiting", "completed"].includes(status)
+            }
             placeholder={
-              team
-                ? "This message will be visible to the client."
-                : "Add a reply for your agency team…"
+              internal
+                ? "Only your agency team can read this note. It will not email the client."
+                : team
+                  ? "This message will be visible to the client."
+                  : "Add a reply for your agency team…"
             }
           />
         </label>
@@ -380,8 +405,17 @@ export function RequestConversation({
             {error}
           </div>
         )}
-        <button className="cp-button cp-primary" disabled={busy}>
-          {busy ? "Saving…" : team ? "Save update" : "Send reply"}
+        <button
+          className="cp-button cp-primary"
+          disabled={busy || data.portal?.readOnly}
+        >
+          {busy
+            ? "Saving…"
+            : internal
+              ? "Save internal note"
+              : team
+                ? "Save update"
+                : "Send reply"}
           <Send size={16} />
         </button>
       </form>
