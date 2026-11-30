@@ -189,6 +189,13 @@ html[data-theme] .auth-form .agency-button {
   white-space: normal;
   text-align: center;
 }
+.auth-form .auth-sign-in-methods {
+  gap: 12px;
+  margin-top: 16px;
+}
+html[data-theme] .auth-form > .auth-sign-in-methods + small {
+  margin-top: 12px;
+}
 .auth-sign-in-methods > .agency-button {
   flex: 1 1 auto;
   min-width: 0;
