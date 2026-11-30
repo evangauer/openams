@@ -317,8 +317,10 @@ function SignInForm({
   const [error, setError] = useState("");
   if (method === "text" && smsEnabled) return <Card title="Sign in by text" lead="Use the mobile number you've linked to your verified email account.">
     <TextCodeForm start={startTextSignIn} onDone={(next) => { if (next.kind === "done") afterSignIn(); }} />
-    <button className="agency-button" onClick={() => setMethod("email")}>Use an email link</button>
-    <button className="agency-button" onClick={() => setMethod("add-phone")}>Add or change text sign-in</button>
+    <div className="agency-auth-methods auth-sign-in-methods">
+      <button className="agency-button" onClick={() => setMethod("email")}>Use an email link</button>
+      <button className="agency-button" onClick={() => setMethod("add-phone")}>Add or change text sign-in</button>
+    </div>
   </Card>;
   if (sent)
     return (
@@ -371,7 +373,7 @@ function SignInForm({
         </button>
         {error && <p role="alert">{error}</p>}
       </form>
-      {smsEnabled && <div className="agency-auth-methods">
+      {smsEnabled && <div className="agency-auth-methods auth-sign-in-methods">
         <button className="agency-button" onClick={() => { setMethod("text"); setError(""); }}>Use a text message</button>
         <button className="agency-button" onClick={() => { setMethod(method === "add-phone" ? "email" : "add-phone"); setError(""); }}>{method === "add-phone" ? "Use email sign-in" : "Add or change text sign-in"}</button>
       </div>}
