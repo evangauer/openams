@@ -1,19 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { PDFDocument } from "pdf-lib";
-import { SqliteAmsRepository } from "../dist/sqlite-repository.js";
-import { LocalAmsFiles, fileHash } from "../dist/files.js";
+import { fileHash } from "../dist/files.js";
 import { AmsService } from "../dist/service.js";
-import { PortalStore } from "../dist/portal-store.js";
 import { createPortalRouter } from "../dist/portal-routes.js";
 import { createAmsRouter } from "../dist/routes.js";
 import { processCertificatePdf } from "../dist/certificate-renderer.js";
 import { digest } from "../dist/repository.js";
+import { portalBackend } from "./support/portal-backend.mjs";
 
 /** A fictional fillable form with the fields a certificate copy touches. */
 async function formPdf() {
@@ -49,10 +45,9 @@ const textOf = async (bytes, key) =>
   (await PDFDocument.load(bytes)).getForm().getTextField(key).getText();
 
 test("staff attach files to replies, and clients issue certificate copies and ID cards only as the agency allows", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "ams-portal-self-"));
-  const repository = new SqliteAmsRepository(join(dir, "agency.sqlite"));
-  const files = new LocalAmsFiles(join(dir, "files"));
-  const store = new PortalStore(repository);
+  // The local store, or the hosted one when tests/firebase-auth loads this file.
+  const backend = await portalBackend();
+  const { tenant, repository, files, store } = backend;
   const member = {
     id: "staff",
     name: "Example Agent",
@@ -69,7 +64,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
   };
   const members = async () => [member, owner];
   const actor = {
-    tenantId: "agency-a",
+    tenantId: tenant,
     userId: "staff",
     name: member.name,
     role: "admin",
@@ -140,6 +135,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     files,
     members,
     workspaceName: async () => "Example Agency",
+    ...backend.deps,
   };
   const app = express();
   app.use(express.json({ limit: "300kb" }));
@@ -172,17 +168,16 @@ test("staff attach files to replies, and clients issue certificate copies and ID
   await new Promise((resolve) => server.once("listening", resolve));
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
-    repository.close();
-    await rm(dir, { recursive: true, force: true });
+    await backend.close();
   });
   const url = `http://127.0.0.1:${server.address().port}`;
   const call = (path, token, body) =>
     fetch(url + path, {
       method: body === undefined ? "GET" : "POST",
       headers: {
-        Authorization: ["staff", "member"].includes(token)
-          ? token
-          : `Bearer ${token}`,
+        ...(["staff", "member"].includes(token)
+          ? { Authorization: token }
+          : { Authorization: `Bearer ${token}`, ...backend.clientHeaders }),
         "Content-Type": "application/json",
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -194,14 +189,15 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     return value;
   };
   const get = async (path, token) => (await call(path, token)).json();
-  const sessionFor = async (accountId, email) => {
-    const invite = await post("/ams/portal/invitations", "staff", {
-      accountId,
-      name: "Example Client",
-      email,
-    });
-    return (await post("/portal/session", "", { token: invite.token })).token;
-  };
+  const sessionFor = (accountId, email) =>
+    backend.session(
+      { accountId, name: "Example Client", email },
+      {
+        invite: (person) => post("/ams/portal/invitations", "staff", person),
+        exchange: async (token) =>
+          (await post("/portal/session", "", { token })).token,
+      },
+    );
   const client = await sessionFor(account.id, "client@example.test");
   const stranger = await sessionFor(other.id, "stranger@example.test");
 
@@ -210,7 +206,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     const bytes = await formPdf();
     const sha256 = fileHash(bytes);
     const id = randomUUID();
-    const storageKey = `ams-documents/agency-a/templates/${id}/${sha256}`;
+    const storageKey = `ams-documents/${tenant}/templates/${id}/${sha256}`;
     await files.put(storageKey, bytes, "application/pdf");
     return (
       await service.registerCertificateTemplate(actor, {
@@ -240,7 +236,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     postalCode: "12207",
   };
   const issue = async (holderName, description, options = {}) => {
-    const current = await repository.get("agency-a", "accounts", account.id);
+    const current = await repository.get(tenant, "accounts", account.id);
     let certificate = await create("certificates", {
       accountId: account.id,
       holderName,
@@ -266,7 +262,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     );
     const sha256 = fileHash(bytes);
     const documentId = randomUUID();
-    const storageKey = `ams-documents/agency-a/${documentId}/${sha256}`;
+    const storageKey = `ams-documents/${tenant}/${documentId}/${sha256}`;
     await files.put(storageKey, bytes, "application/pdf");
     const document = (
       await service.createDocument(actor, {
@@ -488,7 +484,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     404,
   );
   const certificates = (
-    await repository.list("agency-a", "certificates", {
+    await repository.list(tenant, "certificates", {
       limit: 50,
       includeArchived: "false",
     })
@@ -503,8 +499,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
   assert.equal(filed[0].data.deliveries[0].method, "portal");
   assert.match(filed[0].createdBy, /^portal_/);
   assert.equal(
-    (await repository.get("agency-a", "certificates", original.id)).data
-      .holderName,
+    (await repository.get(tenant, "certificates", original.id)).data.holderName,
     "First Holder LLC",
     "the original is untouched",
   );
@@ -541,7 +536,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
   // A holder the form cannot print is refused before anything is recorded.
   const drafts = async () =>
     (
-      await repository.list("agency-a", "certificates", {
+      await repository.list(tenant, "certificates", {
         limit: 100,
         includeArchived: "false",
       })
