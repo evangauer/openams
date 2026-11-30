@@ -87,6 +87,8 @@ export type PortalDependencies = {
   files: AmsFiles;
   members: AmsRouterDependencies["members"];
   workspaceName: AmsRouterDependencies["workspaceName"];
+  /** The deployment's calendar for an agency that has not saved its own time zone. */
+  timeZone?: AmsRouterDependencies["timeZone"];
 };
 const bearer = (req: Request) =>
   req.header("authorization")?.replace(/^Bearer /, "") ?? "";

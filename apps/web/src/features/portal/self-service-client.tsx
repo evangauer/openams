@@ -201,7 +201,7 @@ export function CertificateIssuer({
                 name="postalCode"
                 required
                 minLength={3}
-                maxLength={20}
+                maxLength={12}
                 inputMode="numeric"
                 autoComplete="off"
               />

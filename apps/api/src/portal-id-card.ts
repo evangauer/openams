@@ -14,8 +14,6 @@ export interface IdCardInput {
   effectiveDate: string;
   expirationDate: string;
   insured: { name: string; address: string[] };
-  /** Two-letter state on the insured's address, shown in the card's heading. */
-  state: string;
   vehicles: { description: string; vin: string }[];
   /** The agency's calendar date when the card was produced. */
   producedDate: string;
@@ -36,11 +34,29 @@ const plain = (text: string) =>
     .replace(/[–—]/g, "-")
     .replace(/[^\x20-\x7e]/g, "")
     .trim();
-function fit(text: string, font: PDFFont, size: number, width: number) {
+/** A value too long to print in full on a card, even at the smallest size. */
+export class IdCardTooLong extends Error {}
+/**
+ * The text and size to draw: smaller before shorter. What identifies the policy, the
+ * vehicle or the insured is never cut; the card is refused instead.
+ */
+function fit(
+  text: string,
+  font: PDFFont,
+  size: number,
+  width: number,
+  whole: boolean,
+) {
   let value = plain(text);
-  while (value.length > 1 && font.widthOfTextAtSize(value, size) > width)
+  let drawn = size;
+  while (drawn > 5 && font.widthOfTextAtSize(value, drawn) > width)
+    drawn -= 0.25;
+  if (font.widthOfTextAtSize(value, drawn) <= width)
+    return { value, size: drawn };
+  if (whole) throw new IdCardTooLong(text);
+  while (value.length > 1 && font.widthOfTextAtSize(value, drawn) > width)
     value = `${value.slice(0, -2).trimEnd()}.`;
-  return value;
+  return { value, size: drawn };
 }
 
 export async function renderIdCards(input: IdCardInput): Promise<Buffer> {
@@ -76,23 +92,25 @@ export async function renderIdCards(input: IdCardInput): Promise<Buffer> {
     const text = (
       value: string,
       size: number,
-      font = regular,
-      color = INK,
-      offset = 0,
-      width = inner,
-    ) =>
-      page.drawText(fit(value, font, size, width), {
+      {
+        font = regular,
+        color = INK,
+        offset = 0,
+        width = inner,
+        whole = false,
+      } = {},
+    ) => {
+      const fitted = fit(value, font, size, width, whole);
+      page.drawText(fitted.value, {
         x: x + pad + offset,
         y: line,
-        size,
+        size: fitted.size,
         font,
         color,
       });
-    text(
-      `${input.state ? `${input.state} ` : ""}INSURANCE IDENTIFICATION CARD`,
-      8.2,
-      bold,
-    );
+    };
+    const label = { color: MUTED };
+    text("INSURANCE IDENTIFICATION CARD", 8.2, { font: bold });
     line -= 5;
     page.drawLine({
       start: { x: x + pad, y: line },
@@ -100,26 +118,22 @@ export async function renderIdCards(input: IdCardInput): Promise<Buffer> {
       thickness: 0.6,
       color: RULE,
     });
-    const field = (label: string, value: string, emphasis = false) => {
-      line -= 11;
-      text(label, 5.6, regular, MUTED);
-      line -= 9.5;
-      text(value || "-", emphasis ? 9 : 8.2, emphasis ? bold : regular);
-    };
+    const half = inner / 2;
     const pair = (a: [string, string], b: [string, string]) => {
-      const half = inner / 2;
       line -= 11;
-      text(a[0], 5.6, regular, MUTED, 0, half - 6);
-      text(b[0], 5.6, regular, MUTED, half, half);
+      text(a[0], 5.6, { ...label, width: half - 6 });
+      text(b[0], 5.6, { ...label, offset: half, width: half });
       line -= 9.5;
-      text(a[1] || "-", 8.2, regular, INK, 0, half - 6);
-      text(b[1] || "-", 8.2, regular, INK, half, half);
+      text(a[1] || "-", 8.2, { width: half - 6, whole: true });
+      text(b[1] || "-", 8.2, { offset: half, width: half, whole: true });
     };
-    field(
-      "COMPANY",
-      input.naic ? `${input.carrier}  (NAIC ${input.naic})` : input.carrier,
-      true,
-    );
+    line -= 11;
+    text(input.naic ? `COMPANY (NAIC ${input.naic})` : "COMPANY", 5.6, {
+      ...label,
+      whole: true,
+    });
+    line -= 9.5;
+    text(input.carrier, 9, { font: bold, whole: true });
     pair(
       ["POLICY NUMBER", input.policyNumber],
       [
@@ -131,19 +145,24 @@ export async function renderIdCards(input: IdCardInput): Promise<Buffer> {
       ["YEAR / MAKE / MODEL", vehicle.description],
       ["VEHICLE IDENTIFICATION NUMBER", vehicle.vin],
     );
-    field("INSURED", input.insured.name);
+    line -= 11;
+    text("INSURED", 5.6, label);
+    line -= 9.5;
+    text(input.insured.name, 8.2, { whole: true });
     line -= 9.5;
     text(input.insured.address.join(", "), 7.4);
-    field(
-      "AGENCY",
+    line -= 11;
+    text("AGENCY", 5.6, label);
+    line -= 9.5;
+    text(
       [input.agency.name, input.agency.phone].filter(Boolean).join("   "),
+      8.2,
     );
     line = y + 9;
     text(
       `Issued by ${input.agency.name} from its policy record on ${us(input.producedDate)}. Keep this card in the vehicle.`,
       5.2,
-      regular,
-      MUTED,
+      label,
     );
   });
   return Buffer.from(await pdf.save());

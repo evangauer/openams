@@ -105,14 +105,17 @@ stop on their own when the records behind them change.
   delivery steps as staff work, attributed to the portal contact, and is filed under
   Certificates and the account's documents. Copies pause when the account or a policy
   on the certificate changed after review, a policy is no longer active, or the form
-  edition was revoked; the client is then offered a request. A certificate whose
-  wording names its original holder cannot be offered, because that wording would be
-  wrong for anyone else. Additional insureds, waivers and other wording always go
-  through a request. See [certificates](certificates.md).
+  edition was revoked; the client is then offered a request. A certificate cannot be
+  offered when its wording names its original holder or gives the certificate holder a
+  status of their own (additional insured, waiver, loss payee), or when the holder is
+  not alone in a single field of the form: a copy would then say something staff did
+  not review. Those always go through a request. See [certificates](certificates.md).
 - **Auto ID cards.** For an active auto policy with its vehicles listed (year, make,
   model and VIN), staff may offer cards. They are drawn from the agency's policy record
   each time the client downloads them, one card per vehicle, and say that the agency
-  issued them from its record. Nothing is sourced from or sent to a carrier. Whether
+  issued them from its record. A carrier, policy number, VIN or insured name too long
+  to print in full is never shortened; such a policy cannot offer cards. Nothing is
+  sourced from or sent to a carrier. Whether
   agency-issued cards are acceptable proof depends on the state and the carrier; the
   agency decides which policies to offer them for.
 

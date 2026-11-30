@@ -364,6 +364,7 @@ const portal: PortalDependencies | undefined =
         files,
         members,
         workspaceName: firestoreWorkspaceName(db),
+        timeZone,
         hosted: {
           ...portalSettings,
           sites: portalStore,

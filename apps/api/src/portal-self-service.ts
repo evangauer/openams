@@ -27,7 +27,7 @@ import { AmsError, digest } from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
 import { fileHash } from "./files.js";
 import { processCertificatePdf } from "./certificate-renderer.js";
-import { renderIdCards } from "./portal-id-card.js";
+import { IdCardTooLong, renderIdCards } from "./portal-id-card.js";
 import type { PortalAccess } from "./portal-persistence.js";
 import type { PortalDependencies } from "./portal-routes.js";
 
@@ -80,7 +80,12 @@ async function agencyProfile(deps: PortalDependencies, tenant: string) {
       (await deps.workspaceName(tenant))
     ).replace(/\s*·\s*Demo$/, ""),
     phone: brand?.supportPhone || setup?.data.phone || "",
-    date: amsCalendarDate(new Date(), setup?.data.timeZone || "UTC"),
+    date: amsCalendarDate(
+      new Date(),
+      setup?.data.timeZone ||
+        (await deps.timeZone?.(tenant).catch(() => null)) ||
+        "UTC",
+    ),
   };
 }
 
@@ -90,12 +95,24 @@ type CertificateReady = {
   template: AmsRecord<"certificatetemplates">;
   account: AmsRecord<"accounts">;
   policies: AmsRecord<"policies">[];
-  holderKeys: string[];
+  /** The one field that holds the holder's name and address, and nothing else. */
+  holderKey: string;
 };
+/** Letters and digits only, so "Named Holder, Inc." and "named holder inc" compare equal. */
+const words = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+/** Wording that gives whoever holds the certificate a status of their own. */
+const HOLDER_STATUS =
+  /certificate\s+holder|additional(ly)?\s+insured|waiver|subrogation|loss\s+payee|mortgagee|lender/i;
+const STATUS_BOX = /addl|additional|insd|insured|subr|wvd|waiv|payee/i;
 /**
  * Whether a copy for a new holder can be produced from this issued certificate, or the
  * reason (for staff) it cannot. A copy reuses every reviewed field, so anything that
- * could make those fields wrong pauses it until staff issue a fresh certificate.
+ * could make those fields wrong, or that speaks about the holder, rules it out until
+ * staff issue a fresh certificate.
  */
 async function certificateState(
   deps: PortalDependencies,
@@ -108,7 +125,7 @@ async function certificateState(
     return "Only an issued certificate can be offered.";
   if (!preparation?.templateId)
     return "It was prepared outside OpenAMS, so there is no form to fill in again. Prepare one from an authorized template to offer copies.";
-  const [template, account, policies] = await Promise.all([
+  const [template, account, policies, members] = await Promise.all([
     deps.repository.get(tenant, "certificatetemplates", preparation.templateId),
     deps.repository.get(tenant, "accounts", certificate.data.accountId),
     Promise.all(
@@ -116,6 +133,7 @@ async function certificateState(
         deps.repository.get(tenant, "policies", id),
       ),
     ),
+    deps.members(tenant),
   ]);
   if (
     !template ||
@@ -142,24 +160,52 @@ async function certificateState(
   );
   if (current.length !== policies.length)
     return "A policy on it changed or is no longer active. Issue a fresh certificate to offer copies again.";
-  const holder = certificate.data.holderName.trim().toLowerCase();
+  // A copy keeps the original's owner, who must still be on the team.
+  if (
+    certificate.data.ownerId &&
+    !members.some((m) => m.id === certificate.data.ownerId && m.active)
+  )
+    return "Its owner is no longer an active teammate. Issue a fresh certificate to offer copies again.";
+  const { holderName, holderAddress } = certificate.data;
+  const name = words(holderName);
+  const street = words(holderAddress.line1);
+  if (!name || !street)
+    return "It needs a holder with a street address before copies can be offered.";
+  const block = words(
+    [
+      holderName,
+      holderAddress.line1,
+      holderAddress.line2,
+      holderAddress.city,
+      holderAddress.state,
+      holderAddress.postalCode,
+    ].join(" "),
+  );
   const text = Object.entries(preparation.fields).filter(
     (entry): entry is [string, string] => typeof entry[1] === "string",
   );
-  // The holder block is the field that opens with the holder's name.
-  const holderKeys = text
-    .filter(([, value]) => value.split("\n")[0].trim().toLowerCase() === holder)
-    .map(([key]) => key);
-  if (!holder || !holderKeys.length)
-    return "The holder is not in a field of this form that can be replaced.";
+  // Exactly one field, holding the holder's name and address and nothing more. A form
+  // that splits the holder across fields, or repeats it, is not refilled.
+  const holders = text.filter(([, value]) => words(value) === block);
+  if (holders.length !== 1)
+    return "The holder's name and address are not together in a single field of this form, so they cannot be replaced safely.";
+  const holderKey = holders[0][0];
+  const rest = text.filter(([key]) => key !== holderKey);
   if (
-    text.some(
-      ([key, value]) =>
-        !holderKeys.includes(key) && value.toLowerCase().includes(holder),
-    )
+    rest.some(([, value]) => {
+      const other = ` ${words(value)} `;
+      return other.includes(` ${name} `) || other.includes(` ${street} `);
+    })
   )
     return "Its wording names the original holder, so a copy for someone else would be wrong. Issue one without holder-specific wording to offer copies.";
-  return { template, account, policies: current, holderKeys };
+  if (
+    rest.some(([, value]) => HOLDER_STATUS.test(value)) ||
+    Object.entries(preparation.fields).some(
+      ([key, value]) => value === true && STATUS_BOX.test(key),
+    )
+  )
+    return "It gives the certificate holder a status of their own (additional insured, waiver, loss payee), which a copy would extend to any holder. Those go through a request.";
+  return { template, account, policies: current, holderKey };
 }
 async function certificateOffer(
   deps: PortalDependencies,
@@ -212,39 +258,44 @@ async function issueCertificateCopy(
     !(await deps.store.shared(tenant, certificateShare(certificateId)))
   )
     throw notFound();
-  const agency = await agencyProfile(deps, tenant);
-  const state = await certificateState(deps, tenant, original, agency.date);
-  if (typeof state === "string")
-    throw new AmsError(409, "certificate_unavailable", CLIENT_UNAVAILABLE);
   const actor: AmsActor = {
     tenantId: tenant,
     userId: `portal_${access.id}`,
     name: access.name,
     role: "member",
   };
-  const service = new AmsService({
-    repository: deps.repository,
-    members: deps.members,
-  });
+  const mismatch = () =>
+    new AmsError(
+      409,
+      "retry_mismatch",
+      "This request ID was already used. Start again.",
+    );
+  const unavailable = () =>
+    new AmsError(409, "certificate_unavailable", CLIENT_UNAVAILABLE);
   // Every step has its own ID derived from the client's, so a retry resumes the work.
+  const stepId = (name: string) => uuidFrom(`${input.id}:${name}`);
+  const done = async (name: string) => {
+    const prior = await deps.repository.transact(tenant, (tx) =>
+      tx.receipt(stepId(name)),
+    );
+    if (prior && prior.actorId !== actor.userId) throw mismatch();
+    return prior?.result ?? null;
+  };
   const once = async (
     name: string,
     run: (id: string) => Promise<AmsCommandResult>,
   ) => {
-    const id = uuidFrom(`${input.id}:${name}`);
-    const prior = await deps.repository.transact(tenant, (tx) =>
-      tx.receipt(id),
-    );
-    if (!prior) return run(id);
-    if (prior.actorId !== actor.userId)
-      throw new AmsError(
-        409,
-        "retry_mismatch",
-        "This request ID was already used. Start again.",
-      );
-    return prior.result;
+    const prior = await done(name);
+    if (prior) return prior;
+    try {
+      return await run(stepId(name));
+    } catch (error) {
+      // The agency's records no longer allow this copy; the client is told to ask.
+      if (error instanceof AmsError && [409, 422].includes(error.status))
+        throw unavailable();
+      throw error;
+    }
   };
-  const reason = `Copy for a new holder issued by ${access.name} in the client portal, under the agency's approval of certificate ${original.id}. Only the holder and date differ from the reviewed original.`;
   const address = {
     line1: input.line1,
     line2: input.line2,
@@ -253,36 +304,104 @@ async function issueCertificateCopy(
     postalCode: input.postalCode,
     country: "US",
   };
-  const started = await once("reissue", (id) =>
-    service.execute(actor, {
-      id,
-      kind: "certificates",
-      action: "certificate.reissue",
-      recordId: original.id,
-      expectedVersion: original.version,
-      data: {
-        policyIds: original.data.policyIds,
-        requestedDate: agency.date,
-      },
-      reason,
-    }),
-  );
-  const copyId = started.records.find(
-    (record) => record.kind === "certificates" && record.id !== original.id,
-  )?.id;
-  const read = async () => {
-    const copy = copyId
-      ? await deps.repository.get(tenant, "certificates", copyId)
+  const sameHolder = (copy: AmsRecord<"certificates">) =>
+    copy.data.holderName === input.holderName &&
+    (["line1", "line2", "city", "state", "postalCode"] as const).every(
+      (key) => copy.data.holderAddress[key] === address[key],
+    );
+  const copyOf = async (result: AmsCommandResult) => {
+    const id = result.records.find(
+      (record) => record.kind === "certificates" && record.id !== original.id,
+    )?.id;
+    const copy = id
+      ? await deps.repository.get(tenant, "certificates", id)
       : null;
     if (!copy || copy.data.previousCertificateId !== original.id)
-      throw new AmsError(
-        409,
-        "retry_mismatch",
-        "This request ID was already used. Start again.",
-      );
+      throw mismatch();
     return copy;
   };
-  let copy = await read();
+
+  // A finished request answers with what it produced, if the client may still open it.
+  const started = await done("reissue");
+  if (started && (await done("deliver"))) {
+    const copy = await copyOf(started);
+    if (!sameHolder(copy)) throw mismatch();
+    const document = copy.data.documentId
+      ? await deps.repository.get(tenant, "documents", copy.data.documentId)
+      : null;
+    if (
+      copy.data.status !== "issued" ||
+      !document ||
+      document.archivedAt ||
+      !(await deps.store.shared(tenant, document.id))
+    )
+      throw unavailable();
+    return { documentId: document.id, name: document.data.name };
+  }
+
+  const agency = await agencyProfile(deps, tenant);
+  const state = await certificateState(deps, tenant, original, agency.date);
+  if (typeof state === "string") throw unavailable();
+  const service = new AmsService({
+    repository: deps.repository,
+    members: deps.members,
+    ...(deps.timeZone ? { timeZone: deps.timeZone } : {}),
+  });
+  const reason = `Copy for a new holder issued by ${access.name} in the client portal, under the agency's approval of certificate ${original.id}. Only the holder and date differ from the reviewed original.`;
+  // The copy keeps the date of its first attempt, so a retry prints the same thing.
+  const requestedDate = started
+    ? (await copyOf(started)).data.requestedDate
+    : agency.date;
+  const fields = Object.fromEntries(
+    Object.entries(original.data.preparation!.fields).map(([key, value]) => [
+      key,
+      key === state.holderKey
+        ? [
+            input.holderName,
+            input.line1,
+            input.line2,
+            `${input.city}, ${address.state} ${input.postalCode}`,
+          ]
+            .filter(Boolean)
+            .join("\n")
+        : typeof value === "string" && DATE_FIELDS.has(key.trim().toLowerCase())
+          ? usDate(requestedDate)
+          : value,
+    ]),
+  );
+  // Rendered before anything is recorded: a holder the form cannot print leaves no trace.
+  let pdf: Buffer | null = null;
+  if (!(await done("document"))) {
+    const source = await deps.files.get(state.template.data.storageKey);
+    if (fileHash(source) !== state.template.data.sha256) throw unavailable();
+    try {
+      pdf = Buffer.from((await processCertificatePdf(source, fields)).bytes!);
+    } catch (error) {
+      if (error instanceof AmsError && error.status === 422)
+        throw new AmsError(
+          422,
+          "holder_unprintable",
+          "That name or address cannot be printed on this form. Use plain letters and numbers and a shorter name, or send a request.",
+        );
+      throw error;
+    }
+  }
+
+  let copy = await copyOf(
+    await once("reissue", (id) =>
+      service.execute(actor, {
+        id,
+        kind: "certificates",
+        action: "certificate.reissue",
+        recordId: original.id,
+        expectedVersion: original.version,
+        data: { policyIds: original.data.policyIds, requestedDate },
+        reason,
+      }),
+    ),
+  );
+  const reread = async () =>
+    (await deps.repository.get(tenant, "certificates", copy.id))!;
   await once("holder", (id) =>
     service.execute(actor, {
       id,
@@ -299,38 +418,10 @@ async function issueCertificateCopy(
       reason,
     }),
   );
-  copy = await read();
-  if (copy.data.holderName !== input.holderName)
-    throw new AmsError(
-      409,
-      "retry_mismatch",
-      "This request ID was already used. Start again.",
-    );
-  const holderBlock = [
-    input.holderName,
-    input.line1,
-    input.line2,
-    `${input.city}, ${address.state} ${input.postalCode}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
-  const fields = Object.fromEntries(
-    Object.entries(original.data.preparation!.fields).map(([key, value]) => [
-      key,
-      state.holderKeys.includes(key)
-        ? holderBlock
-        : typeof value === "string" && DATE_FIELDS.has(key.trim().toLowerCase())
-          ? usDate(copy.data.requestedDate)
-          : value,
-    ]),
-  );
+  copy = await reread();
+  if (!sameHolder(copy)) throw mismatch();
   const filed = await once("document", async (id) => {
-    const source = await deps.files.get(state.template.data.storageKey);
-    if (fileHash(source) !== state.template.data.sha256)
-      throw new AmsError(409, "certificate_unavailable", CLIENT_UNAVAILABLE);
-    const bytes = Buffer.from(
-      (await processCertificatePdf(source, fields)).bytes!,
-    );
+    const bytes = pdf!;
     const sha256 = fileHash(bytes);
     const storageKey = `ams-documents/${tenant}/${id}/${sha256}`;
     await deps.files.put(storageKey, bytes, "application/pdf");
@@ -342,7 +433,7 @@ async function issueCertificateCopy(
       data: {
         accountId: state.account.id,
         name: `Certificate - ${input.holderName
-          .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
+          .replace(/[\\/:*?"<>|]/g, " ")
           .slice(0, 80)
           .trim()}.pdf`,
         mediaType: "application/pdf",
@@ -386,7 +477,7 @@ async function issueCertificateCopy(
       },
     }),
   );
-  copy = await read();
+  copy = await reread();
   await once("issue", (id) =>
     service.execute(actor, {
       id,
@@ -398,7 +489,16 @@ async function issueCertificateCopy(
       data: { documentId: document.id, reviewed: true },
     }),
   );
-  copy = await read();
+  copy = await reread();
+  if (copy.data.status !== "issued") throw unavailable();
+  // The client can open it before the record says it reached them.
+  await deps.store.share(
+    tenant,
+    access.id,
+    document.id,
+    true,
+    access.accountId,
+  );
   await once("deliver", (id) =>
     service.execute(actor, {
       id,
@@ -415,13 +515,6 @@ async function issueCertificateCopy(
         confirmed: true,
       },
     }),
-  );
-  await deps.store.share(
-    tenant,
-    access.id,
-    document.id,
-    true,
-    access.accountId,
   );
   return { documentId: document.id, name: document.data.name };
 }
@@ -478,17 +571,15 @@ async function idCardOffer(
     vehicles: typeof state === "string" ? 0 : state.length,
     enabled: shared.has(idCardShare(policy.id)),
     unavailable:
-      typeof state !== "string"
-        ? ""
-        : forClient
-          ? "Ask your team for a current ID card."
-          : state,
+      typeof state !== "string" ? "" : forClient ? CARD_UNAVAILABLE : state,
   };
 }
+const CARD_UNAVAILABLE = "Ask your team for a current ID card.";
 async function idCardPdf(
   deps: PortalDependencies,
   tenant: string,
   policy: AmsRecord<"policies">,
+  forClient = false,
 ) {
   const agency = await agencyProfile(deps, tenant);
   const [vehicles, account] = await Promise.all([
@@ -499,7 +590,11 @@ async function idCardPdf(
     throw new AmsError(
       409,
       "id_card_unavailable",
-      typeof vehicles === "string" ? vehicles : "This item is not available.",
+      forClient
+        ? CARD_UNAVAILABLE
+        : typeof vehicles === "string"
+          ? vehicles
+          : "This item is not available.",
     );
   const { address } = account.data;
   return renderIdCards({
@@ -519,9 +614,19 @@ async function idCardPdf(
           .join(" "),
       ].filter(Boolean),
     },
-    state: address.state,
     vehicles,
     producedDate: agency.date,
+  }).catch((error: unknown) => {
+    // Nothing that identifies the policy or a vehicle is shortened to make it fit.
+    if (error instanceof IdCardTooLong)
+      throw new AmsError(
+        409,
+        "id_card_unavailable",
+        forClient
+          ? CARD_UNAVAILABLE
+          : "A name or number on this policy is too long to print on a card in full. Share the carrier's ID cards as a document instead.",
+      );
+    throw error;
   });
 }
 const sendPdf = (res: Response, name: string, bytes: Buffer) =>
@@ -600,7 +705,7 @@ export function mountClientSelfService(
         !(await deps.store.shared(access.tenantId, idCardShare(id)))
       )
         throw notFound();
-      const bytes = await idCardPdf(deps, access.tenantId, policy);
+      const bytes = await idCardPdf(deps, access.tenantId, policy, true);
       await deps.store.recordAccess(
         access.tenantId,
         access.id,
@@ -729,6 +834,8 @@ export function mountTeamSelfService(
         const state = await idCardState(deps, actor.tenantId, policy, date);
         if (typeof state === "string")
           throw new AmsError(409, "id_card_unavailable", state);
+        // Offered only if the cards can be drawn in full today.
+        await idCardPdf(deps, actor.tenantId, policy);
       }
       await deps.store.share(
         actor.tenantId,

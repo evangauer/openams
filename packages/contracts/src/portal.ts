@@ -162,18 +162,29 @@ export type PortalIdCardOffer = {
   enabled: boolean;
   unavailable: string;
 };
+/** One printed line: no line breaks or other control characters. */
+const line = (min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(min)
+    .max(max)
+    .regex(/^[^\u0000-\u001f\u007f]*$/, "Use a single line of text.");
 export const PortalCertificateCopyInput = z
   .object({
     id: z.uuid(),
-    holderName: z.string().trim().min(2).max(200),
-    line1: z.string().trim().min(1).max(200),
-    line2: z.string().trim().max(200).default(""),
-    city: z.string().trim().min(1).max(100),
+    holderName: line(2, 200),
+    line1: line(1, 200),
+    line2: line(0, 200).default(""),
+    city: line(1, 100),
     state: z
       .string()
       .trim()
       .regex(/^[A-Za-z]{2}$/, "Use the two-letter state."),
-    postalCode: z.string().trim().min(3).max(20),
+    postalCode: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9 -]{2,11}$/, "Enter a postal code."),
   })
   .strict();
 export type PortalSnapshot = {

@@ -60,7 +60,14 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     role: "admin",
     active: true,
   };
-  const members = async () => [member];
+  const owner = {
+    id: "owner",
+    name: "Example Owner",
+    email: "owner@example.test",
+    role: "member",
+    active: true,
+  };
+  const members = async () => [member, owner];
   const actor = {
     tenantId: "agency-a",
     userId: "staff",
@@ -226,20 +233,28 @@ test("staff attach files to replies, and clients issue certificate copies and ID
       })
     ).records[0];
   })();
-  const issue = async (holderName, description) => {
+  const holderAt = {
+    line1: "77 Holder Street",
+    city: "Albany",
+    state: "NY",
+    postalCode: "12207",
+  };
+  const issue = async (holderName, description, options = {}) => {
     const current = await repository.get("agency-a", "accounts", account.id);
     let certificate = await create("certificates", {
       accountId: account.id,
       holderName,
-      holderAddress: address,
+      holderAddress: options.holderAddress ?? holderAt,
       policyIds: [liability.id],
       requestedDate: "2026-06-01",
+      ...(options.ownerId ? { ownerId: options.ownerId } : {}),
     });
     const fields = {
       date: "06/01/2026",
       insured: "Example Workshop\n1 Example Road",
       description,
-      holder: `${holderName}\n1 Example Road\nAlbany, NY 12207`,
+      holder: `${holderName}\n77 Holder Street\nAlbany, NY 12207`,
+      ...options.fields,
     };
     const bytes = Buffer.from(
       (
@@ -301,10 +316,28 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     ).records.find((r) => r.kind === "certificates");
   };
   const original = await issue("First Holder LLC", "Operations at job sites.");
+  // Each of these would print something wrong on a copy for a different holder.
   const named = await issue(
     "Named Holder Inc",
-    "Named Holder Inc is included as additional insured.",
+    "Work performed for Named Holder, Inc. at its premises.",
   );
+  const generic = await issue(
+    "Generic Holder LLC",
+    "Certificate holder is included as an additional insured.",
+  );
+  const insuredAsHolder = await issue("Example Workshop", "Operations.", {
+    holderAddress: address,
+    fields: {
+      insured: "Example Workshop\n1 Example Road\nAlbany, NY 12207",
+      holder: "Example Workshop\n1 Example Road\nAlbany, NY 12207",
+    },
+  });
+  const split = await issue("Split Holder LLC", "Deliver to the site office.", {
+    fields: { holder: "Split Holder LLC" },
+  });
+  const owned = await issue("Owned Holder LLC", "Operations at job sites.", {
+    ownerId: owner.id,
+  });
 
   // Nothing is offered until the agency turns it on.
   let seen = await get("/portal/snapshot", client);
@@ -336,8 +369,12 @@ test("staff attach files to replies, and clients issue certificate copies and ID
       .map((c) => [c.holderName, c.enabled, Boolean(c.unavailable)])
       .sort(),
     [
+      ["Example Workshop", false, true],
       ["First Holder LLC", false, false],
+      ["Generic Holder LLC", false, true],
       ["Named Holder Inc", false, true],
+      ["Owned Holder LLC", false, false],
+      ["Split Holder LLC", false, true],
     ],
   );
   assert.deepEqual(
@@ -364,6 +401,19 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     409,
   );
   assert.match(refusal.message, /names the original holder/);
+  const refused = async (certificate) =>
+    (
+      await post(
+        `/ams/portal/certificates/${certificate.id}/self-service`,
+        "staff",
+        { enabled: true },
+        409,
+      )
+    ).message;
+  assert.match(await refused(generic), /status of their own/);
+  // The holder must sit alone in one field: not also the insured, not split up.
+  assert.match(await refused(insuredAsHolder), /single field/);
+  assert.match(await refused(split), /single field/);
   await post(
     `/ams/portal/id-cards/${fleet.id}`,
     "staff",
@@ -471,6 +521,64 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     { ...copyInput(), state: "New York" },
     400,
   );
+  // A holder is one line of text; a line break could add wording of the client's own.
+  await post(
+    `/portal/certificates/${original.id}/copy`,
+    client,
+    {
+      ...copyInput(),
+      holderName: "New Holder Co\nADDITIONAL INSURED - WAIVER OF SUBROGATION",
+    },
+    400,
+  );
+  // One request ID stands for one holder and address.
+  await post(
+    `/portal/certificates/${original.id}/copy`,
+    client,
+    { ...input, line1: "10 Other Road" },
+    409,
+  );
+  // A holder the form cannot print is refused before anything is recorded.
+  const drafts = async () =>
+    (
+      await repository.list("agency-a", "certificates", {
+        limit: 100,
+        includeArchived: "false",
+      })
+    ).items.filter((c) => c.data.status !== "issued").length;
+  const before = await drafts();
+  await post(
+    `/portal/certificates/${original.id}/copy`,
+    client,
+    { ...copyInput(), holderName: "Łódź Fictional Sp" },
+    422,
+  );
+  await post(
+    `/portal/certificates/${original.id}/copy`,
+    client,
+    { ...copyInput(), holderName: "W".repeat(200) },
+    422,
+  );
+  assert.equal(await drafts(), before, "no unfinished certificate is left");
+  // What staff withdraw stays withdrawn: a replay does not hand the PDF back.
+  await run("certificates", "certificate.void", {}, filed[0]);
+  await post(`/ams/portal/documents/${copy.documentId}/share`, "staff", {
+    shared: false,
+  });
+  await post(`/portal/certificates/${original.id}/copy`, client, input, 409);
+  assert.equal(
+    (await call(`/portal/documents/${copy.documentId}/content`, client)).status,
+    404,
+  );
+  // A copy keeps the original's owner, so the offer pauses when they leave the team.
+  const offered = async (holderName) =>
+    (
+      await get(`/ams/portal/accounts/${account.id}/self-service`, "staff")
+    ).certificates.find((c) => c.holderName === holderName);
+  assert.equal((await offered("Owned Holder LLC")).unavailable, "");
+  owner.active = false;
+  assert.match((await offered("Owned Holder LLC")).unavailable, /owner/);
+  assert.equal(owned.data.ownerId, owner.id);
 
   // ID cards come from the policy record and only for the client's own policy.
   const cards = await call(`/portal/id-cards/${auto.id}`, client);
@@ -488,6 +596,22 @@ test("staff attach files to replies, and clients issue certificate copies and ID
   );
   await post(`/ams/portal/id-cards/${auto.id}`, "staff", { enabled: false });
   assert.equal((await call(`/portal/id-cards/${auto.id}`, client)).status, 404);
+  // A policy number that cannot be printed in full is never shortened to fit.
+  const long = await policyFor(account.id, "Commercial auto", {
+    number: `TEST-${"9".repeat(70)}`,
+    exposureIds: [vehicle.id],
+  });
+  assert.match(
+    (
+      await post(
+        `/ams/portal/id-cards/${long.id}`,
+        "staff",
+        { enabled: true },
+        409,
+      )
+    ).message,
+    /too long/,
+  );
 
   // Once the account changes, the reviewed fields may be stale: copies pause.
   account = (await run("accounts", "update", { phone: "555-0101" }, account))
