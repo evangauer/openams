@@ -49,11 +49,12 @@ invitations sooner. Lengthening it never extends invitations already sent.
 
 ## The link
 
-An agency administrator who chooses **Continue**, **Restore access** or **Manage account**
-is sent to `AMS_ACCESS_URL?token=<token>`. The person who has just created an agency is
-sent there once without choosing **Continue**, so setup leads straight into the outside
-system's step; if they come back without finishing, the button is waiting. The token is a JWT signed with HS256 using
-`AMS_ACCESS_LINK_SECRET`, valid for 10 minutes:
+An agency administrator can open workspace settings and choose **Manage account** under
+**Agency account**. This action, **Continue** during setup and **Restore access** when
+access is restricted all lead to `AMS_ACCESS_URL?token=<token>`. When someone creates an
+agency, setup takes them there automatically once. If they return before finishing,
+they can choose **Continue**. The token is a JWT signed with HS256 using
+`AMS_ACCESS_LINK_SECRET` and is valid for 10 minutes.
 
 | Claim | Value |
 | --- | --- |

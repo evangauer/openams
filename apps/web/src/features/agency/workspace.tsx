@@ -248,7 +248,7 @@ export function AgencyWorkspace({
   /** Hosted sign-in (AMS_AUTH_MODE=firebase): adds sign-out and team management. */
   hosted?: {
     signOut: () => Promise<void>;
-    manageAccount?: () => Promise<void>;
+    accountAction?: ReactNode;
     /** Called once the workspace has loaded, so notices can wait for it. */
     onReady?: () => void;
   };
@@ -794,6 +794,8 @@ export function AgencyWorkspace({
             )}
             <button
               className="agency-person"
+              aria-label={`${session.actor.name}, open workspace settings`}
+              title="Open workspace settings"
               onClick={() => navigate("settings")}
             >
               <span className="agency-avatar" aria-hidden="true">
@@ -812,15 +814,6 @@ export function AgencyWorkspace({
               </span>
               <Settings2 size={16} />
             </button>
-            {hosted?.manageAccount && (
-              <button
-                className="agency-signout"
-                onClick={() => void hosted.manageAccount?.()}
-              >
-                <Settings2 size={15} />
-                Manage account
-              </button>
-            )}
             {hosted && (
               <button
                 className="agency-signout"
@@ -975,6 +968,7 @@ export function AgencyWorkspace({
             ) : view === "settings" ? (
               <Settings
                 session={session}
+                accountAction={hosted?.accountAction}
                 setup={workspaceRecord(book)}
                 saved={saved}
                 navigate={navigate}
@@ -2731,12 +2725,14 @@ function Reports({
 }
 function Settings({
   session,
+  accountAction,
   setup,
   saved,
   navigate,
   openImport,
 }: {
   session: AgencySession;
+  accountAction?: ReactNode;
   setup?: AmsRecord<"workspace">;
   saved: (records: AmsRecord[]) => void;
   navigate: (path: string) => void;
@@ -2763,6 +2759,12 @@ function Settings({
           session={session}
           saved={saved}
         />
+        {accountAction && (
+          <>
+            <h2>Agency account</h2>
+            {accountAction}
+          </>
+        )}
         <h2>Agency team</h2>
         <p>
           {active} active {active === 1 ? "member" : "members"}.{" "}
