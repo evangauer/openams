@@ -1148,7 +1148,7 @@ export function HostedAgency() {
         hosted={{
           signOut: signOutAndReload,
           onReady: markWorkspaceReady,
-          ...(access && admin ? { manageAccount: openAccessLink } : {}),
+          accountAction: access && admin ? <AccessButton label="Manage account" /> : null,
         }}
       />
     </>
