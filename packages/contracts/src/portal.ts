@@ -26,11 +26,14 @@ export const PortalRequestInput = z
     policyId: id.nullable().default(null),
   })
   .strict();
+/** Documents already filed to the request's account, sent along with a message. */
+const attachments = z.array(id).max(5).default([]);
 export const PortalReplyInput = z
   .object({
     id: z.uuid(),
     version: z.number().int().positive(),
     body: z.string().trim().min(1).max(10000),
+    attachments,
   })
   .strict();
 export const PortalUpdateInput = z
@@ -40,11 +43,16 @@ export const PortalUpdateInput = z
     status: PortalStatus,
     ownerId: id.nullable(),
     body: z.string().trim().max(10000).default(""),
+    attachments,
   })
   .strict()
   .refine(
     (x) => !["waiting", "completed"].includes(x.status) || Boolean(x.body),
     "Add a client update when asking for information or completing a request.",
+  )
+  .refine(
+    (x) => !x.attachments.length || Boolean(x.body),
+    "Add a short message to send with the file.",
   );
 export const PortalInviteInput = z
   .object({
@@ -53,12 +61,14 @@ export const PortalInviteInput = z
     email: z.email().max(254),
   })
   .strict();
+export type PortalAttachment = { id: string; name: string; bytes: number };
 export type PortalMessage = {
   id: string;
   author: string;
   audience: "client" | "team" | "event" | "internal";
   body: string;
   at: string;
+  attachments?: PortalAttachment[];
 };
 export type PortalRequest = z.infer<typeof PortalRequestInput> & {
   accountId: string;
@@ -125,7 +135,51 @@ export type PortalUpload = {
     | "recovering";
   createdAt: string;
 };
+/**
+ * A certificate the agency issued and lets this client issue again to a new holder.
+ * Only the holder (and the date) differ on a copy; everything else was staff-reviewed.
+ */
+export type PortalCertificateOffer = {
+  id: string;
+  accountId: string;
+  /** The lines of coverage it shows, for example "General liability, Commercial auto". */
+  coverage: string;
+  /** The holder on the reviewed original. */
+  holderName: string;
+  issuedAt: string;
+  enabled: boolean;
+  /** Why a copy cannot be issued right now; empty when it can. */
+  unavailable: string;
+};
+/** Auto ID cards the agency offers for a policy, drawn from its own policy record. */
+export type PortalIdCardOffer = {
+  policyId: string;
+  accountId: string;
+  line: string;
+  number: string;
+  carrier: string;
+  vehicles: number;
+  enabled: boolean;
+  unavailable: string;
+};
+export const PortalCertificateCopyInput = z
+  .object({
+    id: z.uuid(),
+    holderName: z.string().trim().min(2).max(200),
+    line1: z.string().trim().min(1).max(200),
+    line2: z.string().trim().max(200).default(""),
+    city: z.string().trim().min(1).max(100),
+    state: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z]{2}$/, "Use the two-letter state."),
+    postalCode: z.string().trim().min(3).max(20),
+  })
+  .strict();
 export type PortalSnapshot = {
+  /** Present for a client: what they can get on their own for this account. */
+  certificates?: PortalCertificateOffer[];
+  idCards?: PortalIdCardOffer[];
   portal?: {
     site: string;
     url: string;

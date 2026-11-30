@@ -12,14 +12,15 @@ import type {
 } from "@openams/contracts";
 import { AmsError, digest } from "../repository.js";
 import type { PortalOutboxWriter } from "./portal-outbox.js";
-import type {
-  HostedPortalIdentity,
-  PortalAccess,
-  PortalListOptions,
-  PortalPersistence,
-  PortalPrincipal,
-  PortalSites,
-  PortalUpdate,
+import {
+  portalAttachments,
+  type HostedPortalIdentity,
+  type PortalAccess,
+  type PortalListOptions,
+  type PortalPersistence,
+  type PortalPrincipal,
+  type PortalSites,
+  type PortalUpdate,
 } from "../portal-persistence.js";
 
 const hash = (value: string) =>
@@ -455,6 +456,7 @@ export class FirestorePortal
               ? "client"
               : "team",
           at,
+          ...portalAttachments(command, request.accountId),
         });
       if (status !== request.status)
         request.messages.push({

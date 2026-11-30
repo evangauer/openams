@@ -9,12 +9,14 @@ import { AccessPage, DocumentsPage, RequestsPage } from "./service-pages";
 import { RequestConversation } from "./request-panels";
 import { BrandSettings } from "./brand-settings";
 import { DeliveryPage } from "./delivery-page";
+import { SelfServicePage } from "./self-service";
 import { PortalAccent } from "./portal-theme";
 import "./portal.css";
 
 const sections = {
   inbox: "Service inbox",
   documents: "Shared documents",
+  selfservice: "Self-service",
   access: "Client access",
   settings: "Portal settings",
   delivery: "Email delivery",
@@ -92,6 +94,8 @@ export function PortalTeam({
           {
             inbox: "Keep every request moving, and every client in the loop.",
             documents: "Choose exactly which files clients can see.",
+            selfservice:
+              "Decide what clients can get on their own, without waiting on a request.",
             access:
               "Invite clients to their own account. Stay in control of access.",
             settings: "Make the client experience your own.",
@@ -155,6 +159,8 @@ export function PortalTeam({
           <RequestsPage data={data} team select={setSelected} />
         ) : section === "documents" ? (
           <DocumentsPage data={data} team changed={changed} />
+        ) : section === "selfservice" ? (
+          <SelfServicePage data={data} changed={changed} />
         ) : section === "access" ? (
           <AccessPage data={data} changed={changed} />
         ) : section === "settings" ? (

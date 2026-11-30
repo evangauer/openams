@@ -1,14 +1,17 @@
 # Client portal
 
 The portal is a two-sided service workspace inside OpenAMS. Clients see their account,
-policies, shared documents, and request conversations. Agency staff use a service inbox
-to assign requests, reply, change status, share files, and manage client access.
+policies, shared documents, and request conversations, and can get what the agency
+allows on their own: a certificate for a new holder and auto ID cards. Agency staff work
+from the **Client portal** tool in the OpenAMS workspace: a service inbox to assign
+requests, reply with files and change status, plus shared documents, self-service
+choices, and client access.
 
 The local evaluation runs against persisted fictional OpenAMS records. An optional
 [hosted portal candidate](hosted-client-portal.md) adds verified client identity,
 Firestore persistence, agency branding, and installable web-app metadata. It remains
-off by default and requires staging acceptance before real client use. Payment,
-carrier, and service-notification integrations are not connected.
+off by default and requires staging acceptance before real client use. Payments and
+carrier integrations are on the roadmap below; neither is connected today.
 
 See the [white label and production plan](portal-production-plan.md) for agency branding,
 hosted client access, mobile distribution, implementation stages, and launch criteria.
@@ -24,15 +27,16 @@ npm run dev:portal
 ```
 
 - Client: http://127.0.0.1:4600/portal
-- Team: http://127.0.0.1:4600/portal/team
-- Original OpenAMS workspace: http://127.0.0.1:4600/
+- Agency: http://127.0.0.1:4600/#portal (Tools → Client portal in the workspace, where it
+  can be pinned to the sidebar; the older `/portal/team` address leads here)
 
 The launcher binds both servers to loopback. It uses `.local/portal` for SQLite,
 uploaded files, and development sessions, separate from the standard local AMS data.
 `AMS_LOCAL_DIRECTORY`, `AMS_WEB_PORT`, and `AMS_LOCAL_PORT` can override these defaults.
-The first launch seeds fictional records, two example conversations, and a shared
-declarations page for each of the client's policies. Restarts retain changes, including
-revoked access and document visibility.
+The first launch seeds fictional records, two example conversations, a shared
+declarations page for each of the client's policies, a sample certificate form with one
+issued certificate the client may reissue, and two listed vehicles with ID cards offered.
+Restarts retain changes, including revoked access and document visibility.
 
 The client side opens under the agency's own name and mark, as a published portal does:
 the fictional agency's identity in the local evaluation, the agency's published branding
@@ -72,8 +76,9 @@ The gateway integration test runs with `npm test`, or directly with
 2. Request a certificate, policy change, ID card, claim help, billing help, account update,
    new coverage, or a general conversation. Certificate requests collect the holder,
    address, and needed-by date; claims collect the policy and loss date.
-3. Open the team URL and choose **Open the service inbox**. Find the request,
-   assign it, and post a client update. **Needs your reply** asks the client for information.
+3. Open the workspace, then Tools → **Client portal**. Find the request, assign it, and
+   post a client update; **Attach a file** files it to the account and shares it with the
+   client. **Waiting on client** asks the client for information.
 4. Refresh the client view or wait for its next refresh. Reply to the request; it returns
    to **Received** in the agency inbox. The conversation retains both sides' messages.
 5. Upload a file from the client Documents page. It is an actual immutable AMS document.
@@ -81,6 +86,35 @@ The gateway integration test runs with `npm test`, or directly with
 6. In **Client access**, invite a fictional contact to a specific account. Open the
    single-use link in a separate browser profile to test the client boundary.
    Revoke that access and refresh the client view: the session is no longer accepted.
+7. As the client, choose **Get a certificate**, enter a new holder and issue it. The PDF
+   downloads at once, appears in Documents, and is filed in the workspace under
+   Certificates as an issued copy. Choose **Get an ID card** to download cards for the
+   listed vehicles.
+8. In the workspace, open Client portal → **Self-service**. Turn the certificate or the
+   ID cards off and reload the client view: the client is offered a request instead.
+
+## What clients can do on their own
+
+Both are the agency's standing choice per record, made under **Self-service**, and both
+stop on their own when the records behind them change.
+
+- **A certificate for a new holder.** An administrator or manager may let a client
+  reissue a certificate that staff prepared from an authorized form and issued. A copy
+  refills that form with every field staff reviewed; only the holder block and the
+  certificate date differ. It runs through the same reissue, preparation, issuance and
+  delivery steps as staff work, attributed to the portal contact, and is filed under
+  Certificates and the account's documents. Copies pause when the account or a policy
+  on the certificate changed after review, a policy is no longer active, or the form
+  edition was revoked; the client is then offered a request. A certificate whose
+  wording names its original holder cannot be offered, because that wording would be
+  wrong for anyone else. Additional insureds, waivers and other wording always go
+  through a request. See [certificates](certificates.md).
+- **Auto ID cards.** For an active auto policy with its vehicles listed (year, make,
+  model and VIN), staff may offer cards. They are drawn from the agency's policy record
+  each time the client downloads them, one card per vehicle, and say that the agency
+  issued them from its record. Nothing is sourced from or sent to a carrier. Whether
+  agency-issued cards are acceptable proof depends on the state and the carrier; the
+  agency decides which policies to offer them for.
 
 The UI refreshes on navigation, focus, and every 15 seconds while visible. Concurrent
 updates use record versions; an older draft cannot overwrite a newer conversation.
@@ -107,8 +141,8 @@ updates use record versions; an older draft cannot overwrite a newer conversatio
 - Local demo entry is disabled outside the explicit local portal launcher. The
   optional hosted adapter uses verified identity and its own secure session cookies.
 
-Portal conversations currently live in their own service inbox. They are not silently
-copied into the existing AMS service-request list. Policy changes, account edits, and
+Portal conversations live in the Client portal tool's service inbox. They are not
+silently copied into the existing AMS service-request list. Policy changes, account edits, and
 claim reporting remain requests for staff review, not automatic record or carrier changes.
 
 ## Competitive baseline and next build stages
@@ -125,23 +159,28 @@ Reviewed November 29, 2026, against vendor documentation:
   emphasizes simple access to policies and documents, service requests, certificates,
   claims, quotes, and configured payment links.
 
-The local build covers the shared account/document/request workflow, including the
-staff side, rather than claiming complete competitor parity. The remaining work is:
+The build covers the shared account, document and request workflow on both sides, files
+on staff replies, certificate copies for new holders and auto ID cards. Roadmap:
 
-1. **Hosted acceptance:** exercise the implemented identity, persistence, and branding
-   against the deployed candidate. Complete recovery/MFA policy, branded invitation
-   delivery, retention, large-agency pagination, and operational acceptance.
-2. **Servicing integration:** link portal requests to native AMS services/tasks and
+1. **Hosted acceptance:** exercise the implemented identity, persistence, branding,
+   attachments and self-service against the deployed candidate. Complete recovery/MFA
+   policy, retention, large-agency pagination, and operational acceptance.
+2. **Payments, in two steps.** First, carrier pay links: for a carrier-billed policy, the
+   agency records where the client pays that carrier and the portal sends them there,
+   stating plainly that the carrier takes the payment. Second, agency-billed invoices
+   paid through a payment processor the agency connects, posted to the existing invoice
+   and receipt records only on the processor's confirmation.
+3. **Client files in the conversation:** a client's upload attached to their reply, once
+   its scan has passed.
+4. **Servicing integration:** link portal requests to native AMS services/tasks and
    renewal intake, and connect claim notices to the existing claim-review workflow.
-3. **Document fulfillment:** staff-reviewed certificate delivery using authorized forms,
-   carrier-sourced ID cards, document attachment to conversations, and malware scanning.
-   The portal never fabricates issued certificates or legal ID cards.
-4. **Billing and carriers:** vetted payment/claim destinations or integrations, clear
-   direct-bill versus agency-bill behavior, and confirmations backed by provider evidence.
-5. **Account administration:** the hosted candidate supports multiple authorized
-   accounts and agency branding; finer client permissions and notification settings remain.
-6. **Broader customer workflows:** e-signature, renewal questionnaires, native mobile or
-   installable-app evaluation, accessibility audit, and actual agency/client trials.
+5. **Text channel:** invitations, sign-in codes and nudges by text message.
+6. **Certificates and ID cards, further:** holder lists a client can reuse, a link or
+   code a holder can use to verify a certificate, agency-chosen wording options, and
+   cards for fleets described without individual vehicles.
+7. **Broader customer workflows:** claim start by carrier, Spanish, e-signature, renewal
+   questionnaires, finer client permissions and notification settings, an accessibility
+   audit, and actual agency/client trials.
 
 ## Design and validation
 

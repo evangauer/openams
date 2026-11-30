@@ -19,12 +19,22 @@ export function clientPortalRequest(request: PortalRequest): PortalRequest {
       .filter((message) =>
         ["client", "team", "event"].includes(message.audience),
       )
-      .map(({ id, author, audience, body, at }) => ({
+      .map(({ id, author, audience, body, at, attachments }) => ({
         id,
         author,
         audience,
         body,
         at,
+        // Files sent with a client-visible message were shared when it was saved.
+        ...(attachments?.length
+          ? {
+              attachments: attachments.map(({ id, name, bytes }) => ({
+                id,
+                name,
+                bytes,
+              })),
+            }
+          : {}),
       })),
   };
 }

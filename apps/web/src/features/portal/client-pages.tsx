@@ -23,12 +23,21 @@ import {
   money,
   initials,
   downloadAccount,
+  downloadIdCards,
   type NewRequest,
   type PortalActions,
   type PortalSnapshot,
   type PortalPolicy,
 } from "./api";
 import { Drawer, Empty, SearchBox, Status } from "./primitives";
+import type { PortalIdCardOffer } from "@openams/contracts";
+import {
+  CertificateIssuer,
+  IdCardPicker,
+  idCardFile,
+  readyCertificates,
+  readyIdCards,
+} from "./self-service-client";
 
 function PolicyIcon({ line }: { line: string }) {
   const Icon = /auto/i.test(line) ? Car : /comp/i.test(line) ? HardHat : Shield;
@@ -79,13 +88,18 @@ function PolicyRows({
 }
 function PolicyDetail({
   policy,
+  idCard,
   onClose,
   create,
 }: {
   policy: PortalPolicy;
+  /** Present when the agency offers ID cards for this policy. */
+  idCard?: PortalIdCardOffer;
   onClose: () => void;
   create: (input: NewRequest) => void;
 }) {
+  const [cardBusy, setCardBusy] = useState(false);
+  const [cardError, setCardError] = useState("");
   return (
     <Drawer
       title={policy.line}
@@ -134,8 +148,29 @@ function PolicyDetail({
           These are your agency’s records. Your policy documents govern
           coverage; a change request does not change or bind coverage.
         </div>
+        {idCard && (
+          <button
+            className="cp-button cp-primary"
+            disabled={cardBusy}
+            onClick={() => {
+              setCardBusy(true);
+              setCardError("");
+              void downloadIdCards(idCard.policyId, idCardFile(idCard))
+                .catch((e: Error) => setCardError(e.message))
+                .finally(() => setCardBusy(false));
+            }}
+          >
+            <IdCard size={17} />
+            {cardBusy ? "Preparing…" : "Download ID cards"}
+          </button>
+        )}
+        {cardError && (
+          <p className="cp-error" role="alert">
+            {cardError}
+          </p>
+        )}
         <button
-          className="cp-button cp-primary"
+          className={`cp-button ${idCard ? "" : "cp-primary"}`}
           onClick={() => {
             onClose();
             create({ kind: "change", policyId: policy.id });
@@ -165,6 +200,10 @@ export function ClientOverview({
   actions: PortalActions;
 }) {
   const [policy, setPolicy] = useState<PortalPolicy | null>(null);
+  const [issuing, setIssuing] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const certificates = readyCertificates(data);
+  const cards = readyIdCards(data);
   const needsReply = data.requests.find((r) => r.status === "waiting");
   const owner =
     data.members.find((m) => m.id === needsReply?.ownerId) ||
@@ -189,11 +228,25 @@ export function ClientOverview({
           </button>
         )}
         <div className="cp-quick-actions">
-          <button onClick={() => actions.create({ kind: "certificate" })}>
+          <button
+            onClick={() =>
+              certificates.length
+                ? setIssuing(true)
+                : actions.create({ kind: "certificate" })
+            }
+          >
             <FileBadge size={26} />
             <div>
-              <strong>Request a certificate</strong>
-              <span>Proof of insurance for a project, vendor, or lease.</span>
+              <strong>
+                {certificates.length
+                  ? "Get a certificate"
+                  : "Request a certificate"}
+              </strong>
+              <span>
+                {certificates.length
+                  ? "Proof of insurance for a new holder, ready in seconds."
+                  : "Proof of insurance for a project, vendor, or lease."}
+              </span>
             </div>
             <ArrowRight size={17} />
           </button>
@@ -205,11 +258,21 @@ export function ClientOverview({
             </div>
             <ArrowRight size={17} />
           </button>
-          <button onClick={() => actions.create({ kind: "id_card" })}>
+          <button
+            onClick={() =>
+              cards.length
+                ? setPicking(true)
+                : actions.create({ kind: "id_card" })
+            }
+          >
             <IdCard size={26} />
             <div>
               <strong>Get an ID card</strong>
-              <span>Ask your team for a current insurance ID card.</span>
+              <span>
+                {cards.length
+                  ? "Download current cards for your vehicles."
+                  : "Ask your team for a current insurance ID card."}
+              </span>
             </div>
             <ArrowRight size={17} />
           </button>
@@ -308,9 +371,25 @@ export function ClientOverview({
       {policy && (
         <PolicyDetail
           policy={policy}
+          idCard={cards.find((offer) => offer.policyId === policy.id)}
           onClose={() => setPolicy(null)}
           create={actions.create}
         />
+      )}
+      {issuing && (
+        <CertificateIssuer
+          offers={certificates}
+          onClose={() => setIssuing(false)}
+          request={actions.create}
+          issued={() =>
+            void actions.changed(
+              "Your certificate was issued and saved in Documents.",
+            )
+          }
+        />
+      )}
+      {picking && (
+        <IdCardPicker offers={cards} onClose={() => setPicking(false)} />
       )}
     </>
   );
@@ -369,6 +448,9 @@ export function PoliciesPage({
       {policy && (
         <PolicyDetail
           policy={policy}
+          idCard={readyIdCards(data).find(
+            (offer) => offer.policyId === policy.id,
+          )}
           onClose={() => setPolicy(null)}
           create={create}
         />

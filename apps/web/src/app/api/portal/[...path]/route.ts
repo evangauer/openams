@@ -53,8 +53,8 @@ async function proxy(
   if (
     !(
       request.method === "GET"
-        ? /^(snapshot|accounts|export|documents\/[A-Za-z0-9_-]{1,128}\/content)$/
-        : /^(sign-in-link|session|account|demo|logout|requests|requests\/[A-Za-z0-9_-]{1,128}\/reply|documents)$/
+        ? /^(snapshot|accounts|export|documents\/[A-Za-z0-9_-]{1,128}\/content|id-cards\/[A-Za-z0-9_-]{1,128})$/
+        : /^(sign-in-link|session|account|demo|logout|requests|requests\/[A-Za-z0-9_-]{1,128}\/reply|certificates\/[A-Za-z0-9_-]{1,128}\/copy|documents)$/
     ).test(path)
   )
     return NextResponse.json({ message: "Not found." }, { status: 404 });

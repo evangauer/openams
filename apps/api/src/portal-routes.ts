@@ -37,6 +37,11 @@ import type { AmsRouterDependencies } from "./routes.js";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
 import type { PortalUploads } from "./firebase/portal-uploads.js";
 import { clientPortalRequest } from "./portal-projection.js";
+import {
+  clientSelfService,
+  mountClientSelfService,
+  mountTeamSelfService,
+} from "./portal-self-service.js";
 
 export type PortalDependencies = {
   store: PortalPersistence;
@@ -186,6 +191,9 @@ async function snapshot(
   const ids = new Set(visibleAccounts.map((x) => x.id));
   return {
     ...(deps.hosted ? { portal: await portalInfo(deps, tenant) } : {}),
+    ...(access
+      ? await clientSelfService(deps, tenant, access.accountId, shared)
+      : {}),
     agencyName: setup?.data.name || (await deps.workspaceName(tenant)),
     client: access ? { name: access.name, email: access.email } : null,
     actor: actor ? { name: actor.name, role: actor.role } : null,
@@ -615,6 +623,14 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
     "/portal/requests/:id/reply",
     safe(async (req, res) => {
       const a = res.locals.portal as PortalAccess;
+      const { attachments, ...reply } = parseAms(PortalReplyInput, req.body);
+      // A client's files arrive through Documents, where uploads are checked first.
+      if (attachments.length)
+        throw new AmsError(
+          422,
+          "attachment_unavailable",
+          "Upload the file in Documents, then mention it in your reply.",
+        );
       res.json(
         clientPortalRequest(
           await deps.store.update(
@@ -622,7 +638,7 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
             a.id,
             a.accountId,
             parseAms(AmsId, req.params.id),
-            parseAms(PortalReplyInput, req.body),
+            reply,
             a.name,
           ),
         ),
@@ -739,6 +755,7 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
       res.json({ id: document.id });
     }),
   );
+  mountClientSelfService(router, deps);
   return router;
 }
 
@@ -906,16 +923,42 @@ export function mountPortalTeamRoutes(
       res.json({ ok: true });
     }),
   );
+  /** Files a staff message sends along: documents already filed in this agency. */
+  const messageFiles = async (tenant: string, ids: string[]) => {
+    const found = [];
+    for (const id of new Set(ids)) {
+      const doc = await deps.repository.get(tenant, "documents", id);
+      if (!doc || doc.archivedAt)
+        throw new AmsError(
+          422,
+          "attachment_unavailable",
+          "That file is no longer available. Attach it again.",
+        );
+      found.push({
+        id,
+        name: doc.data.name,
+        bytes: doc.data.bytes,
+        accountId: doc.data.accountId,
+      });
+    }
+    return found;
+  };
   router.post(
     "/ams/portal/requests/:id/notes",
     handle(async (req, res, a) => {
+      const input = parseAms(PortalReplyInput, req.body);
+      // A file on an internal note stays with the team; it is not shared.
       res.json(
         await deps.store.update(
           a.tenantId,
           a.userId,
           null,
           parseAms(AmsId, req.params.id),
-          { ...parseAms(PortalReplyInput, req.body), internal: true },
+          {
+            ...input,
+            attachments: await messageFiles(a.tenantId, input.attachments),
+            internal: true,
+          },
           a.name,
         ),
       );
@@ -939,16 +982,25 @@ export function mountPortalTeamRoutes(
           "invalid_owner",
           "Choose an active service teammate.",
         );
-      res.json(
-        await deps.store.update(
+      const attachments = await messageFiles(a.tenantId, input.attachments);
+      const updated = await deps.store.update(
+        a.tenantId,
+        a.userId,
+        null,
+        parseAms(AmsId, req.params.id),
+        { ...input, attachments },
+        a.name,
+      );
+      // What the client was sent, the client can open.
+      for (const file of attachments)
+        await deps.store.share(
           a.tenantId,
           a.userId,
-          null,
-          parseAms(AmsId, req.params.id),
-          input,
-          a.name,
-        ),
-      );
+          file.id,
+          true,
+          file.accountId,
+        );
+      res.json(updated);
     }),
   );
   router.post(
@@ -972,4 +1024,5 @@ export function mountPortalTeamRoutes(
       res.json({ ok: true });
     }),
   );
+  mountTeamSelfService(router, deps, handle);
 }

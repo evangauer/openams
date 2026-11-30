@@ -80,6 +80,27 @@ Review the new terms, prepare again, issue and deliver again. The old certificat
 remains unchanged; reissue does not automatically void it or notify its holder.
 This is a staff-initiated workflow, not a bulk renewal or automatic delivery job.
 
+## 6. Copies a client issues in the portal
+
+With the [client portal](client-portal.md), an administrator or manager may allow a
+client to reissue one specific issued certificate to new holders (Client portal →
+Self-service). This is a standing authorization for that certificate, not a general
+right to issue.
+
+A copy refills the same authorized edition with the reviewed preparation's fields. Only
+the field that opens with the holder's name is replaced, and a field named `date`,
+`Date Top` or `certificate date` takes the day of issue. No other field, policy date,
+coverage statement or signature changes. The copy is created with the existing
+commands (`certificate.reissue`, a holder update, preparation, `certificate.issue` and
+a `portal` delivery), each attributed to the portal contact, so the original stays
+unchanged and the copy has its own record, document, policy snapshots and history.
+
+The server refuses a copy, and the client is offered an ordinary request, when the
+certificate was not prepared from a template, the edition was revoked, the account or
+any listed policy has a different version than the one reviewed, a policy is not
+active, or any other field mentions the original holder's name. Staff then issue a
+fresh certificate and decide again whether to offer it.
+
 ## API, storage and deployment
 
 - `POST /ams/certificate-templates`: raw PDF plus authorization metadata (manager/admin).

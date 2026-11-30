@@ -1,10 +1,19 @@
 "use client";
-import { useEffect, useState } from "react";
-import { ArrowRight, Send } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowRight,
+  Download,
+  FileText,
+  Paperclip,
+  Send,
+  X,
+} from "lucide-react";
 import {
   api,
   accountName,
+  attachFile,
   date,
+  download,
   eventText,
   initials,
   kindLabels,
@@ -236,6 +245,20 @@ export function RequestConversation({
   const [draftVersion, setDraftVersion] = useState(request.version);
   const [editing, setEditing] = useState(false);
   const [internal, setInternal] = useState(false);
+  // Each chosen file keeps one upload ID, so trying again never files it twice.
+  const [files, setFiles] = useState<{ id: string; file: File }[]>([]);
+  const policy = data.policies.find((p) => p.id === request.policyId);
+  // Open on the latest message, and stay there as new ones arrive.
+  const latest = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // After the panel has opened and taken focus, which would otherwise undo it.
+    const timer = window.setTimeout(
+      () => latest.current?.scrollIntoView({ block: "end" }),
+      60,
+    );
+    return () => window.clearTimeout(timer);
+  }, [request.messages.length]);
+  const tooLarge = files.some(({ file }) => file.size > 20 * 1024 * 1024);
   useEffect(() => {
     if (!editing) {
       setDraftVersion(request.version);
@@ -248,12 +271,16 @@ export function RequestConversation({
     setBusy(true);
     setError("");
     try {
+      const attachments = [];
+      for (const { id, file } of files)
+        attachments.push(await attachFile(request, id, file));
       await api(
         `/api/${team ? "agency/portal" : "portal"}/requests/${request.id}/${team ? (internal ? "notes" : "update") : "reply"}`,
         {
           id: commandId,
           version: draftVersion,
           body,
+          ...(team ? { attachments } : {}),
           ...(team && !internal ? { status, ownerId: owner || null } : {}),
         },
       );
@@ -277,6 +304,12 @@ export function RequestConversation({
           <Status status={request.status} team={team} />
           <span>#{request.id.slice(0, 8)}</span>
         </div>
+        {policy && (
+          <p className="cp-request-policy">
+            About <strong>{policy.line}</strong> · {policy.carrier} ·{" "}
+            {policy.number}
+          </p>
+        )}
         <div className="cp-conversation">
           {request.messages.map((m) =>
             m.audience === "event" ? (
@@ -301,6 +334,26 @@ export function RequestConversation({
                   </span>
                 </div>
                 <p>{m.body}</p>
+                {m.attachments?.map((file) => (
+                  <button
+                    type="button"
+                    className="cp-attachment"
+                    key={file.id}
+                    aria-label={`Download ${file.name}`}
+                    onClick={() =>
+                      void download(file.id, team, file.name).catch(
+                        (e: Error) => setError(e.message),
+                      )
+                    }
+                  >
+                    <FileText size={17} />
+                    <span>{file.name}</span>
+                    <small>
+                      {Math.max(1, Math.round(file.bytes / 1024))} KB
+                    </small>
+                    <Download size={16} />
+                  </button>
+                ))}
                 <time>
                   {new Date(m.at).toLocaleString("en-US", {
                     month: "short",
@@ -312,6 +365,7 @@ export function RequestConversation({
               </article>
             ),
           )}
+          <div ref={latest} />
         </div>
       </div>
       <form
@@ -393,7 +447,10 @@ export function RequestConversation({
             value={body}
             onChange={(e) => setBody(e.target.value)}
             required={
-              internal || !team || ["waiting", "completed"].includes(status)
+              internal ||
+              !team ||
+              files.length > 0 ||
+              ["waiting", "completed"].includes(status)
             }
             placeholder={
               internal
@@ -404,6 +461,51 @@ export function RequestConversation({
             }
           />
         </label>
+        {team && (
+          <div className="cp-attach">
+            {files.map(({ id, file }) => (
+              <span className="cp-attach-file" key={id}>
+                <FileText size={15} />
+                {file.name}
+                <button
+                  type="button"
+                  className="cp-icon-button"
+                  aria-label={`Remove ${file.name}`}
+                  disabled={busy}
+                  onClick={() => setFiles(files.filter((f) => f.id !== id))}
+                >
+                  <X size={14} />
+                </button>
+              </span>
+            ))}
+            {files.length < 5 && (
+              <label className="cp-text-button cp-attach-add">
+                <Paperclip size={15} />
+                {files.length ? "Attach another" : "Attach a file"}
+                <input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.eml,.docx,.xlsx"
+                  disabled={busy}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file)
+                      setFiles([...files, { id: crypto.randomUUID(), file }]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+            )}
+            {files.length > 0 && (
+              <small>
+                {tooLarge
+                  ? "Each file can be up to 20 MB."
+                  : internal
+                    ? "Filed to the account for your team only."
+                    : "Filed to the account and shared with the client."}
+              </small>
+            )}
+          </div>
+        )}
         {error && (
           <div className="cp-error" role="alert">
             {error}
@@ -411,7 +513,7 @@ export function RequestConversation({
         )}
         <button
           className="cp-button cp-primary"
-          disabled={busy || data.portal?.readOnly}
+          disabled={busy || tooLarge || data.portal?.readOnly}
         >
           {busy
             ? "Saving…"

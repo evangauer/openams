@@ -3,11 +3,12 @@ import type { DatabaseSync } from "node:sqlite";
 import type { PortalGrant, PortalRequest } from "@openams/contracts";
 import { AmsError, digest } from "./repository.js";
 import type { SqliteAmsRepository } from "./sqlite-repository.js";
-import type {
-  PortalAccess,
-  PortalListOptions,
-  PortalPersistence,
-  PortalUpdate,
+import {
+  portalAttachments,
+  type PortalAccess,
+  type PortalListOptions,
+  type PortalPersistence,
+  type PortalUpdate,
 } from "./portal-persistence.js";
 export type { PortalAccess } from "./portal-persistence.js";
 
@@ -367,6 +368,7 @@ export class PortalStore implements PortalPersistence {
                 ? "client"
                 : "team",
             at,
+            ...portalAttachments(command, request.accountId),
           });
         const status = command.internal
           ? request.status

@@ -1,8 +1,11 @@
 import type {
+  PortalAttachment,
   PortalBrand,
   PortalGrant,
   PortalRequest,
 } from "@openams/contracts";
+
+import { AmsError } from "./repository.js";
 
 /** Application-facing storage contract. Hosting and local evaluation supply adapters. */
 export type PortalAccess = PortalGrant & { tenantId: string };
@@ -13,7 +16,29 @@ export type PortalUpdate = {
   status?: PortalRequest["status"];
   ownerId?: string | null;
   internal?: true;
+  /** Verified documents; each must belong to the request's account. */
+  attachments?: (PortalAttachment & { accountId: string })[];
 };
+/** What a message keeps of the files sent with it, once they match the request's account. */
+export function portalAttachments(
+  command: PortalUpdate,
+  accountId: string,
+): { attachments: PortalAttachment[] } | Record<string, never> {
+  if (!command.attachments?.length) return {};
+  if (command.attachments.some((file) => file.accountId !== accountId))
+    throw new AmsError(
+      422,
+      "attachment_account",
+      "Attach a file that belongs to this request's account.",
+    );
+  return {
+    attachments: command.attachments.map(({ id, name, bytes }) => ({
+      id,
+      name,
+      bytes,
+    })),
+  };
+}
 export type PortalListOptions = {
   accountId?: string;
   after?: string;

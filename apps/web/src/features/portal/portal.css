@@ -1734,3 +1734,166 @@
   font-size: 17px;
   margin: 0 0 8px;
 }
+
+/* Files sent with a message, and the staff reply form's attach row. */
+.cp-request-policy {
+  margin: 12px 0 0;
+  color: var(--cp-muted);
+  font-size: 12px;
+}
+.cp-request-policy strong {
+  color: var(--cp-ink);
+  font-weight: 600;
+}
+.cp-attachment {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid var(--cp-border);
+  border-radius: 9px;
+  color: var(--cp-ink);
+  font-size: 13px;
+  text-align: left;
+}
+.cp-attachment:hover {
+  border-color: var(--cp-ink);
+}
+.cp-attachment span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.cp-attachment small {
+  color: var(--cp-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.cp-attach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 12px;
+}
+.cp-attach-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 4px 3px 10px;
+  background: var(--cp-canvas);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.cp-attach-file .cp-icon-button {
+  width: 26px;
+  height: 26px;
+}
+.cp-reply-form label.cp-attach-add {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  cursor: pointer;
+}
+.cp-attachment + time {
+  display: block;
+  margin-top: 10px;
+}
+.cp-attach-add input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.cp-attach-add:focus-within {
+  outline: 3px solid #2e5a88;
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.cp-attach small {
+  flex-basis: 100%;
+  color: var(--cp-muted);
+}
+
+/* Self-service: what a client can get without a request. */
+.cp-offer {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 14px;
+  background: var(--cp-soft);
+  border-radius: 10px;
+}
+.cp-offer > div {
+  flex: 1;
+  min-width: 0;
+}
+.cp-offer strong,
+.cp-offer span {
+  display: block;
+}
+.cp-offer strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.cp-offer span {
+  margin-top: 2px;
+  color: var(--cp-muted);
+  font-size: 12px;
+}
+.cp-offer .cp-button {
+  background: #fff;
+}
+.cp-form-row.cp-form-row-address {
+  grid-template-columns: minmax(0, 1fr) 72px 110px;
+}
+.cp-callout .cp-text-button {
+  display: inline;
+  font-size: inherit;
+}
+.cp-embedded .cp-subheading {
+  margin: 36px 0 6px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+}
+.cp-embedded .cp-toolbar + .cp-subheading {
+  margin-top: 10px;
+}
+.cp-embedded .cp-subheading + .cp-help-text {
+  margin: 0 0 16px;
+  max-width: 720px;
+}
+.cp-account-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.cp-account-choice select {
+  min-width: 280px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid var(--cp-border);
+  border-radius: 9px;
+  font: inherit;
+  font-weight: 400;
+}
+.cp-paused {
+  max-width: 420px;
+  color: #8f5600;
+}
+.cp-table .cp-muted {
+  display: block;
+  max-width: 420px;
+  font-size: 12px;
+  line-height: 1.5;
+}

@@ -84,6 +84,55 @@ export async function download(id: string, team: boolean, name: string) {
     name,
   );
 }
+/** Where a file sent with a reply is filed on the account, by what the request is about. */
+const attachmentCategory: Partial<Record<PortalRequest["kind"], string>> = {
+  certificate: "certificate",
+  id_card: "policy",
+  billing: "billing",
+  claim: "claims",
+};
+/**
+ * Files a staff member's attachment to the request's account. The upload ID makes a
+ * retry return the same document instead of filing a second copy.
+ */
+export async function attachFile(
+  request: PortalRequest,
+  uploadId: string,
+  file: File,
+) {
+  const query = new URLSearchParams({
+    commandId: uploadId,
+    category: attachmentCategory[request.kind] ?? "correspondence",
+    description: `Sent with a reply to the client portal request "${request.title}".`,
+    ...(request.policyId ? { policyId: request.policyId } : {}),
+  });
+  const res = await fetch(
+    `/api/agency/accounts/${request.accountId}/documents?${query}`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "x-file-name": encodeURIComponent(file.name),
+      },
+      body: file,
+    },
+  );
+  const result = await res.json().catch(() => ({}));
+  const document = (
+    result.records as { id: string; kind: string }[] | undefined
+  )?.find((record) => record.kind === "documents");
+  if (!res.ok || !document)
+    throw new Error(result.message || `${file.name} could not be attached.`);
+  return document.id;
+}
+/** Auto ID cards for one policy, drawn fresh from the agency's record. */
+export async function downloadIdCards(policyId: string, name: string) {
+  return downloadFile(`/api/portal/id-cards/${policyId}`, name);
+}
+/** What the client would download, for staff to check before offering it. */
+export async function downloadIdCardPreview(policyId: string, name: string) {
+  return downloadFile(`/api/agency/portal/id-cards/${policyId}/preview`, name);
+}
 export async function downloadAccount() {
   return downloadFile("/api/portal/export", "client-portal-export.json");
 }
