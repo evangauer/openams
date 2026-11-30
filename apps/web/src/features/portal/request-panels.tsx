@@ -1,0 +1,389 @@
+"use client";
+import { useEffect, useState } from "react";
+import { ArrowRight, Send } from "lucide-react";
+import {
+  api,
+  accountName,
+  date,
+  initials,
+  kindLabels,
+  statusLabels,
+  type NewRequest,
+  type PortalPolicy,
+  type PortalRequest,
+  type PortalSnapshot,
+  type RequestKind,
+} from "./api";
+import { Drawer, Status } from "./primitives";
+
+export function RequestComposer({
+  input,
+  policies,
+  onClose,
+  onSaved,
+}: {
+  input: NewRequest;
+  policies: PortalPolicy[];
+  onClose: () => void;
+  onSaved: (request: PortalRequest) => Promise<void>;
+}) {
+  const [kind, setKind] = useState(input.kind);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [commandId, setCommandId] = useState(() => crypto.randomUUID());
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    const detail = String(form.get("details") || "");
+    const lines = [
+      kind === "certificate"
+        ? `Certificate holder: ${form.get("holder")}\nHolder address: ${form.get("address")}\nNeeded by: ${form.get("neededBy")}`
+        : "",
+      kind === "change"
+        ? `Requested effective date: ${form.get("effectiveDate")}`
+        : "",
+      kind === "claim" ? `Date of loss: ${form.get("lossDate")}` : "",
+      detail,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    try {
+      const result = await api<PortalRequest>("/api/portal/requests", {
+        id: commandId,
+        kind,
+        title: String(form.get("title")),
+        body: lines,
+        policyId: form.get("policyId") || null,
+      });
+      await onSaved(result);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Drawer
+      title="How can we help?"
+      description="Send a request directly to your agency team."
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <form
+        className="cp-drawer-form"
+        onSubmit={(event) => void submit(event)}
+        onChange={() => setCommandId(crypto.randomUUID())}
+      >
+        <div className="cp-drawer-body">
+          <label>
+            What do you need?
+            <select
+              value={kind}
+              onChange={(e) => setKind(e.target.value as RequestKind)}
+            >
+              {Object.entries(kindLabels).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Related policy
+            <select
+              name="policyId"
+              defaultValue={input.policyId || ""}
+              required={kind === "claim"}
+            >
+              <option value="">
+                {kind === "claim"
+                  ? "Choose a policy"
+                  : "General account request"}
+              </option>
+              {policies.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.line} · {p.number}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Subject
+            <input
+              name="title"
+              required
+              maxLength={160}
+              placeholder={
+                kind === "certificate"
+                  ? "Certificate for a new project"
+                  : "A short description of what you need"
+              }
+            />
+          </label>
+          {kind === "certificate" && (
+            <>
+              <label>
+                Certificate holder
+                <input
+                  name="holder"
+                  required
+                  maxLength={200}
+                  placeholder="Business or person requesting proof"
+                />
+              </label>
+              <label>
+                Certificate holder address
+                <textarea
+                  name="address"
+                  required
+                  maxLength={1000}
+                  rows={2}
+                  placeholder="Street, city, state, ZIP"
+                />
+              </label>
+              <label>
+                Needed by
+                <input name="neededBy" type="date" required />
+              </label>
+            </>
+          )}
+          {kind === "change" && (
+            <label>
+              Requested effective date
+              <input name="effectiveDate" type="date" required />
+            </label>
+          )}
+          {kind === "claim" && (
+            <label>
+              Date of loss
+              <input
+                name="lossDate"
+                type="date"
+                max={new Date().toISOString().slice(0, 10)}
+                required
+              />
+            </label>
+          )}
+          <label>
+            {kind === "claim" ? "What happened?" : "Details"}
+            <textarea
+              name="details"
+              rows={5}
+              required
+              maxLength={7000}
+              placeholder="Tell your team what you need, including any important details."
+            />
+          </label>
+          <div className="cp-callout">
+            {kind === "claim"
+              ? "This notifies your agency, not your carrier. For an emergency, contact emergency services. For urgent claims, contact your carrier directly."
+              : kind === "certificate"
+                ? "Your team will review this request and share the approved document. This request is not a certificate of insurance."
+                : kind === "billing"
+                  ? "Your team can help with billing questions. Payments are not collected in this local portal."
+                  : "Your team will review your request. Coverage changes take effect only when confirmed by your agency or carrier."}
+          </div>
+          {error && (
+            <p className="cp-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+        <footer>
+          <button
+            className="cp-button"
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+          <button className="cp-button cp-primary" disabled={busy}>
+            {busy ? "Submitting…" : "Send request"}
+            <ArrowRight size={17} />
+          </button>
+        </footer>
+      </form>
+    </Drawer>
+  );
+}
+export function RequestConversation({
+  request,
+  data,
+  team,
+  onClose,
+  onSaved,
+}: {
+  request: PortalRequest;
+  data: PortalSnapshot;
+  team: boolean;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [body, setBody] = useState("");
+  const [status, setStatus] = useState(request.status);
+  const [owner, setOwner] = useState(request.ownerId || "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [commandId, setCommandId] = useState(() => crypto.randomUUID());
+  const [draftVersion, setDraftVersion] = useState(request.version);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (!editing) {
+      setDraftVersion(request.version);
+      setStatus(request.status);
+      setOwner(request.ownerId || "");
+    }
+  }, [request.version, request.status, request.ownerId, editing]);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api(
+        `/api/${team ? "agency/portal" : "portal"}/requests/${request.id}/${team ? "update" : "reply"}`,
+        {
+          id: commandId,
+          version: draftVersion,
+          body,
+          ...(team ? { status, ownerId: owner || null } : {}),
+        },
+      );
+      await onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Drawer
+      title={request.title}
+      description={`${kindLabels[request.kind]} · ${team ? accountName(data, request.accountId) : `Opened ${date(request.createdAt)}`}`}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <div className="cp-drawer-body">
+        <div className="cp-request-meta">
+          <Status status={request.status} team={team} />
+          <span>#{request.id.slice(0, 8)}</span>
+        </div>
+        <div className="cp-conversation">
+          {request.messages.map((m) =>
+            m.audience === "event" ? (
+              <div className="cp-event" key={m.id}>
+                {m.body}
+                <time>{date(m.at)}</time>
+              </div>
+            ) : (
+              <article
+                className={`cp-message cp-message-${m.audience}`}
+                key={m.id}
+              >
+                <div className="cp-message-heading">
+                  <span className="cp-avatar">{initials(m.author)}</span>
+                  <strong>{m.author}</strong>
+                  <span>
+                    {m.audience === "team" ? "Agency team" : "Client"}
+                  </span>
+                </div>
+                <p>{m.body}</p>
+                <time>
+                  {new Date(m.at).toLocaleString("en-US", {
+                    month: "short",
+                    day: "numeric",
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })}
+                </time>
+              </article>
+            ),
+          )}
+        </div>
+      </div>
+      <form
+        className="cp-reply-form"
+        onSubmit={(event) => void submit(event)}
+        onChange={() => {
+          setEditing(true);
+          setCommandId(crypto.randomUUID());
+        }}
+      >
+        {draftVersion !== request.version && (
+          <div className="cp-callout">
+            There is a newer update above.{" "}
+            <button
+              type="button"
+              className="cp-text-button"
+              onClick={() => {
+                setEditing(false);
+                setError("");
+                setCommandId(crypto.randomUUID());
+              }}
+            >
+              Use latest version
+            </button>
+          </div>
+        )}
+        {team && (
+          <div className="cp-form-row">
+            <label>
+              Assigned to
+              <select value={owner} onChange={(e) => setOwner(e.target.value)}>
+                <option value="">Unassigned</option>
+                {data.members.map((m) => (
+                  <option value={m.id} key={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Status
+              <select
+                value={status}
+                onChange={(e) =>
+                  setStatus(e.target.value as PortalRequest["status"])
+                }
+              >
+                {Object.entries(statusLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+        <label>
+          {team ? "Client update" : "Your reply"}
+          <textarea
+            rows={3}
+            maxLength={10000}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            required={!team || ["waiting", "completed"].includes(status)}
+            placeholder={
+              team
+                ? "This message will be visible to the client."
+                : "Add a reply for your agency team…"
+            }
+          />
+        </label>
+        {error && (
+          <div className="cp-error" role="alert">
+            {error}
+          </div>
+        )}
+        <button className="cp-button cp-primary" disabled={busy}>
+          {busy ? "Saving…" : team ? "Save update" : "Send reply"}
+          <Send size={16} />
+        </button>
+      </form>
+    </Drawer>
+  );
+}

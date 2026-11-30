@@ -1,4 +1,7 @@
 import express from "express";
+import { PortalStore } from "./portal-store.js";
+import { createPortalRouter } from "./portal-routes.js";
+import { seedPortalDemo } from "./portal-demo.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -80,6 +83,14 @@ const demo = new LocalAmsDemo(directory, repository, files, demoMembers, {
   publishing: !publicDemo,
 });
 await demo.load();
+// The portal build is explicitly local, never mounted by hosted preview or Firebase.
+const portal = process.env.AMS_PORTAL_LOCAL_ENABLED === "1" && !hostedPreview ? {
+  store: new PortalStore(repository), repository, files,
+  members: async (tenantId: string) => tenantId === "local_agency" ? members : demoMembers,
+  workspaceName: async () => "Harbor Agency",
+} : undefined;
+if (portal && !demo.info()) await demo.start({commandId:randomUUID(),restart:false,expectedTenantId:null});
+if (portal && demo.info()) await seedPortalDemo(portal.store,repository,demo.info()!,demoMembers);
 /** In the demo agency the fictional teammates show as around, so chat feels lived in. */
 class LocalChat extends SqliteAmsChat {
   async seen(tenantId: string) {
@@ -146,6 +157,7 @@ const sameToken = (given: string, expected: string) =>
 const app = express();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "300kb" }));
+if (portal) app.use(createPortalRouter(portal,{token:tokens.admin,account:()=>demo.info()}));
 // The web app opens a sandbox for a visitor. Only it holds the launcher's token.
 if (sandboxes)
   app.post("/demo/sandboxes", (request, response, next) => {
@@ -173,6 +185,7 @@ if (sandboxes)
   });
 app.use(
   createAmsRouter({
+    portal,
     authenticate: (request, response, next) => {
       const bearer =
         request.header("authorization")?.replace(/^Bearer /, "") ?? "";

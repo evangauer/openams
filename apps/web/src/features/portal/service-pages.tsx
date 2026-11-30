@@ -1,0 +1,658 @@
+"use client";
+import { useRef, useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  Download,
+  FileText,
+  Link2,
+  Plus,
+  Upload,
+  UserRound,
+  X,
+} from "lucide-react";
+import {
+  api,
+  accountName,
+  date,
+  download,
+  kindLabels,
+  statusLabels,
+  type PortalRequest,
+  type PortalSnapshot,
+} from "./api";
+import { Drawer, Empty, SearchBox, Status } from "./primitives";
+
+export function RequestsPage({
+  data,
+  team,
+  select,
+}: {
+  data: PortalSnapshot;
+  team: boolean;
+  select: (request: PortalRequest) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [limit, setLimit] = useState(20);
+  const requests = data.requests.filter(
+    (r) =>
+      (filter === "all" || r.status === filter) &&
+      `${r.title} ${kindLabels[r.kind]} ${accountName(data, r.accountId)} ${r.clientName}`
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+  );
+  return (
+    <>
+      <div className="cp-toolbar">
+        <div className="cp-tabs" aria-label="Request status">
+          {[["all", "All requests"], ...Object.entries(statusLabels)].map(
+            ([key, label]) => (
+              <button
+                key={key}
+                aria-pressed={filter === key}
+                onClick={() => {
+                  setFilter(key);
+                  setLimit(20);
+                }}
+              >
+                {team && key === "waiting" ? "Waiting on client" : label}
+                <span>
+                  {
+                    data.requests.filter(
+                      (r) => key === "all" || r.status === key,
+                    ).length
+                  }
+                </span>
+              </button>
+            ),
+          )}
+        </div>
+        <SearchBox
+          value={query}
+          onChange={setQuery}
+          placeholder="Search requests"
+        />
+      </div>
+      <div className="cp-table-wrap">
+        <table className="cp-table">
+          <thead>
+            <tr>
+              <th>Request</th>
+              {team && <th>Account</th>}
+              <th>Status</th>
+              <th>Assigned to</th>
+              <th>Updated</th>
+              <th>
+                <span className="cp-sr">Open</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {requests.slice(0, limit).map((r) => (
+              <tr key={r.id}>
+                <td>
+                  <button className="cp-table-title" onClick={() => select(r)}>
+                    {r.title}
+                  </button>
+                  <small>
+                    {kindLabels[r.kind]} · {r.clientName}
+                  </small>
+                </td>
+                {team && <td>{accountName(data, r.accountId)}</td>}
+                <td>
+                  <Status status={r.status} team={team} />
+                </td>
+                <td>
+                  {data.members.find((m) => m.id === r.ownerId)?.name ||
+                    "Unassigned"}
+                </td>
+                <td className="cp-nowrap">{date(r.updatedAt)}</td>
+                <td>
+                  <button
+                    className="cp-icon-button"
+                    aria-label={`Open ${r.title}`}
+                    onClick={() => select(r)}
+                  >
+                    <ArrowRight size={17} />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!requests.length && (
+          <Empty
+            title={
+              query || filter !== "all"
+                ? "No matching requests"
+                : "Nothing waiting here"
+            }
+          >
+            {query || filter !== "all"
+              ? "Try a different search or status."
+              : "New client requests and conversations will appear here."}
+          </Empty>
+        )}
+      </div>
+      {requests.length > limit && (
+        <button
+          className="cp-button cp-more"
+          onClick={() => setLimit((x) => x + 20)}
+        >
+          Show more requests
+        </button>
+      )}
+    </>
+  );
+}
+export function DocumentsPage({
+  data,
+  team,
+  changed,
+}: {
+  data: PortalSnapshot;
+  team: boolean;
+  changed: (message: string) => Promise<void>;
+}) {
+  const [query, setQuery] = useState("");
+  const [account, setAccount] = useState("");
+  const [category, setCategory] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const uploadId = useRef(crypto.randomUUID());
+  const docs = data.documents.filter(
+    (d) =>
+      (!account || d.accountId === account) &&
+      (!category || d.category === category) &&
+      `${d.name} ${accountName(data, d.accountId)}`
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+  );
+  async function run(id: string, fn: () => Promise<void>) {
+    setError("");
+    setBusy(id);
+    try {
+      await fn();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+  async function upload() {
+    if (!file) return;
+    await run("upload", async () => {
+      const res = await fetch(`/api/portal/documents?id=${uploadId.current}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "x-file-name": encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.message || "Upload failed.");
+      setFile(null);
+      uploadId.current = crypto.randomUUID();
+      await changed("Your file was uploaded and is available to your agency.");
+    });
+  }
+  return (
+    <>
+      <div className="cp-toolbar">
+        <SearchBox
+          value={query}
+          onChange={setQuery}
+          placeholder="Find a document"
+        />
+        <div className="cp-filters">
+          {team && (
+            <select
+              aria-label="Filter by account"
+              value={account}
+              onChange={(e) => setAccount(e.target.value)}
+            >
+              <option value="">All accounts</option>
+              {data.accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <select
+            aria-label="Filter by document type"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          >
+            <option value="">All document types</option>
+            {Array.from(new Set(data.documents.map((d) => d.category))).map(
+              (c) => (
+                <option key={c} value={c}>
+                  {c.charAt(0).toUpperCase() + c.slice(1)}
+                </option>
+              ),
+            )}
+          </select>
+          {!team && (
+            <label className="cp-button cp-upload-label">
+              <Upload size={16} />
+              Choose a file
+              <input
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.eml,.docx,.xlsx"
+                onChange={(e) => {
+                  setFile(e.target.files?.[0] || null);
+                  uploadId.current = crypto.randomUUID();
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          )}
+        </div>
+      </div>
+      {file && (
+        <div className="cp-upload-ready">
+          <FileText size={18} />
+          <span>
+            {file.name} · {(file.size / 1024).toFixed(0)} KB
+          </span>
+          <button
+            className="cp-button cp-primary"
+            disabled={Boolean(busy) || file.size > 20 * 1024 * 1024}
+            onClick={() => void upload()}
+          >
+            {busy === "upload"
+              ? "Uploading…"
+              : file.size > 20 * 1024 * 1024
+                ? "Maximum 20 MB"
+                : "Upload file"}
+          </button>
+          <button
+            className="cp-icon-button"
+            aria-label="Cancel upload"
+            onClick={() => setFile(null)}
+          >
+            <X size={18} />
+          </button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="cp-error">
+          {error}
+        </p>
+      )}
+      <div className="cp-table-wrap">
+        <table className="cp-table">
+          <thead>
+            <tr>
+              <th>Document</th>
+              {team && <th>Account</th>}
+              <th>Type</th>
+              <th>Added</th>
+              <th>{team ? "Client visibility" : "Size"}</th>
+              <th>
+                <span className="cp-sr">Download</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {docs.map((d) => (
+              <tr key={d.id}>
+                <td>
+                  <div className="cp-file-name">
+                    <FileText size={22} />
+                    <strong>{d.name}</strong>
+                  </div>
+                </td>
+                {team && <td>{accountName(data, d.accountId)}</td>}
+                <td className="cp-capitalize">{d.category}</td>
+                <td className="cp-nowrap">{date(d.createdAt)}</td>
+                <td>
+                  {team ? (
+                    <button
+                      className={`cp-share-button ${d.shared ? "cp-shared" : ""}`}
+                      disabled={Boolean(busy)}
+                      onClick={() =>
+                        void run(d.id, async () => {
+                          await api(
+                            `/api/agency/portal/documents/${d.id}/share`,
+                            { shared: !d.shared },
+                          );
+                          await changed(
+                            d.shared
+                              ? "This file is now private to your team."
+                              : "This file is now available to the client.",
+                          );
+                        })
+                      }
+                    >
+                      {d.shared ? <Check size={14} /> : <Plus size={14} />}{" "}
+                      {d.shared ? "Shared with client" : "Share with client"}
+                    </button>
+                  ) : (
+                    `${Math.max(1, Math.round(d.bytes / 1024))} KB`
+                  )}
+                </td>
+                <td>
+                  <button
+                    className="cp-icon-button"
+                    disabled={Boolean(busy)}
+                    aria-label={`Download ${d.name}`}
+                    onClick={() =>
+                      void run(d.id, () => download(d.id, team, d.name))
+                    }
+                  >
+                    <Download size={18} />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!docs.length && (
+          <Empty
+            title={
+              query || category || account
+                ? "No matching documents"
+                : "Your documents will live here"
+            }
+          >
+            Files your agency shares and files you upload will appear in this
+            space.
+          </Empty>
+        )}
+      </div>
+      <p className="cp-help-text">
+        {team
+          ? "Only files explicitly shared here are visible to clients. Unsharing also removes download access."
+          : "PDF, images, text, CSV, email, Word, and Excel files · Up to 20 MB each"}
+      </p>
+    </>
+  );
+}
+export function AccessPage({
+  data,
+  changed,
+}: {
+  data: PortalSnapshot;
+  changed: (message: string) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [link, setLink] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [query, setQuery] = useState("");
+  const [revoke, setRevoke] = useState<string | null>(null);
+  async function invite(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ token: string }>(
+        "/api/agency/portal/invitations",
+        {
+          accountId: form.get("accountId"),
+          name: form.get("name"),
+          email: form.get("email"),
+        },
+      );
+      setLink(`${window.location.origin}/portal#invite=${result.token}`);
+      await changed(
+        "Invitation created. Copy the link to open the client’s account locally.",
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function confirmRevoke() {
+    if (!revoke) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/agency/portal/invitations/${revoke}/revoke`, {});
+      setRevoke(null);
+      await changed("Access revoked. Existing client sessions have ended.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const grants = data.grants.filter((g) =>
+    `${g.name} ${g.email} ${accountName(data, g.accountId)}`
+      .toLowerCase()
+      .includes(query.toLowerCase()),
+  );
+  return (
+    <>
+      <div className="cp-toolbar">
+        <SearchBox
+          value={query}
+          onChange={setQuery}
+          placeholder="Find a client"
+        />
+        <button
+          className="cp-button cp-primary"
+          onClick={() => {
+            setOpen(true);
+            setLink("");
+            setError("");
+            setCopied(false);
+          }}
+        >
+          <Plus size={17} />
+          Invite a client
+        </button>
+      </div>
+      {error && !open && !revoke && (
+        <p className="cp-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="cp-table-wrap">
+        <table className="cp-table">
+          <thead>
+            <tr>
+              <th>Client</th>
+              <th>Account</th>
+              <th>Access</th>
+              <th>Expires</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {grants.map((g) => (
+              <tr key={g.id}>
+                <td>
+                  <strong>{g.name}</strong>
+                  <small>{g.email}</small>
+                </td>
+                <td>{accountName(data, g.accountId)}</td>
+                <td>
+                  <Status
+                    status={
+                      g.revokedAt
+                        ? "revoked"
+                        : g.expiresAt < new Date().toISOString()
+                          ? "expired"
+                          : "active"
+                    }
+                  />
+                </td>
+                <td className="cp-nowrap">{date(g.expiresAt)}</td>
+                <td>
+                  {!g.revokedAt && (
+                    <button
+                      className="cp-text-button cp-danger"
+                      onClick={() => setRevoke(g.id)}
+                    >
+                      Revoke access
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!grants.length && (
+          <Empty title="Give clients a place of their own">
+            Invite a contact to securely access their account.
+          </Empty>
+        )}
+      </div>
+      <p className="cp-help-text">
+        Invitation links are single use and expire in 24 hours. Local access
+        expires after 30 days; sessions after 12 hours. No email is sent.
+      </p>
+      {open && (
+        <Drawer
+          title={link ? "An invitation, ready to share" : "Invite a client"}
+          description="Each invitation opens one account and only its shared information."
+          onClose={() => {
+            if (!busy) setOpen(false);
+          }}
+        >
+          {link ? (
+            <div className="cp-drawer-body">
+              <span className="cp-big-icon">
+                <Link2 size={30} />
+              </span>
+              <p>
+                Copy this single-use link. It opens on this computer while the
+                local app is running.
+              </p>
+              <label>
+                Invitation link
+                <input
+                  readOnly
+                  value={link}
+                  onFocus={(e) => e.target.select()}
+                />
+              </label>
+              <button
+                className="cp-button cp-primary"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(link);
+                    setCopied(true);
+                  } catch {
+                    setError("Select and copy the invitation link above.");
+                  }
+                }}
+              >
+                {copied ? <Check size={17} /> : <Copy size={17} />}{" "}
+                {copied ? "Copied" : "Copy invitation link"}
+              </button>
+              {error && (
+                <p className="cp-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <p className="cp-muted">
+                The link is shown only now. Your client’s email is recorded for
+                identification; no invitation email has been sent.
+              </p>
+            </div>
+          ) : (
+            <form className="cp-drawer-form" onSubmit={(e) => void invite(e)}>
+              <div className="cp-drawer-body">
+                <label>
+                  Account
+                  <select name="accountId" required>
+                    <option value="">Choose an account</option>
+                    {data.accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Client name
+                  <input
+                    name="name"
+                    required
+                    maxLength={120}
+                    autoComplete="name"
+                  />
+                </label>
+                <label>
+                  Email address
+                  <input
+                    name="email"
+                    type="email"
+                    required
+                    maxLength={254}
+                    autoComplete="email"
+                  />
+                </label>
+                <div className="cp-callout">
+                  <UserRound size={18} />
+                  This contact will see policies, portal requests, and shared
+                  documents for this account.
+                </div>
+                {error && (
+                  <p className="cp-error" role="alert">
+                    {error}
+                  </p>
+                )}
+              </div>
+              <footer>
+                <button
+                  className="cp-button"
+                  type="button"
+                  onClick={() => setOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button className="cp-button cp-primary" disabled={busy}>
+                  {busy ? "Creating…" : "Create invitation"}
+                  <ArrowRight size={16} />
+                </button>
+              </footer>
+            </form>
+          )}
+        </Drawer>
+      )}
+      {revoke && (
+        <Drawer
+          title="Revoke client access?"
+          description="The invitation and all sessions for this contact will stop working immediately."
+          onClose={() => {
+            if (!busy) setRevoke(null);
+          }}
+        >
+          <div className="cp-drawer-body">
+            <p>
+              The account’s documents and conversations will be retained. You
+              can create a new invitation later.
+            </p>
+            {error && (
+              <p className="cp-error" role="alert">
+                {error}
+              </p>
+            )}
+            <button
+              className="cp-button cp-primary"
+              disabled={busy}
+              onClick={() => void confirmRevoke()}
+            >
+              {busy ? "Revoking…" : "Revoke access"}
+            </button>
+            <button className="cp-button" onClick={() => setRevoke(null)}>
+              Keep access
+            </button>
+          </div>
+        </Drawer>
+      )}
+    </>
+  );
+}

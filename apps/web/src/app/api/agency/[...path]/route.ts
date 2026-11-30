@@ -20,7 +20,9 @@ async function proxy(
   const path = (await context.params).path.join("/");
   if (path === "demo/start" && (!localAmsEnabled() || amsPublicDemo()))
     return NextResponse.json({ message: "Not found." }, { status: 404 });
-  if (!(request.method === "GET" ? readPath : writePath).test(path))
+  const portalPath = process.env.AMS_PORTAL_LOCAL_ENABLED === "1" && localAmsEnabled() && !process.env.AMS_PREVIEW &&
+    (request.method === "GET" ? /^portal\/snapshot$/ : /^portal\/(invitations|invitations\/[A-Za-z0-9_-]+\/revoke|requests\/[A-Za-z0-9_-]+\/update|documents\/[A-Za-z0-9_-]+\/share)$/).test(path);
+  if (!portalPath && !(request.method === "GET" ? readPath : writePath).test(path))
     return NextResponse.json({ message: "Not found." }, { status: 404 });
   if (request.method === "POST" && !mutationOriginAllowed(request))
     return NextResponse.json(

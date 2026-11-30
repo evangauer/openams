@@ -1,0 +1,149 @@
+import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import {
+  localAmsEnabled,
+  localAmsRequestAllowed,
+  localAmsTokens,
+} from "@/lib/server/ams-context";
+import { mutationOriginAllowed } from "@/lib/request-origin";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+const COOKIE = "openams_portal_local";
+async function proxy(
+  request: Request,
+  context: { params: Promise<{ path: string[] }> },
+) {
+  if (
+    process.env.AMS_PORTAL_LOCAL_ENABLED !== "1" ||
+    process.env.AMS_PREVIEW ||
+    !localAmsEnabled() ||
+    !(await localAmsRequestAllowed(request))
+  )
+    return NextResponse.json(
+      { message: "The local portal is not enabled." },
+      { status: 404 },
+    );
+  const path = (await context.params).path.join("/");
+  if (
+    !(
+      request.method === "GET"
+        ? /^(snapshot|documents\/[A-Za-z0-9_-]{1,128}\/content)$/
+        : /^(session|demo|logout|requests|requests\/[A-Za-z0-9_-]{1,128}\/reply|documents)$/
+    ).test(path)
+  )
+    return NextResponse.json({ message: "Not found." }, { status: 404 });
+  const jar = await cookies();
+  let token = jar.get(COOKIE)?.value ?? "";
+  if (path === "demo") token = localAmsTokens().admin;
+  if (
+    path !== "demo" &&
+    path !== "session" &&
+    !/^[A-Za-z0-9_-]{43}$/.test(token)
+  )
+    return NextResponse.json(
+      { message: "Open your invitation to sign in." },
+      { status: 401 },
+    );
+  const headers = new Headers({ Authorization: `Bearer ${token}` });
+  let body: Buffer | undefined;
+  if (request.method === "POST") {
+    if (!mutationOriginAllowed(request))
+      return NextResponse.json(
+        { message: "Request refused." },
+        { status: 403 },
+      );
+    const binary = path === "documents";
+    const type = binary ? "application/octet-stream" : "application/json";
+    if (request.headers.get("content-type")?.split(";")[0] !== type)
+      return NextResponse.json(
+        { message: "Unsupported request format." },
+        { status: 415 },
+      );
+    const limit = binary ? 20 * 1024 * 1024 : 300 * 1024;
+    if (Number(request.headers.get("content-length") ?? 0) > limit)
+      return NextResponse.json(
+        { message: "File is too large." },
+        { status: 413 },
+      );
+    const reader = request.body?.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    if (reader)
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        total += chunk.value.length;
+        if (total > limit) {
+          await reader.cancel();
+          return NextResponse.json(
+            { message: "File is too large." },
+            { status: 413 },
+          );
+        }
+        chunks.push(chunk.value);
+      }
+    body = Buffer.concat(chunks);
+    headers.set("Content-Type", type);
+    if (binary)
+      headers.set("x-file-name", request.headers.get("x-file-name") ?? "");
+  }
+  try {
+    const upstream = await fetch(
+      `${process.env.AMS_LOCAL_API_URL}/portal/${path}${new URL(request.url).search}`,
+      {
+        method: request.method,
+        headers,
+        body: body as BodyInit | undefined,
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(60000),
+      },
+    );
+    if ((path === "session" || path === "demo") && upstream.ok) {
+      const data = (await upstream.json()) as { token: string };
+      const response = NextResponse.json(
+        { ok: true },
+        { headers: { "Cache-Control": "private, no-store" } },
+      );
+      response.cookies.set(COOKIE, data.token, {
+        httpOnly: true,
+        sameSite: "strict",
+        secure: false,
+        path: "/api/portal",
+        maxAge: 12 * 3600,
+      });
+      return response;
+    }
+    const output = new Headers({
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    for (const name of ["content-type", "content-disposition", "retry-after"]) {
+      const value = upstream.headers.get(name);
+      if (value) output.set(name, value);
+    }
+    const response = new NextResponse(upstream.body, {
+      status: upstream.status,
+      headers: output,
+    });
+    if ((path === "logout" && upstream.ok) || upstream.status === 401)
+      response.cookies.set(COOKIE, "", {
+        httpOnly: true,
+        sameSite: "strict",
+        path: "/api/portal",
+        maxAge: 0,
+      });
+    return response;
+  } catch {
+    return NextResponse.json(
+      {
+        message:
+          "The portal is unavailable. Your save may have completed; retry the same action to check safely.",
+      },
+      { status: 503 },
+    );
+  }
+}
+export const GET = proxy;
+export const POST = proxy;

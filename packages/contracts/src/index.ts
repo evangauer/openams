@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AmsFormSchema, AmsFormSubmissionSchema } from "./forms.js";
 export * from "./forms.js";
 export * from "./form-catalog.js";
+export * from "./portal.js";
 export type { AmsMailboxProvider, AmsMailboxMessageStatus, AmsMailboxError, AmsMailbox, AmsIncomingMessage, AmsMailboxList, AmsMailboxFolderPage } from "./mailbox.js";
 
 export const AMS_SCHEMA_VERSION = 1;

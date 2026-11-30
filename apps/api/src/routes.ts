@@ -1,4 +1,5 @@
 import { mountCertificateRoutes } from "./certificate-routes.js";
+import { mountPortalTeamRoutes, type PortalDependencies } from "./portal-routes.js";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
 import express, {
@@ -37,6 +38,7 @@ import { mountMailboxRoutes } from "./mailbox-routes.js";
 import { mountFormRoutes, type AmsFormsDependency } from "./form-routes.js";
 
 export interface AmsRouterDependencies {
+  portal?: PortalDependencies;
   authenticate: RequestHandler;
   actor: (request: Request) => AmsActor;
   /** Seconds until this request's sign-in session expires, where sessions do expire. */
@@ -147,6 +149,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       handle,
     );
   mountCertificateRoutes(router, deps, handle, service);
+  if (deps.portal) mountPortalTeamRoutes(router, deps.portal, deps.actor);
   mountFormRoutes(router, deps, handle, service);
   router.post(
     "/internal/ams/reminders/process",

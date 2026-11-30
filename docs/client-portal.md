@@ -1,0 +1,193 @@
+# Local client portal
+
+The portal is a two-sided service workspace inside OpenAMS. Clients see their account,
+policies, shared documents, and request conversations. Agency staff use a service inbox
+to assign requests, reply, change status, share files, and manage client access.
+
+This first build runs locally against real persisted OpenAMS records. It is not a
+hosted client-access release. No payment, carrier, notification, or email service is connected.
+
+See the [white label and production plan](portal-production-plan.md) for agency branding,
+hosted client access, mobile distribution, implementation stages, and launch criteria.
+
+## Run
+
+Use the repository's Node 24 version and installed dependencies:
+
+```sh
+nvm use
+npm ci
+npm run dev:portal
+```
+
+- Client: http://127.0.0.1:4600/portal
+- Team: http://127.0.0.1:4600/portal/team
+- Original OpenAMS workspace: http://127.0.0.1:4600/
+
+The launcher binds both servers to loopback. It uses `.local/portal` for SQLite,
+uploaded files, and development sessions, separate from the standard local AMS data.
+`AMS_LOCAL_DIRECTORY`, `AMS_WEB_PORT`, and `AMS_LOCAL_PORT` can override these defaults.
+The first launch seeds fictional records and two example conversations. Restarts retain
+changes, including revoked access and document visibility.
+
+## Temporary phone preview
+
+`scripts/portal-preview-gateway.mjs` can share the fictional client experience through
+an HTTPS reverse proxy. It is a temporary evaluation link, not hosted client identity.
+Keep the local portal running. Build the web workspace and start its production server
+on another loopback port; the gateway serves that optimized interface while forwarding
+only client API calls to the local portal server. This avoids publishing development
+endpoints or depending on development hot reload in a mobile browser.
+
+Run `node scripts/portal-preview-gateway.mjs <private-config-file>`. The ignored, private
+JSON configuration contains `upstream` (local portal origin), `uiUpstream` (production
+interface origin), `port`, `publicOrigin` (exact HTTPS origin), `expiresAt` (epoch
+milliseconds), and independent `entryToken` / `cookieToken` values generated from 32
+cryptographically random bytes encoded as base64url. Both upstreams must use HTTP on
+`127.0.0.1`. Point the external proxy only at the gateway's loopback port.
+
+The entry path `/preview/<entryToken>` sets a Secure, HttpOnly cookie and redirects to
+`/portal`, removing the token from the address bar. The gateway requires that cookie
+and an unexpired configuration, checks mutation origins, restricts body sizes, and
+forwards only the portal page, its assets, and client API paths. It strips arbitrary
+incoming forwarding/authentication headers and adds Secure to the client session cookie.
+Staff APIs, staff pages, root workspace, and development endpoints are blocked. The
+phone interface hides the local team-switching links. Keep all preview state fictional.
+
+The gateway integration test runs with `npm test`, or directly with
+`node --test scripts/portal-preview-gateway.test.mjs`.
+
+## Try the complete workflow
+
+1. Choose **Explore the client portal**. Open a policy or download a shared file.
+2. Request a certificate, policy change, ID card, claim help, billing help, account update,
+   new coverage, or a general conversation. Certificate requests collect the holder,
+   address, and needed-by date; claims collect the policy and loss date.
+3. Open the team URL and choose **Open local team workspace**. Find the request,
+   assign it, and post a client update. **Needs your reply** asks the client for information.
+4. Refresh the client view or wait for its next refresh. Reply to the request; it returns
+   to **Received** in the agency inbox. The conversation retains both sides' messages.
+5. Upload a file from the client Documents page. It is an actual immutable AMS document.
+   In the team Documents page, share or unshare a file and verify client download access.
+6. In **Client access**, invite a fictional contact to a specific account. Open the
+   single-use link in a separate browser profile to test the client boundary.
+   Revoke that access and refresh the client view: the session is no longer accepted.
+
+The UI refreshes on navigation, focus, and every 15 seconds while visible. Concurrent
+updates use record versions; an older draft cannot overwrite a newer conversation.
+
+## Implemented boundaries
+
+- Client sessions are separate from staff sessions. Clients cannot call staff APIs.
+- A server-side grant determines the agency and account. No client-supplied account
+  or tenant ID is accepted for client reads, requests, replies, or uploads.
+- Policy and account responses use explicit field projections. Internal notes,
+  commissions, storage keys, and other clients' information are excluded.
+- Documents are private by default. Only explicitly shared files and a client's own
+  uploads are visible. Authorization is checked again for every download.
+- Invitation tokens are single-use, stored hashed, and expire after 24 hours. Sessions
+  expire after 12 hours; grants after 30 days. Revocation invalidates existing tokens.
+- The browser stores the session in an HttpOnly, SameSite=Strict cookie, scoped to the
+  portal API. Invitation secrets are removed from the URL before exchange.
+- Staff portal access is limited to administrator, manager, and member roles. Viewer
+  and accountant sessions cannot manage invitations or client service.
+- Requests and messages are durable SQLite data. Writes use a shared serialized
+  connection, transactions, version checks, retry receipts, and a portal audit table.
+- File uploads use the existing AMS file verification and immutable storage. The
+  original AMS audit records attribute uploads to the portal contact.
+- The new endpoints are disabled outside the explicit local portal launcher. No
+  Firebase/hosted access adapter is installed by this change.
+
+Portal conversations currently live in their own service inbox. They are not silently
+copied into the existing AMS service-request list. Policy changes, account edits, and
+claim reporting remain requests for staff review, not automatic record or carrier changes.
+
+## Competitive baseline and next build stages
+
+Reviewed November 29, 2026, against vendor documentation:
+
+- [Vertafore InsurLink](https://help.vertafore.com/AMS360/content/aanext_gen/utilities/insurlinksetupworkflow.htm)
+  establishes policy visibility, documents, client access controls, change requests,
+  auto ID cards, claims, and certificates as the core agency-portal workflows.
+- [Applied CSR24](https://www1.appliedsystems.com/globalassets/all-documents/resources/brochures-data-sheets/applied-csr24_en-us.pdf)
+  adds agency branding, mobile service, document access, certificate processing,
+  policy servicing, and payment options.
+- [GloveBox ClientHub](https://gbu.gloveboxapp.com/knowledge/exploring-gloveboxs-clienthub)
+  emphasizes simple access to policies and documents, service requests, certificates,
+  claims, quotes, and configured payment links.
+
+The local build covers the shared account/document/request workflow, including the
+staff side, rather than claiming complete competitor parity. The remaining work is:
+
+1. **Hosted identity and access:** verified client identity, recovery/MFA decisions,
+   invitation delivery, durable hosted portal storage, abuse controls, retention, and
+   tenant/account lifecycle tests. Local test-role entry must never become hosted login.
+2. **Servicing integration:** link portal requests to native AMS services/tasks and
+   renewal intake, and connect claim notices to the existing claim-review workflow.
+3. **Document fulfillment:** staff-reviewed certificate delivery using authorized forms,
+   carrier-sourced ID cards, document attachment to conversations, and malware scanning.
+   The portal never fabricates issued certificates or legal ID cards.
+4. **Billing and carriers:** vetted payment/claim destinations or integrations, clear
+   direct-bill versus agency-bill behavior, and confirmations backed by provider evidence.
+5. **Account administration:** multiple authorized accounts per contact, finer client
+   permissions, agency branding preferences, and notification settings.
+6. **Broader customer workflows:** e-signature, renewal questionnaires, native mobile or
+   installable-app evaluation, accessibility audit, and actual agency/client trials.
+
+## Design and validation
+
+The source design is OpenAMS's brand theme and its `docs/screenshots/my-day.webp`
+reference. The generated [portal concept](portal-design/concept.png) establishes the
+client information hierarchy. The implementation reuses the existing doorway mark,
+Instrument Sans, white surfaces, warm canvas, saffron navigation, and outline icons.
+
+Intentional differences from the concept are driven by actual product behavior:
+
+- A time-neutral greeting avoids displaying “Good morning” at night.
+- Real local record names, policy terms, and carriers replace illustrative image text.
+- An ID-card action requests a document; it does not pretend an official card exists.
+- A local team-view link, refresh action, and claim-help action support the two-sided workflow.
+- The established OpenAMS mark replaces the image generator's approximate logo.
+- Responsive navigation and smaller type at narrow widths retain usable controls.
+
+Run `npm run check` for repository checks. `apps/api/tests/portal.test.mjs` covers
+account/agency isolation, private fields, file access, request retries, concurrent
+updates, invitation reuse, expiry, revocation, roles, and audit persistence.
+
+The initial local validation passed the repository check: release hygiene across all
+407 tracked paths, typechecks, 181 API tests, web tests, and the production build.
+One existing Firebase-specific test was skipped; hosted Firebase acceptance was not run.
+The final small presentation changes also passed the web typecheck and browser checks.
+
+Playwright Chromium verified the full request → staff assignment/reply → client reply
+→ completion loop, actual upload/download, share/unshare, invitation exchange, and
+revocation. It also checked cookie attributes and cross-origin mutation rejection.
+The built-in browser host was unavailable, so Playwright was the verification fallback.
+
+Visual comparison used the concept at its native 1536×1024 size and screenshots at
+1536×1024, 1280×800, 390×844, and 360×800. The concept and final screenshots were
+inspected directly. The fidelity review covered:
+
+- **Composition:** the sidebar, quick actions, coverage list, request list, and team
+  column retain the concept's hierarchy. The narrower sidebar follows the live AMS.
+- **Palette:** the render uses white surfaces, `#f3f1ec` canvas, graphite text, and
+  saffron selection/attention states; no image-generated gradient or tint was added.
+- **Typography:** Instrument Sans and deliberate control sizes match the AMS's density.
+  Quick-action and record text were increased after the first screenshot review.
+- **Brand and icons:** the source doorway mark replaces the generated approximation;
+  consistent outline icons identify navigation, file actions, policies, and messages.
+- **Copy:** the first-viewport copy was checked. All deviations are listed above and
+  reflect real records or necessary workflow controls; no extra promotional claims.
+- **Responsive behavior:** the hidden mobile sidebar is also hidden from keyboard
+  navigation. Desktop columns stack on mobile, drawers remain usable, and no viewport
+  has horizontal page overflow. Policy filtering and Escape-to-close were exercised.
+- **States:** team status wording is “Waiting on client”; client wording is “Needs
+  your reply.” Empty document searches, persisted updates, and revoked sessions render
+  their expected state. No framework overlay or page JavaScript error was observed.
+
+The final implementation was visually verified against the concept and existing AMS
+reference with the intentional differences above; no outstanding clipping, overlap,
+missing assets, or unresponsive primary controls were found in the tested viewports.
+
+Local evaluation does not establish production security, carrier acceptance, payment
+processing, hosted reliability, or complete competitor feature parity.
