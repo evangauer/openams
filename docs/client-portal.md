@@ -52,6 +52,11 @@ on another loopback port; the gateway serves that optimized interface while forw
 only client API calls to the local portal server. This avoids publishing development
 endpoints or depending on development hot reload in a mobile browser.
 
+Start that production server with the evaluation's own `AMS_LOCAL_ENABLED=1`,
+`AMS_PORTAL_LOCAL_ENABLED=1`, `AMS_LOCAL_API_URL` and `AMS_LOCAL_TOKENS` so the page
+carries the fictional agency's name and mark. A production build reads those details
+and nothing else: the local roles and routes stay off in it.
+
 Run `node scripts/portal-preview-gateway.mjs <private-config-file>`. The ignored, private
 JSON configuration contains `upstream` (local portal origin), `uiUpstream` (production
 interface origin), `port`, `publicOrigin` (exact HTTPS origin), `expiresAt` (epoch
@@ -62,8 +67,10 @@ cryptographically random bytes encoded as base64url. Both upstreams must use HTT
 The entry path `/preview/<entryToken>` sets a Secure, HttpOnly cookie and redirects to
 `/portal`, removing the token from the address bar. The gateway requires that cookie
 and an unexpired configuration, checks mutation origins, restricts body sizes, and
-forwards only the portal page, its assets, and client API paths. It strips arbitrary
-incoming forwarding/authentication headers and adds Secure to the client session cookie.
+forwards only the portal page, its assets, and client API paths, including ID cards and
+certificate copies. It strips arbitrary incoming forwarding/authentication headers, adds
+Secure to the client session cookie, and marks every response `no-transform` so the proxy
+in front passes pages through unaltered.
 Staff APIs, staff pages, root workspace, and development endpoints are blocked. Keep all
 preview state fictional.
 

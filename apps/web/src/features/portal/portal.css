@@ -146,10 +146,14 @@
 }
 .cp-login-links {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 20px;
+  gap: 10px 20px;
   margin-top: 28px;
   font-size: 12px;
+}
+.cp-login-links a {
+  white-space: nowrap;
 }
 .cp-logo-preview {
   display: flex;
@@ -1145,6 +1149,8 @@
   border: 1px solid var(--cp-border);
   border-radius: 8px;
   overflow: hidden;
+  /* The panel scrolls; a clipped box would otherwise be squeezed to make room. */
+  flex-shrink: 0;
 }
 .cp-coverage-list > div {
   display: grid;

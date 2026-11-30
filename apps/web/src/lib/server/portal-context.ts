@@ -3,8 +3,7 @@ import { createHash } from "node:crypto";
 import {
   firebaseApiUrl,
   firebaseAuthMode,
-  localAmsEnabled,
-  localAmsTokens,
+  localEvaluationAccess,
 } from "./ams-context";
 import type { PortalBrand } from "@openams/contracts";
 
@@ -68,19 +67,14 @@ export async function portalBrand(
  * the agency's name and mark the way a published portal does. Null everywhere else.
  */
 export async function localPortalBrand(): Promise<PortalBrand | null> {
-  const url = process.env.AMS_LOCAL_API_URL;
-  const token = localAmsTokens().admin;
-  if (
-    process.env.AMS_PORTAL_LOCAL_ENABLED !== "1" ||
-    process.env.AMS_PREVIEW ||
-    !localAmsEnabled() ||
-    !url ||
-    !token
-  )
-    return null;
+  const access =
+    process.env.AMS_PORTAL_LOCAL_ENABLED === "1"
+      ? localEvaluationAccess()
+      : null;
+  if (!access) return null;
   try {
-    const response = await fetch(`${url}/portal/demo`, {
-      headers: { Authorization: `Bearer ${token}` },
+    const response = await fetch(`${access.url}/portal/demo`, {
+      headers: { Authorization: `Bearer ${access.token}` },
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(5000),

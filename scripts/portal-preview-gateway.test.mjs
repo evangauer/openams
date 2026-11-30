@@ -64,7 +64,7 @@ test("private phone preview isolates the client routes and adapts only trusted r
   assert.equal(entry.headers.get("location"), "/portal");
   assert.match(entry.headers.get("set-cookie"), /Secure; HttpOnly; SameSite=Lax/);
   assert.equal(entry.headers.get("referrer-policy"), "no-referrer");
-  for (const path of ["/", "/portal/team", "/api/agency/portal/snapshot", "/api/agency/local-session", "/api/auth/session", "/__nextjs_original-stack-frames", "/_next/static/../server/app/portal.js"]) {
+  for (const path of ["/", "/portal/team", "/brand/openams-mark.svg", "/api/portal/id-cards/a/preview", "/api/portal/certificates/a/self-service", "/api/agency/portal/snapshot", "/api/agency/local-session", "/api/auth/session", "/__nextjs_original-stack-frames", "/_next/static/../server/app/portal.js"]) {
     assert.equal((await request(path)).status, 404, path);
   }
   assert.equal(received.length, 0, "blocked requests never reach the local server");
@@ -95,12 +95,21 @@ test("private phone preview isolates the client routes and adapts only trusted r
   assert.equal(received[0].body, '{"subject":"Fictional request"}');
   assert.equal(result.headers.getSetCookie().length, 1);
   assert.match(result.headers.get("set-cookie"), /; Secure$/);
-  assert.equal(result.headers.get("cache-control"), "private, no-store");
+  assert.equal(result.headers.get("cache-control"), "private, no-store, no-transform");
   const tooLarge = await request("/api/portal/requests", {
     method: "POST", headers: { origin: config.publicOrigin }, body: "a".repeat(301 * 1024),
   });
   assert.equal(tooLarge.status, 413);
   assert.equal(received.length, 1);
+  // What a client can get without waiting on the agency: an ID card and a certificate copy.
+  assert.equal((await request("/api/portal/id-cards/policy_1")).status, 200);
+  assert.equal((await request("/api/portal/certificates/certificate_1/copy", {
+    method: "POST", headers: { origin: config.publicOrigin, "content-type": "application/json" }, body: "{}",
+  })).status, 200);
+  assert.equal((await request("/api/portal/certificates/certificate_1/copy")).status, 404);
+  assert.deepEqual(received.splice(1).map((entry) => entry.path), [
+    "/api/portal/id-cards/policy_1", "/api/portal/certificates/certificate_1/copy",
+  ]);
   assert.equal((await request("/_next/static/chunks/app.js")).status, 200);
   assert.equal(await (await request("/portal")).text(), "Production interface");
   assert.deepEqual(uiRequests, ["/_next/static/chunks/app.js", "/portal"]);

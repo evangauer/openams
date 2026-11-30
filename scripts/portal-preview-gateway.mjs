@@ -10,7 +10,9 @@ const ACCESS_COOKIE = "__Host-openams_preview";
 const PORTAL_COOKIE = "openams_portal_local";
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const securityHeaders = {
-  "cache-control": "private, no-store",
+  // no-transform: the HTTPS proxy in front must pass pages through unaltered. Some
+  // rewrite addresses in a page and add a script the content policy then refuses.
+  "cache-control": "private, no-store, no-transform",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -34,20 +36,19 @@ function allowed(method, path) {
   if (method === "GET" || method === "HEAD") {
     return (
       path === "/portal" ||
-      path === "/brand/openams-mark.svg" ||
       path === "/icon.svg" ||
       path === "/favicon.ico" ||
       /^\/_next\/static\/[A-Za-z0-9_./%\[\]()+,@~-]+\.(js|css|woff2?|ttf|png|svg)$/.test(
         path,
       ) ||
-      /^\/api\/portal\/(snapshot|export|documents\/[A-Za-z0-9_-]{1,128}\/content)$/.test(
+      /^\/api\/portal\/(snapshot|export|(documents\/[A-Za-z0-9_-]{1,128}\/content)|(id-cards\/[A-Za-z0-9_-]{1,128}))$/.test(
         path,
       )
     );
   }
   return (
     method === "POST" &&
-    /^\/api\/portal\/(demo|session|logout|requests|requests\/[A-Za-z0-9_-]{1,128}\/reply|documents)$/.test(
+    /^\/api\/portal\/(demo|session|logout|requests|requests\/[A-Za-z0-9_-]{1,128}\/reply|certificates\/[A-Za-z0-9_-]{1,128}\/copy|documents)$/.test(
       path,
     )
   );
