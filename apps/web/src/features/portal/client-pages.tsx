@@ -317,11 +317,12 @@ export function ClientOverview({
 }
 export function PoliciesPage({
   data,
-  create,
+  actions,
 }: {
   data: PortalSnapshot;
-  create: (input: NewRequest) => void;
+  actions: PortalActions;
 }) {
+  const { create } = actions;
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [policy, setPolicy] = useState<PortalPolicy | null>(null);

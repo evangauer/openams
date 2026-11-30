@@ -1,9 +1,8 @@
 "use client";
+// The client's portal. The agency's side lives inside the OpenAMS workspace (portal-team).
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft,
   ArrowRight,
-  Building2,
   FileText,
   Home,
   LogOut,
@@ -12,9 +11,6 @@ import {
   Plus,
   RefreshCw,
   Shield,
-  Palette,
-  Mail,
-  Users,
   UserRound,
   X,
 } from "lucide-react";
@@ -28,34 +24,39 @@ import {
   type View,
 } from "./api";
 import { ClientOverview, AccountPage, PoliciesPage } from "./client-pages";
-import { DocumentsPage, RequestsPage, AccessPage } from "./service-pages";
+import { DocumentsPage, RequestsPage } from "./service-pages";
 import { RequestComposer, RequestConversation } from "./request-panels";
 import type { PortalBrand } from "@openams/contracts";
 import { PortalSignIn } from "./portal-sign-in";
-import { BrandSettings } from "./brand-settings";
-import { DeliveryPage } from "./delivery-page";
 import { PortalAccent } from "./portal-theme";
 import "./portal.css";
 
-const clientNav = [
+const nav = [
   { id: "overview", label: "Overview", icon: Home },
   { id: "policies", label: "Policies", icon: Shield },
   { id: "documents", label: "Documents", icon: FileText },
   { id: "requests", label: "Requests", icon: MessageCircle },
   { id: "account", label: "Account", icon: UserRound },
 ] as const;
-const teamNav = [
-  { id: "requests", label: "Service inbox", icon: MessageCircle },
-  { id: "documents", label: "Shared documents", icon: FileText },
-  { id: "access", label: "Client access", icon: Users },
-] as const;
+const titles: Record<View, string> = {
+  overview: "",
+  policies: "Your policies",
+  documents: "Your documents",
+  requests: "Your requests",
+  account: "Your account",
+};
+const subtitles: Record<View, string> = {
+  overview: "Your insurance, all in one place.",
+  policies: "The details that matter. Always close at hand.",
+  documents: "Policy documents and files shared with your agency.",
+  requests: "A direct line to your agency, with a clear next step.",
+  account: "Your information and the people looking after it.",
+};
 export function PortalApp({
-  team = false,
   hosted = false,
   brand,
   sourceUrl,
 }: {
-  team?: boolean;
   hosted?: boolean;
   brand?: PortalBrand;
   sourceUrl?: string;
@@ -65,7 +66,7 @@ export function PortalApp({
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [view, setView] = useState<View>(team ? "requests" : "overview");
+  const [view, setView] = useState<View>("overview");
   const [menu, setMenu] = useState(false);
   const [composer, setComposer] = useState<NewRequest | null>(null);
   const [selected, setSelected] = useState<PortalRequest | null>(null);
@@ -73,13 +74,12 @@ export function PortalApp({
     { grantId: string; accountId: string; name: string }[]
   >([]);
   const [switching, setSwitching] = useState(false);
-  const base = `/api/${team ? "agency/portal" : "portal"}`;
   const entry = useRef<Promise<void> | null>(null);
   const loadSequence = useRef(0);
   const refresh = useCallback(async () => {
     const sequence = ++loadSequence.current;
     try {
-      const result = await api<PortalSnapshot>(`${base}/snapshot`);
+      const result = await api<PortalSnapshot>("/api/portal/snapshot");
       if (sequence !== loadSequence.current) return null;
       setData(result);
       setSignedOut(false);
@@ -101,13 +101,12 @@ export function PortalApp({
     } finally {
       setLoading(false);
     }
-  }, [base]);
+  }, []);
   useEffect(() => {
     let active = true;
     async function start() {
       if (
         hosted &&
-        !team &&
         (window.location.hash.includes("invite=") ||
           new URLSearchParams(window.location.search).has("oobCode"))
       ) {
@@ -117,9 +116,9 @@ export function PortalApp({
       }
       if (!entry.current)
         entry.current = (async () => {
-          const token = team
-            ? null
-            : new URLSearchParams(window.location.hash.slice(1)).get("invite");
+          const token = new URLSearchParams(window.location.hash.slice(1)).get(
+            "invite",
+          );
           if (token) {
             window.history.replaceState(null, "", window.location.pathname);
             await api("/api/portal/session", { token });
@@ -142,9 +141,9 @@ export function PortalApp({
     return () => {
       active = false;
     };
-  }, [team, hosted, refresh]);
+  }, [hosted, refresh]);
   useEffect(() => {
-    if (!hosted || team || !data) return;
+    if (!hosted || !data) return;
     let active = true;
     api<{ accounts: typeof availableAccounts }>("/api/portal/accounts")
       .then((result) => {
@@ -156,7 +155,7 @@ export function PortalApp({
     return () => {
       active = false;
     };
-  }, [hosted, team, Boolean(data)]);
+  }, [hosted, Boolean(data)]);
   useEffect(() => {
     if (!data) return;
     const onFocus = () => {
@@ -173,24 +172,15 @@ export function PortalApp({
     setLoading(true);
     setError("");
     try {
-      await api(
-        team ? "/api/agency/local-session" : "/api/portal/demo",
-        team ? { role: "admin", mode: "demo" } : {},
-      );
+      await api("/api/portal/demo", {});
       await refresh();
     } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Could not open the local session.",
-      );
+      setError(e instanceof Error ? e.message : "Could not open the portal.");
       setLoading(false);
     }
   }
   async function signOut() {
     try {
-      if (team) {
-        window.location.href = "/";
-        return;
-      }
       await api("/api/portal/logout", {});
       loadSequence.current++;
       setData(null);
@@ -218,31 +208,18 @@ export function PortalApp({
     }
     setComposer(request);
   };
-  const actions = { navigate, create, select: setSelected };
   const changed = async (message: string) => {
     await refresh();
     setNotice(message);
   };
+  const actions = { navigate, create, select: setSelected, changed };
   const identity = data?.portal?.brand || brand;
   // Clients see their agency: its name and mark, never the software's.
   const agency =
     identity?.shortName ||
     data?.agencyName.replace(/\s*·\s*Demo$/, "").trim() ||
     "";
-  const mark = team ? (
-    <>
-      {identity?.logo ? (
-        <img src={identity.logo} width="36" height="36" alt="" />
-      ) : identity ? (
-        <span className="cp-brand-monogram">
-          {initials(identity.shortName)}
-        </span>
-      ) : (
-        <img src="/brand/openams-mark.svg" width="36" height="36" alt="" />
-      )}
-      <strong>{identity?.shortName || "OpenAMS"}</strong>
-    </>
-  ) : (
+  const mark = (
     <>
       {identity?.logo ? (
         <img src={identity.logo} width="40" height="40" alt="" />
@@ -255,22 +232,27 @@ export function PortalApp({
       </span>
     </>
   );
+  const links = identity && (
+    <>
+      <a href={`mailto:${identity.supportEmail}`}>Contact your team</a>
+      <a href={identity.privacyUrl}>Privacy</a>
+      <a href={identity.termsUrl}>Terms</a>
+      {sourceUrl && (
+        <a href={sourceUrl} rel="noreferrer">
+          Software source
+        </a>
+      )}
+    </>
+  );
   if (!data)
     return (
       <main className="cp-login" data-accent={identity?.accent}>
         <div className="cp-login-box">
-          <div className={`cp-brand ${team ? "" : "cp-brand-agency"}`}>
-            {mark}
-          </div>
-          <h1>
-            {team
-              ? "A little closer to your clients."
-              : "Your insurance. One simple place."}
-          </h1>
+          <div className="cp-brand cp-brand-agency">{mark}</div>
+          <h1>Your insurance. One simple place.</h1>
           <p>
-            {team
-              ? "Manage requests, share documents, and keep your clients in the loop."
-              : "View your policies, find your documents, and get help from the people who know your account."}
+            View your policies, find your documents, and get help from the
+            people who know your account.
           </p>
           {error && (
             <p className="cp-error" role="alert">
@@ -278,17 +260,14 @@ export function PortalApp({
             </p>
           )}
           {loading ? (
-            <p role="status">Opening your workspace…</p>
+            <p role="status">Opening your portal…</p>
           ) : hosted ? (
             brand ? (
               <PortalSignIn brand={brand} onDone={refresh} />
             ) : (
               <p>
-                {team ? (
-                  <a href="/">Sign in to your agency workspace</a>
-                ) : (
-                  "Open the portal address or invitation shared by your insurance team."
-                )}
+                Open the portal address or invitation shared by your insurance
+                team.
               </p>
             )
           ) : (
@@ -297,69 +276,22 @@ export function PortalApp({
                 className="cp-button cp-primary"
                 onClick={() => void enter()}
               >
-                {team ? "Open the service inbox" : "Open your portal"}
+                Open your portal
                 <ArrowRight size={18} />
               </button>
-              {signedOut && !team && (
+              {signedOut && (
                 <small>
                   Have an invitation? Open the link your agency shared with you.
                 </small>
               )}
             </>
           )}
-          {identity && (
-            <div className="cp-login-links">
-              <a href={`mailto:${identity.supportEmail}`}>Contact your team</a>
-              <a href={identity.privacyUrl}>Privacy</a>
-              <a href={identity.termsUrl}>Terms</a>
-              {sourceUrl && (
-                <a href={sourceUrl} rel="noreferrer">
-                  Software source
-                </a>
-              )}
-            </div>
-          )}
+          {links && <div className="cp-login-links">{links}</div>}
         </div>
       </main>
     );
-  const person = data.client?.name || data.actor?.name || "Your account";
-  const pending = data.requests.filter((r) =>
-    team ? r.status !== "completed" : r.status === "waiting",
-  ).length;
-  const title =
-    view === "overview"
-      ? `Hi ${person.split(" ")[0]}`
-      : view === "requests"
-        ? team
-          ? "Client service"
-          : "Your requests"
-        : view === "access"
-          ? "Client access"
-          : view === "delivery"
-            ? "Email delivery"
-            : view === "branding"
-              ? "Your portal"
-              : view === "documents"
-                ? team
-                  ? "Shared documents"
-                  : "Your documents"
-                : view === "account"
-                  ? "Your account"
-                  : "Your policies";
-  const subtitles: Record<View, string> = {
-    overview: "Your insurance, all in one place.",
-    policies: "The details that matter. Always close at hand.",
-    documents: team
-      ? "Choose exactly which files clients can see."
-      : "Policy documents and files shared with your agency.",
-    requests: team
-      ? "Keep every request moving, and every client in the loop."
-      : "A direct line to your agency, with a clear next step.",
-    account: "Your information and the people looking after it.",
-    access: "Invite clients to their own account. Stay in control of access.",
-    branding: "Make the client experience your own.",
-    delivery: "Know which notifications need attention.",
-  };
+  const person = data.client?.name || "Your account";
+  const pending = data.requests.filter((r) => r.status === "waiting").length;
   return (
     <PortalAccent.Provider value={identity?.accent || "saffron"}>
       <div className="cp-app" data-accent={identity?.accent}>
@@ -375,7 +307,7 @@ export function PortalApp({
         >
           {menu ? <X /> : <Menu />}
         </button>
-        {!team && agency && (
+        {agency && (
           <div className="cp-mobile-brand">
             {identity?.logo ? (
               <img src={identity.logo} width="28" height="28" alt="" />
@@ -397,27 +329,12 @@ export function PortalApp({
           className={`cp-sidebar ${menu ? "cp-nav-open" : ""}`}
         >
           <a
-            className={`cp-brand ${team ? "" : "cp-brand-agency"}`}
-            href={
-              team
-                ? "/portal/team"
-                : identity
-                  ? `/portal/${identity.site}`
-                  : "/portal"
-            }
+            className="cp-brand cp-brand-agency"
+            href={identity && hosted ? `/portal/${identity.site}` : "/portal"}
           >
             {mark}
           </a>
-          {team && (
-            <div className="cp-agency">
-              <Building2 size={21} />
-              <div>
-                <strong>{data.agencyName.replace(/\s*·\s*Demo$/, "")}</strong>
-                <span>Agency workspace</span>
-              </div>
-            </div>
-          )}
-          {!team && availableAccounts.length > 1 && (
+          {availableAccounts.length > 1 && (
             <label className="cp-account-picker">
               Your account
               <select
@@ -447,7 +364,7 @@ export function PortalApp({
             </label>
           )}
           <nav aria-label="Portal navigation">
-            {(team ? teamNav : clientNav).map((item) => (
+            {nav.map((item) => (
               <button
                 key={item.id}
                 aria-current={view === item.id ? "page" : undefined}
@@ -458,41 +375,17 @@ export function PortalApp({
                 {item.id === "requests" && pending > 0 && <b>{pending}</b>}
               </button>
             ))}
-            {hosted && team && data.actor?.role === "admin" && (
-              <button
-                aria-current={view === "branding" ? "page" : undefined}
-                onClick={() => navigate("branding")}
-              >
-                <Palette size={20} />
-                <span>Portal settings</span>
-              </button>
-            )}
-            {team && data.portal?.mail && (
-              <button
-                aria-current={view === "delivery" ? "page" : undefined}
-                onClick={() => navigate("delivery")}
-              >
-                <Mail size={20} />
-                <span>Email delivery</span>
-              </button>
-            )}
           </nav>
-          {team && (
-            <a className="cp-back" href="/">
-              <ArrowLeft size={16} />
-              Back to OpenAMS
-            </a>
-          )}
           <div className="cp-sidebar-bottom">
             <span className="cp-avatar">{initials(person)}</span>
             <div>
               <strong>{person}</strong>
-              <small>{team ? "Agency team" : "Account contact"}</small>
+              <small>Account contact</small>
             </div>
             <button
               className="cp-icon-button"
               onClick={() => void signOut()}
-              aria-label={team ? "Return to OpenAMS" : "Sign out"}
+              aria-label="Sign out"
             >
               <LogOut size={18} />
             </button>
@@ -501,27 +394,29 @@ export function PortalApp({
         <main id="portal-main" className="cp-main">
           <header className="cp-page-header">
             <div>
-              <h1>{title}</h1>
+              <h1>
+                {view === "overview"
+                  ? `Hi ${person.split(" ")[0]}`
+                  : titles[view]}
+              </h1>
               <p>{subtitles[view]}</p>
             </div>
             <div className="cp-header-actions">
               <button
                 className="cp-icon-button"
-                aria-label="Refresh workspace"
+                aria-label="Refresh"
                 onClick={() => void refresh()}
               >
                 <RefreshCw size={17} />
               </button>
-              {!team && (
-                <button
-                  className="cp-button cp-primary"
-                  onClick={() => create({ kind: "message" })}
-                  disabled={data.portal?.readOnly}
-                >
-                  <Plus size={18} />
-                  New request
-                </button>
-              )}
+              <button
+                className="cp-button cp-primary"
+                onClick={() => create({ kind: "message" })}
+                disabled={data.portal?.readOnly}
+              >
+                <Plus size={18} />
+                New request
+              </button>
             </div>
           </header>
           {error && (
@@ -551,40 +446,20 @@ export function PortalApp({
           {view === "overview" && (
             <ClientOverview data={data} actions={actions} />
           )}
-          {view === "policies" && <PoliciesPage data={data} create={create} />}
+          {view === "policies" && (
+            <PoliciesPage data={data} actions={actions} />
+          )}
           {view === "documents" && (
-            <DocumentsPage data={data} team={team} changed={changed} />
+            <DocumentsPage data={data} team={false} changed={changed} />
           )}
           {view === "requests" && (
-            <RequestsPage data={data} team={team} select={setSelected} />
+            <RequestsPage data={data} team={false} select={setSelected} />
           )}
           {view === "account" && <AccountPage data={data} create={create} />}
-          {view === "access" && <AccessPage data={data} changed={changed} />}
-          {view === "branding" && <BrandSettings changed={changed} />}
-          {view === "delivery" && <DeliveryPage data={data} />}
           <footer className="cp-footer">
             <Shield size={14} />
-            <span>
-              {identity
-                ? identity.name
-                : team
-                  ? `Connected to ${data.agencyName} through OpenAMS.`
-                  : agency}
-            </span>
-            {identity && (
-              <>
-                <a href={`mailto:${identity.supportEmail}`}>
-                  Contact your team
-                </a>
-                <a href={identity.privacyUrl}>Privacy</a>
-                <a href={identity.termsUrl}>Terms</a>
-                {sourceUrl && (
-                  <a href={sourceUrl} rel="noreferrer">
-                    Software source
-                  </a>
-                )}
-              </>
-            )}
+            <span>{identity ? identity.name : agency}</span>
+            {links}
           </footer>
         </main>
         {composer && (
@@ -609,7 +484,7 @@ export function PortalApp({
               data.requests.find((r) => r.id === selected.id) || selected
             }
             data={data}
-            team={team}
+            team={false}
             onClose={() => setSelected(null)}
             onSaved={async () => {
               setSelected(null);

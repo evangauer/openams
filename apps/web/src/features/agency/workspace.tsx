@@ -19,6 +19,7 @@ import {
   ClipboardList,
   ClipboardPen,
   CirclePlay,
+  DoorOpen,
   Compass,
   FileCheck2,
   FolderOpen,
@@ -79,6 +80,7 @@ import { TeamPage } from "./team";
 import { PageHeader } from "./page-header";
 import { SuggestionBox } from "./suggestions";
 import { FormsView } from "./forms";
+import { PortalTeam } from "@/features/portal/portal-team";
 import { useAgencyTheme } from "./theme";
 import {
   PortalHome,
@@ -157,6 +159,7 @@ type View =
   | "audit"
   | "team"
   | "inbox"
+  | "portal"
   | "settings";
 const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "home", label: "My day", icon: Home },
@@ -166,6 +169,7 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "renewals", label: "Renewals", icon: RefreshCw },
   { view: "tasks", label: "Tasks", icon: CheckCheck },
   { view: "services", label: "Service requests", icon: ClipboardList },
+  { view: "portal", label: "Client portal", icon: DoorOpen },
   { view: "policies", label: "Policy terms", icon: Layers3 },
   { view: "policychanges", label: "Scheduled changes", icon: ClipboardList },
   { view: "certificates", label: "Certificates", icon: FileCheck2 },
@@ -390,8 +394,7 @@ export function AgencyWorkspace({
           .includes(query.toLowerCase()) ||
         (
           findAccount(book, recordAccount(record))?.data as
-            | { name?: string }
-            | undefined
+            { name?: string } | undefined
         )?.name
           ?.toLowerCase()
           .includes(query.toLowerCase())),
@@ -405,8 +408,7 @@ export function AgencyWorkspace({
   }
   function saved(records: AmsRecord[]) {
     const setup = records.find((r) => r.kind === "workspace") as
-      | AmsRecord<"workspace">
-      | undefined;
+      AmsRecord<"workspace"> | undefined;
     if (setup)
       setSession((previous) =>
         previous
@@ -742,7 +744,8 @@ export function AgencyWorkspace({
                       session.mailboxReviewEnabled &&
                       session.writableKinds.includes("correspondence"),
                     )) &&
-                  (item.view !== "forms" || Boolean(session.formsEnabled)),
+                  (item.view !== "forms" || Boolean(session.formsEnabled)) &&
+                  (item.view !== "portal" || Boolean(session.portalEnabled)),
               )}
               isCurrent={(target) =>
                 view === target ||
@@ -769,7 +772,8 @@ export function AgencyWorkspace({
                         session.mailboxReviewEnabled &&
                         session.writableKinds.includes("correspondence"),
                       )) &&
-                    (item.view !== "forms" || Boolean(session.formsEnabled)),
+                    (item.view !== "forms" || Boolean(session.formsEnabled)) &&
+                    (item.view !== "portal" || Boolean(session.portalEnabled)),
                 )
                 .map(({ view: target, label, icon: Icon }) => (
                   <button
@@ -800,12 +804,6 @@ export function AgencyWorkspace({
           )}
           {brand === "relay" && <RelayAgents session={session} />}
           <div className="agency-sidebar-bottom">
-            {session.portalEnabled && (
-              <Link className="agency-signout" href="/portal/team">
-                <UsersRound size={16} />
-                Client portal
-              </Link>
-            )}
             {brand === "relay" && (
               <div className="agency-connection">
                 <Sparkles size={16} />
@@ -1010,6 +1008,12 @@ export function AgencyWorkspace({
                     : [accountId, accountTab].filter(Boolean)
                 }
                 navigate={navigate}
+              />
+            ) : view === "portal" && session.portalEnabled ? (
+              <PortalTeam
+                route={accountId || ""}
+                navigate={navigate}
+                hosted={Boolean(hosted)}
               />
             ) : view === "team" ? (
               <TeamPage

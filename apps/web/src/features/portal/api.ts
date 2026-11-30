@@ -114,19 +114,14 @@ export function portalUrl(url: string) {
 }
 export type RequestKind = keyof typeof kindLabels;
 export type View =
-  | "overview"
-  | "policies"
-  | "documents"
-  | "requests"
-  | "account"
-  | "branding"
-  | "delivery"
-  | "access";
+  "overview" | "policies" | "documents" | "requests" | "account";
 export type NewRequest = { kind: RequestKind; policyId?: string };
 export type PortalActions = {
   navigate: (view: View) => void;
   create: (input: NewRequest) => void;
   select: (request: PortalRequest) => void;
+  /** Reloads the portal, then shows a confirmation. */
+  changed: (message: string) => Promise<void>;
 };
 export const accountName = (data: PortalSnapshot, id: string) =>
   data.accounts.find((a) => a.id === id)?.name || "Account";

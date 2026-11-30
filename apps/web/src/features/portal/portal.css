@@ -1,5 +1,6 @@
 .cp-app,
 .cp-login,
+.cp-embedded,
 .cp-drawer {
   --cp-ink: #16181d;
   --cp-muted: #5b6170;
@@ -16,6 +17,20 @@
 .cp-app {
   min-height: 100vh;
   background: var(--cp-canvas);
+}
+/* Inside the OpenAMS workspace the portal's staff pages follow the agency's color scheme. */
+.cp-embedded,
+.cp-drawer[data-accent="workspace"] {
+  --cp-ink: var(--s-ink, #16181d);
+  --cp-muted: var(--s-subtle, #5b6170);
+  --cp-canvas: var(--s-canvas, #f3f1ec);
+  --cp-border: var(--s-line, #e6e3dc);
+  --cp-soft: var(--s-soft, #fdf4d2);
+  --cp-accent: var(--s-accent, #f7cc2e);
+  --cp-link: var(--s-accent-ink, #6b5000);
+}
+.cp-embedded {
+  margin-top: 22px;
 }
 .cp-app[data-accent="ocean"],
 .cp-login[data-accent="ocean"],
