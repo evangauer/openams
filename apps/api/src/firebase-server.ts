@@ -397,8 +397,10 @@ app.post(
       return;
     }
     try {
-      const mail = await portalOutbox?.run(portalSettings.agencies, 60000);
-      const uploads = await portalUploads?.run(portalSettings.agencies, 120000);
+      // Leave room for the final in-flight send (45s) and scan (60s), plus
+      // database work, before the scheduler/proxy's 240-second deadline.
+      const mail = await portalOutbox?.run(portalSettings.agencies, 30000);
+      const uploads = await portalUploads?.run(portalSettings.agencies, 60000);
       const result = { mail, uploads };
       console.info(JSON.stringify({ event: "portal_worker_run", ...result }));
       res.setHeader("Cache-Control", "no-store");
