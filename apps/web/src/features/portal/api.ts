@@ -51,7 +51,7 @@ export class PortalApiError extends Error {
   }
 }
 export async function api<T>(url: string, input?: unknown): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(portalUrl(url), {
     method: input === undefined ? "GET" : "POST",
     headers:
       input === undefined ? undefined : { "Content-Type": "application/json" },
@@ -68,7 +68,7 @@ export async function api<T>(url: string, input?: unknown): Promise<T> {
 }
 export async function download(id: string, team: boolean, name: string) {
   const res = await fetch(
-    `/api/${team ? "agency" : "portal"}/documents/${id}/content`,
+    portalUrl(`/api/${team ? "agency" : "portal"}/documents/${id}/content`),
   );
   if (!res.ok) {
     const data = await res.json();
@@ -81,6 +81,18 @@ export async function download(id: string, team: boolean, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+/** The API resolves this public address before checking its session's tenant. */
+export function portalUrl(url: string) {
+  const site =
+    typeof window === "undefined"
+      ? null
+      : /^\/portal\/([a-z][a-z0-9-]{2,39})$/.exec(
+          window.location.pathname,
+        )?.[1];
+  return site && site !== "team" && url.startsWith("/api/portal/")
+    ? url.replace("/api/portal/", `/api/portal/${site}/`)
+    : url;
+}
 export type RequestKind = keyof typeof kindLabels;
 export type View =
   | "overview"
@@ -88,6 +100,7 @@ export type View =
   | "documents"
   | "requests"
   | "account"
+  | "branding"
   | "access";
 export type NewRequest = { kind: RequestKind; policyId?: string };
 export type PortalActions = {

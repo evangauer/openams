@@ -237,7 +237,7 @@ export function DocumentsPage({
               ),
             )}
           </select>
-          {!team && (
+          {!team && (!data.portal || data.portal.uploads) && (
             <label className="cp-button cp-upload-label">
               <Upload size={16} />
               Choose a file
@@ -369,7 +369,9 @@ export function DocumentsPage({
       <p className="cp-help-text">
         {team
           ? "Only files explicitly shared here are visible to clients. Unsharing also removes download access."
-          : "PDF, images, text, CSV, email, Word, and Excel files · Up to 20 MB each"}
+          : data.portal && !data.portal.uploads
+            ? "Need to send a file? Contact your agency for its secure upload instructions."
+            : "PDF, images, text, CSV, email, Word, and Excel files · Up to 20 MB each"}
       </p>
     </>
   );
@@ -394,7 +396,7 @@ export function AccessPage({
     setBusy(true);
     setError("");
     try {
-      const result = await api<{ token: string }>(
+      const result = await api<{ token: string; url?: string }>(
         "/api/agency/portal/invitations",
         {
           accountId: form.get("accountId"),
@@ -402,9 +404,11 @@ export function AccessPage({
           email: form.get("email"),
         },
       );
-      setLink(`${window.location.origin}/portal#invite=${result.token}`);
+      setLink(
+        result.url || `${window.location.origin}/portal#invite=${result.token}`,
+      );
       await changed(
-        "Invitation created. Copy the link to open the client’s account locally.",
+        "Invitation created. Share the link directly with the invited contact.",
       );
     } catch (e) {
       setError((e as Error).message);
@@ -509,8 +513,10 @@ export function AccessPage({
         )}
       </div>
       <p className="cp-help-text">
-        Invitation links are single use and expire in 24 hours. Local access
-        expires after 30 days; sessions after 12 hours. No email is sent.
+        {data.portal
+          ? "Invitation links are single use and expire in 24 hours. Clients verify their email before accessing an account. Inviting the same email again replaces its previous access to that account. Access expires after one year; sessions after eight hours."
+          : "Invitation links are single use and expire in 24 hours. Local access expires after 30 days; sessions after 12 hours."}{" "}
+        No invitation email is sent automatically.
       </p>
       {open && (
         <Drawer
@@ -526,8 +532,9 @@ export function AccessPage({
                 <Link2 size={30} />
               </span>
               <p>
-                Copy this single-use link. It opens on this computer while the
-                local app is running.
+                {data.portal
+                  ? "Share this single-use link with the invited contact. They must verify the invited email address to accept it."
+                  : "Copy this single-use link. It opens on this computer while the local app is running."}
               </p>
               <label>
                 Invitation link
@@ -557,8 +564,7 @@ export function AccessPage({
                 </p>
               )}
               <p className="cp-muted">
-                The link is shown only now. Your client’s email is recorded for
-                identification; no invitation email has been sent.
+                The link is shown only now. No invitation email has been sent.
               </p>
             </div>
           ) : (

@@ -112,6 +112,21 @@ export async function sendSignInLink(email: string, addPhone = false) {
   remember(email);
 }
 
+/** Portal links return to their agency; no staff session or phone setup is involved. */
+export async function sendPortalSignInLink(
+  email: string,
+  site: string,
+  invitation?: string,
+) {
+  if (!/^[a-z][a-z0-9-]{2,39}$/.test(site) || site === "team")
+    throw new Error("Invalid portal address.");
+  await sendSignInLinkToEmail(firebase().auth, email, {
+    url: `${window.location.origin}/portal/${site}${invitation ? `#invite=${encodeURIComponent(invitation)}` : ""}`,
+    handleCodeInApp: true,
+  });
+}
+type PortalSignIn = { endpoint: string; invitation?: string; issuer: string };
+
 /** True when the deployment emailed the link itself; false means ask Firebase. */
 async function sentByDeployment(email: string, phoneSetup: boolean): Promise<boolean> {
   const { appCheck } = firebase();
@@ -260,14 +275,14 @@ export async function startTextSignIn(number: string, container: HTMLElement): P
 }
 
 /** Exchanges the signed-in user's ID token for the server session cookie. */
-async function exchange(user: User, appCheck: AppCheck | null): Promise<"ok" | "enroll" | "code"> {
+async function exchange(user: User, appCheck: AppCheck | null, portal?: PortalSignIn): Promise<"ok" | "enroll" | "code"> {
   const idToken = await user.getIdToken(true);
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (appCheck) headers["X-Firebase-AppCheck"] = (await getToken(appCheck, false)).token;
-  const response = await fetch("/api/auth/session", {
+  const response = await fetch(portal?.endpoint ?? "/api/auth/session", {
     method: "POST",
     headers,
-    body: JSON.stringify({ idToken }),
+    body: JSON.stringify({ idToken, ...(portal?.invitation ? { invitation: portal.invitation } : {}) }),
     cache: "no-store",
   });
   if (response.ok) return "ok";
@@ -288,12 +303,12 @@ const sixDigits = (code: string) => {
  * deployment requires one, exchanges the ID token for the server session cookie, then
  * signs the client SDK out again. Nothing is kept in the browser but the cookie.
  */
-export async function completeSignIn(email: string, href: string): Promise<SignInStep> {
+export async function completeSignIn(email: string, href: string, portal?: PortalSignIn): Promise<SignInStep> {
   const { auth, appCheck } = firebase();
-  const addPhone = documentSmsSignin() && phoneSetupRequested(href);
+  const addPhone = !portal && documentSmsSignin() && phoneSetupRequested(href);
   const end = async () => {
     await signOut(auth).catch(() => undefined);
-    remember(null);
+    if (!portal) remember(null);
   };
   const guard = (step: () => Promise<SignInStep>) => async () => {
     try {
@@ -308,7 +323,7 @@ export async function completeSignIn(email: string, href: string): Promise<SignI
     }
   };
   const finish = async (user: User, offerPhone = true): Promise<SignInStep> => {
-    const result = await exchange(user, appCheck);
+    const result = await exchange(user, appCheck, portal);
     if (result === "ok") {
       if (addPhone && offerPhone) {
         if (!user.emailVerified || !user.email) throw new SignInRefused("Verify your email before adding text sign-in.");
@@ -345,14 +360,14 @@ export async function completeSignIn(email: string, href: string): Promise<SignI
     const secret = await TotpMultiFactorGenerator.generateSecret(await multiFactor(user).getSession());
     return {
       kind: "enroll",
-      otpauthUrl: secret.generateQrCodeUrl(user.email ?? email, `OpenAMS (${window.location.hostname})`),
+      otpauthUrl: secret.generateQrCodeUrl(user.email ?? email, portal?.issuer ?? `OpenAMS (${window.location.hostname})`),
       secretKey: secret.secretKey,
       submit: (code) =>
         guard(async () => {
           await multiFactor(user).enroll(TotpMultiFactorGenerator.assertionForEnrollment(secret, sixDigits(code)), "Authenticator app");
           // Enrolling proves the factor, so the refreshed token normally carries it. If
           // not, the person signs in again with a new link and their code.
-          const after = await exchange(user, appCheck);
+          const after = await exchange(user, appCheck, portal);
           return after === "ok" ? { kind: "done" } : { kind: "again" };
         })(),
     };

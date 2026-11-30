@@ -49,33 +49,25 @@ and [setup guide](https://gbu.gloveboxapp.com/knowledge/gloveboxs-white-label-cl
 
 ## What the code provides today
 
-These are source and local-test findings, not evidence of a deployed production portal.
+The [hosted candidate guide](hosted-client-portal.md) is the source of truth for
+implemented behavior, configuration, limits, and remaining gates. Local implementation
+and emulator tests do not establish a deployed production portal.
 
-| Area | Present foundation | Work still required |
+| Area | Implemented candidate | Work still required |
 | --- | --- | --- |
-| Client interface | Responsive policies, documents, requests, conversations, and account view | Agency branding across entry, metadata, emails, and installation |
-| Agency workflow | Service inbox, assignment, replies, document sharing, access revocation | Connect the work to the team's normal service queue and notifications |
-| Client access | Hashed, single-use invitations and account-scoped local sessions | Verify the invited person's identity; hosted sessions, recovery, and access lifecycle |
-| Portal persistence | SQLite grants, conversations, shares, retry receipts, and audit | Hosted adapter, bounded queries, indexes, concurrency, and migrations |
-| Core AMS identity | Hosted staff sign-in, MFA option, membership, role checks, and revocation | A separate client principal and account-grant model; staff membership is not client access |
-| Core AMS storage | Hosted record and object-storage adapters | Wire in the portal; quarantine and scan uploads before making them available |
-| Email | Staff sign-in and invitation mail helpers | Agency-branded client templates and durable delivery/retry tracking |
-| Operations | Deployment runbooks, health/status interfaces, and limits | Portal staging, production deployment, restore drill, monitoring, rollback, and pilot acceptance |
-| Phone URL | Temporary gateway to a fictional local instance | Stable hosting independent of a developer's computer |
+| Client interface | Responsive policies, documents, requests, conversations, account view | Full accessibility and real agency acceptance |
+| Branding | Agency settings, pre-login branding, metadata, PNG icons and manifest | Branded mail, custom domains and version rollback |
+| Agency workflow | Service inbox, assignment, replies, sharing and access revocation | Native service-queue integration and notifications |
+| Client access | Verified identity plus invitation; issuer/subject binding; multiple account grants; separate sessions | Recovery policy, invitation delivery/replacement and deployed MFA acceptance |
+| Portal persistence | Firestore transactions, receipts, audit, scoped and bounded reads | Pagination for larger agencies, retention/export procedures and restore drill |
+| Documents | Explicit sharing and authorized integrity-checked downloads | Hosted uploads remain disabled pending scanning and recovery |
+| Operations | Default-off rollout with explicit agency selection; isolation tests in CI | Cloud deployment, monitoring, delivery and pilot acceptance |
+| Phone URL | Temporary gateway to fictional local data | Stable hosting independent of a developer's computer |
 
-Relevant source boundaries:
-
-- [Client contracts](../packages/contracts/src/portal.ts) currently expose `agencyName`,
-  without a complete public brand configuration.
-- [Portal persistence](../apps/api/src/portal-store.ts) depends directly on SQLite.
-- [Portal routes](../apps/api/src/portal-routes.ts) use that concrete store. The snapshot
-  loads collections before filtering; production must use account-scoped, paginated queries.
-- [Client web proxy](../apps/web/src/app/api/portal/[...path]/route.ts) deliberately
-  requires the local portal mode. Removing that guard is not a hosted implementation.
-- [Hosted API composition](../apps/api/src/firebase-server.ts) has the core hosted
-  adapters and staff identity, but does not compose the portal.
-- [Staff identity](hosted-identity.md) currently assumes one agency membership per user.
-  Client account permissions must not be implemented by adding clients as staff members.
+Product capabilities remain in this public repository. Provisioning, cross-agency
+operations, billing, deployment evidence, and hosted release controls belong outside it.
+Generic optional configuration is the only connection to those systems. Clients are
+never added to the staff membership model to gain portal access.
 
 ## Branding architecture
 
@@ -140,10 +132,11 @@ sign-out, device/session revocation, and recovery. Choose and test the MFA requi
 for staff and clients before admitting real data. Access grants should have an explicit
 business lifecycle rather than inheriting the demo's fixed 30-day lifetime.
 
-For the initial pilot, keep the existing default of one agency per deployment, running
-the same release with different configuration. This is a deployment choice, not a code
-fork. The design can also support multiple agencies in one runtime, but that requires
-explicit hostname routing and additional isolation tests; do not silently enable open signup.
+The candidate supports a shared runtime with isolated agencies. Each published portal
+has a reserved path on the configured HTTPS origin; both the path's agency and the
+session's agency must agree. The same adapter also supports a single-agency deployment.
+Portal enablement does not turn on open signup. A deployment explicitly selects the
+agencies admitted to its pilot.
 
 Default agency subdomains can precede custom domains. Activate a custom domain only
 after ownership verification and certificate readiness. Reject unknown hosts, verify
@@ -285,8 +278,8 @@ a billing link must never be displayed as a completed payment.
 | Operations | Named support/security owners, recovery and capacity targets | Stage 6 sign-off |
 | Shared product name | Keep configurable | Needed only when launching a shared front door or store listing |
 
-The first implementation slice is Stage 1, demonstrated with two fictional agencies.
-Hosted persistence and client identity then establish the foundation for a real pilot.
+The candidate implements the branding, hosted persistence, and verified-access
+foundation. See the hosted guide for its exact supported scope and remaining work.
 Work remaining in each stage should retain its acceptance criterion until evidence for
 the exact candidate exists; documentation, passing local tests, deployment, and pilot
 acceptance are separate states.

@@ -1,11 +1,14 @@
-# Local client portal
+# Client portal
 
 The portal is a two-sided service workspace inside OpenAMS. Clients see their account,
 policies, shared documents, and request conversations. Agency staff use a service inbox
 to assign requests, reply, change status, share files, and manage client access.
 
-This first build runs locally against real persisted OpenAMS records. It is not a
-hosted client-access release. No payment, carrier, notification, or email service is connected.
+The local evaluation runs against persisted fictional OpenAMS records. An optional
+[hosted portal candidate](hosted-client-portal.md) adds verified client identity,
+Firestore persistence, agency branding, and installable web-app metadata. It remains
+off by default and requires staging acceptance before real client use. Payment,
+carrier, and service-notification integrations are not connected.
 
 See the [white label and production plan](portal-production-plan.md) for agency branding,
 hosted client access, mobile distribution, implementation stages, and launch criteria.
@@ -76,7 +79,7 @@ The gateway integration test runs with `npm test`, or directly with
 The UI refreshes on navigation, focus, and every 15 seconds while visible. Concurrent
 updates use record versions; an older draft cannot overwrite a newer conversation.
 
-## Implemented boundaries
+## Local evaluation boundaries
 
 - Client sessions are separate from staff sessions. Clients cannot call staff APIs.
 - A server-side grant determines the agency and account. No client-supplied account
@@ -95,8 +98,8 @@ updates use record versions; an older draft cannot overwrite a newer conversatio
   connection, transactions, version checks, retry receipts, and a portal audit table.
 - File uploads use the existing AMS file verification and immutable storage. The
   original AMS audit records attribute uploads to the portal contact.
-- The new endpoints are disabled outside the explicit local portal launcher. No
-  Firebase/hosted access adapter is installed by this change.
+- Local demo entry is disabled outside the explicit local portal launcher. The
+  optional hosted adapter uses verified identity and its own secure session cookies.
 
 Portal conversations currently live in their own service inbox. They are not silently
 copied into the existing AMS service-request list. Policy changes, account edits, and
@@ -119,9 +122,9 @@ Reviewed November 29, 2026, against vendor documentation:
 The local build covers the shared account/document/request workflow, including the
 staff side, rather than claiming complete competitor parity. The remaining work is:
 
-1. **Hosted identity and access:** verified client identity, recovery/MFA decisions,
-   invitation delivery, durable hosted portal storage, abuse controls, retention, and
-   tenant/account lifecycle tests. Local test-role entry must never become hosted login.
+1. **Hosted acceptance:** exercise the implemented identity, persistence, and branding
+   against the deployed candidate. Complete recovery/MFA policy, branded invitation
+   delivery, retention, large-agency pagination, and operational acceptance.
 2. **Servicing integration:** link portal requests to native AMS services/tasks and
    renewal intake, and connect claim notices to the existing claim-review workflow.
 3. **Document fulfillment:** staff-reviewed certificate delivery using authorized forms,
@@ -129,8 +132,8 @@ staff side, rather than claiming complete competitor parity. The remaining work 
    The portal never fabricates issued certificates or legal ID cards.
 4. **Billing and carriers:** vetted payment/claim destinations or integrations, clear
    direct-bill versus agency-bill behavior, and confirmations backed by provider evidence.
-5. **Account administration:** multiple authorized accounts per contact, finer client
-   permissions, agency branding preferences, and notification settings.
+5. **Account administration:** the hosted candidate supports multiple authorized
+   accounts and agency branding; finer client permissions and notification settings remain.
 6. **Broader customer workflows:** e-signature, renewal questionnaires, native mobile or
    installable-app evaluation, accessibility audit, and actual agency/client trials.
 

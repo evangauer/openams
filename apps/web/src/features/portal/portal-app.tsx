@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Shield,
+  Palette,
   Users,
   UserRound,
   X,
@@ -28,6 +29,10 @@ import {
 import { ClientOverview, AccountPage, PoliciesPage } from "./client-pages";
 import { DocumentsPage, RequestsPage, AccessPage } from "./service-pages";
 import { RequestComposer, RequestConversation } from "./request-panels";
+import type { PortalBrand } from "@openams/contracts";
+import { PortalSignIn } from "./portal-sign-in";
+import { BrandSettings } from "./brand-settings";
+import { PortalAccent } from "./portal-theme";
 import "./portal.css";
 
 const clientNav = [
@@ -45,9 +50,13 @@ const teamNav = [
 export function PortalApp({
   team = false,
   phonePreview = false,
+  hosted = false,
+  brand,
 }: {
   team?: boolean;
   phonePreview?: boolean;
+  hosted?: boolean;
+  brand?: PortalBrand;
 }) {
   const [data, setData] = useState<PortalSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,6 +67,10 @@ export function PortalApp({
   const [menu, setMenu] = useState(false);
   const [composer, setComposer] = useState<NewRequest | null>(null);
   const [selected, setSelected] = useState<PortalRequest | null>(null);
+  const [availableAccounts, setAvailableAccounts] = useState<
+    { grantId: string; accountId: string; name: string }[]
+  >([]);
+  const [switching, setSwitching] = useState(false);
   const base = `/api/${team ? "agency/portal" : "portal"}`;
   const entry = useRef<Promise<void> | null>(null);
   const loadSequence = useRef(0);
@@ -72,11 +85,14 @@ export function PortalApp({
       return result;
     } catch (e) {
       if (sequence !== loadSequence.current) return null;
-      if (e instanceof PortalApiError && e.status === 401) {
+      if (e instanceof PortalApiError && [401, 403, 404].includes(e.status)) {
         setSignedOut(true);
         setData(null);
         setSelected(null);
         setComposer(null);
+        setAvailableAccounts([]);
+        setNotice("");
+        setError(e.status === 401 ? "" : e.message);
       } else
         setError(e instanceof Error ? e.message : "Unable to load the portal.");
       return null;
@@ -87,6 +103,16 @@ export function PortalApp({
   useEffect(() => {
     let active = true;
     async function start() {
+      if (
+        hosted &&
+        !team &&
+        (window.location.hash.includes("invite=") ||
+          new URLSearchParams(window.location.search).has("oobCode"))
+      ) {
+        setLoading(false);
+        setSignedOut(true);
+        return;
+      }
       if (!entry.current)
         entry.current = (async () => {
           const token = team
@@ -114,7 +140,21 @@ export function PortalApp({
     return () => {
       active = false;
     };
-  }, [team, refresh]);
+  }, [team, hosted, refresh]);
+  useEffect(() => {
+    if (!hosted || team || !data) return;
+    let active = true;
+    api<{ accounts: typeof availableAccounts }>("/api/portal/accounts")
+      .then((result) => {
+        if (active) setAvailableAccounts(result.accounts);
+      })
+      .catch(() => {
+        /* The main refresh reports session failures. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [hosted, team, Boolean(data)]);
   useEffect(() => {
     if (!data) return;
     const onFocus = () => {
@@ -152,6 +192,10 @@ export function PortalApp({
       await api("/api/portal/logout", {});
       loadSequence.current++;
       setData(null);
+      setSelected(null);
+      setComposer(null);
+      setAvailableAccounts([]);
+      setNotice("");
       setSignedOut(true);
     } catch (e) {
       setError((e as Error).message);
@@ -168,14 +212,28 @@ export function PortalApp({
     await refresh();
     setNotice(message);
   };
+  const identity = data?.portal?.brand || brand;
+  const mark = (
+    <>
+      {identity?.logo ? (
+        <img src={identity.logo} width="36" height="36" alt="" />
+      ) : identity ? (
+        <span className="cp-brand-monogram">
+          {initials(identity.shortName)}
+        </span>
+      ) : (
+        <img src="/brand/openams-mark.svg" width="36" height="36" alt="" />
+      )}
+      <strong>
+        {identity?.shortName || (hosted && !team ? "Client portal" : "OpenAMS")}
+      </strong>
+    </>
+  );
   if (!data)
     return (
-      <main className="cp-login">
+      <main className="cp-login" data-accent={identity?.accent}>
         <div className="cp-login-box">
-          <div className="cp-brand">
-            <img src="/brand/openams-mark.svg" width="36" height="36" alt="" />
-            <strong>OpenAMS</strong>
-          </div>
+          <div className="cp-brand">{mark}</div>
           <h1>
             {team
               ? "A little closer to your clients."
@@ -193,6 +251,18 @@ export function PortalApp({
           )}
           {loading ? (
             <p role="status">Opening your workspace…</p>
+          ) : hosted ? (
+            brand ? (
+              <PortalSignIn brand={brand} onDone={refresh} />
+            ) : (
+              <p>
+                {team ? (
+                  <a href="/">Sign in to your agency workspace</a>
+                ) : (
+                  "Open the portal address or invitation shared by your insurance team."
+                )}
+              </p>
+            )
           ) : (
             <>
               <button
@@ -208,7 +278,8 @@ export function PortalApp({
                 {signedOut && !team && !phonePreview
                   ? "Have an invitation? Open the link your agency shared with you. "
                   : ""}
-                {phonePreview ? "Private" : "Local"} preview with fictional records.
+                {phonePreview ? "Private" : "Local"} preview with fictional
+                records.
               </small>
               {!phonePreview && (
                 <a href={team ? "/portal" : "/portal/team"}>
@@ -219,6 +290,13 @@ export function PortalApp({
                 </a>
               )}
             </>
+          )}
+          {identity && (
+            <div className="cp-login-links">
+              <a href={`mailto:${identity.supportEmail}`}>Contact your team</a>
+              <a href={identity.privacyUrl}>Privacy</a>
+              <a href={identity.termsUrl}>Terms</a>
+            </div>
           )}
         </div>
       </main>
@@ -236,13 +314,15 @@ export function PortalApp({
           : "Your requests"
         : view === "access"
           ? "Client access"
-          : view === "documents"
-            ? team
-              ? "Shared documents"
-              : "Your documents"
-            : view === "account"
-              ? "Your account"
-              : "Your policies";
+          : view === "branding"
+            ? "Your portal"
+            : view === "documents"
+              ? team
+                ? "Shared documents"
+                : "Your documents"
+              : view === "account"
+                ? "Your account"
+                : "Your policies";
   const subtitles: Record<View, string> = {
     overview: "Your insurance, all in one place.",
     policies: "The details that matter. Always close at hand.",
@@ -254,176 +334,251 @@ export function PortalApp({
       : "A direct line to your agency, with a clear next step.",
     account: "Your information and the people looking after it.",
     access: "Invite clients to their own account. Stay in control of access.",
+    branding: "Make the client experience your own.",
   };
   return (
-    <div className="cp-app">
-      <a className="cp-skip" href="#portal-main">
-        Skip to content
-      </a>
-      <button
-        className="cp-mobile-toggle cp-icon-button"
-        onClick={() => setMenu(!menu)}
-        aria-expanded={menu}
-        aria-controls="portal-nav"
-        aria-label={menu ? "Close navigation" : "Open navigation"}
+    <PortalAccent.Provider value={identity?.accent || "saffron"}>
+      <div
+        className="cp-app"
+        data-accent={identity?.accent}
+        data-hosted={hosted || undefined}
       >
-        {menu ? <X /> : <Menu />}
-      </button>
-      {menu && (
-        <button
-          className="cp-nav-shade"
-          aria-label="Close navigation"
-          onClick={() => setMenu(false)}
-        />
-      )}
-      <aside
-        id="portal-nav"
-        className={`cp-sidebar ${menu ? "cp-nav-open" : ""}`}
-      >
-        <a className="cp-brand" href={team ? "/portal/team" : "/portal"}>
-          <img src="/brand/openams-mark.svg" width="36" height="36" alt="" />
-          <strong>OpenAMS</strong>
+        <a className="cp-skip" href="#portal-main">
+          Skip to content
         </a>
-        <div className="cp-agency">
-          <Building2 size={21} />
-          <div>
-            <strong>{data.agencyName.replace(/\s*·\s*Demo$/, "")}</strong>
-            <span>{team ? "Agency workspace" : "Client portal"}</span>
-          </div>
-        </div>
-        <nav aria-label="Portal navigation">
-          {(team ? teamNav : clientNav).map((item) => (
-            <button
-              key={item.id}
-              aria-current={view === item.id ? "page" : undefined}
-              onClick={() => navigate(item.id)}
-            >
-              <item.icon size={20} />
-              <span>{item.label}</span>
-              {item.id === "requests" && pending > 0 && <b>{pending}</b>}
-            </button>
-          ))}
-        </nav>
-        {team && (
-          <a className="cp-back" href="/">
-            <ArrowLeft size={16} />
-            Back to OpenAMS
-          </a>
-        )}
-        <div className="cp-sidebar-bottom">
-          <span className="cp-avatar">{initials(person)}</span>
-          <div>
-            <strong>{person}</strong>
-            <small>{team ? "Agency team" : "Account contact"}</small>
-          </div>
+        <button
+          className="cp-mobile-toggle cp-icon-button"
+          onClick={() => setMenu(!menu)}
+          aria-expanded={menu}
+          aria-controls="portal-nav"
+          aria-label={menu ? "Close navigation" : "Open navigation"}
+        >
+          {menu ? <X /> : <Menu />}
+        </button>
+        {menu && (
           <button
-            className="cp-icon-button"
-            onClick={() => void signOut()}
-            aria-label={team ? "Return to OpenAMS" : "Sign out"}
+            className="cp-nav-shade"
+            aria-label="Close navigation"
+            onClick={() => setMenu(false)}
+          />
+        )}
+        <aside
+          id="portal-nav"
+          className={`cp-sidebar ${menu ? "cp-nav-open" : ""}`}
+        >
+          <a
+            className="cp-brand"
+            href={
+              team
+                ? "/portal/team"
+                : identity
+                  ? `/portal/${identity.site}`
+                  : "/portal"
+            }
           >
-            <LogOut size={18} />
-          </button>
-        </div>
-      </aside>
-      <main id="portal-main" className="cp-main">
-        <div className="cp-environment">
-          <span>{phonePreview ? "Private" : "Local"} preview · Fictional agency</span>
-          {!phonePreview && (
-            <a href={team ? "/portal" : "/portal/team"}>
-              {team ? "Client view" : "Team workspace"}
-              <ArrowUpRight size={13} />
-            </a>
-          )}
-        </div>
-        <header className="cp-page-header">
-          <div>
-            <h1>{title}</h1>
-            <p>{subtitles[view]}</p>
+            {mark}
+          </a>
+          <div className="cp-agency">
+            <Building2 size={21} />
+            <div>
+              <strong>{data.agencyName.replace(/\s*·\s*Demo$/, "")}</strong>
+              <span>{team ? "Agency workspace" : "Client portal"}</span>
+            </div>
           </div>
-          <div className="cp-header-actions">
-            <button
-              className="cp-icon-button"
-              aria-label="Refresh workspace"
-              onClick={() => void refresh()}
-            >
-              <RefreshCw size={17} />
-            </button>
-            {!team && (
-              <button
-                className="cp-button cp-primary"
-                onClick={() => setComposer({ kind: "message" })}
+          {!team && availableAccounts.length > 1 && (
+            <label className="cp-account-picker">
+              Your account
+              <select
+                disabled={switching}
+                value={
+                  availableAccounts.find(
+                    (a) => a.accountId === data.accounts[0]?.id,
+                  )?.grantId || ""
+                }
+                onChange={(e) => {
+                  const grantId = e.target.value;
+                  setSwitching(true);
+                  setSelected(null);
+                  setComposer(null);
+                  void api("/api/portal/account", { grantId })
+                    .then(() => refresh())
+                    .catch((err: Error) => setError(err.message))
+                    .finally(() => setSwitching(false));
+                }}
               >
-                <Plus size={18} />
-                New request
+                {availableAccounts.map((a) => (
+                  <option key={a.grantId} value={a.grantId}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <nav aria-label="Portal navigation">
+            {(team ? teamNav : clientNav).map((item) => (
+              <button
+                key={item.id}
+                aria-current={view === item.id ? "page" : undefined}
+                onClick={() => navigate(item.id)}
+              >
+                <item.icon size={20} />
+                <span>{item.label}</span>
+                {item.id === "requests" && pending > 0 && <b>{pending}</b>}
+              </button>
+            ))}
+            {hosted && team && data.actor?.role === "admin" && (
+              <button
+                aria-current={view === "branding" ? "page" : undefined}
+                onClick={() => navigate("branding")}
+              >
+                <Palette size={20} />
+                <span>Portal settings</span>
               </button>
             )}
-          </div>
-        </header>
-        {error && (
-          <div className="cp-error" role="alert">
-            {error}
-            <button onClick={() => void refresh()}>Try again</button>
-          </div>
-        )}
-        {notice && (
-          <div className="cp-notice" role="status">
-            {notice}
+          </nav>
+          {team && (
+            <a className="cp-back" href="/">
+              <ArrowLeft size={16} />
+              Back to OpenAMS
+            </a>
+          )}
+          <div className="cp-sidebar-bottom">
+            <span className="cp-avatar">{initials(person)}</span>
+            <div>
+              <strong>{person}</strong>
+              <small>{team ? "Agency team" : "Account contact"}</small>
+            </div>
             <button
               className="cp-icon-button"
-              aria-label="Dismiss notice"
-              onClick={() => setNotice("")}
+              onClick={() => void signOut()}
+              aria-label={team ? "Return to OpenAMS" : "Sign out"}
             >
-              <X size={16} />
+              <LogOut size={18} />
             </button>
           </div>
+        </aside>
+        <main id="portal-main" className="cp-main">
+          {!hosted && (
+            <div className="cp-environment">
+              <span>
+                {phonePreview ? "Private" : "Local"} preview · Fictional agency
+              </span>
+              {!phonePreview && (
+                <a href={team ? "/portal" : "/portal/team"}>
+                  {team ? "Client view" : "Team workspace"}
+                  <ArrowUpRight size={13} />
+                </a>
+              )}
+            </div>
+          )}
+          <header className="cp-page-header">
+            <div>
+              <h1>{title}</h1>
+              <p>{subtitles[view]}</p>
+            </div>
+            <div className="cp-header-actions">
+              <button
+                className="cp-icon-button"
+                aria-label="Refresh workspace"
+                onClick={() => void refresh()}
+              >
+                <RefreshCw size={17} />
+              </button>
+              {!team && (
+                <button
+                  className="cp-button cp-primary"
+                  onClick={() => setComposer({ kind: "message" })}
+                >
+                  <Plus size={18} />
+                  New request
+                </button>
+              )}
+            </div>
+          </header>
+          {error && (
+            <div className="cp-error" role="alert">
+              {error}
+              <button onClick={() => void refresh()}>Try again</button>
+            </div>
+          )}
+          {notice && (
+            <div className="cp-notice" role="status">
+              {notice}
+              <button
+                className="cp-icon-button"
+                aria-label="Dismiss notice"
+                onClick={() => setNotice("")}
+              >
+                <X size={16} />
+              </button>
+            </div>
+          )}
+          {view === "overview" && (
+            <ClientOverview data={data} actions={actions} />
+          )}
+          {view === "policies" && (
+            <PoliciesPage data={data} create={setComposer} />
+          )}
+          {view === "documents" && (
+            <DocumentsPage data={data} team={team} changed={changed} />
+          )}
+          {view === "requests" && (
+            <RequestsPage data={data} team={team} select={setSelected} />
+          )}
+          {view === "account" && (
+            <AccountPage data={data} create={setComposer} />
+          )}
+          {view === "access" && <AccessPage data={data} changed={changed} />}
+          {view === "branding" && <BrandSettings changed={changed} />}
+          <footer className="cp-footer">
+            <Shield size={14} />
+            <span>
+              {identity
+                ? identity.name
+                : `Connected to ${data.agencyName} through OpenAMS.`}
+            </span>
+            {identity && (
+              <>
+                <a href={`mailto:${identity.supportEmail}`}>
+                  Contact your team
+                </a>
+                <a href={identity.privacyUrl}>Privacy</a>
+                <a href={identity.termsUrl}>Terms</a>
+              </>
+            )}
+          </footer>
+        </main>
+        {composer && (
+          <RequestComposer
+            input={composer}
+            policies={data.policies}
+            onClose={() => setComposer(null)}
+            onSaved={async (request) => {
+              setComposer(null);
+              await changed(
+                "Your request is with your agency. You can follow its progress here.",
+              );
+              setView("requests");
+              setSelected(request);
+            }}
+          />
         )}
-        {view === "overview" && (
-          <ClientOverview data={data} actions={actions} />
+        {selected && (
+          <RequestConversation
+            key={selected.id}
+            request={
+              data.requests.find((r) => r.id === selected.id) || selected
+            }
+            data={data}
+            team={team}
+            onClose={() => setSelected(null)}
+            onSaved={async () => {
+              setSelected(null);
+              await changed("Your update has been saved.");
+            }}
+          />
         )}
-        {view === "policies" && (
-          <PoliciesPage data={data} create={setComposer} />
-        )}
-        {view === "documents" && (
-          <DocumentsPage data={data} team={team} changed={changed} />
-        )}
-        {view === "requests" && (
-          <RequestsPage data={data} team={team} select={setSelected} />
-        )}
-        {view === "account" && <AccountPage data={data} create={setComposer} />}
-        {view === "access" && <AccessPage data={data} changed={changed} />}
-        <footer className="cp-footer">
-          <Shield size={14} />
-          <span>Connected to {data.agencyName} through OpenAMS.</span>
-        </footer>
-      </main>
-      {composer && (
-        <RequestComposer
-          input={composer}
-          policies={data.policies}
-          onClose={() => setComposer(null)}
-          onSaved={async (request) => {
-            setComposer(null);
-            await changed(
-              "Your request is with your agency. You can follow its progress here.",
-            );
-            setView("requests");
-            setSelected(request);
-          }}
-        />
-      )}
-      {selected && (
-        <RequestConversation
-          key={selected.id}
-          request={data.requests.find((r) => r.id === selected.id) || selected}
-          data={data}
-          team={team}
-          onClose={() => setSelected(null)}
-          onSaved={async () => {
-            setSelected(null);
-            await changed("Your update has been saved.");
-          }}
-        />
-      )}
-    </div>
+      </div>
+    </PortalAccent.Provider>
   );
 }

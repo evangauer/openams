@@ -3,13 +3,18 @@ import type { DatabaseSync } from "node:sqlite";
 import type { PortalGrant, PortalRequest } from "@openams/contracts";
 import { AmsError, digest } from "./repository.js";
 import type { SqliteAmsRepository } from "./sqlite-repository.js";
+import type {
+  PortalAccess,
+  PortalListOptions,
+  PortalPersistence,
+} from "./portal-persistence.js";
+export type { PortalAccess } from "./portal-persistence.js";
 
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
-export type PortalAccess = PortalGrant & { tenantId: string };
 
 /** Local adapter only. The shared SQLite queue keeps portal mutations and audit atomic. */
-export class PortalStore {
+export class PortalStore implements PortalPersistence {
   private ready: Promise<void>;
   constructor(
     private repository: SqliteAmsRepository,
@@ -76,6 +81,7 @@ export class PortalStore {
   async list<T>(
     tenant: string,
     bucket: "requests" | "grants" | "shares",
+    options: PortalListOptions = {},
   ): Promise<T[]> {
     return this.run((db) =>
       db
@@ -83,7 +89,16 @@ export class PortalStore {
           "SELECT value FROM ams_portal WHERE tenant=? AND bucket=? ORDER BY id",
         )
         .all(tenant, bucket)
-        .map((row) => JSON.parse(String(row.value)) as T),
+        .map((row) => JSON.parse(String(row.value)) as T)
+        .filter(
+          (row) =>
+            !options.accountId ||
+            (row as { accountId?: string }).accountId === options.accountId,
+        )
+        .filter(
+          (row) => !options.after || (row as { id: string }).id > options.after,
+        )
+        .slice(0, options.limit ?? Number.MAX_SAFE_INTEGER),
     );
   }
   async invite(
@@ -192,10 +207,20 @@ export class PortalStore {
       }),
     );
   }
-  async share(tenant: string, actor: string, id: string, shared: boolean) {
+  async share(
+    tenant: string,
+    actor: string,
+    id: string,
+    shared: boolean,
+    accountId?: string,
+  ) {
     await this.run((db) =>
       this.atomic(db, () => {
-        if (shared) this.put(db, tenant, "shares", id, { id });
+        if (shared)
+          this.put(db, tenant, "shares", id, {
+            id,
+            ...(accountId ? { accountId } : {}),
+          });
         else
           db.prepare(
             "DELETE FROM ams_portal WHERE tenant=? AND bucket='shares' AND id=?",
@@ -209,6 +234,9 @@ export class PortalStore {
         );
       }),
     );
+  }
+  async shared(tenant: string, id: string) {
+    return this.run((db) => Boolean(this.read(db, tenant, "shares", id)));
   }
   async create(tenant: string, actor: string, request: PortalRequest) {
     return this.run((db) =>

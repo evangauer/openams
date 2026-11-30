@@ -8,6 +8,13 @@ import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import type { AmsActor } from "@openams/contracts";
 import { createAmsRouter } from "./routes.js";
+import {
+  createPortalRouter,
+  type PortalDependencies,
+} from "./portal-routes.js";
+import { portalConfig } from "./portal-config.js";
+import { FirestorePortal } from "./firebase/firestore-portal.js";
+import { firebasePortalIdentity } from "./firebase/portal-identity.js";
 import { AmsService } from "./service.js";
 import { FirestoreMailboxStore } from "./mailbox-store.js";
 import { mailboxRuntime } from "./mailbox-oauth.js";
@@ -167,6 +174,51 @@ const accessControl = createAccessControl({
 });
 // Off unless AMS_SESSION_CACHE_SECONDS is set (docs/hosted-identity.md).
 const sessions = new SessionCache(sessionCacheSecondsFromEnv());
+const portalSettings = portalConfig();
+const portalRequestBudget = agencyRequestBuckets(agencyLimits);
+const portalWriteBudget = new AgencyWriteQuota({
+  store: counters,
+  limit: agencyLimits.writesPerDay,
+});
+const portalStore = portalSettings
+  ? new FirestorePortal(
+      db,
+      firebasePortalIdentity(
+        auth,
+        appCheck,
+        process.env.AMS_REQUIRE_MFA === "1",
+      ),
+    )
+  : undefined;
+const portal: PortalDependencies | undefined =
+  portalStore && portalSettings
+    ? {
+        store: portalStore,
+        identity: portalStore,
+        repository,
+        files,
+        members,
+        workspaceName: firestoreWorkspaceName(db),
+        hosted: {
+          ...portalSettings,
+          sites: portalStore,
+          access: async (tenant) =>
+            (await accessControl.access(tenant))?.state ?? "active",
+          admit: async (tenant, write) => {
+            if (
+              !portalRequestBudget.take(tenant) ||
+              (write && !(await portalWriteBudget.take(tenant)))
+            )
+              throw new AmsError(
+                429,
+                "rate_limited",
+                "Your agency has reached its request limit. Try again later.",
+              );
+          },
+        },
+      }
+    : undefined;
+if (portal) app.use(createPortalRouter(portal));
 app.use(
   createIdentityRouter({
     auth,
@@ -185,7 +237,9 @@ app.use(
           }
         : undefined,
     invitationMail: invitationMailFromEnv(process.env, appOrigin ?? undefined),
-    agencyInvitationTtlHours: accessConfig.enabled ? accessControl.invitationTtlHours : undefined,
+    agencyInvitationTtlHours: accessConfig.enabled
+      ? accessControl.invitationTtlHours
+      : undefined,
     signInMail:
       signInMail && appOrigin ? { appOrigin, send: signInMail } : undefined,
   }),
@@ -265,27 +319,35 @@ app.use(
     ),
     actor: (request) => request.res!.locals.amsActor as AmsActor,
     sessionSecondsLeft: (request) => {
-      const expiresAt = request.res!.locals.amsSessionExpiresAt as number | undefined;
-      return typeof expiresAt === "number" ? Math.max(0, Math.floor(expiresAt - Date.now() / 1000)) : undefined;
+      const expiresAt = request.res!.locals.amsSessionExpiresAt as
+        | number
+        | undefined;
+      return typeof expiresAt === "number"
+        ? Math.max(0, Math.floor(expiresAt - Date.now() / 1000))
+        : undefined;
     },
     enabled: async () => true,
     repository: () => repository,
     files,
     members,
     chat: new FirestoreAmsChat(db),
+    portal,
     forms: {
       links: new FirestoreFormLinks(db),
       promotions: formPromotions(db, bucket, agencyLimits.storageBytes),
       // Unsent uploads wait under their own prefix, outside any agency's storage count.
       // Give the bucket a lifecycle rule that deletes what is left there (docs/forms.md).
-      pending: new CloudStorageAmsFiles(bucket, { prefix: FORM_PENDING_PREFIX }),
+      pending: new CloudStorageAmsFiles(bucket, {
+        prefix: FORM_PENDING_PREFIX,
+      }),
       // A form is a public page under this deployment's name. Where anyone can create
       // an agency and nothing vets them, forms are built and previewed but not published
       // (the same reasoning that limits such an agency's invitation email).
       publishing: signupModeFromEnv() !== "open" || accessConfig.enabled,
       // With external access control on, only an active agency's public forms stay open.
       accepting: async (agencyId) =>
-        ((await accessControl.access(agencyId))?.state ?? "active") === "active",
+        ((await accessControl.access(agencyId))?.state ?? "active") ===
+        "active",
     },
     mailboxes: { store: new FirestoreMailboxStore(db), ...mailboxRuntime() },
     workspaceName: firestoreWorkspaceName(db),

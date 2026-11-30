@@ -38,6 +38,14 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        source: "/portal/:path*",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+          { key: "Cache-Control", value: "private, no-store" },
+        ],
+      },
+      {
         source: "/:path*",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
@@ -50,7 +58,12 @@ const nextConfig: NextConfig = {
           },
           // Browsers ignore HSTS over plain http, so local evaluation is unaffected.
           ...(isProd
-            ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]
+            ? [
+                {
+                  key: "Strict-Transport-Security",
+                  value: "max-age=63072000; includeSubDomains",
+                },
+              ]
             : []),
         ],
       },

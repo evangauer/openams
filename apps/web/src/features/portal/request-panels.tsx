@@ -345,6 +345,7 @@ export function RequestConversation({
             <label>
               Status
               <select
+                aria-label="Request status"
                 value={status}
                 onChange={(e) =>
                   setStatus(e.target.value as PortalRequest["status"])

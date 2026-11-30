@@ -55,6 +55,37 @@
       "collectionGroup": "mailbox_authorizations",
       "fieldPath": "value",
       "indexes": []
+    },
+    {
+      "collectionGroup": "portal_agencies",
+      "fieldPath": "value",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "requests",
+      "fieldPath": "value",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "grants",
+      "fieldPath": "value",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "shares",
+      "fieldPath": "value",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "portal_credentials",
+      "fieldPath": "expires",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "portal_credentials",
+      "fieldPath": "principal",
+      "indexes": []
     }
   ]
 }

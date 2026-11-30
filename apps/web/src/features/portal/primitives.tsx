@@ -1,7 +1,8 @@
 "use client";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X, Search } from "lucide-react";
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
+import { PortalAccent } from "./portal-theme";
 import { statusLabels, type PortalRequest } from "./api";
 export function Status({
   status,
@@ -65,6 +66,7 @@ export function Drawer({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const accent = useContext(PortalAccent);
   return (
     <Dialog.Root
       open
@@ -74,7 +76,7 @@ export function Drawer({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="cp-overlay" />
-        <Dialog.Content className="cp-drawer">
+        <Dialog.Content className="cp-drawer" data-accent={accent}>
           <header>
             <div>
               <Dialog.Title>{title}</Dialog.Title>

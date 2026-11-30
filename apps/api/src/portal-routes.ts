@@ -13,6 +13,7 @@ import {
   PortalReplyInput,
   PortalRequestInput,
   PortalUpdateInput,
+  PortalBrandUpdate,
   amsCalendarDate,
   amsPolicyStatusAt,
   type AmsActor,
@@ -25,12 +26,27 @@ import {
 import { AmsError, type AmsRepository } from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
 import { fileHash, verifiedFile, type AmsFiles } from "./files.js";
-import type { PortalStore, PortalAccess } from "./portal-store.js";
+import type {
+  PortalPersistence,
+  PortalAccess,
+  HostedPortalIdentity,
+  PortalSites,
+} from "./portal-persistence.js";
 import type { AmsRouterDependencies } from "./routes.js";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
 
 export type PortalDependencies = {
-  store: PortalStore;
+  store: PortalPersistence;
+  identity?: HostedPortalIdentity;
+  hosted?: {
+    sites: PortalSites;
+    origin: string;
+    enabled(tenant: string): boolean;
+    access(
+      tenant: string,
+    ): Promise<"active" | "read_only" | "pending" | "suspended">;
+    admit?(tenant: string, write: boolean): Promise<void>;
+  };
   repository: AmsRepository;
   files: AmsFiles;
   members: AmsRouterDependencies["members"];
@@ -69,6 +85,12 @@ async function records<K extends AmsKind>(
       ...(cursor ? { cursor } : {}),
     });
     rows.push(...page.items);
+    if (rows.length > 1000)
+      throw new AmsError(
+        422,
+        "portal_capacity",
+        "This workspace exceeds the current portal capacity. Contact your agency.",
+      );
     cursor = page.nextCursor ?? undefined;
   } while (cursor);
   return rows;
@@ -110,8 +132,12 @@ async function snapshot(
       : records(deps.repository, tenant, "accounts"),
     records(deps.repository, tenant, "policies", accountId),
     records(deps.repository, tenant, "documents", accountId),
-    deps.store.list<PortalRequest>(tenant, "requests"),
-    deps.store.list<{ id: string }>(tenant, "shares"),
+    deps.store.list<PortalRequest>(tenant, "requests", { accountId }),
+    deps.store.list<{ id: string }>(
+      tenant,
+      "shares",
+      deps.hosted ? { accountId } : {},
+    ),
     deps.members(tenant),
     deps.repository.get(tenant, "workspace", "agency"),
     actor
@@ -124,6 +150,7 @@ async function snapshot(
   );
   const ids = new Set(visibleAccounts.map((x) => x.id));
   return {
+    ...(deps.hosted ? { portal: await portalInfo(deps, tenant) } : {}),
     agencyName: setup?.data.name || (await deps.workspaceName(tenant)),
     client: access ? { name: access.name, email: access.email } : null,
     actor: actor ? { name: actor.name, role: actor.role } : null,
@@ -187,6 +214,16 @@ async function snapshot(
     grants,
   };
 }
+async function portalInfo(deps: PortalDependencies, tenant: string) {
+  const brand = await deps.hosted!.sites.get(tenant);
+  if (!brand) return undefined;
+  return {
+    site: brand.site,
+    url: `${deps.hosted!.origin}/portal/${brand.site}`,
+    uploads: false,
+    brand,
+  };
+}
 async function download(
   deps: PortalDependencies,
   res: Response,
@@ -195,12 +232,11 @@ async function download(
   id: string,
 ) {
   const document = await deps.repository.get(tenant, "documents", id);
-  const shares = await deps.store.list<{ id: string }>(tenant, "shares");
   if (
     !document ||
     document.archivedAt ||
     document.data.accountId !== accountId ||
-    !shares.some((x) => x.id === id)
+    !(await deps.store.shared(tenant, id))
   )
     throw notFound();
   if (!document.data.storageKey.startsWith(`ams-documents/${tenant}/`))
@@ -239,9 +275,87 @@ export function createPortalRouter(
       next();
     },
   );
+  if (deps.hosted) {
+    const hosted = deps.hosted;
+    router.use("/portal", (req, res, next) => {
+      void (async () => {
+        const site = await hosted.sites.resolve(
+          req.header("x-portal-site") ?? "",
+        );
+        if (!site || !hosted.enabled(site.tenantId)) throw notFound();
+        const state = await hosted.access(site.tenantId);
+        if (state === "pending" || state === "suspended") throw notFound();
+        if (
+          state === "read_only" &&
+          req.method !== "GET" &&
+          !["/session", "/logout", "/account"].includes(req.path)
+        )
+          throw new AmsError(
+            403,
+            "portal_read_only",
+            "Your agency is temporarily unable to accept changes. Contact your team for help.",
+          );
+        res.locals.portalSite = site;
+        next();
+      })().catch(next);
+    });
+    router.get(
+      "/portal/brand",
+      safe(async (_req, res) => {
+        res.json(res.locals.portalSite.brand);
+      }),
+    );
+  }
   router.post(
     "/portal/session",
+    rateLimit(requestLimitOptions(20)),
     safe(async (req, res) => {
+      if (deps.identity) {
+        const input = parseAms(
+          z
+            .object({
+              idToken: z.string().min(1).max(16000),
+              invitation: z
+                .string()
+                .regex(/^[A-Za-z0-9_-]{43}$/)
+                .optional(),
+              grantId: AmsId.optional(),
+            })
+            .strict(),
+          req.body,
+        );
+        let token = await deps.identity.session(
+          res.locals.portalSite.tenantId,
+          input,
+          req.header("x-firebase-appcheck"),
+        );
+        const selected = await deps.store.authenticate(token);
+        try {
+          await activeAccount(deps, selected.tenantId, selected.accountId);
+        } catch (error) {
+          if (!(error instanceof AmsError) || error.status !== 404) throw error;
+          // An archived account must not strand another explicitly accepted grant.
+          const grants = await deps.identity.accounts(token);
+          let next: PortalAccess | undefined;
+          for (const grant of grants) {
+            try {
+              await activeAccount(deps, grant.tenantId, grant.accountId);
+              next = grant;
+              break;
+            } catch (error) {
+              if (!(error instanceof AmsError) || error.status !== 404)
+                throw error;
+            }
+          }
+          if (!next) {
+            await deps.store.logout(token);
+            throw notFound();
+          }
+          token = await deps.identity.switchAccount(token, next.id);
+        }
+        res.json({ token });
+        return;
+      }
       const input = parseAms(
         z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict(),
         req.body,
@@ -270,7 +384,17 @@ export function createPortalRouter(
   router.use("/portal", (req, res, next) => {
     void (async () => {
       const access = await deps.store.authenticate(bearer(req));
-      await activeAccount(deps, access.tenantId, access.accountId);
+      if (deps.hosted && access.tenantId !== res.locals.portalSite.tenantId)
+        throw notFound();
+      if (
+        !deps.identity ||
+        !["/accounts", "/account", "/logout"].includes(req.path)
+      )
+        await activeAccount(deps, access.tenantId, access.accountId);
+      await deps.hosted?.admit?.(
+        access.tenantId,
+        req.method !== "GET" && req.path !== "/logout",
+      );
       res.locals.portal = access;
       next();
     })().catch(next);
@@ -278,6 +402,52 @@ export function createPortalRouter(
   return finishPortalRouter(router, deps);
 }
 function finishPortalRouter(router: Router, deps: PortalDependencies) {
+  if (deps.identity) {
+    router.get(
+      "/portal/accounts",
+      safe(async (req, res) => {
+        const grants = await deps.identity!.accounts(bearer(req));
+        const accounts = [];
+        const seen = new Set<string>();
+        for (const grant of grants) {
+          if (seen.has(grant.accountId)) continue;
+          const account = await deps.repository.get(
+            grant.tenantId,
+            "accounts",
+            grant.accountId,
+          );
+          if (
+            account &&
+            !account.archivedAt &&
+            !account.data.consolidation &&
+            account.data.status !== "archived"
+          ) {
+            accounts.push({
+              grantId: grant.id,
+              accountId: account.id,
+              name: account.data.name,
+            });
+            seen.add(account.id);
+          }
+        }
+        res.json({ accounts });
+      }),
+    );
+    router.post(
+      "/portal/account",
+      safe(async (req, res) => {
+        const input = parseAms(z.object({ grantId: AmsId }).strict(), req.body);
+        const target = (await deps.identity!.accounts(bearer(req))).find(
+          (grant) => grant.id === input.grantId,
+        );
+        if (!target) throw notFound();
+        await activeAccount(deps, target.tenantId, target.accountId);
+        res.json({
+          token: await deps.identity!.switchAccount(bearer(req), input.grantId),
+        });
+      }),
+    );
+  }
   router.get(
     "/portal/snapshot",
     safe(async (_req, res) => {
@@ -369,6 +539,14 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
     express.raw({ type: "application/octet-stream", limit: "20mb" }),
     safe(async (req, res) => {
       const a = res.locals.portal as PortalAccess;
+      // Client files remain disabled in hosted mode until a quarantine/scanning and
+      // orphan-recovery pipeline is configured. Local evaluation uses fictional files.
+      if (deps.hosted)
+        throw new AmsError(
+          403,
+          "portal_uploads_off",
+          "Ask your agency how to send a file securely.",
+        );
       const commandId = parseAms(z.uuid(), req.query.id);
       if (!Buffer.isBuffer(req.body))
         throw new AmsError(415, "invalid_file", "Choose a file to upload.");
@@ -407,7 +585,7 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
         },
       });
       const document = result.records.find((r) => r.kind === "documents")!;
-      await deps.store.share(a.tenantId, a.id, document.id, true);
+      await deps.store.share(a.tenantId, a.id, document.id, true, a.accountId);
       res.json({ id: document.id });
     }),
   );
@@ -425,6 +603,7 @@ export function mountPortalTeamRoutes(
     safe(async (req, res) => {
       const a = actor(req);
       teamPermission(a);
+      if (deps.hosted && !deps.hosted.enabled(a.tenantId)) throw notFound();
       await fn(req, res, a);
     });
   router.get(
@@ -433,12 +612,55 @@ export function mountPortalTeamRoutes(
       res.json(await snapshot(deps, a.tenantId, undefined, a));
     }),
   );
+  if (deps.hosted) {
+    router.get(
+      "/ams/portal/brand",
+      handle(async (_req, res, a) => {
+        res.json({ brand: await deps.hosted!.sites.get(a.tenantId) });
+      }),
+    );
+    router.post(
+      "/ams/portal/brand",
+      handle(async (req, res, a) => {
+        if (a.role !== "admin")
+          throw new AmsError(
+            403,
+            "permission_denied",
+            "An agency administrator manages portal branding.",
+          );
+        res.json(
+          await deps.hosted!.sites.save(
+            a.tenantId,
+            a.userId,
+            parseAms(PortalBrandUpdate, req.body),
+          ),
+        );
+      }),
+    );
+  }
   router.post(
     "/ams/portal/invitations",
     handle(async (req, res, a) => {
+      if (deps.hosted && !["admin", "manager"].includes(a.role))
+        throw new AmsError(
+          403,
+          "permission_denied",
+          "An agency administrator or manager invites clients.",
+        );
       const input = parseAms(PortalInviteInput, req.body);
       await activeAccount(deps, a.tenantId, input.accountId);
-      res.json(await deps.store.invite(a.tenantId, a.userId, input));
+      const portal = deps.hosted ? await portalInfo(deps, a.tenantId) : null;
+      if (deps.hosted && !portal?.brand.published)
+        throw new AmsError(
+          422,
+          "portal_unpublished",
+          "Publish your portal branding before inviting clients.",
+        );
+      const invitation = await deps.store.invite(a.tenantId, a.userId, input);
+      res.json({
+        ...invitation,
+        ...(portal ? { url: `${portal.url}#invite=${invitation.token}` } : {}),
+      });
     }),
   );
   router.post(
@@ -493,7 +715,13 @@ export function mountPortalTeamRoutes(
       const doc = await deps.repository.get(a.tenantId, "documents", id);
       if (!doc || doc.archivedAt) throw notFound();
       await activeAccount(deps, a.tenantId, doc.data.accountId);
-      await deps.store.share(a.tenantId, a.userId, id, input.shared);
+      await deps.store.share(
+        a.tenantId,
+        a.userId,
+        id,
+        input.shared,
+        doc.data.accountId,
+      );
       res.json({ ok: true });
     }),
   );

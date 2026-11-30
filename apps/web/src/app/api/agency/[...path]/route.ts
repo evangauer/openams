@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { clientAddressHeaders } from "@/lib/server/client-address";
-import { amsContext, amsPublicDemo, localAmsEnabled } from "@/lib/server/ams-context";
+import {
+  amsContext,
+  amsPublicDemo,
+  localAmsEnabled,
+} from "@/lib/server/ams-context";
 import { mutationOriginAllowed } from "@/lib/request-origin";
+import { portalHosted } from "@/lib/server/portal-context";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,9 +25,19 @@ async function proxy(
   const path = (await context.params).path.join("/");
   if (path === "demo/start" && (!localAmsEnabled() || amsPublicDemo()))
     return NextResponse.json({ message: "Not found." }, { status: 404 });
-  const portalPath = process.env.AMS_PORTAL_LOCAL_ENABLED === "1" && localAmsEnabled() && !process.env.AMS_PREVIEW &&
-    (request.method === "GET" ? /^portal\/snapshot$/ : /^portal\/(invitations|invitations\/[A-Za-z0-9_-]+\/revoke|requests\/[A-Za-z0-9_-]+\/update|documents\/[A-Za-z0-9_-]+\/share)$/).test(path);
-  if (!portalPath && !(request.method === "GET" ? readPath : writePath).test(path))
+  const portalPath =
+    (portalHosted() ||
+      (process.env.AMS_PORTAL_LOCAL_ENABLED === "1" &&
+        localAmsEnabled() &&
+        !process.env.AMS_PREVIEW)) &&
+    (request.method === "GET"
+      ? /^portal\/(snapshot|brand)$/
+      : /^portal\/(brand|invitations|invitations\/[A-Za-z0-9_-]+\/revoke|requests\/[A-Za-z0-9_-]+\/update|documents\/[A-Za-z0-9_-]+\/share)$/
+    ).test(path);
+  if (
+    !portalPath &&
+    !(request.method === "GET" ? readPath : writePath).test(path)
+  )
     return NextResponse.json({ message: "Not found." }, { status: 404 });
   if (request.method === "POST" && !mutationOriginAllowed(request))
     return NextResponse.json(
@@ -38,13 +53,15 @@ async function proxy(
   });
   let body: Uint8Array | undefined;
   if (request.method === "POST") {
-    const binary = path.startsWith("accounts/") || path === "certificate-templates";
+    const binary =
+      path.startsWith("accounts/") || path === "certificate-templates";
     // The public demo keeps no visitor files: its disk is shared scratch space.
     if (binary && amsPublicDemo())
       return NextResponse.json(
         {
           error: "demo_uploads_off",
-          message: "File uploads are turned off in the public demo. Nothing was saved.",
+          message:
+            "File uploads are turned off in the public demo. Nothing was saved.",
         },
         { status: 403 },
       );
@@ -82,7 +99,10 @@ async function proxy(
       if (check?.status === 402)
         return new Response(check.body, {
           status: 402,
-          headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "private, no-store",
+          },
         });
       // A rate-limited agency is not signed out: pass the API's explanation through.
       if (check?.status === 429)
@@ -99,7 +119,10 @@ async function proxy(
       if (check?.status === 403)
         return new Response(check.body, {
           status: 403,
-          headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "private, no-store",
+          },
         });
       // Only a refused session signs the person out. The API being unreachable or
       // failing is not their session ending: nothing was read, so retrying is safe.
@@ -112,7 +135,8 @@ async function proxy(
         return NextResponse.json(
           {
             error: "unavailable",
-            message: "The agency service is unavailable. Nothing was uploaded; try again.",
+            message:
+              "The agency service is unavailable. Nothing was uploaded; try again.",
           },
           { status: 503 },
         );
@@ -156,7 +180,12 @@ async function proxy(
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     });
-    for (const key of ["content-type", "content-disposition", "etag", "retry-after"]) {
+    for (const key of [
+      "content-type",
+      "content-disposition",
+      "etag",
+      "retry-after",
+    ]) {
       const value = upstream.headers.get(key);
       if (value) output.set(key, value);
     }

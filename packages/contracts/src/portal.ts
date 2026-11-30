@@ -110,6 +110,7 @@ export type PortalPolicy = {
 };
 export type PortalMember = { id: string; name: string; role: string };
 export type PortalSnapshot = {
+  portal?: { site: string; url: string; uploads: boolean; brand: PortalBrand };
   agencyName: string;
   client: { name: string; email: string } | null;
   actor: { name: string; role: string } | null;
@@ -120,3 +121,50 @@ export type PortalSnapshot = {
   members: PortalMember[];
   grants: PortalGrant[];
 };
+
+/** Public agency-owned identity. No arbitrary markup, remote assets, or styles. */
+export const PortalBrandInput = z
+  .object({
+    site: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{2,39}$/)
+      .refine(
+        (v) => !["team", "api", "admin", "manifest", "sign-in"].includes(v),
+      ),
+    name: z.string().trim().min(1).max(80),
+    shortName: z.string().trim().min(1).max(24),
+    accent: z.enum(["saffron", "ocean", "forest", "plum"]),
+    logo: z
+      .string()
+      .max(90000)
+      .regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/)
+      .nullable(),
+    supportEmail: z.email().max(254),
+    supportPhone: z.string().trim().max(40),
+    privacyUrl: z
+      .url()
+      .max(2048)
+      .refine(
+        (v) =>
+          new URL(v).protocol === "https:" &&
+          !new URL(v).username &&
+          !new URL(v).password,
+      ),
+    termsUrl: z
+      .url()
+      .max(2048)
+      .refine(
+        (v) =>
+          new URL(v).protocol === "https:" &&
+          !new URL(v).username &&
+          !new URL(v).password,
+      ),
+    published: z.boolean(),
+  })
+  .strict();
+export type PortalBrand = z.infer<typeof PortalBrandInput> & {
+  version: number;
+};
+export const PortalBrandUpdate = PortalBrandInput.extend({
+  version: z.number().int().nonnegative(),
+});
