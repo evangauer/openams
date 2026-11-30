@@ -18,7 +18,7 @@ import {
   date,
   download,
   kindLabels,
-  portalUrl,
+  sendClientFile,
   statusLabels,
   type PortalRequest,
   type PortalSnapshot,
@@ -187,23 +187,11 @@ export function DocumentsPage({
   async function upload() {
     if (!file) return;
     await run("upload", async () => {
-      const res = await fetch(
-        portalUrl(`/api/portal/documents?id=${uploadId.current}`),
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/octet-stream",
-            "x-file-name": encodeURIComponent(file.name),
-          },
-          body: file,
-        },
-      );
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.message || "Upload failed.");
+      const outcome = await sendClientFile(uploadId.current, file);
       setFile(null);
       uploadId.current = crypto.randomUUID();
       await changed(
-        res.status === 202
+        outcome === "checking"
           ? "File received. It will appear after the security scan completes."
           : "Your file was uploaded and is available to your agency.",
       );

@@ -1,8 +1,9 @@
 # Client portal
 
 The portal is a two-sided service workspace inside OpenAMS. Clients see their account,
-policies, shared documents, and request conversations, and can get what the agency
-allows on their own: a certificate for a new holder and auto ID cards. Agency staff work
+policies, shared documents, and request conversations, send files with a request or a
+reply, and can get what the agency allows on their own: a certificate for a new holder
+and auto ID cards. Agency staff work
 from the **Client portal** tool in the OpenAMS workspace: a service inbox to assign
 requests, reply with files and change status, plus shared documents, self-service
 choices, and client access.
@@ -82,12 +83,15 @@ The gateway integration test runs with `npm test`, or directly with
 1. Choose **Open your portal**. Open a policy or download a shared file.
 2. Request a certificate, policy change, ID card, claim help, billing help, account update,
    new coverage, or a general conversation. Certificate requests collect the holder,
-   address, and needed-by date; claims collect the policy and loss date.
+   address, and needed-by date; claims collect the policy and loss date. **Attach a
+   file** sends a photo or document with the request.
 3. Open the workspace, then Tools → **Client portal**. Find the request, assign it, and
    post a client update; **Attach a file** files it to the account and shares it with the
    client. **Waiting on client** asks the client for information.
-4. Refresh the client view or wait for its next refresh. Reply to the request; it returns
-   to **Received** in the agency inbox. The conversation retains both sides' messages.
+4. Refresh the client view or wait for its next refresh. Reply to the request, with or
+   without a file, or send a file alone; it returns to **Received** in the agency inbox.
+   The conversation retains both sides' messages, and each file a client sends is its
+   own message there.
 5. Upload a file from the client Documents page. It is an actual immutable AMS document.
    In the team Documents page, share or unshare a file and verify client download access.
 6. In **Client access**, invite a fictional contact to a specific account. Open the
@@ -148,6 +152,14 @@ updates use record versions; an older draft cannot overwrite a newer conversatio
   connection, transactions, version checks, retry receipts, and a portal audit table.
 - File uploads use the existing AMS file verification and immutable storage. The
   original AMS audit records attribute uploads to the portal contact.
+- A file sent from a conversation is the same kind of upload with a destination. It is
+  refused before anything is stored unless that conversation belongs to the client's
+  account and has room. It is filed under the account as correspondence, shared with
+  the client, and added to the conversation as its own message. A reply cannot name a
+  document; only an upload adds a file. In the hosted portal the file waits in
+  quarantine first: both sides see it as being checked, and the message, the share and
+  the team notification are written together once the scan passes. A file that fails
+  its scan never becomes a document or a message.
 - Local demo entry is disabled outside the explicit local portal launcher. The
   optional hosted adapter uses verified identity and its own secure session cookies.
 
@@ -170,7 +182,8 @@ Reviewed November 29, 2026, against vendor documentation:
   claims, quotes, and configured payment links.
 
 The build covers the shared account, document and request workflow on both sides, files
-on staff replies, certificate copies for new holders and auto ID cards. Roadmap:
+in the conversation from staff and from clients, certificate copies for new holders and
+auto ID cards. Roadmap:
 
 1. **Hosted acceptance:** exercise the implemented identity, persistence, branding,
    attachments and self-service against the deployed candidate. Complete recovery/MFA
@@ -180,15 +193,13 @@ on staff replies, certificate copies for new holders and auto ID cards. Roadmap:
    stating plainly that the carrier takes the payment. Second, agency-billed invoices
    paid through a payment processor the agency connects, posted to the existing invoice
    and receipt records only on the processor's confirmation.
-3. **Client files in the conversation:** a client's upload attached to their reply, once
-   its scan has passed.
-4. **Servicing integration:** link portal requests to native AMS services/tasks and
+3. **Servicing integration:** link portal requests to native AMS services/tasks and
    renewal intake, and connect claim notices to the existing claim-review workflow.
-5. **Text channel:** invitations, sign-in codes and nudges by text message.
-6. **Certificates and ID cards, further:** holder lists a client can reuse, a link or
+4. **Text channel:** invitations, sign-in codes and nudges by text message.
+5. **Certificates and ID cards, further:** holder lists a client can reuse, a link or
    code a holder can use to verify a certificate, agency-chosen wording options, and
    cards for fleets described without individual vehicles.
-7. **Broader customer workflows:** claim start by carrier, Spanish, e-signature, renewal
+6. **Broader customer workflows:** claim start by carrier, Spanish, e-signature, renewal
    questionnaires, finer client permissions and notification settings, an accessibility
    audit, and actual agency/client trials.
 

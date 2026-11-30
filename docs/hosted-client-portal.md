@@ -149,7 +149,12 @@ Authorization precedes buffering at both the web proxy and API. Files are limite
 both quarantine and permanent copies, then writes a durable journal. Files remain
 unavailable while queued/scanning. The worker rechecks current access and publishes
 only clean bytes. Document metadata, its share, a staff review request, audit and optional
-notification commit together. A revoked grant or archived account during a scan prevents
+notification commit together. A file the client sent from a conversation joins that
+conversation as its own message in the same commit instead of opening a review request;
+the conversation is checked against the client's account when the upload is accepted
+and again at publication, and one that is gone or full by then leaves the file as a
+review request, so a clean file always reaches the team. This uses no new collection,
+setting or index. A revoked grant or archived account during a scan prevents
 publication. Concurrent workers and late completions cannot bypass the active lease.
 
 Interrupted writes and scanner outages retry safely. Five failed processing attempts

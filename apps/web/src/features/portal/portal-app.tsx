@@ -466,11 +466,14 @@ export function PortalApp({
           <RequestComposer
             input={composer}
             policies={data.policies}
+            canAttach={!data.portal || data.portal.uploads}
+            checked={Boolean(data.portal)}
             onClose={() => setComposer(null)}
-            onSaved={async (request) => {
+            onSaved={async (request, notice) => {
               setComposer(null);
               await changed(
-                "Your request is with your agency. You can follow its progress here.",
+                notice ||
+                  "Your request is with your agency. You can follow its progress here.",
               );
               setView("requests");
               setSelected(request);
@@ -486,9 +489,10 @@ export function PortalApp({
             data={data}
             team={false}
             onClose={() => setSelected(null)}
-            onSaved={async () => {
+            refresh={refresh}
+            onSaved={async (notice) => {
               setSelected(null);
-              await changed("Your update has been saved.");
+              await changed(notice || "Your update has been saved.");
             }}
           />
         )}

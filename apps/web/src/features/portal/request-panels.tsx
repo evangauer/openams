@@ -17,31 +17,138 @@ import {
   eventText,
   initials,
   kindLabels,
+  sendClientFile,
   statusLabel,
   statusLabels,
   type NewRequest,
   type PortalPolicy,
   type PortalRequest,
   type PortalSnapshot,
+  type PortalUpload,
   type RequestKind,
 } from "./api";
 import { Drawer, Status } from "./primitives";
 
+/** A chosen file keeps one upload ID, so trying again never files it twice. */
+type PickedFile = { id: string; file: File };
+const tooLarge = (files: PickedFile[]) =>
+  files.some(({ file }) => file.size > 20 * 1024 * 1024);
+/** Sends each file in turn, dropping it from the list once the agency has it. */
+async function sendClientFiles(
+  files: PickedFile[],
+  requestId: string,
+  sent: (remaining: PickedFile[]) => void,
+) {
+  let remaining = files;
+  let checking = false;
+  for (const { id, file } of files) {
+    if ((await sendClientFile(id, file, requestId)) === "checking")
+      checking = true;
+    remaining = remaining.filter((entry) => entry.id !== id);
+    sent(remaining);
+  }
+  return checking;
+}
+function FilePicker({
+  files,
+  onChange,
+  disabled,
+  note,
+}: {
+  files: PickedFile[];
+  onChange: (files: PickedFile[]) => void;
+  disabled: boolean;
+  note: string;
+}) {
+  return (
+    <div className="cp-attach">
+      {files.map(({ id, file }) => (
+        <span className="cp-attach-file" key={id}>
+          <FileText size={15} />
+          {file.name}
+          <button
+            type="button"
+            className="cp-icon-button"
+            aria-label={`Remove ${file.name}`}
+            disabled={disabled}
+            onClick={() => onChange(files.filter((f) => f.id !== id))}
+          >
+            <X size={14} />
+          </button>
+        </span>
+      ))}
+      {files.length < 5 && (
+        <label className="cp-text-button cp-attach-add">
+          <Paperclip size={15} />
+          {files.length ? "Attach another" : "Attach a file"}
+          <input
+            type="file"
+            accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.eml,.docx,.xlsx"
+            disabled={disabled}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onChange([...files, { id: crypto.randomUUID(), file }]);
+              e.target.value = "";
+            }}
+          />
+        </label>
+      )}
+      {files.length > 0 && (
+        <small>
+          {tooLarge(files) ? "Each file can be up to 20 MB." : note}
+        </small>
+      )}
+    </div>
+  );
+}
+/** What each side reads about a client's file that is not in the conversation yet. */
+const waitingFile = (upload: PortalUpload, team: boolean) => {
+  // An upload still arriving looks the same as one that stopped; give it two minutes.
+  const state =
+    upload.state === "uploading" &&
+    Date.now() - new Date(upload.createdAt).getTime() < 120000
+      ? "queued"
+      : upload.state;
+  return state === "rejected"
+    ? team
+      ? "Sent by the client. It did not pass the security check."
+      : "This file could not be accepted. Send a different one or contact your team."
+    : state === "failed"
+      ? team
+        ? "Sent by the client. The security check could not be completed."
+        : "This file could not be checked. Contact your team."
+      : state === "uploading"
+        ? team
+          ? "The client's upload did not finish."
+          : "This upload did not finish. Attach the file again."
+        : team
+          ? "Sent by the client. It appears here after its security check."
+          : "Being checked. Your team sees it as soon as it passes.";
+};
+
 export function RequestComposer({
   input,
   policies,
+  canAttach,
+  checked,
   onClose,
   onSaved,
 }: {
   input: NewRequest;
   policies: PortalPolicy[];
+  /** Whether this portal accepts files from clients. */
+  canAttach: boolean;
+  /** Whether files are scanned before the team sees them, as a published portal's are. */
+  checked: boolean;
   onClose: () => void;
-  onSaved: (request: PortalRequest) => Promise<void>;
+  /** `notice` replaces the usual confirmation when there is more to say. */
+  onSaved: (request: PortalRequest, notice?: string) => Promise<void>;
 }) {
   const [kind, setKind] = useState(input.kind);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [commandId, setCommandId] = useState(() => crypto.randomUUID());
+  const [files, setFiles] = useState<PickedFile[]>([]);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -70,7 +177,17 @@ export function RequestComposer({
         body: lines,
         policyId: form.get("policyId") || null,
       });
-      await onSaved(result);
+      // The request is with the agency from here on; a file that fails to send can
+      // be attached again from the conversation, which opens next.
+      let notice: string | undefined;
+      try {
+        if (await sendClientFiles(files, result.id, setFiles))
+          notice =
+            "Your request is with your agency. Your files appear in it once they have been checked.";
+      } catch (e) {
+        notice = `Your request is with your agency, but a file was not sent. ${(e as Error).message} You can attach it again here.`;
+      }
+      await onSaved(result, notice);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -190,6 +307,18 @@ export function RequestComposer({
               placeholder="Tell your team what you need, including any important details."
             />
           </label>
+          {canAttach && (
+            <FilePicker
+              files={files}
+              onChange={setFiles}
+              disabled={busy}
+              note={
+                checked
+                  ? "Sent with your request. Each file is checked before your team sees it."
+                  : "Sent with your request and kept in Documents."
+              }
+            />
+          )}
           <div className="cp-callout">
             {kind === "claim"
               ? "This notifies your agency, not your carrier. For an emergency, contact emergency services. For urgent claims, contact your carrier directly."
@@ -214,7 +343,10 @@ export function RequestComposer({
           >
             Cancel
           </button>
-          <button className="cp-button cp-primary" disabled={busy}>
+          <button
+            className="cp-button cp-primary"
+            disabled={busy || tooLarge(files)}
+          >
             {busy ? "Submitting…" : "Send request"}
             <ArrowRight size={17} />
           </button>
@@ -229,12 +361,16 @@ export function RequestConversation({
   team,
   onClose,
   onSaved,
+  refresh,
 }: {
   request: PortalRequest;
   data: PortalSnapshot;
   team: boolean;
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  /** `notice` replaces the usual confirmation when there is more to say. */
+  onSaved: (notice?: string) => Promise<void>;
+  /** Reloads the conversation in place. */
+  refresh?: () => Promise<unknown>;
 }) {
   const [body, setBody] = useState("");
   const [status, setStatus] = useState(request.status);
@@ -245,9 +381,19 @@ export function RequestConversation({
   const [draftVersion, setDraftVersion] = useState(request.version);
   const [editing, setEditing] = useState(false);
   const [internal, setInternal] = useState(false);
-  // Each chosen file keeps one upload ID, so trying again never files it twice.
-  const [files, setFiles] = useState<{ id: string; file: File }[]>([]);
+  const [files, setFiles] = useState<PickedFile[]>([]);
   const policy = data.policies.find((p) => p.id === request.policyId);
+  // A client sends files where the portal accepts them; staff always can.
+  const canAttach =
+    team || (!data.portal?.readOnly && (!data.portal || data.portal.uploads));
+  // The client's files for this conversation that are not in it yet, oldest first.
+  const waiting = (data.pendingUploads ?? [])
+    .filter(
+      (upload) =>
+        upload.requestId === request.id &&
+        !["published", "cancelled", "recovering"].includes(upload.state),
+    )
+    .reverse();
   // Open on the latest message, and stay there as new ones arrive.
   const latest = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -257,8 +403,7 @@ export function RequestConversation({
       60,
     );
     return () => window.clearTimeout(timer);
-  }, [request.messages.length]);
-  const tooLarge = files.some(({ file }) => file.size > 20 * 1024 * 1024);
+  }, [request.messages.length, waiting.length]);
   useEffect(() => {
     if (!editing) {
       setDraftVersion(request.version);
@@ -271,22 +416,45 @@ export function RequestConversation({
     setBusy(true);
     setError("");
     try {
+      if (!team) {
+        // The reply first, then each file as its own message after it.
+        if (body.trim()) {
+          await api(`/api/portal/requests/${request.id}/reply`, {
+            id: commandId,
+            version: draftVersion,
+            body,
+          });
+          // Sent: trying again after a file fails must not send it twice.
+          setBody("");
+          setCommandId(crypto.randomUUID());
+          setEditing(false);
+        }
+        const checking = await sendClientFiles(files, request.id, setFiles);
+        await onSaved(
+          checking
+            ? "Received. Your file appears in the conversation once it has been checked."
+            : undefined,
+        );
+        return;
+      }
       const attachments = [];
       for (const { id, file } of files)
         attachments.push(await attachFile(request, id, file));
       await api(
-        `/api/${team ? "agency/portal" : "portal"}/requests/${request.id}/${team ? (internal ? "notes" : "update") : "reply"}`,
+        `/api/agency/portal/requests/${request.id}/${internal ? "notes" : "update"}`,
         {
           id: commandId,
           version: draftVersion,
           body,
-          ...(team ? { attachments } : {}),
-          ...(team && !internal ? { status, ownerId: owner || null } : {}),
+          attachments,
+          ...(internal ? {} : { status, ownerId: owner || null }),
         },
       );
       await onSaved();
     } catch (e) {
       setError((e as Error).message);
+      // Show what did go through before the failure.
+      if (!team) await refresh?.().catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -365,6 +533,17 @@ export function RequestConversation({
               </article>
             ),
           )}
+          {waiting.map((upload) => (
+            <div
+              className="cp-file-waiting"
+              key={upload.id}
+              data-state={upload.state}
+            >
+              <FileText size={16} />
+              <strong>{upload.name}</strong>
+              <span>{waitingFile(upload, team)}</span>
+            </div>
+          ))}
           <div ref={latest} />
         </div>
       </div>
@@ -447,10 +626,11 @@ export function RequestConversation({
             value={body}
             onChange={(e) => setBody(e.target.value)}
             required={
-              internal ||
-              !team ||
-              files.length > 0 ||
-              ["waiting", "completed"].includes(status)
+              team
+                ? internal ||
+                  files.length > 0 ||
+                  ["waiting", "completed"].includes(status)
+                : files.length === 0
             }
             placeholder={
               internal
@@ -461,50 +641,21 @@ export function RequestConversation({
             }
           />
         </label>
-        {team && (
-          <div className="cp-attach">
-            {files.map(({ id, file }) => (
-              <span className="cp-attach-file" key={id}>
-                <FileText size={15} />
-                {file.name}
-                <button
-                  type="button"
-                  className="cp-icon-button"
-                  aria-label={`Remove ${file.name}`}
-                  disabled={busy}
-                  onClick={() => setFiles(files.filter((f) => f.id !== id))}
-                >
-                  <X size={14} />
-                </button>
-              </span>
-            ))}
-            {files.length < 5 && (
-              <label className="cp-text-button cp-attach-add">
-                <Paperclip size={15} />
-                {files.length ? "Attach another" : "Attach a file"}
-                <input
-                  type="file"
-                  accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.eml,.docx,.xlsx"
-                  disabled={busy}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file)
-                      setFiles([...files, { id: crypto.randomUUID(), file }]);
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-            )}
-            {files.length > 0 && (
-              <small>
-                {tooLarge
-                  ? "Each file can be up to 20 MB."
-                  : internal
-                    ? "Filed to the account for your team only."
-                    : "Filed to the account and shared with the client."}
-              </small>
-            )}
-          </div>
+        {canAttach && (
+          <FilePicker
+            files={files}
+            onChange={setFiles}
+            disabled={busy}
+            note={
+              !team
+                ? data.portal
+                  ? "Each file is checked before your team sees it."
+                  : "Sent to your team and kept in Documents."
+                : internal
+                  ? "Filed to the account for your team only."
+                  : "Filed to the account and shared with the client."
+            }
+          />
         )}
         {error && (
           <div className="cp-error" role="alert">
@@ -513,15 +664,21 @@ export function RequestConversation({
         )}
         <button
           className="cp-button cp-primary"
-          disabled={busy || tooLarge || data.portal?.readOnly}
+          disabled={busy || tooLarge(files) || data.portal?.readOnly}
         >
           {busy
-            ? "Saving…"
+            ? team
+              ? "Saving…"
+              : "Sending…"
             : internal
               ? "Save internal note"
               : team
                 ? "Save update"
-                : "Send reply"}
+                : files.length && !body.trim()
+                  ? files.length > 1
+                    ? "Send files"
+                    : "Send file"
+                  : "Send reply"}
           <Send size={16} />
         </button>
       </form>

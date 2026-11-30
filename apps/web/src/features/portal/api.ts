@@ -5,6 +5,7 @@ export type {
   PortalPolicy,
   PortalDocument,
   PortalAccount,
+  PortalUpload,
 } from "@openams/contracts";
 export const kindLabels = {
   certificate: "Certificate",
@@ -124,6 +125,36 @@ export async function attachFile(
   if (!res.ok || !document)
     throw new Error(result.message || `${file.name} could not be attached.`);
   return document.id;
+}
+/**
+ * Sends a client's file to their agency; into a conversation when one is named. The
+ * upload ID makes trying again safe. "checking": a published portal scans the file
+ * before anyone can open it.
+ */
+export async function sendClientFile(
+  uploadId: string,
+  file: File,
+  requestId?: string,
+): Promise<"sent" | "checking"> {
+  const query = new URLSearchParams({
+    id: uploadId,
+    ...(requestId ? { request: requestId } : {}),
+  });
+  const res = await fetch(portalUrl(`/api/portal/documents?${query}`), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "x-file-name": encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+  const result = await res.json().catch(() => ({}));
+  if (!res.ok)
+    throw new PortalApiError(
+      result.message || `${file.name} could not be sent.`,
+      res.status,
+    );
+  return res.status === 202 ? "checking" : "sent";
 }
 /** Auto ID cards for one policy, drawn fresh from the agency's record. */
 export async function downloadIdCards(policyId: string, name: string) {

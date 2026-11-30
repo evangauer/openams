@@ -1800,7 +1800,8 @@
   width: 26px;
   height: 26px;
 }
-.cp-reply-form label.cp-attach-add {
+.cp-reply-form label.cp-attach-add,
+.cp-drawer-form label.cp-attach-add {
   display: inline-flex;
   flex-direction: row;
   align-items: center;
@@ -1826,6 +1827,30 @@
 .cp-attach small {
   flex-basis: 100%;
   color: var(--cp-muted);
+}
+/* A client's file that is not in the conversation yet. */
+.cp-file-waiting {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 9px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px dashed var(--cp-border);
+  border-radius: 9px;
+  color: var(--cp-muted);
+  font-size: 12px;
+}
+.cp-file-waiting strong {
+  color: var(--cp-ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.cp-file-waiting span {
+  grid-column: 2;
+}
+.cp-file-waiting[data-state="rejected"],
+.cp-file-waiting[data-state="failed"] {
+  border-style: solid;
 }
 
 /* Self-service: what a client can get without a request. */
