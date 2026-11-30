@@ -13,9 +13,11 @@ import type {
 import { AmsError, digest } from "../repository.js";
 import type { PortalOutboxWriter } from "./portal-outbox.js";
 import {
+  addClientFile,
   portalAttachments,
   type HostedPortalIdentity,
   type PortalAccess,
+  type PortalClientFile,
   type PortalListOptions,
   type PortalPersistence,
   type PortalPrincipal,
@@ -491,6 +493,37 @@ export class FirestorePortal
           accountId: request.accountId,
           requestId: id,
         });
+      return request;
+    });
+  }
+  async sendFile(
+    tenant: string,
+    actor: string,
+    accountId: string,
+    id: string,
+    file: PortalClientFile,
+    name: string,
+  ) {
+    const ref = this.collection(tenant, "requests").doc(id);
+    const eventId = randomUUID();
+    return this.db.runTransaction(async (tx) => {
+      await this.clientGrant(tx, tenant, actor, accountId);
+      const row = await tx.get(ref);
+      if (!row.exists) throw missing();
+      const request = decode<PortalRequest>(row);
+      if (request.accountId !== accountId) throw missing();
+      if (
+        !addClientFile(request, file, name, this.now().toISOString(), eventId)
+      )
+        return request;
+      tx.update(ref, { value: JSON.stringify(request) });
+      this.audit(tx, tenant, actor, "request_updated", id);
+      this.options.outbox?.enqueue(tx, tenant, {
+        id: `file_${file.messageId}`,
+        kind: "team_update",
+        accountId,
+        requestId: id,
+      });
       return request;
     });
   }

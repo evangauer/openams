@@ -5,6 +5,10 @@
 // scenario again): Firestore for agency and portal records, and client sessions that
 // start from an emulator sign-in, as a published portal's do. It refuses to run
 // unless the emulator hosts are set, so it can never reach a real project.
+//
+// `portalBackend({ uploads: true })` also gives the hosted store its upload path: files
+// wait in quarantine until `deliver()` runs the scan worker, as a published portal's do.
+// On the local store a file is filed at once and `deliver()` has nothing to do.
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,9 +19,10 @@ export const hostedPortalTest = process.env.OPENAMS_PORTAL_TEST === "hosted";
 
 /**
  * @returns the tenant, its stores, what a portal router needs beyond them, the headers
- * a client request carries, and how a client gets a session.
+ * a client request carries, how a client gets a session, and (with `uploads`) how a
+ * waiting file gets scanned and what the next scan reports.
  */
-export async function portalBackend() {
+export async function portalBackend({ uploads = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "ams-portal-"));
   const files = new LocalAmsFiles(join(dir, "files"));
   if (!hostedPortalTest) {
@@ -35,6 +40,8 @@ export async function portalBackend() {
       /** An invitation from staff, exchanged for a session. */
       session: async (person, { invite, exchange }) =>
         exchange((await invite(person)).token),
+      deliver: async () => {},
+      scan: () => {},
       close: async () => {
         repository.close();
         await rm(dir, { recursive: true, force: true });
@@ -64,6 +71,29 @@ export async function portalBackend() {
   const db = getFirestore(app);
   const store = new FirestorePortal(db, firebasePortalIdentity(getAuth(app)));
   const tenant = randomUUID();
+  let scanStatus = "clean";
+  const quarantine = new Map();
+  const worker = uploads
+    ? new (
+        await import("../../dist/firebase/portal-uploads.js")
+      ).FirestorePortalUploads(db, {
+        namespace: "fixture-bucket",
+        quarantine: {
+          put: async (key, bytes) =>
+            void quarantine.set(key, Buffer.from(bytes)),
+          get: async (key) => quarantine.get(key),
+          remove: async (key) => void quarantine.delete(key),
+        },
+        permanent: files,
+        scanner: {
+          scan: async () => ({ status: scanStatus, engine: "fixture/1" }),
+        },
+        storageLimit: 50 * 1024 * 1024,
+        members: async () => [],
+        enabled: async () => true,
+        identityActive: async () => {},
+      })
+    : null;
   const site = `example-${randomUUID().slice(0, 8)}`;
   await store.save(tenant, "staff", {
     site,
@@ -98,6 +128,7 @@ export async function portalBackend() {
     store,
     deps: {
       identity: store,
+      ...(worker ? { uploads: worker } : {}),
       hosted: {
         sites: store,
         origin: "https://portal.example",
@@ -134,6 +165,12 @@ export async function portalBackend() {
         email,
       });
       return store.session(tenant, { idToken, invitation: invitation.token });
+    },
+    /** Runs the scan worker over this agency's waiting files. */
+    deliver: async () => void (await worker?.run([tenant])),
+    /** What the scanner reports for the files it sees next. */
+    scan: (status) => {
+      scanStatus = status;
     },
     close: async () => {
       await deleteApp(app);

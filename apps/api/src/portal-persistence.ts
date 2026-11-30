@@ -39,6 +39,73 @@ export function portalAttachments(
     })),
   };
 }
+/** A checked file a client sent to one of their conversations. */
+export type PortalClientFile = PortalAttachment & {
+  accountId: string;
+  /** The upload's ID. It becomes the message's, so sending it again adds nothing. */
+  messageId: string;
+};
+/**
+ * Adds a client's file to their conversation as its own message and returns the request
+ * to the team's queue, as a client's reply does. False when that message is already there.
+ */
+export function addClientFile(
+  request: PortalRequest,
+  file: PortalClientFile,
+  author: string,
+  at: string,
+  eventId: string,
+): boolean {
+  if (file.accountId !== request.accountId)
+    throw new AmsError(
+      422,
+      "attachment_account",
+      "Attach a file that belongs to this request's account.",
+    );
+  if (request.messages.some((message) => message.id === file.messageId))
+    return false;
+  request.messages.push({
+    id: file.messageId,
+    author,
+    audience: "client",
+    body: "Sent a file.",
+    at,
+    attachments: [{ id: file.id, name: file.name, bytes: file.bytes }],
+  });
+  if (request.status !== "open") {
+    request.messages.push({
+      id: eventId,
+      body: "Status changed to open.",
+      author,
+      audience: "event",
+      at,
+    });
+    request.status = "open";
+  }
+  request.version++;
+  request.updatedAt = at;
+  if (
+    request.messages.length > 500 ||
+    Buffer.byteLength(JSON.stringify(request)) > 256 * 1024
+  )
+    throw new AmsError(
+      422,
+      "conversation_full",
+      "Start a new request to continue this conversation.",
+    );
+  return true;
+}
+/** How a client's file is filed on the account: sent in a conversation, or on its own. */
+export const clientUploadFiling = (conversation: boolean) =>
+  conversation
+    ? ({
+        category: "correspondence",
+        description: "Sent by a client in a client portal conversation.",
+      } as const)
+    : ({
+        category: "other",
+        description: "Uploaded by a client through the portal.",
+      } as const);
 export type PortalListOptions = {
   accountId?: string;
   after?: string;
@@ -84,6 +151,15 @@ export interface PortalPersistence {
     accountId: string | null,
     id: string,
     command: PortalUpdate,
+    name: string,
+  ): Promise<PortalRequest>;
+  /** Adds a client's checked file to one of their account's conversations. */
+  sendFile(
+    tenant: string,
+    actor: string,
+    accountId: string,
+    id: string,
+    file: PortalClientFile,
     name: string,
   ): Promise<PortalRequest>;
 }

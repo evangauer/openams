@@ -4,8 +4,10 @@ import type { PortalGrant, PortalRequest } from "@openams/contracts";
 import { AmsError, digest } from "./repository.js";
 import type { SqliteAmsRepository } from "./sqlite-repository.js";
 import {
+  addClientFile,
   portalAttachments,
   type PortalAccess,
+  type PortalClientFile,
   type PortalListOptions,
   type PortalPersistence,
   type PortalUpdate,
@@ -397,6 +399,35 @@ export class PortalStore implements PortalPersistence {
         this.put(db, tenant, "requests", id, request);
         this.put(db, tenant, "receipts", command.id, { actor, fingerprint });
         this.audit(db, tenant, actor, "request_updated", id);
+        return request;
+      }),
+    );
+  }
+  async sendFile(
+    tenant: string,
+    actor: string,
+    accountId: string,
+    id: string,
+    file: PortalClientFile,
+    name: string,
+  ) {
+    return this.run((db) =>
+      this.atomic(db, () => {
+        const request = this.read<PortalRequest>(db, tenant, "requests", id);
+        if (!request || request.accountId !== accountId)
+          throw new AmsError(404, "not_found", "Request not found.");
+        if (
+          addClientFile(
+            request,
+            file,
+            name,
+            this.now().toISOString(),
+            randomUUID(),
+          )
+        ) {
+          this.put(db, tenant, "requests", id, request);
+          this.audit(db, tenant, actor, "request_updated", id);
+        }
         return request;
       }),
     );

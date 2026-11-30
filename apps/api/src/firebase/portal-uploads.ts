@@ -12,7 +12,11 @@ import type {
   PortalRequest,
   PortalUpload,
 } from "@openams/contracts";
-import type { PortalAccess } from "../portal-persistence.js";
+import {
+  addClientFile,
+  clientUploadFiling,
+  type PortalAccess,
+} from "../portal-persistence.js";
 import type { AmsFiles } from "../files.js";
 import { fileHash, verifiedFile } from "../files.js";
 import { AmsError, digest } from "../repository.js";
@@ -53,6 +57,8 @@ type Upload = {
   documentId?: string;
   scanStatus?: string;
   engine?: string;
+  /** The client's conversation the file is for; without one it opens its own request. */
+  requestId?: string;
 };
 export type PortalUploadView = PortalUpload;
 export interface PortalUploads {
@@ -61,6 +67,8 @@ export interface PortalUploads {
     id: string,
     name: string,
     bytes: Buffer,
+    /** The client's own conversation to add the file to once it has passed its scan. */
+    requestId?: string,
   ): Promise<PortalUploadView>;
   list(tenant: string, account?: string): Promise<PortalUploadView[]>;
 }
@@ -83,6 +91,7 @@ const view = (job: Upload): PortalUploadView => ({
   bytes: job.bytes,
   state: job.state,
   createdAt: job.createdAt.toDate().toISOString(),
+  ...(job.requestId ? { requestId: job.requestId } : {}),
 });
 
 export class FirestorePortalUploads implements PortalUploads {
@@ -116,7 +125,13 @@ export class FirestorePortalUploads implements PortalUploads {
       .collection("identity_limits")
       .doc(`agency_storage_${tenant}`);
   }
-  async upload(access: PortalAccess, id: string, name: string, bytes: Buffer) {
+  async upload(
+    access: PortalAccess,
+    id: string,
+    name: string,
+    bytes: Buffer,
+    requestId?: string,
+  ) {
     const metadata = verifiedFile(name, bytes);
     const ref = this.uploads(access.tenantId).doc(id);
     const descriptor = {
@@ -124,6 +139,7 @@ export class FirestorePortalUploads implements PortalUploads {
       bytes: Buffer.byteLength(bytes),
       accountId: access.accountId,
       grantId: access.id,
+      ...(requestId ? { requestId } : {}),
     };
     const fingerprint = digest(descriptor);
     const job = await this.db.runTransaction(async (tx) => {
@@ -333,14 +349,24 @@ export class FirestorePortalUploads implements PortalUploads {
           .doc("accounts")
           .collection("records")
           .doc(`i_${job.accountId}`);
-        const [current, grantRow, brandRow, requestRow, accountRow] =
-          await tx.getAll(
-            ref,
-            this.agency(tenant).collection("grants").doc(job.grantId),
-            this.agency(tenant),
-            requestRef,
-            accountRef,
-          );
+        const conversationRef = job.requestId
+          ? this.agency(tenant).collection("requests").doc(job.requestId)
+          : null;
+        const [
+          current,
+          grantRow,
+          brandRow,
+          requestRow,
+          accountRow,
+          conversationRow,
+        ] = await tx.getAll(
+          ref,
+          this.agency(tenant).collection("grants").doc(job.grantId),
+          this.agency(tenant),
+          requestRef,
+          accountRef,
+          ...(conversationRef ? [conversationRef] : []),
+        );
         const account = accountRow.exists
           ? parse<AmsRecord<"accounts">>(accountRow)
           : null;
@@ -367,6 +393,33 @@ export class FirestorePortalUploads implements PortalUploads {
         )
           throw refusal();
         const at = this.now().toISOString();
+        // A file sent from a conversation joins it. When that conversation is gone or
+        // has no room left, the file still reaches the team as a request of its own.
+        let conversation: PortalRequest | null = null;
+        if (conversationRow?.exists) {
+          const target = parse<PortalRequest>(conversationRow);
+          try {
+            if (
+              target.accountId === job.accountId &&
+              addClientFile(
+                target,
+                {
+                  messageId: job.id,
+                  id: document.id,
+                  name: job.name,
+                  bytes: job.bytes,
+                  accountId: job.accountId,
+                },
+                job.clientName,
+                at,
+                randomUUID(),
+              )
+            )
+              conversation = target;
+          } catch (error) {
+            if (!(error instanceof AmsError)) throw error;
+          }
+        }
         const request: PortalRequest = {
           id: job.id,
           accountId: job.accountId,
@@ -404,10 +457,15 @@ export class FirestorePortalUploads implements PortalUploads {
               accountId: job.accountId,
             }),
           });
-          tx.create(requestRef, {
-            accountId: job.accountId,
-            value: JSON.stringify(request),
-          });
+          if (conversation)
+            tx.update(conversationRef!, {
+              value: JSON.stringify(conversation),
+            });
+          else
+            tx.create(requestRef, {
+              accountId: job.accountId,
+              value: JSON.stringify(request),
+            });
           tx.create(this.agency(tenant).collection("audit").doc(), {
             actor: job.grantId,
             action: "upload_published",
@@ -418,7 +476,7 @@ export class FirestorePortalUploads implements PortalUploads {
             id: `upload_${job.id}`,
             kind: "team_update",
             accountId: job.accountId,
-            requestId: job.id,
+            requestId: conversation ? conversation.id : job.id,
           });
         };
       },
@@ -446,9 +504,8 @@ export class FirestorePortalUploads implements PortalUploads {
           sha256: job.sha256,
           bytes: job.bytes,
           storageKey: job.storageKey,
-          category: "other",
+          ...clientUploadFiling(Boolean(job.requestId)),
           supersedesId: null,
-          description: "Uploaded by a client through the portal.",
         },
       },
     );

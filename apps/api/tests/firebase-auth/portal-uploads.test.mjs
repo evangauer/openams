@@ -381,6 +381,204 @@ test("portal uploads quarantine, scan and recover atomically", async (t) => {
     },
   );
   await t.test(
+    "a file sent from a conversation joins it with its share and notification, or opens its own request when it cannot",
+    async () => {
+      const f = await fixture();
+      const at = new Date().toISOString();
+      const requests = db
+        .collection("portal_agencies")
+        .doc(f.tenant)
+        .collection("requests");
+      const conversation = (accountId, messages = 1) => ({
+        id: randomUUID(),
+        kind: "message",
+        title: "Fictional conversation",
+        body: "First message",
+        policyId: null,
+        accountId,
+        clientName: "Fictional Client",
+        status: "waiting",
+        ownerId: null,
+        version: 1,
+        createdAt: at,
+        updatedAt: at,
+        messages: Array.from({ length: messages }, () => ({
+          id: randomUUID(),
+          author: "Fictional Client",
+          audience: "client",
+          body: "First message",
+          at,
+        })),
+      });
+      const stored = async (id) =>
+        JSON.parse((await requests.doc(id).get()).get("value"));
+      const notified = async (id) =>
+        (
+          await db
+            .collection("portal_agencies")
+            .doc(f.tenant)
+            .collection("mail_events")
+            .doc(`upload_${id}`)
+            .get()
+        ).get("requestId");
+      const target = await f.store.create(
+        f.tenant,
+        f.access.id,
+        conversation(f.account.id),
+      );
+      const id = randomUUID();
+      const job = await f.uploads.upload(
+        f.access,
+        id,
+        "document.txt",
+        f.bytes,
+        target.id,
+      );
+      assert.equal(job.requestId, target.id);
+      // One upload cannot be pointed at another conversation, or at none.
+      for (const other of [randomUUID(), undefined])
+        await assert.rejects(
+          f.uploads.upload(f.access, id, "document.txt", f.bytes, other),
+          { code: "retry_mismatch" },
+        );
+      assert.equal((await stored(target.id)).version, 1);
+      await Promise.all([f.uploads.run([f.tenant]), f.uploads.run([f.tenant])]);
+      const [document] = await f.documents();
+      assert.equal(document.data.category, "correspondence");
+      const joined = await stored(target.id);
+      assert.equal((await requests.get()).size, 1);
+      assert.deepEqual(
+        joined.messages.slice(1).map(({ id, audience, body, attachments }) => ({
+          id,
+          audience,
+          body,
+          attachments,
+        })),
+        [
+          {
+            id,
+            audience: "client",
+            body: "Sent a file.",
+            attachments: [
+              { id: document.id, name: "document.txt", bytes: f.bytes.length },
+            ],
+          },
+          {
+            id: joined.messages[2].id,
+            audience: "event",
+            body: "Status changed to open.",
+            attachments: undefined,
+          },
+        ],
+      );
+      assert.deepEqual([joined.status, joined.version], ["open", 2]);
+      assert.equal(await f.store.shared(f.tenant, document.id), true);
+      assert.equal(await notified(id), target.id);
+      // A second pass, and the same upload sent again, add nothing.
+      await f.uploads.upload(f.access, id, "document.txt", f.bytes, target.id);
+      await f.uploads.run([f.tenant]);
+      assert.equal((await stored(target.id)).version, 2);
+      assert.equal((await f.documents()).length, 1);
+
+      // A conversation that is gone, another account's, or full: the checked file
+      // still reaches the team, as a request of its own, and the target is untouched.
+      const foreign = conversation("another-account");
+      const full = conversation(f.account.id, 500);
+      for (const row of [foreign, full])
+        await requests.doc(row.id).set({
+          accountId: row.accountId,
+          value: JSON.stringify(row),
+        });
+      for (const [index, elsewhere] of [
+        randomUUID(),
+        foreign.id,
+        full.id,
+      ].entries()) {
+        const own = randomUUID();
+        await f.uploads.upload(
+          f.access,
+          own,
+          `fallback-${index}.txt`,
+          Buffer.from(`Fictional fallback ${index}`),
+          elsewhere,
+        );
+        await f.uploads.run([f.tenant]);
+        const opened = await stored(own);
+        assert.equal(opened.title, "New document to review");
+        assert.equal(opened.accountId, f.account.id);
+        assert.equal(await notified(own), own);
+      }
+      assert.deepEqual(await stored(foreign.id), foreign);
+      assert.deepEqual(await stored(full.id), full);
+      assert.equal((await f.documents()).length, 4);
+
+      // The store's own path for a file that needs no scan step.
+      const direct = {
+        messageId: randomUUID(),
+        id: document.id,
+        name: "document.txt",
+        bytes: f.bytes.length,
+        accountId: f.account.id,
+      };
+      const added = await f.store.sendFile(
+        f.tenant,
+        f.access.id,
+        f.account.id,
+        target.id,
+        direct,
+        "Fictional Client",
+      );
+      assert.equal(added.version, 3);
+      assert.equal(added.messages.at(-1).id, direct.messageId);
+      assert.equal(
+        (
+          await f.store.sendFile(
+            f.tenant,
+            f.access.id,
+            f.account.id,
+            target.id,
+            direct,
+            "Fictional Client",
+          )
+        ).version,
+        3,
+      );
+      await assert.rejects(
+        f.store.sendFile(
+          f.tenant,
+          f.access.id,
+          f.account.id,
+          foreign.id,
+          direct,
+          "Fictional Client",
+        ),
+        { code: "not_found" },
+      );
+      await assert.rejects(
+        f.store.sendFile(
+          f.tenant,
+          f.access.id,
+          "another-account",
+          foreign.id,
+          { ...direct, accountId: "another-account" },
+          "Fictional Client",
+        ),
+        { code: "portal_session_ended" },
+      );
+      await assert.rejects(
+        f.store.sendFile(
+          f.tenant,
+          f.access.id,
+          f.account.id,
+          full.id,
+          direct,
+          "Fictional Client",
+        ),
+        { code: "conversation_full" },
+      );
+    },
+  );
+  await t.test(
     "a scan finishing after the worker deadline cannot publish with its expired lease",
     async () => {
       const f = await fixture(),

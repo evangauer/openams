@@ -27,11 +27,14 @@ import {
 import { AmsError, type AmsRepository } from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
 import { fileHash, verifiedFile, type AmsFiles } from "./files.js";
-import type {
-  PortalPersistence,
-  PortalAccess,
-  HostedPortalIdentity,
-  PortalSites,
+import {
+  addClientFile,
+  clientUploadFiling,
+  type PortalPersistence,
+  type PortalAccess,
+  type PortalClientFile,
+  type HostedPortalIdentity,
+  type PortalSites,
 } from "./portal-persistence.js";
 import type { AmsRouterDependencies } from "./routes.js";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
@@ -626,12 +629,12 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
     safe(async (req, res) => {
       const a = res.locals.portal as PortalAccess;
       const { attachments, ...reply } = parseAms(PortalReplyInput, req.body);
-      // A client's files arrive through Documents, where uploads are checked first.
+      // A client's files arrive as uploads, which are checked before they are filed.
       if (attachments.length)
         throw new AmsError(
           422,
           "attachment_unavailable",
-          "Upload the file in Documents, then mention it in your reply.",
+          "Send the file to this conversation as an upload.",
         );
       res.json(
         clientPortalRequest(
@@ -710,6 +713,11 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
     safe(async (req, res) => {
       const a = res.locals.portal as PortalAccess;
       const commandId = parseAms(z.uuid(), req.query.id);
+      // Sent from a conversation: the file joins it instead of standing alone.
+      const requestId =
+        req.query.request === undefined
+          ? null
+          : parseAms(z.uuid(), req.query.request);
       const bytes: unknown = req.body;
       if (!Buffer.isBuffer(bytes))
         throw new AmsError(415, "invalid_file", "Choose a file to upload.");
@@ -719,8 +727,38 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
       } catch {
         throw new AmsError(400, "invalid_name", "Invalid file name.");
       }
+      const file = (id: string, name: string): PortalClientFile => ({
+        messageId: commandId,
+        id,
+        name,
+        bytes: Buffer.byteLength(bytes),
+        accountId: a.accountId,
+      });
+      if (requestId) {
+        // Refuse before anything is stored: the conversation must be this client's
+        // account's, with room for one more message.
+        const conversation = (
+          await deps.store.list<PortalRequest>(a.tenantId, "requests", {
+            accountId: a.accountId,
+          })
+        ).find((request) => request.id === requestId);
+        if (!conversation) throw notFound();
+        addClientFile(
+          structuredClone(conversation),
+          file(commandId, verifiedFile(name, bytes).name),
+          a.name,
+          new Date().toISOString(),
+          randomUUID(),
+        );
+      }
       if (deps.uploads) {
-        const upload = await deps.uploads.upload(a, commandId, name, bytes);
+        const upload = await deps.uploads.upload(
+          a,
+          commandId,
+          name,
+          bytes,
+          requestId ?? undefined,
+        );
         res.status(202).json({ upload });
         return;
       }
@@ -747,13 +785,21 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
           ...meta,
           bytes: Buffer.byteLength(bytes),
           storageKey: key,
-          category: "other",
+          ...clientUploadFiling(Boolean(requestId)),
           supersedesId: null,
-          description: "Uploaded by a client through the portal.",
         },
       });
       const document = result.records.find((r) => r.kind === "documents")!;
       await deps.store.share(a.tenantId, a.id, document.id, true, a.accountId);
+      if (requestId)
+        await deps.store.sendFile(
+          a.tenantId,
+          a.id,
+          a.accountId,
+          requestId,
+          file(document.id, meta.name),
+          a.name,
+        );
       res.json({ id: document.id });
     }),
   );

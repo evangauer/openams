@@ -134,6 +134,8 @@ export type PortalUpload = {
     | "cancelled"
     | "recovering";
   createdAt: string;
+  /** The conversation the client sent this file to, when it was sent from one. */
+  requestId?: string;
 };
 /**
  * A certificate the agency issued and lets this client issue again to a new holder.
