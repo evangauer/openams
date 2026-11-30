@@ -30,8 +30,14 @@ npm run dev:portal
 The launcher binds both servers to loopback. It uses `.local/portal` for SQLite,
 uploaded files, and development sessions, separate from the standard local AMS data.
 `AMS_LOCAL_DIRECTORY`, `AMS_WEB_PORT`, and `AMS_LOCAL_PORT` can override these defaults.
-The first launch seeds fictional records and two example conversations. Restarts retain
-changes, including revoked access and document visibility.
+The first launch seeds fictional records, two example conversations, and a shared
+declarations page for each of the client's policies. Restarts retain changes, including
+revoked access and document visibility.
+
+The client side opens under the agency's own name and mark, as a published portal does:
+the fictional agency's identity in the local evaluation, the agency's published branding
+when hosted. The staff side keeps the OpenAMS workspace identity. The two sides are
+separate addresses and do not link to each other.
 
 ## Temporary phone preview
 
@@ -54,19 +60,19 @@ The entry path `/preview/<entryToken>` sets a Secure, HttpOnly cookie and redire
 and an unexpired configuration, checks mutation origins, restricts body sizes, and
 forwards only the portal page, its assets, and client API paths. It strips arbitrary
 incoming forwarding/authentication headers and adds Secure to the client session cookie.
-Staff APIs, staff pages, root workspace, and development endpoints are blocked. The
-phone interface hides the local team-switching links. Keep all preview state fictional.
+Staff APIs, staff pages, root workspace, and development endpoints are blocked. Keep all
+preview state fictional.
 
 The gateway integration test runs with `npm test`, or directly with
 `node --test scripts/portal-preview-gateway.test.mjs`.
 
 ## Try the complete workflow
 
-1. Choose **Explore the client portal**. Open a policy or download a shared file.
+1. Choose **Open your portal**. Open a policy or download a shared file.
 2. Request a certificate, policy change, ID card, claim help, billing help, account update,
    new coverage, or a general conversation. Certificate requests collect the holder,
    address, and needed-by date; claims collect the policy and loss date.
-3. Open the team URL and choose **Open local team workspace**. Find the request,
+3. Open the team URL and choose **Open the service inbox**. Find the request,
    assign it, and post a client update. **Needs your reply** asks the client for information.
 4. Refresh the client view or wait for its next refresh. Reply to the request; it returns
    to **Received** in the agency inbox. The conversation retains both sides' messages.
@@ -149,8 +155,8 @@ Intentional differences from the concept are driven by actual product behavior:
 - A time-neutral greeting avoids displaying “Good morning” at night.
 - Real local record names, policy terms, and carriers replace illustrative image text.
 - An ID-card action requests a document; it does not pretend an official card exists.
-- A local team-view link, refresh action, and claim-help action support the two-sided workflow.
-- The established OpenAMS mark replaces the image generator's approximate logo.
+- A refresh action and claim-help action support the two-sided workflow.
+- The agency's own name and mark replace the image generator's approximate logo.
 - Responsive navigation and smaller type at narrow widths retain usable controls.
 
 Run `npm run check` for repository checks. `apps/api/tests/portal.test.mjs` covers

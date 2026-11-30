@@ -121,10 +121,7 @@ export function createPortalPreviewGateway(config) {
       if (request.method === "POST" && request.headers.origin !== origin)
         return finish(403, "Request refused.");
 
-      const headers = {
-        "x-openams-phone-preview": "1",
-        "accept-encoding": "identity",
-      };
+      const headers = { "accept-encoding": "identity" };
       for (const name of [
         "accept",
         "accept-language",

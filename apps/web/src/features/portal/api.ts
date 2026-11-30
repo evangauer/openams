@@ -22,6 +22,18 @@ export const statusLabels = {
   waiting: "Needs your reply",
   completed: "Completed",
 };
+/** Staff read "waiting" from their side of the conversation. */
+export const statusLabel = (status: string, team: boolean) =>
+  team && status === "waiting"
+    ? "Waiting on client"
+    : statusLabels[status as keyof typeof statusLabels];
+/** A status change in the conversation, in the reader's words rather than the stored one. */
+export const eventText = (body: string, team: boolean) => {
+  const status = /^Status changed to (open|in progress|waiting|completed)\.$/
+    .exec(body)?.[1]
+    .replace(" ", "_");
+  return status ? `Status: ${statusLabel(status, team)}` : body;
+};
 export const initials = (name: string) =>
   name
     .split(/\s+/)

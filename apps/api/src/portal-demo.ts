@@ -2,12 +2,39 @@ import { PortalStore } from "./portal-store.js";
 import type { AmsDemoInfo } from "./local-demo.js";
 import type { AmsRepository } from "./repository.js";
 import { AmsService } from "./service.js";
-import type { AmsMember, PortalRequest } from "@openams/contracts";
+import type { AmsMember, PortalBrand, PortalRequest } from "@openams/contracts";
+import { createHash } from "node:crypto";
+import { declarations } from "./demo-documents.js";
+import { renderDemoPdf } from "./demo-files.js";
+import { verifiedFile, type AmsFiles } from "./files.js";
+import { portalDemoLogo } from "./portal-demo-logo.js";
+
+/**
+ * How the fictional agency presents itself to clients in the local evaluation, in the
+ * same shape an agency publishes for a hosted portal. Its addresses are not reachable.
+ */
+export function portalDemoBrand(agencyName: string): PortalBrand {
+  const name = agencyName.replace(/\s*·\s*Demo$/, "").trim() || "Harbor Agency";
+  return {
+    site: "harbor-agency",
+    name,
+    shortName: name.slice(0, 24),
+    accent: "saffron",
+    logo: portalDemoLogo,
+    supportEmail: "hello@harbor.example.test",
+    supportPhone: "555-0100",
+    privacyUrl: "https://harbor.example.test/privacy",
+    termsUrl: "https://harbor.example.test/terms",
+    published: true,
+    version: 0,
+  };
+}
 
 /** Fictional local starter conversations. Run once per demo; never reset user work. */
 export async function seedPortalDemo(
   store: PortalStore,
   repository: AmsRepository,
+  files: AmsFiles,
   info: AmsDemoInfo,
   members: AmsMember[],
 ) {
@@ -16,8 +43,10 @@ export async function seedPortalDemo(
     (await store.list<PortalRequest>(info.tenantId, "requests")).some(
       (r) => r.id === id,
     )
-  )
+  ) {
+    await seedPortalDocuments(store, repository, files, info, members);
     return;
+  }
   const now = new Date().toISOString();
   const owner = members.find((m) => m.role === "manager")!;
   const actor = {
@@ -162,4 +191,90 @@ export async function seedPortalDemo(
     .filter((d) => ["policy", "certificate"].includes(d.data.category))
     .slice(0, 3))
     await store.share(info.tenantId, "fixture", doc.id, true);
+  await seedPortalDocuments(store, repository, files, info, members);
+}
+
+/**
+ * A declarations page for each of the fictional client's policies, shared with them, so
+ * their Documents page opens with real files. Safe to repeat: existing files are kept.
+ */
+async function seedPortalDocuments(
+  store: PortalStore,
+  repository: AmsRepository,
+  files: AmsFiles,
+  info: AmsDemoInfo,
+  members: AmsMember[],
+) {
+  const { tenantId, accountId } = info;
+  const filter = { accountId, limit: 200, includeArchived: "false" as const };
+  const [account, policies, existing] = await Promise.all([
+    repository.get(tenantId, "accounts", accountId),
+    repository.list(tenantId, "policies", filter),
+    repository.list(tenantId, "documents", filter),
+  ]);
+  if (!account) return;
+  const service = new AmsService({ repository, members: async () => members });
+  const actor = {
+    tenantId,
+    userId: members.find((m) => m.role === "admin")!.id,
+    name: "Alex Morgan",
+    role: "admin" as const,
+  };
+  const { address } = account.data;
+  for (const policy of policies.items) {
+    const p = policy.data;
+    if (p.status === "draft") continue;
+    const name = `${p.line} declarations ${p.number}.pdf`;
+    if (existing.items.some((d) => d.data.name === name)) continue;
+    const bytes = await renderDemoPdf(
+      declarations({
+        id: policy.id,
+        accountName: account.data.name,
+        address: [
+          address.line1,
+          [address.city, address.state, address.postalCode]
+            .filter(Boolean)
+            .join(" "),
+        ]
+          .filter(Boolean)
+          .join(", "),
+        line: p.line,
+        number: p.number,
+        carrier: p.carrier,
+        effectiveDate: p.effectiveDate,
+        expirationDate: p.expirationDate,
+        premium: p.premiumCents / 100,
+        coverages: p.coverages.map((c) => ({
+          name: c.name,
+          ...(c.limit ? { limit: c.limit } : {}),
+          ...(c.deductible ? { deductible: c.deductible } : {}),
+        })),
+      }),
+      new Date(policy.createdAt),
+    );
+    const digest = createHash("sha256")
+      .update(`portal-declarations:${policy.id}`)
+      .digest("hex");
+    const commandId = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-4${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
+    const metadata = verifiedFile(name, bytes);
+    const storageKey = `ams-documents/${tenantId}/${commandId}/${metadata.sha256}`;
+    await files.put(storageKey, bytes, metadata.mediaType);
+    const created = await service.createDocument(actor, {
+      id: commandId,
+      action: "create",
+      kind: "documents",
+      reason: "Fictional local portal fixture",
+      data: {
+        accountId,
+        policyId: policy.id,
+        ...metadata,
+        bytes: bytes.length,
+        storageKey,
+        category: "policy",
+        supersedesId: null,
+        description: `Current-term declarations from ${p.carrier}.`,
+      },
+    });
+    await store.share(tenantId, "fixture", created.records[0].id, true);
+  }
 }

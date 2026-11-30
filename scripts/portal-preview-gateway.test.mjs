@@ -92,7 +92,6 @@ test("private phone preview isolates the client routes and adapts only trusted r
   assert.equal(received[0].headers.authorization, undefined);
   assert.equal(received[0].headers["x-forwarded-host"], undefined);
   assert.equal(received[0].headers["x-middleware-subrequest"], undefined);
-  assert.equal(received[0].headers["x-openams-phone-preview"], "1");
   assert.equal(received[0].body, '{"subject":"Fictional request"}');
   assert.equal(result.headers.getSetCookie().length, 1);
   assert.match(result.headers.get("set-cookie"), /; Secure$/);

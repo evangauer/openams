@@ -38,9 +38,6 @@
   --cp-soft: #f5edf8;
   --cp-link: #65406f;
 }
-.cp-app[data-hosted] .cp-main {
-  padding-top: 36px;
-}
 .cp-brand-monogram {
   display: grid;
   place-items: center;
@@ -57,6 +54,40 @@
 .cp-brand strong {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+/* A client's portal opens under the agency's own name and mark. */
+.cp-brand.cp-brand-agency {
+  gap: 12px;
+  font-size: 17px;
+  letter-spacing: -0.3px;
+  line-height: 1.25;
+  white-space: normal;
+}
+.cp-sidebar .cp-brand-agency {
+  margin-bottom: 28px;
+}
+.cp-brand-agency img {
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+.cp-brand-agency .cp-brand-monogram {
+  flex-shrink: 0;
+  min-width: 40px;
+  height: 40px;
+  font-weight: 650;
+}
+.cp-brand-name {
+  display: grid;
+  min-width: 0;
+}
+.cp-brand .cp-brand-name small {
+  display: block;
+  margin: 1px 0 0;
+  color: var(--cp-muted);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.4;
 }
 .cp-sign-in-form,
 .cp-brand-settings {
@@ -286,22 +317,8 @@
 }
 .cp-main {
   margin-left: 232px;
-  padding: 0 38px 24px;
+  padding: 36px 38px 24px;
   min-height: 100vh;
-}
-.cp-environment {
-  display: flex;
-  justify-content: flex-end;
-  gap: 16px;
-  padding: 16px 0 26px;
-  font-size: 11px;
-  color: #6c6b66;
-}
-.cp-environment a {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  color: #494a4d;
 }
 .cp-page-header {
   display: flex;
@@ -1269,6 +1286,7 @@
   color: var(--cp-link);
 }
 .cp-mobile-toggle,
+.cp-mobile-brand,
 .cp-nav-shade {
   display: none;
 }
@@ -1364,7 +1382,7 @@
   }
   .cp-main {
     margin-left: 210px;
-    padding: 0 22px 20px;
+    padding: 36px 22px 20px;
   }
   .cp-overview-columns {
     grid-template-columns: 1fr;
@@ -1409,9 +1427,6 @@
   }
 }
 @media (max-width: 760px) {
-  .cp-app[data-hosted] .cp-main {
-    padding-top: 70px;
-  }
   .cp-sidebar {
     transform: translateX(-100%);
     visibility: hidden;
@@ -1429,6 +1444,35 @@
     z-index: 40;
     background: #fff;
   }
+  /* On a phone the agency stays in view beside the menu button. */
+  .cp-mobile-brand {
+    display: flex;
+    position: absolute;
+    top: 13px;
+    left: 64px;
+    right: 20px;
+    height: 34px;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    font-size: 15px;
+    letter-spacing: -0.2px;
+  }
+  .cp-mobile-brand img,
+  .cp-mobile-brand .cp-brand-monogram {
+    flex-shrink: 0;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .cp-mobile-brand strong {
+    overflow: hidden;
+    font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .cp-nav-shade {
     display: block;
     position: fixed;
@@ -1437,20 +1481,16 @@
     z-index: 20;
   }
   .cp-nav-open .cp-brand {
-    padding-left: 38px;
+    padding-left: 48px;
+  }
+  /* A client on a phone sees the file or request and its action without scrolling sideways. */
+  .cp-phone-documents :is(th, td):nth-child(n + 2):nth-last-child(n + 2),
+  .cp-phone-requests :is(th, td):nth-child(n + 3):nth-last-child(n + 2) {
+    display: none;
   }
   .cp-main {
     margin-left: 0;
-    padding: 0 20px 18px;
-  }
-  .cp-environment {
-    font-size: 10px;
-    padding-top: 22px;
-    padding-bottom: 30px;
-    gap: 10px;
-  }
-  .cp-environment > span {
-    margin-left: 38px;
+    padding: 70px 20px 18px;
   }
   .cp-page-header {
     align-items: flex-start;
@@ -1658,9 +1698,6 @@
   }
   .cp-upload-ready span {
     font-size: 12px;
-  }
-  .cp-environment a {
-    white-space: nowrap;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  ArrowUpRight,
+  ArrowRight,
   Building2,
   FileText,
   Home,
@@ -51,13 +51,11 @@ const teamNav = [
 ] as const;
 export function PortalApp({
   team = false,
-  phonePreview = false,
   hosted = false,
   brand,
   sourceUrl,
 }: {
   team?: boolean;
-  phonePreview?: boolean;
   hosted?: boolean;
   brand?: PortalBrand;
   sourceUrl?: string;
@@ -226,7 +224,12 @@ export function PortalApp({
     setNotice(message);
   };
   const identity = data?.portal?.brand || brand;
-  const mark = (
+  // Clients see their agency: its name and mark, never the software's.
+  const agency =
+    identity?.shortName ||
+    data?.agencyName.replace(/\s*·\s*Demo$/, "").trim() ||
+    "";
+  const mark = team ? (
     <>
       {identity?.logo ? (
         <img src={identity.logo} width="36" height="36" alt="" />
@@ -237,16 +240,28 @@ export function PortalApp({
       ) : (
         <img src="/brand/openams-mark.svg" width="36" height="36" alt="" />
       )}
-      <strong>
-        {identity?.shortName || (hosted && !team ? "Client portal" : "OpenAMS")}
-      </strong>
+      <strong>{identity?.shortName || "OpenAMS"}</strong>
+    </>
+  ) : (
+    <>
+      {identity?.logo ? (
+        <img src={identity.logo} width="40" height="40" alt="" />
+      ) : (
+        agency && <span className="cp-brand-monogram">{initials(agency)}</span>
+      )}
+      <span className="cp-brand-name">
+        <strong>{agency || "Client portal"}</strong>
+        {agency && <small>Client portal</small>}
+      </span>
     </>
   );
   if (!data)
     return (
       <main className="cp-login" data-accent={identity?.accent}>
         <div className="cp-login-box">
-          <div className="cp-brand">{mark}</div>
+          <div className={`cp-brand ${team ? "" : "cp-brand-agency"}`}>
+            {mark}
+          </div>
           <h1>
             {team
               ? "A little closer to your clients."
@@ -282,25 +297,13 @@ export function PortalApp({
                 className="cp-button cp-primary"
                 onClick={() => void enter()}
               >
-                {team
-                  ? "Open local team workspace"
-                  : "Explore the client portal"}
-                <ArrowUpRight size={18} />
+                {team ? "Open the service inbox" : "Open your portal"}
+                <ArrowRight size={18} />
               </button>
-              <small>
-                {signedOut && !team && !phonePreview
-                  ? "Have an invitation? Open the link your agency shared with you. "
-                  : ""}
-                {phonePreview ? "Private" : "Local"} preview with fictional
-                records.
-              </small>
-              {!phonePreview && (
-                <a href={team ? "/portal" : "/portal/team"}>
-                  {team
-                    ? "Explore the client experience"
-                    : "Open the agency workspace"}
-                  <ArrowUpRight size={15} />
-                </a>
+              {signedOut && !team && (
+                <small>
+                  Have an invitation? Open the link your agency shared with you.
+                </small>
               )}
             </>
           )}
@@ -359,11 +362,7 @@ export function PortalApp({
   };
   return (
     <PortalAccent.Provider value={identity?.accent || "saffron"}>
-      <div
-        className="cp-app"
-        data-accent={identity?.accent}
-        data-hosted={hosted || undefined}
-      >
+      <div className="cp-app" data-accent={identity?.accent}>
         <a className="cp-skip" href="#portal-main">
           Skip to content
         </a>
@@ -376,6 +375,16 @@ export function PortalApp({
         >
           {menu ? <X /> : <Menu />}
         </button>
+        {!team && agency && (
+          <div className="cp-mobile-brand">
+            {identity?.logo ? (
+              <img src={identity.logo} width="28" height="28" alt="" />
+            ) : (
+              <span className="cp-brand-monogram">{initials(agency)}</span>
+            )}
+            <strong>{agency}</strong>
+          </div>
+        )}
         {menu && (
           <button
             className="cp-nav-shade"
@@ -388,7 +397,7 @@ export function PortalApp({
           className={`cp-sidebar ${menu ? "cp-nav-open" : ""}`}
         >
           <a
-            className="cp-brand"
+            className={`cp-brand ${team ? "" : "cp-brand-agency"}`}
             href={
               team
                 ? "/portal/team"
@@ -399,13 +408,15 @@ export function PortalApp({
           >
             {mark}
           </a>
-          <div className="cp-agency">
-            <Building2 size={21} />
-            <div>
-              <strong>{data.agencyName.replace(/\s*·\s*Demo$/, "")}</strong>
-              <span>{team ? "Agency workspace" : "Client portal"}</span>
+          {team && (
+            <div className="cp-agency">
+              <Building2 size={21} />
+              <div>
+                <strong>{data.agencyName.replace(/\s*·\s*Demo$/, "")}</strong>
+                <span>Agency workspace</span>
+              </div>
             </div>
-          </div>
+          )}
           {!team && availableAccounts.length > 1 && (
             <label className="cp-account-picker">
               Your account
@@ -488,19 +499,6 @@ export function PortalApp({
           </div>
         </aside>
         <main id="portal-main" className="cp-main">
-          {!hosted && (
-            <div className="cp-environment">
-              <span>
-                {phonePreview ? "Private" : "Local"} preview · Fictional agency
-              </span>
-              {!phonePreview && (
-                <a href={team ? "/portal" : "/portal/team"}>
-                  {team ? "Client view" : "Team workspace"}
-                  <ArrowUpRight size={13} />
-                </a>
-              )}
-            </div>
-          )}
           <header className="cp-page-header">
             <div>
               <h1>{title}</h1>
@@ -569,7 +567,9 @@ export function PortalApp({
             <span>
               {identity
                 ? identity.name
-                : `Connected to ${data.agencyName} through OpenAMS.`}
+                : team
+                  ? `Connected to ${data.agencyName} through OpenAMS.`
+                  : agency}
             </span>
             {identity && (
               <>

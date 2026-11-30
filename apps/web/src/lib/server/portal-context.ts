@@ -1,6 +1,11 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { firebaseApiUrl, firebaseAuthMode } from "./ams-context";
+import {
+  firebaseApiUrl,
+  firebaseAuthMode,
+  localAmsEnabled,
+  localAmsTokens,
+} from "./ams-context";
 import type { PortalBrand } from "@openams/contracts";
 
 export const portalHosted = () =>
@@ -57,4 +62,33 @@ export async function portalBrand(
     signal: AbortSignal.timeout(15000),
   });
   return response.ok ? ((await response.json()) as PortalBrand) : null;
+}
+/**
+ * The fictional agency's identity in the local evaluation, so its client portal carries
+ * the agency's name and mark the way a published portal does. Null everywhere else.
+ */
+export async function localPortalBrand(): Promise<PortalBrand | null> {
+  const url = process.env.AMS_LOCAL_API_URL;
+  const token = localAmsTokens().admin;
+  if (
+    process.env.AMS_PORTAL_LOCAL_ENABLED !== "1" ||
+    process.env.AMS_PREVIEW ||
+    !localAmsEnabled() ||
+    !url ||
+    !token
+  )
+    return null;
+  try {
+    const response = await fetch(`${url}/portal/demo`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+    return response.ok
+      ? ((await response.json()) as { brand: PortalBrand }).brand
+      : null;
+  } catch {
+    return null;
+  }
 }

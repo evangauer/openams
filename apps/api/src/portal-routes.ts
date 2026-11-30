@@ -310,6 +310,12 @@ export function createPortalRouter(
   demo?: {
     token: string;
     account: () => { tenantId: string; accountId: string } | null;
+    brand: (agencyName: string) => PortalBrand;
+    /** A single-use invitation for the fictional contact. */
+    invite: (account: {
+      tenantId: string;
+      accountId: string;
+    }) => Promise<string>;
   },
 ) {
   const router = Router();
@@ -442,23 +448,42 @@ export function createPortalRouter(
       res.json({ token });
     }),
   );
-  if (demo)
+  if (demo) {
+    const demoAccount = (req: Request) => {
+      const hash = (s: string) => createHash("sha256").update(s).digest();
+      if (!timingSafeEqual(hash(bearer(req)), hash(demo.token)))
+        throw notFound();
+      const account = demo.account();
+      if (!account) throw notFound();
+      return account;
+    };
+    // The local evaluation shows the fictional agency's own name and mark to clients.
+    router.get(
+      "/portal/demo",
+      safe(async (req, res) => {
+        const { tenantId } = demoAccount(req);
+        const setup = await deps.repository.get(
+          tenantId,
+          "workspace",
+          "agency",
+        );
+        res.json({
+          brand: demo.brand(
+            setup?.data.name || (await deps.workspaceName(tenantId)),
+          ),
+        });
+      }),
+    );
     router.post(
       "/portal/demo",
       safe(async (req, res) => {
-        const hash = (s: string) => createHash("sha256").update(s).digest();
-        if (!timingSafeEqual(hash(bearer(req)), hash(demo.token)))
-          throw notFound();
-        const account = demo.account();
-        if (!account) throw notFound();
-        const invite = await deps.store.invite(account.tenantId, "local_demo", {
-          accountId: account.accountId,
-          name: "Jamie Morgan",
-          email: "jamie@example.test",
+        const account = demoAccount(req);
+        res.json({
+          token: await deps.store.exchange(await demo.invite(account)),
         });
-        res.json({ token: await deps.store.exchange(invite.token) });
       }),
     );
+  }
   router.use("/portal", (req, res, next) => {
     void (async () => {
       const access = await deps.store.authenticate(bearer(req));

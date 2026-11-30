@@ -138,6 +138,36 @@ export class PortalStore implements PortalPersistence {
     );
     return { grant, token };
   }
+  /**
+   * Local evaluation entry: a fresh invitation for the contact's current access, so
+   * signing in again does not add another row to the agency's client access list.
+   */
+  async reinvite(
+    tenant: string,
+    actor: string,
+    data: Pick<PortalGrant, "accountId" | "name" | "email">,
+  ) {
+    const now = this.now().toISOString();
+    const grant = (await this.list<PortalGrant>(tenant, "grants")).find(
+      (g) =>
+        g.accountId === data.accountId &&
+        g.email === data.email &&
+        !g.revokedAt &&
+        g.expiresAt > now,
+    );
+    if (!grant) return (await this.invite(tenant, actor, data)).token;
+    const token = randomBytes(32).toString("base64url");
+    await this.run((db) => {
+      db.prepare("INSERT INTO ams_portal_tokens VALUES(?,?,?,?,?)").run(
+        hash(token),
+        tenant,
+        grant.id,
+        "invite",
+        new Date(this.now().getTime() + 86400000).toISOString(),
+      );
+    });
+    return token;
+  }
   private access(
     db: DatabaseSync,
     token: string,

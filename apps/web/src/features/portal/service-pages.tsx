@@ -77,13 +77,13 @@ export function RequestsPage({
         />
       </div>
       <div className="cp-table-wrap">
-        <table className="cp-table">
+        <table className={`cp-table ${team ? "" : "cp-phone-requests"}`}>
           <thead>
             <tr>
               <th>Request</th>
               {team && <th>Account</th>}
               <th>Status</th>
-              <th>Assigned to</th>
+              <th>{team ? "Assigned to" : "With"}</th>
               <th>Updated</th>
               <th>
                 <span className="cp-sr">Open</span>
@@ -98,7 +98,8 @@ export function RequestsPage({
                     {r.title}
                   </button>
                   <small>
-                    {kindLabels[r.kind]} · {r.clientName}
+                    {kindLabels[r.kind]}
+                    {team && ` · ${r.clientName}`}
                   </small>
                 </td>
                 {team && <td>{accountName(data, r.accountId)}</td>}
@@ -107,7 +108,7 @@ export function RequestsPage({
                 </td>
                 <td>
                   {data.members.find((m) => m.id === r.ownerId)?.name ||
-                    "Unassigned"}
+                    (team ? "Unassigned" : "Your agency team")}
                 </td>
                 <td className="cp-nowrap">{date(r.updatedAt)}</td>
                 <td>
@@ -343,7 +344,7 @@ export function DocumentsPage({
         </section>
       )}
       <div className="cp-table-wrap">
-        <table className="cp-table">
+        <table className={`cp-table ${team ? "" : "cp-phone-documents"}`}>
           <thead>
             <tr>
               <th>Document</th>

@@ -5,8 +5,10 @@ import {
   api,
   accountName,
   date,
+  eventText,
   initials,
   kindLabels,
+  statusLabel,
   statusLabels,
   type NewRequest,
   type PortalPolicy,
@@ -39,12 +41,14 @@ export function RequestComposer({
     const detail = String(form.get("details") || "");
     const lines = [
       kind === "certificate"
-        ? `Certificate holder: ${form.get("holder")}\nHolder address: ${form.get("address")}\nNeeded by: ${form.get("neededBy")}`
+        ? `Certificate holder: ${form.get("holder")}\nHolder address: ${form.get("address")}\nNeeded by: ${date(String(form.get("neededBy")))}`
         : "",
       kind === "change"
-        ? `Requested effective date: ${form.get("effectiveDate")}`
+        ? `Requested effective date: ${date(String(form.get("effectiveDate")))}`
         : "",
-      kind === "claim" ? `Date of loss: ${form.get("lossDate")}` : "",
+      kind === "claim"
+        ? `Date of loss: ${date(String(form.get("lossDate")))}`
+        : "",
       detail,
     ]
       .filter(Boolean)
@@ -277,7 +281,7 @@ export function RequestConversation({
           {request.messages.map((m) =>
             m.audience === "event" ? (
               <div className="cp-event" key={m.id}>
-                {m.body}
+                {eventText(m.body, team)}
                 <time>{date(m.at)}</time>
               </div>
             ) : (
@@ -372,9 +376,9 @@ export function RequestConversation({
                   setStatus(e.target.value as PortalRequest["status"])
                 }
               >
-                {Object.entries(statusLabels).map(([value, label]) => (
+                {Object.keys(statusLabels).map((value) => (
                   <option key={value} value={value}>
-                    {label}
+                    {statusLabel(value, true)}
                   </option>
                 ))}
               </select>

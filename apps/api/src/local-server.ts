@@ -1,7 +1,7 @@
 import express from "express";
 import { PortalStore } from "./portal-store.js";
 import { createPortalRouter } from "./portal-routes.js";
-import { seedPortalDemo } from "./portal-demo.js";
+import { portalDemoBrand, seedPortalDemo } from "./portal-demo.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -90,7 +90,7 @@ const portal = process.env.AMS_PORTAL_LOCAL_ENABLED === "1" && !hostedPreview ? 
   workspaceName: async () => "Harbor Agency",
 } : undefined;
 if (portal && !demo.info()) await demo.start({commandId:randomUUID(),restart:false,expectedTenantId:null});
-if (portal && demo.info()) await seedPortalDemo(portal.store,repository,demo.info()!,demoMembers);
+if (portal && demo.info()) await seedPortalDemo(portal.store,repository,files,demo.info()!,demoMembers);
 /** In the demo agency the fictional teammates show as around, so chat feels lived in. */
 class LocalChat extends SqliteAmsChat {
   async seen(tenantId: string) {
@@ -157,7 +157,7 @@ const sameToken = (given: string, expected: string) =>
 const app = express();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "300kb" }));
-if (portal) app.use(createPortalRouter(portal,{token:tokens.admin,account:()=>demo.info()}));
+if (portal) app.use(createPortalRouter(portal,{token:tokens.admin,account:()=>demo.info(),brand:portalDemoBrand,invite:(account)=>portal.store.reinvite(account.tenantId,"local_demo",{accountId:account.accountId,name:"Jamie Morgan",email:"jamie@example.test"})}));
 // The web app opens a sandbox for a visitor. Only it holds the launcher's token.
 if (sandboxes)
   app.post("/demo/sandboxes", (request, response, next) => {
