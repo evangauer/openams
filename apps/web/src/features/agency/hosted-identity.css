@@ -189,6 +189,10 @@ html[data-theme] .auth-form .agency-button {
   white-space: normal;
   text-align: center;
 }
+.auth-sign-in-methods > .agency-button {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 /* The one thing to do on each step takes the scheme's accent: saffron with graphite text by default. */
 html[data-theme] .auth-form .agency-button.primary {
   border-color: var(--color-accent);
