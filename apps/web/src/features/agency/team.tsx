@@ -39,35 +39,6 @@ const initials = (name: string) =>
     .slice(0, 2)
     .toUpperCase();
 
-export function RoleGuide({ highlight }: { highlight?: IdentityRole }) {
-  return (
-    <div className="agency-role-guide">
-      {IDENTITY_ROLES.map((role) => {
-        const guide = ROLE_GUIDE[role];
-        return (
-          <article key={role} data-highlight={highlight === role || undefined}>
-            <strong>{guide.label}</strong>
-            <p>{guide.summary}</p>
-            <ul>
-              {guide.can.map((line) => (
-                <li key={line}>
-                  <Check size={13} aria-hidden="true" /> {line}
-                </li>
-              ))}
-              {guide.cannot.map((line) => (
-                <li key={line} data-cannot>
-                    <X size={13} aria-hidden="true" /> Cannot {line.charAt(0).toLowerCase() + line.slice(1)}
-                </li>
-              ))}
-            </ul>
-            <small>For example: {guide.example}</small>
-          </article>
-        );
-      })}
-    </div>
-  );
-}
-
 export function TeamManagement({
   session,
   changed,
@@ -502,14 +473,6 @@ export function TeamPage({
               roles.
             </p>
           )}
-        </section>
-        <section className="agency-panel agency-team-panel">
-          <h2>What each role can do</h2>
-          <p>
-            Start people with the least access their work needs. You can change a
-            role later{hosted ? ", and each change is kept in the team history" : ""}.
-          </p>
-          <RoleGuide highlight={session.actor.role} />
         </section>
       </div>
     </div>
