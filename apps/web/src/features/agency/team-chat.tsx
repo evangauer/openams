@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ArrowLeft, ArrowUp, Smile, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, Smile, SmilePlus, Users, X } from "lucide-react";
 import {
   AMS_CHAT_TEAM,
   amsCalendarDate,
@@ -580,6 +580,7 @@ function Conversation({
   const liveNow = useRef(live);
   liveNow.current = live;
   // Kept across pauses, so resuming asks only for what arrived meanwhile.
+  const reactionCursor = useRef(0);
   const latest = useRef(0);
   const firstPage = useRef(true);
   // The last sign of life here: a message arriving, typing or sending. A quiet
@@ -607,8 +608,6 @@ function Conversation({
     const value = draft.slice(0, start) + emoji + draft.slice(field.selectionEnd);
     if (value.length > field.maxLength) return;
     updateDraft(value);
-    setEmojiOpen(false);
-    field.focus();
     requestAnimationFrame(() => field.setSelectionRange(start + emoji.length, start + emoji.length));
   }
 
@@ -618,11 +617,15 @@ function Conversation({
   const keep = useRef<number | null>(null);
   const readSent = useRef(0);
 
-  const merge = useCallback((incoming: AmsChatMessage[]) => {
+  const merge = useCallback((incoming: AmsChatMessage[], changesOnly = false) => {
     if (!incoming.length) return;
     setMessages((current) => {
       const byId = new Map(current.map((m) => [m.id, m]));
-      for (const m of incoming) byId.set(m.id, m);
+      for (const m of incoming) {
+        const existing = byId.get(m.id);
+        if (changesOnly && !existing) continue;
+        if ((existing?.reactionRevision ?? 0) <= (m.reactionRevision ?? 0)) byId.set(m.id, m);
+      }
       return [...byId.values()].sort((a, b) => a.sequence - b.sequence);
     });
     setPending((list) =>
@@ -647,7 +650,7 @@ function Conversation({
       try {
         const after = latest.current;
         const history = await request<AmsChatHistory>(
-          `${path}/messages${after ? `?after=${after}` : ""}`,
+          `${path}/messages${after ? `?after=${after}&sinceReaction=${reactionCursor.current}` : ""}`,
         );
         if (!alive) return;
         if (firstPage.current) setMore(history.messages.length >= 50);
@@ -659,6 +662,10 @@ function Conversation({
         if (top) latest.current = Math.max(latest.current, top);
         if (history.messages.length) activity.current = Date.now();
         merge(history.messages);
+        if (history.changed?.length) {
+          merge(history.changed, true);
+          reactionCursor.current = history.changed.at(-1)!.reactionRevision!;
+        }
         timer = window.setTimeout(
           () => void load(),
           conversationInterval(Date.now() - activity.current),
@@ -908,6 +915,10 @@ function Conversation({
               me={me}
               author={author(row.message?.authorId ?? me)}
               message={row.message}
+              react={async (sequence, emoji, active) => {
+                const updated = await request<AmsChatMessage>(`${path}/reactions`, json({ sequence, emoji, active }));
+                merge([updated]);
+              }}
               pending={row.pending}
               first={row.first}
               retry={() =>
@@ -991,6 +1002,7 @@ function MessageRow({
   pending,
   first,
   retry,
+  react,
 }: {
   session: AgencySession;
   chat: TeamChat;
@@ -999,8 +1011,27 @@ function MessageRow({
   message: AmsChatMessage | null;
   pending?: Pending;
   first: boolean;
+  react: (sequence: number, emoji: string, active: boolean) => Promise<void>;
   retry: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  async function choose(emoji: string) {
+    if (!message || busy) return;
+    setBusy(true);
+    setError(false);
+    if (open) trigger.current?.focus();
+    setOpen(false);
+    try {
+      await react(message.sequence, emoji, !message.reactions?.[emoji]?.includes(me));
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
   const mine = author.id === me;
   return (
     <div
@@ -1025,6 +1056,33 @@ function MessageRow({
           </p>
         )}
         <p className="team-chat-body">{message?.body ?? pending?.body}</p>
+        {message && (
+          <div className="team-chat-reactions" onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+          }} onKeyDown={event => {
+            if (open && event.key === "Escape") {
+              event.preventDefault();
+              setOpen(false);
+              trigger.current?.focus();
+            }
+          }}>
+            {chatEmojis.map(([emoji, label]) => {
+              const people = message.reactions?.[emoji];
+              if (!people?.length) return null;
+              const names = people.map(id => id === me ? "You" : session.members.find(m => m.id === id)?.name ?? "Teammate").join(", ");
+              return <button key={emoji} className="team-chat-reaction" aria-pressed={people.includes(me)}
+                aria-label={`${label}, ${people.length} reactions: ${names}`} title={names}
+                aria-disabled={busy} onClick={() => void choose(emoji)}><span>{emoji}</span>{people.length}</button>;
+            })}
+            <button ref={trigger} type="button" className="team-chat-add-reaction" aria-label="Add reaction"
+              title="Add reaction" aria-expanded={open} onClick={() => setOpen(!open)}><SmilePlus size={16} /></button>
+            {open && <div className="team-chat-reaction-picker" role="group" aria-label="Choose a reaction">
+              {chatEmojis.map(([emoji, label]) => <button key={emoji} aria-label={label} title={label}
+                aria-pressed={!!message.reactions?.[emoji]?.includes(me)} onClick={() => void choose(emoji)}>{emoji}</button>)}
+            </div>}
+            {error && <small role="alert">Couldn’t save reaction. Try again.</small>}
+          </div>
+        )}
         {pending?.failed && (
           <p className="team-chat-failed" role="alert">
             {pending.problem ?? "Delivery unconfirmed."}{" "}
