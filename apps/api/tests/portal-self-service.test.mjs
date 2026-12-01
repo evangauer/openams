@@ -675,7 +675,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
       status: "in_progress",
       ownerId: null,
       body: "Here it is.",
-      attachments: [theirs],
+      attachments: [mine, theirs],
     },
     422,
   );
@@ -690,18 +690,17 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     body: "Underwriter worksheet attached.",
     attachments: [internal],
   });
-  const updated = await post(
-    `/ams/portal/requests/${request.id}/update`,
-    "staff",
-    {
-      id: randomUUID(),
-      version: 2,
-      status: "completed",
-      ownerId: null,
-      body: "Here it is.",
-      attachments: [mine],
-    },
-  );
+  const command = {
+    id: randomUUID(),
+    version: 2,
+    status: "completed",
+    ownerId: null,
+    body: "Here it is.",
+    attachments: [mine],
+  };
+  const send = () => post(`/ams/portal/requests/${request.id}/update`, "staff", command);
+  const [updated, duplicate] = await Promise.all([send(), send()]);
+  assert.deepEqual(duplicate, updated);
   assert.deepEqual(
     updated.messages
       .filter((m) => m.attachments)
@@ -727,6 +726,9 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     (await call(`/portal/documents/${internal}/content`, client)).status,
     404,
   );
+  await post(`/ams/portal/documents/${mine}/share`, "staff", { shared: false });
+  assert.deepEqual(await send(), updated);
+  assert.equal((await call(`/portal/documents/${mine}/content`, client)).status, 404);
   await post(
     `/portal/requests/${request.id}/reply`,
     client,

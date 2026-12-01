@@ -399,6 +399,15 @@ export class PortalStore implements PortalPersistence {
         this.put(db, tenant, "requests", id, request);
         this.put(db, tenant, "receipts", command.id, { actor, fingerprint });
         this.audit(db, tenant, actor, "request_updated", id);
+        if (!accountId && !command.internal && command.body) {
+          for (const file of command.attachments ?? []) {
+            this.put(db, tenant, "shares", file.id, {
+              id: file.id,
+              accountId: request.accountId,
+            });
+            this.audit(db, tenant, actor, "share_document", file.id);
+          }
+        }
         return request;
       }),
     );

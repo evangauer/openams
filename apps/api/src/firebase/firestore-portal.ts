@@ -486,6 +486,15 @@ export class FirestorePortal
       tx.update(ref, { value });
       tx.create(receipt, { actor, fingerprint });
       this.audit(tx, tenant, actor, "request_updated", id);
+      if (!accountId && !command.internal && command.body) {
+        for (const file of command.attachments ?? []) {
+          tx.set(this.collection(tenant, "shares").doc(file.id), {
+            accountId: request.accountId,
+            value: JSON.stringify({ id: file.id, accountId: request.accountId }),
+          });
+          this.audit(tx, tenant, actor, "share_document", file.id);
+        }
+      }
       if (!command.internal)
         this.options.outbox?.enqueue(tx, tenant, {
           id: `update_${command.id}`,

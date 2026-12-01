@@ -1039,15 +1039,6 @@ export function mountPortalTeamRoutes(
         { ...input, attachments },
         a.name,
       );
-      // What the client was sent, the client can open.
-      for (const file of attachments)
-        await deps.store.share(
-          a.tenantId,
-          a.userId,
-          file.id,
-          true,
-          file.accountId,
-        );
       res.json(updated);
     }),
   );
