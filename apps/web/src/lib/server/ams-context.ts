@@ -89,6 +89,30 @@ export async function localAmsRequestAllowed(request: Request) {
       request.headers.get("x-forwarded-host") === host)
   );
 }
+/**
+ * Read access to the local evaluation's API, for pages that only display its fictional
+ * details. It also holds in a production build started beside the evaluation (the phone
+ * preview's interface, docs/client-portal.md), where localAmsEnabled is false and none
+ * of the local roles or routes are served.
+ */
+export function localEvaluationAccess(): { url: string; token: string } | null {
+  if (
+    firebaseAuthMode() ||
+    process.env.AMS_PREVIEW ||
+    process.env.AMS_LOCAL_ENABLED !== "1"
+  )
+    return null;
+  const url = loopbackApiUrl(process.env.AMS_LOCAL_API_URL);
+  if (!url) return null;
+  try {
+    const token = (
+      JSON.parse(process.env.AMS_LOCAL_TOKENS || "{}") as Record<string, unknown>
+    ).admin;
+    return typeof token === "string" && token ? { url, token } : null;
+  } catch {
+    return null;
+  }
+}
 export function localAmsTokens(): Record<string, string> {
   // No local test roles in the public demo.
   if (!localAmsEnabled() || amsPublicDemo()) return {};

@@ -1,5 +1,38 @@
 {
-  "indexes": [],
+  "indexes": [
+    {
+      "collectionGroup": "uploads",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "uploads",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "accountId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "state",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "DESCENDING"
+        }
+      ]
+    }
+  ],
   "fieldOverrides": [
     {
       "collectionGroup": "chat_messages",
@@ -54,6 +87,83 @@
     {
       "collectionGroup": "mailbox_authorizations",
       "fieldPath": "value",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "portal_agencies",
+      "fieldPath": "value",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "requests",
+      "fieldPath": "value",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "grants",
+      "fieldPath": "value",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "shares",
+      "fieldPath": "value",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "portal_credentials",
+      "fieldPath": "expires",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "portal_credentials",
+      "fieldPath": "principal",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "grants",
+      "fieldPath": "principal",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "mail_events",
+      "fieldPath": "sealed",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "mail_deliveries",
+      "fieldPath": "sealed",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "mail_limits",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "uploads",
+      "fieldPath": "name",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "uploads",
+      "fieldPath": "clientName",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "uploads",
+      "fieldPath": "quarantineKey",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "uploads",
+      "fieldPath": "storageKey",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "uploads",
+      "fieldPath": "fingerprint",
       "indexes": []
     }
   ]

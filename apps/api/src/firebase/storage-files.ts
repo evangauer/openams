@@ -29,14 +29,20 @@ export class CloudStorageAmsFiles implements AmsFiles {
   private quota?: AmsStorageQuota;
   constructor(
     private bucket: AmsBucket,
-    options: { prefix?: string; quota?: AmsStorageQuota } = {},
+    options: {
+      prefix?: string;
+      quota?: AmsStorageQuota;
+      strictRemoval?: boolean;
+    } = {},
   ) {
     const prefix = options.prefix ?? "ams-documents";
     if (!prefix.split("/").every((segment) => SEGMENT.test(segment)))
       throw new Error("Invalid Cloud Storage key prefix.");
     this.prefix = prefix;
     this.quota = options.quota;
+    this.strictRemoval = options.strictRemoval ?? false;
   }
+  private strictRemoval: boolean;
   private file(key: string) {
     if (typeof key !== "string" || key.length > 1024) throw invalidPath();
     const segments = key.split("/");
@@ -93,7 +99,9 @@ export class CloudStorageAmsFiles implements AmsFiles {
     } catch (error) {
       // No new object was created here (it already existed, or the write failed). A
       // failed release leaves the agency over-counted rather than failing the request.
-      await this.quota?.release(tenantId, Buffer.byteLength(bytes)).catch(() => undefined);
+      await this.quota
+        ?.release(tenantId, Buffer.byteLength(bytes))
+        .catch(() => undefined);
       if (statusOf(error) !== 412) throw error;
       await this.compare(file, sha256);
     }
@@ -111,11 +119,16 @@ export class CloudStorageAmsFiles implements AmsFiles {
       bytes = Number(metadata.size) || 0;
       await file.delete();
     } catch (error) {
-      if (statusOf(error) === 404 || statusOf(error) === 403) return;
+      if (
+        statusOf(error) === 404 ||
+        (statusOf(error) === 403 && !this.strictRemoval)
+      )
+        return;
       throw error;
     }
     const tenantId = key.split("/")[this.prefix.split("/").length]!;
-    if (bytes) await this.quota?.release(tenantId, bytes).catch(() => undefined);
+    if (bytes)
+      await this.quota?.release(tenantId, bytes).catch(() => undefined);
   }
   async get(key: string) {
     const file = this.file(key);

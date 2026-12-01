@@ -1,0 +1,261 @@
+import { z } from "zod";
+
+const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+export const PortalRequestKind = z.enum([
+  "certificate",
+  "change",
+  "id_card",
+  "claim",
+  "billing",
+  "profile",
+  "quote",
+  "message",
+]);
+export const PortalStatus = z.enum([
+  "open",
+  "in_progress",
+  "waiting",
+  "completed",
+]);
+export const PortalRequestInput = z
+  .object({
+    id: z.uuid(),
+    kind: PortalRequestKind,
+    title: z.string().trim().min(1).max(160),
+    body: z.string().trim().min(1).max(10000),
+    policyId: id.nullable().default(null),
+  })
+  .strict();
+/** Documents already filed to the request's account, sent along with a message. */
+const attachments = z.array(id).max(5).default([]);
+export const PortalReplyInput = z
+  .object({
+    id: z.uuid(),
+    version: z.number().int().positive(),
+    body: z.string().trim().min(1).max(10000),
+    attachments,
+  })
+  .strict();
+export const PortalUpdateInput = z
+  .object({
+    id: z.uuid(),
+    version: z.number().int().positive(),
+    status: PortalStatus,
+    ownerId: id.nullable(),
+    body: z.string().trim().max(10000).default(""),
+    attachments,
+  })
+  .strict()
+  .refine(
+    (x) => !["waiting", "completed"].includes(x.status) || Boolean(x.body),
+    "Add a client update when asking for information or completing a request.",
+  )
+  .refine(
+    (x) => !x.attachments.length || Boolean(x.body),
+    "Add a short message to send with the file.",
+  );
+export const PortalInviteInput = z
+  .object({
+    accountId: id,
+    name: z.string().trim().min(1).max(120),
+    email: z.email().max(254),
+  })
+  .strict();
+export type PortalAttachment = { id: string; name: string; bytes: number };
+export type PortalMessage = {
+  id: string;
+  author: string;
+  audience: "client" | "team" | "event" | "internal";
+  body: string;
+  at: string;
+  attachments?: PortalAttachment[];
+};
+export type PortalRequest = z.infer<typeof PortalRequestInput> & {
+  accountId: string;
+  clientName: string;
+  status: z.infer<typeof PortalStatus>;
+  ownerId: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  messages: PortalMessage[];
+};
+export type PortalGrant = {
+  id: string;
+  accountId: string;
+  name: string;
+  email: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+};
+export type PortalDocument = {
+  id: string;
+  accountId: string;
+  name: string;
+  category: string;
+  bytes: number;
+  createdAt: string;
+  shared: boolean;
+};
+export type PortalAccount = {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  address: string;
+};
+export type PortalPolicy = {
+  id: string;
+  accountId: string;
+  line: string;
+  number: string;
+  carrier: string;
+  effectiveDate: string;
+  expirationDate: string;
+  status: string;
+  premiumCents: number;
+  billing: string;
+  coverages: { name: string; limit: string; deductible: string }[];
+};
+export type PortalMember = { id: string; name: string; role: string };
+export type PortalUpload = {
+  id: string;
+  accountId: string;
+  name: string;
+  bytes: number;
+  state:
+    | "uploading"
+    | "queued"
+    | "processing"
+    | "published"
+    | "rejected"
+    | "failed"
+    | "cancelled"
+    | "recovering";
+  createdAt: string;
+  /** The conversation the client sent this file to, when it was sent from one. */
+  requestId?: string;
+};
+/**
+ * A certificate the agency issued and lets this client issue again to a new holder.
+ * Only the holder (and the date) differ on a copy; everything else was staff-reviewed.
+ */
+export type PortalCertificateOffer = {
+  id: string;
+  accountId: string;
+  /** The lines of coverage it shows, for example "General liability, Commercial auto". */
+  coverage: string;
+  /** The holder on the reviewed original. */
+  holderName: string;
+  issuedAt: string;
+  enabled: boolean;
+  /** Why a copy cannot be issued right now; empty when it can. */
+  unavailable: string;
+};
+/** Auto ID cards the agency offers for a policy, drawn from its own policy record. */
+export type PortalIdCardOffer = {
+  policyId: string;
+  accountId: string;
+  line: string;
+  number: string;
+  carrier: string;
+  vehicles: number;
+  enabled: boolean;
+  unavailable: string;
+};
+/** One printed line: no line breaks or other control characters. */
+const line = (min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(min)
+    .max(max)
+    .regex(/^[^\u0000-\u001f\u007f]*$/, "Use a single line of text.");
+export const PortalCertificateCopyInput = z
+  .object({
+    id: z.uuid(),
+    holderName: line(2, 200),
+    line1: line(1, 200),
+    line2: line(0, 200).default(""),
+    city: line(1, 100),
+    state: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z]{2}$/, "Use the two-letter state."),
+    postalCode: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9 -]{2,11}$/, "Enter a postal code."),
+  })
+  .strict();
+export type PortalSnapshot = {
+  /** Present for a client: what they can get on their own for this account. */
+  certificates?: PortalCertificateOffer[];
+  idCards?: PortalIdCardOffer[];
+  portal?: {
+    site: string;
+    url: string;
+    uploads: boolean;
+    mail?: boolean;
+    readOnly?: boolean;
+    brand: PortalBrand;
+  };
+  agencyName: string;
+  client: { name: string; email: string } | null;
+  actor: { name: string; role: string } | null;
+  accounts: PortalAccount[];
+  policies: PortalPolicy[];
+  documents: PortalDocument[];
+  pendingUploads?: PortalUpload[];
+  requests: PortalRequest[];
+  members: PortalMember[];
+  grants: PortalGrant[];
+};
+
+/** Public agency-owned identity. No arbitrary markup, remote assets, or styles. */
+export const PortalBrandInput = z
+  .object({
+    site: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{2,39}$/)
+      .refine(
+        (v) => !["team", "api", "admin", "manifest", "sign-in"].includes(v),
+      ),
+    name: z.string().trim().min(1).max(80),
+    shortName: z.string().trim().min(1).max(24),
+    accent: z.enum(["saffron", "ocean", "forest", "plum"]),
+    logo: z
+      .string()
+      .max(90000)
+      .regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/)
+      .nullable(),
+    supportEmail: z.email().max(254),
+    supportPhone: z.string().trim().max(40),
+    privacyUrl: z
+      .url()
+      .max(2048)
+      .refine(
+        (v) =>
+          new URL(v).protocol === "https:" &&
+          !new URL(v).username &&
+          !new URL(v).password,
+      ),
+    termsUrl: z
+      .url()
+      .max(2048)
+      .refine(
+        (v) =>
+          new URL(v).protocol === "https:" &&
+          !new URL(v).username &&
+          !new URL(v).password,
+      ),
+    published: z.boolean(),
+  })
+  .strict();
+export type PortalBrand = z.infer<typeof PortalBrandInput> & {
+  version: number;
+};
+export const PortalBrandUpdate = PortalBrandInput.extend({
+  version: z.number().int().nonnegative(),
+});

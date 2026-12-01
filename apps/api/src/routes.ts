@@ -1,4 +1,8 @@
 import { mountCertificateRoutes } from "./certificate-routes.js";
+import {
+  mountPortalTeamRoutes,
+  type PortalDependencies,
+} from "./portal-routes.js";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
 import express, {
@@ -37,6 +41,7 @@ import { mountMailboxRoutes } from "./mailbox-routes.js";
 import { mountFormRoutes, type AmsFormsDependency } from "./form-routes.js";
 
 export interface AmsRouterDependencies {
+  portal?: PortalDependencies;
   authenticate: RequestHandler;
   actor: (request: Request) => AmsActor;
   /** Seconds until this request's sign-in session expires, where sessions do expire. */
@@ -147,6 +152,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       handle,
     );
   mountCertificateRoutes(router, deps, handle, service);
+  if (deps.portal) mountPortalTeamRoutes(router, deps.portal, deps.actor);
   mountFormRoutes(router, deps, handle, service);
   router.post(
     "/internal/ams/reminders/process",
@@ -203,6 +209,11 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       ]);
       response.json({
         actor,
+        portalEnabled: Boolean(
+          deps.portal &&
+          (!deps.portal.hosted || deps.portal.hosted.enabled(actor.tenantId)) &&
+          ["admin", "manager", "member"].includes(actor.role),
+        ),
         ...(sessionSecondsLeft === undefined ? {} : { sessionSecondsLeft }),
         members,
         workspaceName: setup?.data.name ?? workspaceName,
@@ -216,7 +227,9 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         originalEmailFilingEnabled: Boolean(deps.originalEmail),
         mailboxReviewEnabled: Boolean(deps.mailboxes),
         formsEnabled: Boolean(deps.forms),
-        formPublishingEnabled: Boolean(deps.forms && deps.forms.publishing !== false),
+        formPublishingEnabled: Boolean(
+          deps.forms && deps.forms.publishing !== false,
+        ),
         readableKinds: AMS_KINDS.filter((kind) => amsCanRead(actor.role, kind)),
         certificateTemplateHashes:
           (await deps.certificateTemplates?.(actor.tenantId)) ?? [],
