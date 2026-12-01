@@ -3,7 +3,7 @@
 // Some deployments let an outside system decide whether each agency may use OpenAMS:
 // a billing system, a compliance review, an onboarding process. When enabled:
 // - every agency has an access state: pending (new, not yet activated), active,
-//   read_only (view and export only) or suspended;
+//   read_only (view, export and revoke client access) or suspended;
 // - only one Google service account (AMS_ACCESS_SERVICE_ACCOUNT) can set it, through
 //   PUT /internal/access/v1/agencies/{id}, verified like the reminder scheduler;
 // - an agency administrator can follow a short-lived signed link (AMS_ACCESS_URL with a
@@ -113,7 +113,12 @@ export function createAccessControl(deps: { db: Firestore; enabled: boolean; act
     }
     try {
       const { state } = await view(actor.tenantId);
-      if (state === "active" || (state === "read_only" && SAFE_METHODS.has(request.method))) {
+      // This gate runs under /ams, after staff authentication. The handler also
+      // verifies the role, enabled portal and agency before auditing the revocation.
+      const canRevokeClient = request.method === "POST" &&
+        (actor.role === "admin" || actor.role === "manager") &&
+        /^\/portal\/invitations\/[A-Za-z0-9_-]{1,128}\/revoke\/?$/.test(request.path);
+      if (state === "active" || (state === "read_only" && (SAFE_METHODS.has(request.method) || canRevokeClient))) {
         next();
         return;
       }

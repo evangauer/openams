@@ -123,6 +123,7 @@ export async function portalBackend({ uploads = false } = {}) {
   };
   return {
     tenant,
+    db,
     repository: new FirestoreAmsRepository(db),
     files,
     store,
