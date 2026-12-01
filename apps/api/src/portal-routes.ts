@@ -1,4 +1,5 @@
-import express, {
+import { boundedPortalUpload } from "./portal-upload-admission.js";
+import {
   Router,
   type Request,
   type Response,
@@ -709,8 +710,7 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
   router.post(
     "/portal/documents",
     uploadEnabled,
-    express.raw({ type: "application/octet-stream", limit: "20mb" }),
-    safe(async (req, res) => {
+    boundedPortalUpload(async (req, res) => {
       const a = res.locals.portal as PortalAccess;
       const commandId = parseAms(z.uuid(), req.query.id);
       // Sent from a conversation: the file joins it instead of standing alone.
