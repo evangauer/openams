@@ -379,7 +379,7 @@ export function createPortalRouter(
     rateLimit(requestLimitOptions(20)),
     safe(async (req, res) => {
       if (!deps.hosted || !deps.mail) {
-        res.json({ sent: false });
+        res.json({ handled: false });
         return;
       }
       const input = parseAms(
@@ -401,7 +401,7 @@ export function createPortalRouter(
         input,
         req.header("x-firebase-appcheck"),
       );
-      res.json({ sent: true });
+      res.json({ handled: true });
     }),
   );
   router.post(
