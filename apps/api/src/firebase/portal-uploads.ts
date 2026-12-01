@@ -283,7 +283,17 @@ export class FirestorePortalUploads implements PortalUploads {
       });
     });
   }
+  private activeScans = 0;
   private async promote(tenant: string, job: Upload) {
+    if (this.activeScans >= 2) throw new Error("Upload scanners are busy.");
+    this.activeScans++;
+    try {
+      await this.scanAndPublish(tenant, job);
+    } finally {
+      this.activeScans--;
+    }
+  }
+  private async scanAndPublish(tenant: string, job: Upload) {
     const row = await this.agency(tenant)
       .collection("grants")
       .doc(job.grantId)
@@ -578,7 +588,11 @@ export class FirestorePortalUploads implements PortalUploads {
       ...ordered.filter((t) => t <= after),
     ]) {
       if (Date.now() >= deadline) {
-        if (lastVisited !== after) await cursor.set({ after: lastVisited, updatedAt: Timestamp.fromDate(this.now()) });
+        if (lastVisited !== after)
+          await cursor.set({
+            after: lastVisited,
+            updatedAt: Timestamp.fromDate(this.now()),
+          });
         break;
       }
       lastVisited = tenant;

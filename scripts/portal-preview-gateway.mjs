@@ -73,6 +73,7 @@ export function createPortalPreviewGateway(config) {
     !Number.isFinite(config.expiresAt)
   )
     throw new Error("Invalid preview configuration.");
+  let activeUploads = 0;
   const server = http.createServer(async (request, response) => {
     const finish = (status, message = "Not found.") => {
       response.writeHead(status, {
@@ -141,6 +142,14 @@ export function createPortalPreviewGateway(config) {
             : 300 * 1024;
         if (Number(request.headers["content-length"] || 0) > limit)
           return finish(413, "File is too large.");
+        if (url.pathname === "/api/portal/documents") {
+          if (activeUploads >= 2)
+            return finish(503, "Uploads are busy. Retry shortly.");
+          activeUploads++;
+          response.once("close", () => {
+            activeUploads--;
+          });
+        }
         const chunks = [];
         let size = 0;
         for await (const chunk of request) {

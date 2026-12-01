@@ -223,3 +223,20 @@ Historical account grants are paged for mail fanout, so expansion cost grows
 with that account’s history. One event supports 100 distinct active recipients.
 These operation counts are from local code instrumentation. Scheduler latency,
 billed reads and resource usage require measurement in a deployed environment.
+
+### Upload capacity
+
+The preview gateway, web upload handler and API each admit two concurrent
+portal uploads per process. A third upload receives HTTP 503 and can retry
+with the same command ID. Each file is limited to 20 MiB. The API retains
+its slot through the storage write even if the browser disconnects. Each
+upload worker instance separately admits two scan-and-publish operations
+and holds those slots until the underlying operations settle. Quarantine
+and permanent-file verification read at most 20 MiB per object.
+
+A local two-process run through the web proxy and API used four legitimate
+20 MiB files. Two completed immediately and two completed on retry. Ten
+concurrent manager reads succeeded in 17–38 ms. Peak summed resident memory
+sampled at 100 ms was 853 MiB with the development web server and SQLite.
+This measures local behavior only. Validate the release image's memory limit,
+concurrency, scan latency and staff response times in the target environment.

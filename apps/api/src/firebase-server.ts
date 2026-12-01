@@ -206,9 +206,9 @@ const portalOutbox =
           const account = await repository.get(tenant, "accounts", id);
           return Boolean(
             account &&
-            !account.archivedAt &&
-            !account.data.consolidation &&
-            account.data.status !== "archived",
+              !account.archivedAt &&
+              !account.data.consolidation &&
+              account.data.status !== "archived",
           );
         },
         members,
@@ -253,9 +253,13 @@ const portalUploads =
         namespace: bucket.name,
         quarantine: new CloudStorageAmsFiles(bucket, {
           prefix: "portal-quarantine",
+          maxReadBytes: 20 * 1024 * 1024,
           strictRemoval: true,
         }),
-        permanent: new CloudStorageAmsFiles(bucket, { strictRemoval: true }),
+        permanent: new CloudStorageAmsFiles(bucket, {
+          strictRemoval: true,
+          maxReadBytes: 20 * 1024 * 1024,
+        }),
         scanner: portalScanner,
         storageLimit: agencyLimits.storageBytes,
         members,
@@ -321,7 +325,14 @@ const portal: PortalDependencies | undefined =
                     }
                   }
                   try {
-                    if (!(await portalOutbox.admitSignIn(tenant, input.email, input.invitation))) return;
+                    if (
+                      !(await portalOutbox.admitSignIn(
+                        tenant,
+                        input.email,
+                        input.invitation,
+                      ))
+                    )
+                      return;
                     const generated = await auth.generateSignInWithEmailLink(
                       input.email,
                       {
