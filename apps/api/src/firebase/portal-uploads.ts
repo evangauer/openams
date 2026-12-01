@@ -284,15 +284,6 @@ export class FirestorePortalUploads implements PortalUploads {
     });
   }
   private activeScans = 0;
-  private async promote(tenant: string, job: Upload) {
-    if (this.activeScans >= 2) throw new Error("Upload scanners are busy.");
-    this.activeScans++;
-    try {
-      await this.scanAndPublish(tenant, job);
-    } finally {
-      this.activeScans--;
-    }
-  }
   private async scanAndPublish(tenant: string, job: Upload) {
     const row = await this.agency(tenant)
       .collection("grants")
@@ -611,15 +602,24 @@ export class FirestorePortalUploads implements PortalUploads {
           );
       for (const row of rows.docs) {
         if (deadline - Date.now() < 1000) break;
-        const job = await this.claim(tenant, row.id);
-        if (!job) continue;
+        if (this.activeScans >= 2) break;
+        this.activeScans++;
+        const job = await this.claim(tenant, row.id).catch(error => {
+          this.activeScans--;
+          throw error;
+        });
+        if (!job) {
+          this.activeScans--;
+          continue;
+        }
         try {
           await portalDeadline(
             async () => {
-              if (job.state === "processing") {
-                await this.promote(tenant, job);
-              } else {
-                await this.cleanup(tenant, job);
+              try {
+                if (job.state === "processing") await this.scanAndPublish(tenant, job);
+                else await this.cleanup(tenant, job);
+              } finally {
+                this.activeScans--;
               }
             },
             Math.min(

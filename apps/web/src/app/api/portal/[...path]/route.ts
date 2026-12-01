@@ -1,3 +1,4 @@
+import { withUploadCapacity } from "@/lib/server/upload-admission";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import {
@@ -229,26 +230,10 @@ async function proxy(
     );
   }
 }
-let activeUploads = 0;
 export const GET = proxy;
-export async function POST(
-  request: Request,
-  context: { params: Promise<{ path: string[] }> },
-) {
+export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const path = (await context.params).path;
-  if (path.at(-1) !== "documents") return proxy(request, context);
-  if (activeUploads >= 2)
-    return NextResponse.json(
-      { message: "Uploads are busy. Retry shortly." },
-      {
-        status: 503,
-        headers: { "Retry-After": "2" },
-      },
-    );
-  activeUploads++;
-  try {
-    return await proxy(request, context);
-  } finally {
-    activeUploads--;
-  }
+  if (path.at(-1) === "documents")
+    return withUploadCapacity(() => proxy(request, context));
+  return proxy(request, context);
 }

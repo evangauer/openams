@@ -15,7 +15,7 @@ let active = 0;
 // Keep the reservation until storage and every downstream operation has settled,
 // including when the client disconnects before the save completes.
 export function boundedPortalUpload(
-  save: (req: Request, res: Response) => Promise<void>,
+  save: (req: Request, res: Response, next: NextFunction) => unknown,
 ) {
   return async (req: Request, res: Response, next: NextFunction) => {
     if (active >= 2) {
@@ -29,7 +29,7 @@ export function boundedPortalUpload(
       await new Promise<void>((resolve, reject) => {
         readBody(req, res, (error) => (error ? reject(error) : resolve()));
       });
-      await save(req, res);
+      await save(req, res, next);
     } catch (error) {
       next(error);
     } finally {

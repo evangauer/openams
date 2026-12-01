@@ -107,7 +107,7 @@ export const config = {
     {
       // Upload route handlers enforce their own origin, session and body limits.
       // Bypass middleware body cloning before upload admission.
-      source: "/((?!api/portal/(?:[a-z][a-z0-9-]{2,39}/)?documents/?$|_next/static|_next/image|favicon.ico|icon.svg).*)",
+      source: "/((?!api/portal/(?:[a-z][a-z0-9-]{2,39}/)?documents/?$|api/agency/accounts/[^/]+/(?:documents|emails)/?$|api/agency/certificate-templates/?$|_next/static|_next/image|favicon.ico|icon.svg).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },
