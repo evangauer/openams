@@ -143,22 +143,40 @@ export class FirestorePortalOutbox implements PortalOutboxWriter {
       const eligible = async (row: FirebaseFirestore.DocumentSnapshot) => {
         if (!row.exists) return false;
         const grant = parse<PortalGrant>(row);
-        return grant.email === address && valid(grant, now) &&
-          await this.options.accountActive(tenant, grant.accountId);
+        return (
+          grant.email === address &&
+          valid(grant, now) &&
+          (await this.options.accountActive(tenant, grant.accountId))
+        );
       };
       if (invitation) {
-        const credential = await tx.get(this.db.collection("portal_credentials").doc(portalMailHash(invitation)));
-        if (credential.get("kind") !== "invite" || credential.get("tenant") !== tenant ||
+        const credential = await tx.get(
+          this.db
+            .collection("portal_credentials")
+            .doc(portalMailHash(invitation)),
+        );
+        if (
+          credential.get("kind") !== "invite" ||
+          credential.get("tenant") !== tenant ||
           credential.get("expires").toMillis() <= now.getTime() ||
-          !await eligible(await tx.get(grants.doc(credential.get("grantId"))))) return false;
+          !(await eligible(await tx.get(grants.doc(credential.get("grantId")))))
+        )
+          return false;
       } else {
-        const query = grants.where("principal.email", "==", address).orderBy(FieldPath.documentId());
+        const query = grants
+          .where("principal.email", "==", address)
+          .orderBy(FieldPath.documentId());
         let after: FirebaseFirestore.QueryDocumentSnapshot | undefined;
         let found = false;
         do {
-          const page: FirebaseFirestore.QuerySnapshot = await tx.get((after ? query.startAfter(after) : query).limit(50));
+          const page: FirebaseFirestore.QuerySnapshot = await tx.get(
+            (after ? query.startAfter(after) : query).limit(50),
+          );
           for (const row of page.docs) {
-            if (row.get("principalKey") && await eligible(row)) { found = true; break; }
+            if (row.get("principalKey") && (await eligible(row))) {
+              found = true;
+              break;
+            }
           }
           after = page.size === 50 ? page.docs.at(-1) : undefined;
         } while (!found && after);
@@ -227,15 +245,25 @@ export class FirestorePortalOutbox implements PortalOutboxWriter {
       }));
     }
     const query = this.collection(tenant, "grants")
-      .where("accountId", "==", event.accountId).orderBy(FieldPath.documentId());
+      .where("accountId", "==", event.accountId)
+      .orderBy(FieldPath.documentId());
     const seen = new Set<string>();
     const recipients: Recipient[] = [];
     let after: FirebaseFirestore.QueryDocumentSnapshot | undefined;
     do {
-      const page: FirebaseFirestore.QuerySnapshot = await (after ? query.startAfter(after) : query).limit(100).get();
+      const page: FirebaseFirestore.QuerySnapshot = await (
+        after ? query.startAfter(after) : query
+      )
+        .limit(100)
+        .get();
       for (const row of page.docs) {
         const grant = parse<PortalGrant>(row);
-        if (!valid(grant, this.now()) || !row.get("principalKey") || seen.has(grant.email)) continue;
+        if (
+          !valid(grant, this.now()) ||
+          !row.get("principalKey") ||
+          seen.has(grant.email)
+        )
+          continue;
         seen.add(grant.email);
         if (seen.size > 100) throw new Error("Recipient capacity exceeded.");
         recipients.push({ kind: "grant", id: grant.id });
@@ -416,7 +444,11 @@ export class FirestorePortalOutbox implements PortalOutboxWriter {
       ...ordered.filter((t) => t <= after),
     ]) {
       if (Date.now() >= deadline) {
-        if (lastVisited !== after) await cursor.set({ after: lastVisited, updatedAt: Timestamp.fromDate(this.now()) });
+        if (lastVisited !== after)
+          await cursor.set({
+            after: lastVisited,
+            updatedAt: Timestamp.fromDate(this.now()),
+          });
         break;
       }
       lastVisited = tenant;
@@ -439,13 +471,19 @@ export class FirestorePortalOutbox implements PortalOutboxWriter {
           result.expanded++;
         } catch {
           result.failed++;
-          await this.db.runTransaction(async tx => {
+          await this.db.runTransaction(async (tx) => {
             const current = await tx.get(row.ref);
-            if (current.get("state") !== "queued" || !current.updateTime?.isEqual(row.updateTime)) return;
+            if (
+              current.get("state") !== "queued" ||
+              !current.updateTime?.isEqual(row.updateTime)
+            )
+              return;
             const failures = Number(current.get("failures") || 0) + 1;
             tx.update(row.ref, {
               failures,
-              readyAt: Timestamp.fromMillis(this.now().getTime() + 60000 * 2 ** Math.min(failures, 6)),
+              readyAt: Timestamp.fromMillis(
+                this.now().getTime() + 60000 * 2 ** Math.min(failures, 6),
+              ),
             });
           });
         }

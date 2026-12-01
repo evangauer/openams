@@ -316,12 +316,24 @@ test("portal mail survives retries and rechecks every recipient without leaking 
   await t.test(
     "mail admission is durable across workers and bounds aliases per agency",
     async () => {
-      const addresses = ["person+one@gmail.com", "p.e.r.s.o.n+two@gmail.com", "person@gmail.com", "person+four@gmail.com"];
+      const addresses = [
+        "person+one@gmail.com",
+        "p.e.r.s.o.n+two@gmail.com",
+        "person@gmail.com",
+        "person+four@gmail.com",
+      ];
       assert.equal(await outbox.admitSignIn(tenant, addresses[0]), false);
       for (const [index, email] of addresses.entries()) {
-        const { token } = await store.invite(tenant, "staff", { accountId: "account", name: "Fixture", email });
+        const { token } = await store.invite(tenant, "staff", {
+          accountId: "account",
+          name: "Fixture",
+          email,
+        });
         assert.equal(await outbox.admitSignIn(foreign, email, token), false);
-        assert.equal(await outbox.admitSignIn(tenant, addresses[(index+1)%4], token), false);
+        assert.equal(
+          await outbox.admitSignIn(tenant, addresses[(index + 1) % 4], token),
+          false,
+        );
         assert.equal(await outbox.admitSignIn(tenant, email, token), index < 3);
       }
     },
@@ -392,4 +404,40 @@ test("portal mail survives retries and rechecks every recipient without leaking 
       assert.equal(sent.length, count + 1);
     },
   );
+  await t.test("historical withdrawals do not block fanout and a failing page yields to later events", async () => {
+    const item = request();
+    await store.create(tenant, grant.id, item);
+    await outbox.run([tenant]);
+    const batch = db.batch();
+    for (let i = 0; i < 125; i++) {
+      batch.set(collection("grants").doc("historical-" + i), {
+        accountId: grant.accountId, principalKey: "retired",
+        value: JSON.stringify({ ...grant, revokedAt: now.toISOString() }),
+      });
+    }
+    await batch.commit();
+    const before = sent.length;
+    await store.update(tenant, "staff", null, item.id, {
+      id: randomUUID(), version: 1, body: "Fictional update", status: "waiting", ownerId: "staff",
+    }, "Agency Teammate");
+    // Model an unavailable team directory for older jobs while client mail remains deliverable.
+    const broken = db.batch();
+    const badRequest = randomUUID();
+    broken.set(collection("requests").doc(badRequest), { value: "unreadable fixture" });
+    for (let i = 0; i < 20; i++) {
+      broken.set(collection("mail_events").doc("postpone-" + i), {
+        state: "queued", kind: "team_update", accountId: grant.accountId, requestId: badRequest,
+        readyAt: Timestamp.fromMillis(now.getTime()-1000), createdAt: Timestamp.fromDate(now),
+        expiresAt: Timestamp.fromMillis(now.getTime()+60000),
+      });
+    }
+    await broken.commit();
+    assert.equal((await outbox.run([tenant])).failed, 20);
+    await outbox.run([tenant]);
+    assert.equal(sent.length, before + 1);
+    assert.equal(sent.at(-1).to, principal.email);
+    assert.equal(await outbox.admitSignIn(tenant, principal.email), true);
+    assert.equal(await outbox.admitSignIn(foreign, principal.email), false);
+  });
+
 });

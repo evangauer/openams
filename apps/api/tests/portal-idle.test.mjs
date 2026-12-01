@@ -7,13 +7,33 @@ test("a complete idle worker sweep polls each queue once without cursor writes",
   const tenants = ["fictional-east", "fictional-west"];
   const calls = { queries: 0, cursorReads: 0, writes: 0 };
   const query = {
-    collection() { return this; },
-    doc() { return this; },
-    where() { return this; },
-    orderBy() { return this; },
-    limit() { return { get: async () => { calls.queries++; return { docs: [] }; } }; },
-    async get() { calls.cursorReads++; return { get: () => undefined }; },
-    async set() { calls.writes++; },
+    collection() {
+      return this;
+    },
+    doc() {
+      return this;
+    },
+    where() {
+      return this;
+    },
+    orderBy() {
+      return this;
+    },
+    limit() {
+      return {
+        get: async () => {
+          calls.queries++;
+          return { docs: [] };
+        },
+      };
+    },
+    async get() {
+      calls.cursorReads++;
+      return { get: () => undefined };
+    },
+    async set() {
+      calls.writes++;
+    },
   };
   await new FirestorePortalOutbox(query, {}).run(tenants);
   await new FirestorePortalUploads(query, {}).run(tenants);
