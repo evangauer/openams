@@ -198,3 +198,24 @@ test(`${backend}: chat summaries match last and unread, and the version moves on
   await moved(false, "presence");
   assert.equal(await store.version("other-agency"), 0);
 });
+
+test(`${backend}: multiple members can add and remove independent reactions`, async (t) => {
+  const { store, open } = await fixture(t);
+  const { sequence } = await store.post("agency", "team", message("alice", "Ready?"));
+  const react = (user, emoji, active = true) =>
+    store.react("agency", "team", sequence, user, emoji, active);
+  await Promise.all([react("alice", "👍"), react("bob", "👍"), react("bob", "🎉")]);
+  const saved = await react("bob", "🎉");
+  assert.deepEqual([...saved.reactions["👍"]].sort(), ["alice", "bob"]);
+  assert.deepEqual(saved.reactions["🎉"], ["bob"]);
+  const unchanged = await react("bob", "🎉");
+  assert.equal(unchanged.reactionRevision, saved.reactionRevision);
+  await react("alice", "👍", false);
+  await react("bob", "🎉", false);
+  const [updated] = await store.changed("agency", "team", saved.reactionRevision);
+  assert.deepEqual(updated.reactions, { "👍": ["bob"] });
+  assert.deepEqual(await store.changed("agency", "team", updated.reactionRevision), []);
+  await assert.rejects(store.react("agency", "direct:alice:bob", sequence, "alice", "👍", true));
+  await assert.rejects(store.react("another", "team", sequence, "alice", "👍", true));
+  assert.deepEqual((await (await open()).messages("agency", "team", { limit: 1 }))[0], updated);
+});

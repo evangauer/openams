@@ -1127,6 +1127,12 @@ export const AmsChatPostSchema = z
     body: z.string().trim().min(1).max(4000),
   })
   .strict();
+export const AmsChatReactionSchema = z.object({
+  sequence: z.number().int().positive().safe(),
+  emoji: z.enum(["👍", "❤️", "😂", "🎉", "😊", "👋", "🙌", "🙏", "✅", "👀", "💡", "🚀"]),
+  active: z.boolean(),
+}).strict();
+
 export const AmsChatReadSchema = z
   .object({ sequence: z.number().int().min(0).safe() })
   .strict();
@@ -1138,12 +1144,15 @@ export const AmsChatPulseSchema = z
   .strict();
 export const AmsChatHistorySchema = z
   .object({
+    sinceReaction: z.coerce.number().int().min(0).safe().optional(),
     after: z.coerce.number().int().min(0).safe().optional(),
     before: z.coerce.number().int().min(1).safe().optional(),
     limit: z.coerce.number().int().min(1).max(100).default(50),
   })
   .strict();
 export interface AmsChatMessage {
+  reactions?: Record<string, string[]>;
+  reactionRevision?: number;
   id: string;
   authorId: string;
   body: string;
@@ -1164,6 +1173,7 @@ export interface AmsChatPulse {
   threads: AmsChatThread[];
 }
 export interface AmsChatHistory {
+  changed?: AmsChatMessage[];
   messages: AmsChatMessage[];
   /** The reader's own read marker for this thread. */
   read: number;
