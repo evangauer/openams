@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ArrowLeft, ArrowUp, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, Smile, Users, X } from "lucide-react";
 import {
   AMS_CHAT_TEAM,
   amsCalendarDate,
@@ -35,6 +35,12 @@ import {
   undeliveredLabel,
   type ChatFailure,
 } from "./team-chat-model";
+
+const chatEmojis = [
+  ["👍", "Thumbs up"], ["❤️", "Heart"], ["😂", "Laughing"], ["🎉", "Celebrate"],
+  ["😊", "Smile"], ["👋", "Wave"], ["🙌", "Raised hands"], ["🙏", "Thanks"],
+  ["✅", "Check mark"], ["👀", "Eyes"], ["💡", "Idea"], ["🚀", "Rocket"],
+];
 
 /** Seen within this long counts as online; an open tab checks in every 15 seconds. */
 const ONLINE_MS = 45_000;
@@ -586,6 +592,26 @@ function Conversation({
     if (wasQuiet) wake.current?.();
   }, []);
   const [draft, setDraft] = useState(drafts[thread] ?? "");
+  const [emojiOpen, setEmojiOpen] = useState(false);
+
+  function updateDraft(value: string) {
+    setDraft(value);
+    drafts[thread] = value;
+    stir();
+  }
+
+  function insertEmoji(emoji: string) {
+    const field = input.current;
+    if (!field) return;
+    const start = field.selectionStart;
+    const value = draft.slice(0, start) + emoji + draft.slice(field.selectionEnd);
+    if (value.length > field.maxLength) return;
+    updateDraft(value);
+    setEmojiOpen(false);
+    field.focus();
+    requestAnimationFrame(() => field.setSelectionRange(start + emoji.length, start + emoji.length));
+  }
+
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
@@ -905,11 +931,7 @@ function Conversation({
           maxLength={4000}
           aria-label={placeholder}
           placeholder={placeholder}
-          onChange={(event) => {
-            setDraft(event.target.value);
-            drafts[thread] = event.target.value;
-            stir();
-          }}
+          onChange={(event) => updateDraft(event.target.value)}
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
@@ -921,6 +943,32 @@ function Conversation({
             }
           }}
         />
+        <div
+          className="team-chat-emojis"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setEmojiOpen(false);
+          }}
+          onKeyDown={(event) => {
+            if (emojiOpen && event.key === "Escape") {
+              event.preventDefault();
+              setEmojiOpen(false);
+              input.current?.focus();
+            }
+          }}
+        >
+          <button type="button" aria-label="Add emoji" aria-expanded={emojiOpen}
+            onClick={() => setEmojiOpen(!emojiOpen)}>
+            <Smile size={18} />
+          </button>
+          {emojiOpen && (
+            <div className="team-chat-emoji-options" role="group" aria-label="Choose an emoji">
+              {chatEmojis.map(([emoji, label]) => (
+                <button key={emoji} type="button" aria-label={label} title={label}
+                  onClick={() => insertEmoji(emoji)}>{emoji}</button>
+              ))}
+            </div>
+          )}
+        </div>
         <button
           type="submit"
           className="team-chat-send"

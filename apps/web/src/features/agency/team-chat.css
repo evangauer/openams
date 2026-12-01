@@ -422,3 +422,35 @@ html[data-theme] .team-chat-composer textarea:focus-visible {
   outline: none;
   box-shadow: none;
 }
+
+.team-chat-composer textarea {
+  min-width: 0;
+}
+.team-chat-emojis {
+  position: relative;
+}
+.team-chat-emojis button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+.team-chat-emojis button:hover,
+.team-chat-emojis button[aria-expanded="true"] {
+  background: var(--portal-band);
+}
+.team-chat-emoji-options {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  padding: 5px;
+  border: 1px solid var(--portal-line-strong);
+  border-radius: 12px;
+  background: white;
+  font-size: 20px;
+}
