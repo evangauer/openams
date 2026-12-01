@@ -1,6 +1,6 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
-import { api, accountName, date, type PortalSnapshot } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, date, type PortalSnapshot } from "./api";
 import { Drawer, Empty } from "./primitives";
 
 type Delivery = {
@@ -9,6 +9,7 @@ type Delivery = {
   state: string;
   attempts: number;
   accountId: string;
+  accountName: string;
   createdAt: string;
   resumed: boolean;
   mailBlocked: boolean;
@@ -37,21 +38,39 @@ export function DeliveryPage({ data }: { data: PortalSnapshot }) {
   const [acknowledged, setAcknowledged] = useState(false);
   const [outcome, setOutcome] = useState("delivered");
   const [reference, setReference] = useState("");
+  const [section, setSection] = useState("deliveries");
+  const [cursors, setCursors] = useState<string[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const generation = useRef(0);
+  const cursor = cursors.at(-1);
   const load = useCallback(async () => {
+    const sequence = ++generation.current;
+    setLoading(true);
     try {
-      setRows(
-        (await api<{ deliveries: Delivery[] }>("/api/agency/portal/deliveries"))
-          .deliveries,
-      );
+      const query = new URLSearchParams({ section });
+      if (cursor) query.set("cursor", cursor);
+      const page = await api<{
+        deliveries: Delivery[];
+        nextCursor: string | null;
+      }>(`/api/agency/portal/deliveries?${query}`);
+      if (sequence !== generation.current) return;
+      setRows(page.deliveries);
+      setNext(page.nextCursor);
       setError("");
     } catch (error) {
+      if (sequence !== generation.current) return;
+      setRows([]);
+      setNext(null);
       setError((error as Error).message);
     } finally {
-      setLoading(false);
+      if (sequence === generation.current) setLoading(false);
     }
-  }, []);
+  }, [cursor, section]);
   useEffect(() => {
     void load();
+    return () => {
+      generation.current++;
+    };
   }, [load]);
   const canReview =
     !data.portal?.readOnly &&
@@ -88,7 +107,33 @@ export function DeliveryPage({ data }: { data: PortalSnapshot }) {
   return (
     <>
       <div className="cp-toolbar">
-        <p>Latest 100 invitations and service notifications</p>
+        <label>
+          Mail activity{" "}
+          <select
+            value={section}
+            onChange={(event) => {
+              setSection(event.target.value);
+              setCursors([]);
+            }}
+          >
+            <option value="deliveries">Recipient deliveries</option>
+            <option value="events">Awaiting recipient selection</option>
+          </select>
+        </label>
+        <button
+          className="cp-button"
+          disabled={loading || !cursors.length}
+          onClick={() => setCursors((c) => c.slice(0, -1))}
+        >
+          Previous page
+        </button>
+        <button
+          className="cp-button"
+          disabled={loading || !next}
+          onClick={() => next && setCursors((c) => [...c, next])}
+        >
+          Next page
+        </button>
         <button className="cp-button" onClick={() => void load()}>
           Refresh delivery
         </button>
@@ -128,7 +173,7 @@ export function DeliveryPage({ data }: { data: PortalSnapshot }) {
                         ? "Staff update"
                         : "Client update"}
                   </td>
-                  <td>{accountName(data, row.accountId)}</td>
+                  <td>{row.accountName}</td>
                   <td>{date(row.createdAt)}</td>
                   <td>{labels[row.state] || "Unavailable"}</td>
                   <td>

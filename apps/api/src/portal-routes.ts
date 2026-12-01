@@ -61,6 +61,14 @@ export type PortalDependencies = {
     ): Promise<void>;
     deliveries: {
       list(tenant: string): Promise<unknown[]>;
+      deliveryPage(
+        tenant: string,
+        section: "deliveries" | "events",
+        cursor?: string,
+      ): Promise<{
+        deliveries: { accountId: string }[];
+        nextCursor: string | null;
+      }>;
       retry(
         tenant: string,
         actor: string,
@@ -871,8 +879,47 @@ export function mountPortalTeamRoutes(
   if (deps.mail) {
     router.get(
       "/ams/portal/deliveries",
-      handle(async (_req, res, a) => {
-        res.json({ deliveries: await deps.mail!.deliveries.list(a.tenantId) });
+      handle(async (req, res, a) => {
+        if (!Object.keys(req.query).length) {
+          res.json({
+            deliveries: await deps.mail!.deliveries.list(a.tenantId),
+          });
+          return;
+        }
+        const { section, cursor } = parseAms(
+          z
+            .object({
+              section: z.enum(["deliveries", "events"]),
+              cursor: z.string().max(220).optional(),
+            })
+            .strict(),
+          req.query,
+        );
+        const page = await deps.mail!.deliveries.deliveryPage(
+          a.tenantId,
+          section,
+          cursor,
+        );
+        const ids = [...new Set(page.deliveries.map((row) => row.accountId))];
+        const names = new Map(
+          await Promise.all(
+            ids.map(async (id) => {
+              const account = await deps.repository.get(
+                a.tenantId,
+                "accounts",
+                id,
+              );
+              return [id, account?.data.name ?? "Unavailable account"] as const;
+            }),
+          ),
+        );
+        res.json({
+          ...page,
+          deliveries: page.deliveries.map((row) => ({
+            ...row,
+            accountName: names.get(row.accountId),
+          })),
+        });
       }),
     );
     router.post(

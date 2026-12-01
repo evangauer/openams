@@ -571,41 +571,69 @@ export class FirestorePortalOutbox implements PortalOutboxWriter {
         .limit(100)
         .get(),
     ]);
-    const deliveries = rows.docs.map((row) => {
-      const job = row.data() as Delivery;
-      return {
-        id: row.id,
-        kind: job.kind,
-        state: job.state,
-        attempts: job.attempts,
-        accountId: job.accountId,
-        requestId: job.requestId || null,
-        createdAt: job.createdAt.toDate().toISOString(),
-        resumed: Boolean(row.get("resumedAt")),
-        mailBlocked: Boolean(row.get("mailBlocked")),
-        messageReference: `portal-${portalMailHash(row.id)}`,
-      };
-    });
     return [
-      ...deliveries,
-      ...events.docs.map((row) => {
-        const event = row.data() as Event;
-        return {
-          id: `event_${row.id}`,
-          kind: event.kind,
-          state: "queued",
-          attempts: 0,
-          accountId: event.accountId,
-          requestId: event.requestId || null,
-          createdAt: event.createdAt.toDate().toISOString(),
-          resumed: false,
-          mailBlocked: false,
-          messageReference: null,
-        };
-      }),
+      ...rows.docs.map((row) => this.deliveryRow(row, false)),
+      ...events.docs.map((row) => this.deliveryRow(row, true)),
     ]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 100);
+  }
+
+  private deliveryRow(
+    row: FirebaseFirestore.QueryDocumentSnapshot,
+    event: boolean,
+  ) {
+    const job = row.data() as Delivery;
+    return {
+      id: event ? `event_${row.id}` : row.id,
+      kind: job.kind,
+      state: job.state,
+      attempts: event ? 0 : job.attempts,
+      accountId: job.accountId,
+      requestId: job.requestId || null,
+      createdAt: job.createdAt.toDate().toISOString(),
+      resumed: Boolean(row.get("resumedAt")),
+      mailBlocked: Boolean(row.get("mailBlocked")),
+      messageReference: event ? null : `portal-${portalMailHash(row.id)}`,
+    };
+  }
+
+  async deliveryPage(
+    tenant: string,
+    section: "deliveries" | "events",
+    cursor?: string,
+  ) {
+    const events = section === "events";
+    // readyAt exists only on queued events; expanding an event removes that field.
+    const field = events ? "readyAt" : "createdAt";
+    let query = this.collection(
+      tenant,
+      events ? "mail_events" : "mail_deliveries",
+    )
+      .orderBy(field, "desc")
+      .orderBy(FieldPath.documentId(), "desc");
+    if (cursor) {
+      const match = /^(\d{1,12})\.(\d{1,9}):([a-zA-Z0-9_-]{1,128})$/.exec(
+        cursor,
+      );
+      if (!match || Number(match[1]) > 253402300799 || Number(match[2]) >= 1e9)
+        throw new AmsError(400, "invalid_cursor", "Invalid mail page.");
+      query = query.startAfter(
+        new Timestamp(Number(match[1]), Number(match[2])),
+        match[3],
+      );
+    }
+    const page = await query.limit(26).get();
+    const rows = page.docs.slice(0, 25);
+    const last = rows.at(-1);
+    const time = last?.get(field) as Timestamp | undefined;
+    return {
+      deliveries: rows.map((row) => this.deliveryRow(row, events)),
+      nextCursor:
+        page.size > rows.length && last && time
+          ? `${time.seconds}.${time.nanoseconds}:${last.id}`
+          : null,
+    };
   }
   async retry(
     tenant: string,
