@@ -31,6 +31,7 @@ import { Drawer, Status } from "./primitives";
 
 /** A chosen file keeps one upload ID, so trying again never files it twice. */
 type PickedFile = { id: string; file: File };
+export type AttachmentDraft = { files: PickedFile[]; error: string };
 const tooLarge = (files: PickedFile[]) =>
   files.some(({ file }) => file.size > 20 * 1024 * 1024);
 /** Sends each file in turn, dropping it from the list once the agency has it. */
@@ -38,11 +39,18 @@ async function sendClientFiles(
   files: PickedFile[],
   requestId: string,
   sent: (remaining: PickedFile[]) => void,
+  progress: (label: string) => void,
 ) {
   let remaining = files;
   let checking = false;
   for (const { id, file } of files) {
-    if ((await sendClientFile(id, file, requestId)) === "checking")
+    const update = (label: string) =>
+      progress(
+        files.length === 1
+          ? label
+          : `${files.length - remaining.length + 1}/${files.length} · ${label}`,
+      );
+    if ((await sendClientFile(id, file, requestId, update)) === "checking")
       checking = true;
     remaining = remaining.filter((entry) => entry.id !== id);
     sent(remaining);
@@ -142,15 +150,21 @@ export function RequestComposer({
   checked: boolean;
   onClose: () => void;
   /** `notice` replaces the usual confirmation when there is more to say. */
-  onSaved: (request: PortalRequest, notice?: string) => Promise<void>;
+  onSaved: (
+    request: PortalRequest,
+    notice?: string,
+    draft?: AttachmentDraft,
+  ) => void;
 }) {
   const [kind, setKind] = useState(input.kind);
   const [busy, setBusy] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState("");
   const [error, setError] = useState("");
   const [commandId, setCommandId] = useState(() => crypto.randomUUID());
   const [files, setFiles] = useState<PickedFile[]>([]);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
@@ -177,17 +191,31 @@ export function RequestComposer({
         body: lines,
         policyId: form.get("policyId") || null,
       });
-      // The request is with the agency from here on; a file that fails to send can
-      // be attached again from the conversation, which opens next.
+      // Keep the remaining files and their upload IDs if the conversation opens for retry.
       let notice: string | undefined;
+      let remaining = files;
       try {
-        if (await sendClientFiles(files, result.id, setFiles))
+        if (
+          await sendClientFiles(
+            files,
+            result.id,
+            (next) => {
+              remaining = next;
+              setFiles(next);
+            },
+            setUploadStatus,
+          )
+        )
           notice =
             "Your request is with your agency. Your files appear in it once they have been checked.";
       } catch (e) {
-        notice = `Your request is with your agency, but a file was not sent. ${(e as Error).message} You can attach it again here.`;
+        onSaved(result, undefined, {
+          files: remaining,
+          error: `Your request was saved. ${(e as Error).message}`,
+        });
+        return;
       }
-      await onSaved(result, notice);
+      onSaved(result, notice);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -347,7 +375,7 @@ export function RequestComposer({
             className="cp-button cp-primary"
             disabled={busy || tooLarge(files)}
           >
-            {busy ? "Submitting…" : "Send request"}
+            {busy ? uploadStatus || "Submitting…" : "Send request"}
             <ArrowRight size={17} />
           </button>
         </footer>
@@ -362,26 +390,31 @@ export function RequestConversation({
   onClose,
   onSaved,
   refresh,
+  attachmentDraft,
 }: {
   request: PortalRequest;
   data: PortalSnapshot;
   team: boolean;
   onClose: () => void;
   /** `notice` replaces the usual confirmation when there is more to say. */
-  onSaved: (notice?: string) => Promise<void>;
+  onSaved: (notice?: string) => Promise<void> | void;
   /** Reloads the conversation in place. */
   refresh?: () => Promise<unknown>;
+  attachmentDraft?: AttachmentDraft;
 }) {
   const [body, setBody] = useState("");
   const [status, setStatus] = useState(request.status);
   const [owner, setOwner] = useState(request.ownerId || "");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(attachmentDraft?.error || "");
+  const [uploadStatus, setUploadStatus] = useState("");
   const [commandId, setCommandId] = useState(() => crypto.randomUUID());
   const [draftVersion, setDraftVersion] = useState(request.version);
   const [editing, setEditing] = useState(false);
   const [internal, setInternal] = useState(false);
-  const [files, setFiles] = useState<PickedFile[]>([]);
+  const [files, setFiles] = useState<PickedFile[]>(
+    attachmentDraft?.files ?? [],
+  );
   const policy = data.policies.find((p) => p.id === request.policyId);
   // A client sends files where the portal accepts them; staff always can.
   const canAttach =
@@ -413,7 +446,9 @@ export function RequestConversation({
   }, [request.version, request.status, request.ownerId, editing]);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
+    setUploadStatus("");
     setError("");
     try {
       if (!team) {
@@ -429,11 +464,20 @@ export function RequestConversation({
           setCommandId(crypto.randomUUID());
           setEditing(false);
         }
-        const checking = await sendClientFiles(files, request.id, setFiles);
+        const checking = await sendClientFiles(
+          files,
+          request.id,
+          setFiles,
+          setUploadStatus,
+        );
         await onSaved(
           checking
-            ? "Received. Your file appears in the conversation once it has been checked."
-            : undefined,
+            ? "Upload received for a security check."
+            : files.length
+              ? files.length === 1
+                ? "File sent to your agency."
+                : "Files sent to your agency."
+              : "Reply sent to your agency.",
         );
         return;
       }
@@ -454,7 +498,7 @@ export function RequestConversation({
     } catch (e) {
       setError((e as Error).message);
       // Show what did go through before the failure.
-      if (!team) await refresh?.().catch(() => undefined);
+      if (!team) void refresh?.().catch(() => undefined);
     } finally {
       setBusy(false);
     }
@@ -622,6 +666,7 @@ export function RequestConversation({
           {internal ? "Internal note" : team ? "Client update" : "Your reply"}
           <textarea
             rows={3}
+            disabled={busy}
             maxLength={10000}
             value={body}
             onChange={(e) => setBody(e.target.value)}
@@ -669,7 +714,7 @@ export function RequestConversation({
           {busy
             ? team
               ? "Saving…"
-              : "Sending…"
+              : uploadStatus || "Sending…"
             : internal
               ? "Save internal note"
               : team

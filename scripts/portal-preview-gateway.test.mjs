@@ -114,6 +114,19 @@ test("private phone preview isolates the client routes and adapts only trusted r
   assert.equal(await (await request("/portal")).text(), "Production interface");
   assert.deepEqual(uiRequests, ["/_next/static/chunks/app.js", "/portal"]);
   assert.equal(received.length, 1, "page requests use the separate production interface");
+  assert.equal(gateway.requestTimeout, 300_000);
+  assert.equal(gateway.timeout, 75_000);
+  // Exercise the idle cutoff with a short socket timeout and an unfinished upload.
+  gateway.setTimeout(100);
+  const stalled = http.request(target + "/api/portal/documents", {
+    method: "POST",
+    headers: { host: "preview.example.test", origin: config.publicOrigin, cookie, "content-length": 10 },
+  });
+  const interrupted = once(stalled, "error", { signal: AbortSignal.timeout(5_000) });
+  stalled.write("one");
+  const [failure] = await interrupted;
+  assert.equal(failure.code, "ECONNRESET");
+  assert.equal(received.length, 1, "incomplete uploads never reach the upstream");
   config.expiresAt = Date.now() - 1;
   assert.equal((await request("/portal")).status, 404);
   assert.equal((await request(`/preview/${config.entryToken}`)).status, 404);

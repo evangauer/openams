@@ -25,7 +25,11 @@ import {
 } from "./api";
 import { ClientOverview, AccountPage, PoliciesPage } from "./client-pages";
 import { DocumentsPage, RequestsPage } from "./service-pages";
-import { RequestComposer, RequestConversation } from "./request-panels";
+import {
+  RequestComposer,
+  RequestConversation,
+  type AttachmentDraft,
+} from "./request-panels";
 import type { PortalBrand } from "@openams/contracts";
 import { PortalSignIn } from "./portal-sign-in";
 import { PortalAccent } from "./portal-theme";
@@ -69,7 +73,9 @@ export function PortalApp({
   const [view, setView] = useState<View>("overview");
   const [menu, setMenu] = useState(false);
   const [composer, setComposer] = useState<NewRequest | null>(null);
-  const [selected, setSelected] = useState<PortalRequest | null>(null);
+  const [selected, setSelected] = useState<
+    (PortalRequest & { attachmentDraft?: AttachmentDraft }) | null
+  >(null);
   const [availableAccounts, setAvailableAccounts] = useState<
     { grantId: string; accountId: string; name: string }[]
   >([]);
@@ -209,8 +215,8 @@ export function PortalApp({
     setComposer(request);
   };
   const changed = async (message: string) => {
-    await refresh();
     setNotice(message);
+    await refresh();
   };
   const actions = { navigate, create, select: setSelected, changed };
   const identity = data?.portal?.brand || brand;
@@ -469,14 +475,14 @@ export function PortalApp({
             canAttach={!data.portal || data.portal.uploads}
             checked={Boolean(data.portal)}
             onClose={() => setComposer(null)}
-            onSaved={async (request, notice) => {
+            onSaved={(request, notice, attachmentDraft) => {
               setComposer(null);
-              await changed(
+              void changed(
                 notice ||
                   "Your request is with your agency. You can follow its progress here.",
               );
               setView("requests");
-              setSelected(request);
+              setSelected({ ...request, attachmentDraft });
             }}
           />
         )}
@@ -488,11 +494,12 @@ export function PortalApp({
             }
             data={data}
             team={false}
+            attachmentDraft={selected.attachmentDraft}
             onClose={() => setSelected(null)}
             refresh={refresh}
-            onSaved={async (notice) => {
+            onSaved={(notice) => {
               setSelected(null);
-              await changed(notice || "Your update has been saved.");
+              void changed(notice || "Your update has been saved.");
             }}
           />
         )}

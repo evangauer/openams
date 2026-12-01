@@ -131,30 +131,51 @@ export async function attachFile(
  * upload ID makes trying again safe. "checking": a published portal scans the file
  * before anyone can open it.
  */
-export async function sendClientFile(
+export function sendClientFile(
   uploadId: string,
   file: File,
   requestId?: string,
+  onProgress?: (label: string) => void,
 ): Promise<"sent" | "checking"> {
   const query = new URLSearchParams({
     id: uploadId,
     ...(requestId ? { request: requestId } : {}),
   });
-  const res = await fetch(portalUrl(`/api/portal/documents?${query}`), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "x-file-name": encodeURIComponent(file.name),
-    },
-    body: file,
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const unconfirmed =
+      "Upload unconfirmed. Check your connection and try sending the same file again.";
+    let timer: number;
+    const watchForStall = (delay: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => xhr.abort(), delay);
+    };
+    xhr.upload.onprogress = ({ loaded, total, lengthComputable }) => {
+      watchForStall(30_000);
+      if (lengthComputable && total > 0)
+        onProgress?.(`Uploading ${Math.floor((loaded / total) * 100)}%`);
+    };
+    xhr.upload.onload = () => {
+      onProgress?.("Confirming upload…");
+      watchForStall(60_000);
+    };
+    xhr.onerror = xhr.onabort = () => reject(new Error(unconfirmed));
+    xhr.onload = () => {
+      const result = xhr.response;
+      if (xhr.status === 202 && result?.upload) resolve("checking");
+      else if (xhr.status === 200 && result?.id) resolve("sent");
+      else
+        reject(new PortalApiError(result?.message || unconfirmed, xhr.status));
+    };
+    xhr.onloadend = () => window.clearTimeout(timer);
+    xhr.open("POST", portalUrl(`/api/portal/documents?${query}`));
+    xhr.responseType = "json";
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.setRequestHeader("x-file-name", encodeURIComponent(file.name));
+    onProgress?.("Uploading 0%");
+    xhr.send(file);
+    watchForStall(30_000);
   });
-  const result = await res.json().catch(() => ({}));
-  if (!res.ok)
-    throw new PortalApiError(
-      result.message || `${file.name} could not be sent.`,
-      res.status,
-    );
-  return res.status === 202 ? "checking" : "sent";
 }
 /** Auto ID cards for one policy, drawn fresh from the agency's record. */
 export async function downloadIdCards(policyId: string, name: string) {
@@ -194,7 +215,11 @@ export function portalUrl(url: string) {
 }
 export type RequestKind = keyof typeof kindLabels;
 export type View =
-  "overview" | "policies" | "documents" | "requests" | "account";
+  | "overview"
+  | "policies"
+  | "documents"
+  | "requests"
+  | "account";
 export type NewRequest = { kind: RequestKind; policyId?: string };
 export type PortalActions = {
   navigate: (view: View) => void;

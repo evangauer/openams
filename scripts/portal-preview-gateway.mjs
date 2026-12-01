@@ -197,7 +197,11 @@ export function createPortalPreviewGateway(config) {
       else response.destroy();
     }
   });
-  server.requestTimeout = 65000;
+  // A full-size photo can take minutes to arrive on a mobile uplink.
+  // Allow an active transfer to finish, and close a connection that stops moving.
+  // The loopback upstream's 60-second deadline still applies after the upload.
+  server.requestTimeout = 5 * 60_000;
+  server.setTimeout(75_000);
   server.headersTimeout = 15000;
   server.on("upgrade", (_request, socket) => socket.destroy());
   return server;

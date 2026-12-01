@@ -164,6 +164,7 @@ export function DocumentsPage({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [uploadStatus, setUploadStatus] = useState("");
   const uploadId = useRef(crypto.randomUUID());
   const docs = data.documents.filter(
     (d) =>
@@ -187,7 +188,12 @@ export function DocumentsPage({
   async function upload() {
     if (!file) return;
     await run("upload", async () => {
-      const outcome = await sendClientFile(uploadId.current, file);
+      const outcome = await sendClientFile(
+        uploadId.current,
+        file,
+        undefined,
+        setUploadStatus,
+      );
       setFile(null);
       uploadId.current = crypto.randomUUID();
       await changed(
@@ -242,6 +248,7 @@ export function DocumentsPage({
                 Choose a file
                 <input
                   type="file"
+                  disabled={busy === "upload"}
                   accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.eml,.docx,.xlsx"
                   onChange={(e) => {
                     setFile(e.target.files?.[0] || null);
@@ -265,7 +272,7 @@ export function DocumentsPage({
             onClick={() => void upload()}
           >
             {busy === "upload"
-              ? "Uploading…"
+              ? uploadStatus || "Uploading…"
               : file.size > 20 * 1024 * 1024
                 ? "Maximum 20 MB"
                 : "Upload file"}
@@ -273,6 +280,7 @@ export function DocumentsPage({
           <button
             className="cp-icon-button"
             aria-label="Cancel upload"
+            disabled={busy === "upload"}
             onClick={() => setFile(null)}
           >
             <X size={18} />
