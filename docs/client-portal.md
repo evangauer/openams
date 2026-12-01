@@ -130,8 +130,12 @@ stop on their own when the records behind them change.
   agency-issued cards are acceptable proof depends on the state and the carrier; the
   agency decides which policies to offer them for.
 
-The UI refreshes on navigation, focus, and every 15 seconds while visible. Concurrent
-updates use record versions; an older draft cannot overwrite a newer conversation.
+Staff sections load independently. Client access lets managers and administrators
+page through grants, search by exact contact email or account, and revoke a grant
+even when the agency is read-only. Each contact on an account can see the same
+shared files and client-visible conversations. Revoking one contact leaves other
+contacts’ grants intact. The visible staff inbox refreshes every 15 seconds.
+Conversation updates use record versions to protect newer work.
 
 ## Local evaluation boundaries
 
@@ -139,7 +143,7 @@ updates use record versions; an older draft cannot overwrite a newer conversatio
 - A server-side grant determines the agency and account. No client-supplied account
   or tenant ID is accepted for client reads, requests, replies, or uploads.
 - Policy and account responses use explicit field projections. Internal notes,
-  commissions, storage keys, and other clients' information are excluded.
+  commissions, storage keys, and records belonging to other accounts are excluded.
 - Documents are private by default. Only explicitly shared files and a client's own
   uploads are visible. Authorization is checked again for every download.
 - Invitation tokens are single-use, stored hashed, and expire after 24 hours. Sessions

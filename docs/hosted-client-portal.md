@@ -184,11 +184,15 @@ retaining requests, shares and historical audit. It neither copies objects nor p
 the backup works. Reconcile restored storage and reissue access after validation;
 never resume sending a restored mail queue. A cloud restore drill is still required.
 
-Current pilot bounds: 500 portal records per collection/query, 4 MB per portal collection
-read, 1,000 core records per snapshot collection, and 256 KB/500 messages per conversation.
-Exceeding a bound produces an explicit error rather than a partial account. Validate
-pilot capacity before inviting clients. Large-agency pagination and message subcollections
-are required before broad rollout. Requests, grants, shares and audit are retained;
+Full snapshots retain limits of 500 portal records and 4 MB per portal collection
+read, 1,000 core records per snapshot collection, and 256 KB or 500 messages per
+conversation. Staff access management uses a separate paginated query. New grants
+support indexed exact-email lookup. Searching legacy grants can require several
+pages. An independent local browser run exercised two fictional agencies with
+1,053 documents and 507 grants, and 1,001 documents and 506 grants. Managers
+searched, revoked and reissued invitations without fetching a snapshot or a
+policy or document list. Validate client snapshot and conversation capacity
+before expanding the pilot. Requests, grants, shares and audit are retained;
 retention/deletion schedules require an agency policy and reviewed export procedure.
 
 ## Acceptance still required
