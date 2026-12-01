@@ -1087,6 +1087,11 @@
 .cp-drawer-form > .cp-drawer-body {
   flex: 1;
 }
+.cp-drawer-form > fieldset {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
 .cp-drawer form > footer {
   display: flex;
   align-items: center;

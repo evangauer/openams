@@ -220,7 +220,7 @@ test("portal uploads quarantine, scan and recover atomically", async (t) => {
       assert.equal(await f.quota(), f.bytes.length);
       assert.equal(f.objects.size, 1);
       assert.equal((await f.uploads.list(f.tenant)).length, 0);
-      await f.upload(id);
+      assert.equal((await f.upload(id)).state, "published");
       await f.uploads.run([f.tenant]);
       assert.equal((await f.documents()).length, 1);
     },
@@ -250,6 +250,7 @@ test("portal uploads quarantine, scan and recover atomically", async (t) => {
       const job = await f.upload();
       await f.uploads.run([f.tenant]);
       assert.equal((await f.jobs.doc(job.id).get()).get("state"), "rejected");
+      assert.equal((await f.upload(job.id)).state, "rejected");
       assert.equal((await f.documents()).length, 0);
       assert.equal(await f.quota(), f.bytes.length * 2);
       f.advance(48 * 3600000 + 1);

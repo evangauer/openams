@@ -126,6 +126,42 @@ export async function attachFile(
     throw new Error(result.message || `${file.name} could not be attached.`);
   return document.id;
 }
+const unconfirmedUpload =
+  "Upload unconfirmed. Check your connection and try sending the same file again.";
+
+/** A retry can return the scan's final state if the first acknowledgment was lost. */
+export function clientUploadOutcome(
+  status: number,
+  result: {
+    id?: string;
+    message?: string;
+    upload?: { id?: string; state?: string };
+  } | null,
+  uploadId: string,
+): "sent" | "checking" {
+  if (status === 200 && result?.id) return "sent";
+  if (status === 202 && result?.upload?.id === uploadId) {
+    switch (result.upload.state) {
+      case "published":
+        return "sent";
+      case "queued":
+      case "processing":
+        return "checking";
+      case "rejected":
+        throw new Error(
+          "This file could not be accepted. Choose a different file or contact your agency.",
+        );
+      case "failed":
+      case "cancelled":
+      case "recovering":
+        throw new Error(
+          "This upload could not be completed. Remove the file and attach it again to start a new upload.",
+        );
+    }
+  }
+  throw new PortalApiError(result?.message || unconfirmedUpload, status);
+}
+
 /**
  * Sends a client's file to their agency; into a conversation when one is named. The
  * upload ID makes trying again safe. "checking": a published portal scans the file
@@ -143,8 +179,6 @@ export function sendClientFile(
   });
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const unconfirmed =
-      "Upload unconfirmed. Check your connection and try sending the same file again.";
     let timer: number;
     const watchForStall = (delay: number) => {
       window.clearTimeout(timer);
@@ -159,13 +193,13 @@ export function sendClientFile(
       onProgress?.("Confirming upload…");
       watchForStall(60_000);
     };
-    xhr.onerror = xhr.onabort = () => reject(new Error(unconfirmed));
+    xhr.onerror = xhr.onabort = () => reject(new Error(unconfirmedUpload));
     xhr.onload = () => {
-      const result = xhr.response;
-      if (xhr.status === 202 && result?.upload) resolve("checking");
-      else if (xhr.status === 200 && result?.id) resolve("sent");
-      else
-        reject(new PortalApiError(result?.message || unconfirmed, xhr.status));
+      try {
+        resolve(clientUploadOutcome(xhr.status, xhr.response, uploadId));
+      } catch (error) {
+        reject(error);
+      }
     };
     xhr.onloadend = () => window.clearTimeout(timer);
     xhr.open("POST", portalUrl(`/api/portal/documents?${query}`));

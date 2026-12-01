@@ -198,15 +198,16 @@ export class FirestorePortalUploads implements PortalUploads {
     });
     if (job.state !== "uploading") return view(job);
     await this.options.quarantine.put(job.quarantineKey, bytes, job.mediaType);
-    await this.db.runTransaction(async (tx) => {
+    return this.db.runTransaction(async (tx) => {
       const row = await tx.get(ref);
-      if (row.get("state") !== "uploading") return;
+      if (!row.exists) throw refusal();
+      if (row.get("state") !== "uploading") return view(row.data() as Upload);
       tx.update(ref, {
         state: "queued",
         availableAt: Timestamp.fromDate(this.now()),
       });
+      return view({ ...job, state: "queued" });
     });
-    return view({ ...job, state: "queued" });
   }
   async list(tenant: string, account?: string) {
     // Bounded agency/account query; completed files appear in the ordinary document list.

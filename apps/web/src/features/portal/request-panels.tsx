@@ -235,7 +235,7 @@ export function RequestComposer({
         onSubmit={(event) => void submit(event)}
         onChange={() => setCommandId(crypto.randomUUID())}
       >
-        <div className="cp-drawer-body">
+        <fieldset className="cp-drawer-body" disabled={busy}>
           <label>
             What do you need?
             <select
@@ -361,7 +361,7 @@ export function RequestComposer({
               {error}
             </p>
           )}
-        </div>
+        </fieldset>
         <footer>
           <button
             className="cp-button"
@@ -419,6 +419,11 @@ export function RequestConversation({
   // A client sends files where the portal accepts them; staff always can.
   const canAttach =
     team || (!data.portal?.readOnly && (!data.portal || data.portal.uploads));
+  const cannotSend =
+    busy ||
+    tooLarge(files) ||
+    data.portal?.readOnly ||
+    (!team && !body.trim() && !files.length);
   // The client's files for this conversation that are not in it yet, oldest first.
   const waiting = (data.pendingUploads ?? [])
     .filter(
@@ -446,7 +451,7 @@ export function RequestConversation({
   }, [request.version, request.status, request.ownerId, editing]);
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (cannotSend) return;
     setBusy(true);
     setUploadStatus("");
     setError("");
@@ -707,10 +712,7 @@ export function RequestConversation({
             {error}
           </div>
         )}
-        <button
-          className="cp-button cp-primary"
-          disabled={busy || tooLarge(files) || data.portal?.readOnly}
-        >
+        <button className="cp-button cp-primary" disabled={cannotSend}>
           {busy
             ? team
               ? "Saving…"
