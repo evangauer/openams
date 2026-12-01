@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, X } from "lucide-react";
 import type { PortalStaffPage } from "@openams/contracts";
 import { PageHeader } from "@/features/agency/page-header";
-import { api, type PortalRequest } from "./api";
+import { api, PortalApiError, type PortalRequest } from "./api";
 import { AccessPage, DocumentsPage, RequestsPage } from "./service-pages";
 import { RequestConversation } from "./request-panels";
 import { BrandSettings } from "./brand-settings";
@@ -75,9 +75,12 @@ export function PortalTeam({
       setError("");
     } catch (e) {
       if (sequence !== loadSequence.current) return;
-      if (selectedId) {
+      if (e instanceof PortalApiError && [401, 403, 404].includes(e.status)) {
+        setDetail(null);
+        setData(null);
+        setLoadedKey("");
         setSelected(null);
-        setNotice("Unable to refresh the selected request.");
+        if (selectedId) setNotice("This request is no longer available.");
       }
       setError(
         e instanceof Error ? e.message : "The client portal could not load.",
@@ -157,7 +160,7 @@ export function PortalTeam({
         ))}
       </nav>
       <div className="cp-embedded" data-accent="workspace">
-        {error && (
+        {error && !(selected && detail) && (
           <div className="cp-error" role="alert">
             {error}
             <button onClick={() => void refresh()}>Try again</button>
@@ -231,12 +234,16 @@ export function PortalTeam({
           )}
         </div>
       </div>
-      {selected && !detail && <p role="status">Opening the request…</p>}
+      {selected && !detail && !error && (
+        <p role="status">Opening the request…</p>
+      )}
       {selected && detail?.requests[0]?.id === selected.id && (
         <RequestConversation
           key={selected.id}
           request={detail.requests[0]}
           data={detail}
+          refresh={refresh}
+          refreshError={error}
           team
           onClose={() => setSelected(null)}
           onSaved={async () => {

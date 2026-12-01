@@ -390,6 +390,7 @@ export function RequestConversation({
   onClose,
   onSaved,
   refresh,
+  refreshError,
   attachmentDraft,
 }: {
   request: PortalRequest;
@@ -400,6 +401,7 @@ export function RequestConversation({
   onSaved: (notice?: string) => Promise<void> | void;
   /** Reloads the conversation in place. */
   refresh?: () => Promise<unknown>;
+  refreshError?: string;
   attachmentDraft?: AttachmentDraft;
 }) {
   const [body, setBody] = useState("");
@@ -517,6 +519,14 @@ export function RequestConversation({
       }}
     >
       <div className="cp-drawer-body">
+        {refreshError && (
+          <div className="cp-error" role="alert">
+            {refreshError}{" "}
+            <button type="button" onClick={() => void refresh?.()}>
+              Retry refresh
+            </button>
+          </div>
+        )}
         <div className="cp-request-meta">
           <Status status={request.status} team={team} />
           <span>#{request.id.slice(0, 8)}</span>
