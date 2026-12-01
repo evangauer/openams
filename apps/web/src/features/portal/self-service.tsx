@@ -1,7 +1,7 @@
 "use client";
 // The agency's standing choices: which reviewed certificates a client may issue to new
 // holders, and which auto policies offer ID cards. Each is turned on per record.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Download, Plus } from "lucide-react";
 import type {
   PortalCertificateOffer,
@@ -21,35 +21,36 @@ export function SelfServicePage({
   data: PortalSnapshot;
   changed: (message: string) => Promise<void>;
 }) {
-  // Accounts whose clients can sign in come first: they are who this serves today.
-  const withAccess = new Set(
-    data.grants.filter((g) => !g.revokedAt).map((g) => g.accountId),
-  );
-  const accounts = [...data.accounts].sort(
-    (a, b) =>
-      Number(withAccess.has(b.id)) - Number(withAccess.has(a.id)) ||
-      a.name.localeCompare(b.name),
-  );
+  const accounts = data.accounts;
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
-  const [offers, setOffers] = useState<Offers | null>(null);
+  const [result, setResult] = useState<{
+    account: string;
+    offers: Offers;
+  } | null>(null);
+  const offers = result?.account === accountId ? result.offers : null;
+  const sequence = useRef(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const load = useCallback(async () => {
     if (!accountId) return;
+    const serial = ++sequence.current;
     try {
-      setOffers(
-        await api<Offers>(
-          `/api/agency/portal/accounts/${accountId}/self-service`,
-        ),
+      const response = await api<Offers>(
+        `/api/agency/portal/accounts/${accountId}/self-service`,
       );
+      if (serial !== sequence.current) return;
+      setResult({ account: accountId, offers: response });
       setError("");
     } catch (e) {
-      setError((e as Error).message);
+      if (serial === sequence.current) setError((e as Error).message);
     }
   }, [accountId]);
   useEffect(() => {
-    setOffers(null);
+    setResult(null);
     void load();
+    return () => {
+      sequence.current++;
+    };
   }, [load]);
   const canAuthorize = ["admin", "manager"].includes(data.actor?.role || "");
   const readOnly = Boolean(data.portal?.readOnly);
@@ -85,13 +86,13 @@ export function SelfServicePage({
           Account
           <select
             aria-label="Account"
+            disabled={Boolean(busy)}
             value={accountId}
             onChange={(e) => setAccountId(e.target.value)}
           >
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
-                {withAccess.has(a.id) ? " · has portal access" : ""}
               </option>
             ))}
           </select>

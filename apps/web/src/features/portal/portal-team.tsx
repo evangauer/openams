@@ -3,8 +3,9 @@
 // the service inbox, what clients can see and do for themselves, and who has access.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, X } from "lucide-react";
+import type { PortalStaffPage } from "@openams/contracts";
 import { PageHeader } from "@/features/agency/page-header";
-import { api, type PortalRequest, type PortalSnapshot } from "./api";
+import { api, type PortalRequest } from "./api";
 import { AccessPage, DocumentsPage, RequestsPage } from "./service-pages";
 import { RequestConversation } from "./request-panels";
 import { BrandSettings } from "./brand-settings";
@@ -27,13 +28,21 @@ export function PortalTeam({
   route,
   navigate,
   hosted,
+  role,
 }: {
   /** The part of the address after "portal/", for example "documents". */
   route: string;
   navigate: (view: string) => void;
   hosted: boolean;
+  role: string;
 }) {
-  const [data, setData] = useState<PortalSnapshot | null>(null);
+  const section: Section = Object.hasOwn(sections, route)
+    ? (route as Section)
+    : "inbox";
+  const [data, setData] = useState<PortalStaffPage | null>(null);
+  const [cursors, setCursors] = useState<string[]>([]);
+  const [lookup, setLookup] = useState({ email: "", accountId: "" });
+  const cursor = cursors.at(-1) ?? "";
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState<PortalRequest | null>(null);
@@ -41,7 +50,13 @@ export function PortalTeam({
   const refresh = useCallback(async () => {
     const sequence = ++loadSequence.current;
     try {
-      const result = await api<PortalSnapshot>("/api/agency/portal/snapshot");
+      const query = new URLSearchParams();
+      if (cursor) query.set("cursor", cursor);
+      if (lookup.email) query.set("email", lookup.email);
+      if (lookup.accountId) query.set("accountId", lookup.accountId);
+      const result = await api<PortalStaffPage>(
+        `/api/agency/portal/sections/${section}?${query}`,
+      );
       if (sequence !== loadSequence.current) return;
       setData(result);
       setError("");
@@ -51,39 +66,36 @@ export function PortalTeam({
         e instanceof Error ? e.message : "The client portal could not load.",
       );
     }
-  }, []);
+  }, [cursor, lookup, section]);
   useEffect(() => {
+    setData(null);
     void refresh();
     const onFocus = () => {
       if (!document.hidden) void refresh();
     };
     window.addEventListener("focus", onFocus);
-    const timer = window.setInterval(onFocus, 15000);
+    const timer =
+      section === "inbox" ? window.setInterval(onFocus, 15000) : undefined;
     return () => {
+      loadSequence.current++;
       window.removeEventListener("focus", onFocus);
       window.clearInterval(timer);
     };
-  }, [refresh]);
+  }, [refresh, section]);
   const available = (Object.keys(sections) as Section[]).filter(
     (key) =>
-      (key !== "settings" || (hosted && data?.actor?.role === "admin")) &&
+      (key !== "access" || ["admin", "manager"].includes(role)) &&
+      (key !== "settings" || (hosted && role === "admin")) &&
       (key !== "delivery" || Boolean(data?.portal?.mail)),
   );
-  const section: Section = available.includes(route as Section)
-    ? (route as Section)
-    : "inbox";
   const open = (next: Section) => {
     setNotice("");
     navigate(next === "inbox" ? "portal" : `portal/${next}`);
-    void refresh();
   };
   const changed = async (message: string) => {
     await refresh();
     setNotice(message);
   };
-  const waiting = data
-    ? data.requests.filter((r) => r.status !== "completed").length
-    : 0;
   const clientAddress = data?.portal?.url ?? (hosted ? "" : "/portal");
   return (
     <PortalAccent.Provider value="workspace">
@@ -124,7 +136,6 @@ export function PortalTeam({
             onClick={() => open(key)}
           >
             {sections[key]}
-            {key === "inbox" && waiting > 0 && <span>{waiting}</span>}
           </button>
         ))}
       </nav>
@@ -162,11 +173,37 @@ export function PortalTeam({
         ) : section === "selfservice" ? (
           <SelfServicePage data={data} changed={changed} />
         ) : section === "access" ? (
-          <AccessPage data={data} changed={changed} />
+          <AccessPage
+            data={data}
+            changed={changed}
+            lookup={lookup}
+            search={(next) => {
+              setCursors([]);
+              setLookup(next);
+            }}
+          />
         ) : section === "settings" ? (
           <BrandSettings changed={changed} />
         ) : (
           <DeliveryPage data={data} />
+        )}
+        {data && (data.nextCursor || cursors.length > 0) && (
+          <nav aria-label="Result pages" className="cp-toolbar">
+            <button
+              className="cp-button"
+              disabled={!cursors.length}
+              onClick={() => setCursors((c) => c.slice(0, -1))}
+            >
+              Previous page
+            </button>
+            <button
+              className="cp-button"
+              disabled={!data.nextCursor}
+              onClick={() => setCursors((c) => [...c, data.nextCursor!])}
+            >
+              Next page
+            </button>
+          </nav>
         )}
       </div>
       {data && selected && (

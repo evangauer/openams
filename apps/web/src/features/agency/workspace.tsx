@@ -276,6 +276,7 @@ export function AgencyWorkspace({
     if (session) onReady?.();
   }, [session, onReady]);
   const [book, setBook] = useState<Book>({});
+  const [bookReady, setBookReady] = useState(false);
   const [archived, setArchived] = useState<AmsRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -300,19 +301,21 @@ export function AgencyWorkspace({
   } | null>(null);
   const demoFlight = useRef(false);
   const controller = useRef<AbortController | null>(null);
+  const portalView = view === "portal";
   const refresh = useCallback(() => {
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
     return request<AgencySession>("session", { signal: abort.signal })
-      .then(async (nextSession) => ({
-        nextSession,
-        nextBook: await readBook(nextSession, abort.signal),
-      }))
-      .then(({ nextSession, nextBook }) => {
+      .then(async (nextSession) => {
         if (abort.signal.aborted) return;
         setSession(nextSession);
+        setLoading(true);
+        setBookReady(false);
+        const nextBook = portalView ? {} : await readBook(nextSession, abort.signal);
+        if (abort.signal.aborted) return;
         setBook(nextBook);
+        setBookReady(!portalView);
         setLogin(false);
         setError("");
       })
@@ -330,7 +333,7 @@ export function AgencyWorkspace({
       .finally(() => {
         if (!abort.signal.aborted) setLoading(false);
       });
-  }, []);
+  }, [portalView]);
   useEffect(() => {
     void refresh();
     return () => controller.current?.abort();
@@ -975,7 +978,9 @@ export function AgencyWorkspace({
                 </button>
               </div>
             )}
-            {view === "home" ? (
+            {!portalView && !bookReady ? (
+              loading && <p role="status">Opening agency records…</p>
+            ) : view === "home" ? (
               <HomeView
                 book={book}
                 session={session}
@@ -1011,6 +1016,8 @@ export function AgencyWorkspace({
               />
             ) : view === "portal" && session.portalEnabled ? (
               <PortalTeam
+                key={[session.actor.tenantId, session.actor.userId, accountId].join("/")}
+                role={session.actor.role}
                 route={accountId || ""}
                 navigate={navigate}
                 hosted={Boolean(hosted)}
