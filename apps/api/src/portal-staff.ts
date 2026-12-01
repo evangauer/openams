@@ -1,0 +1,206 @@
+import { z } from "zod";
+import {
+  AmsId,
+  type AmsActor,
+  type AmsRecord,
+  type PortalGrant,
+  type PortalGrantRow,
+  type PortalRequest,
+  type PortalSnapshot,
+  type PortalStaffPage,
+} from "@openams/contracts";
+import type { PortalDependencies } from "./portal-routes.js";
+import { AmsError } from "./repository.js";
+import { parseAms } from "./service.js";
+
+export function grantRow(
+  grant: PortalGrant,
+  accepted: boolean,
+  now: Date,
+  invitationDeadline?: string,
+): PortalGrantRow {
+  const inviteExpiresAt =
+    invitationDeadline ??
+    new Date(Date.parse(grant.createdAt) + 86400000).toISOString();
+  const at = now.toISOString();
+  const state = grant.revokedAt
+    ? "revoked"
+    : grant.expiresAt <= at
+      ? "grant_expired"
+      : accepted
+        ? "accepted"
+        : inviteExpiresAt <= at
+          ? "invite_expired"
+          : "pending";
+  return { ...grant, state, inviteExpiresAt };
+}
+
+const querySchema = z
+  .object({
+    cursor: z.string().min(1).max(500).optional(),
+    email: z.email().max(254).optional(),
+    accountId: AmsId.optional(),
+    query: z.string().trim().max(200).optional(),
+  })
+  .strict();
+const sectionSchema = z.enum([
+  "access",
+  "accounts",
+  "inbox",
+  "documents",
+  "selfservice",
+  "settings",
+  "delivery",
+]);
+const staffAccount = (r: AmsRecord<"accounts">) => ({
+  id: r.id,
+  name: r.data.name,
+  email: "",
+  address: "",
+  phone: "",
+});
+const active = (r: AmsRecord<"accounts"> | null): r is AmsRecord<"accounts"> =>
+  Boolean(
+    r && !r.archivedAt && r.data.status !== "archived" && !r.data.consolidation,
+  );
+
+export async function staffPage(
+  deps: PortalDependencies,
+  actor: AmsActor,
+  sectionName: unknown,
+  query: unknown,
+  portal: PortalSnapshot["portal"],
+): Promise<PortalStaffPage> {
+  const section = parseAms(sectionSchema, sectionName);
+  const {
+    cursor,
+    accountId,
+    email,
+    query: search,
+  } = parseAms(querySchema, query);
+  const tenant = actor.tenantId;
+  const page: PortalStaffPage = {
+    portal,
+    actor: { name: actor.name, role: actor.role },
+    client: null,
+    agencyName: "",
+    accounts: [],
+    policies: [],
+    documents: [],
+    grants: [],
+    members: [],
+    requests: [],
+    nextCursor: null,
+  };
+  if (section === "settings" || section === "delivery") return page;
+  if (section === "accounts" || section === "selfservice") {
+    const result = await deps.repository.list(tenant, "accounts", {
+      limit: 30,
+      includeArchived: "false",
+      query: search,
+      cursor,
+    });
+    page.accounts = result.items.filter(active).map(staffAccount);
+    page.nextCursor = result.nextCursor;
+    return page;
+  }
+  let ids: string[];
+  if (section === "access") {
+    if (!["admin", "manager"].includes(actor.role))
+      throw new AmsError(
+        403,
+        "permission_denied",
+        "An administrator or manager reviews client access.",
+      );
+    const grants = await deps.store.grantPage(tenant, {
+      after:
+        cursor &&
+        parseAms(
+          z
+            .string()
+            .regex(/^(?:legacy:[A-Za-z0-9_-]{0,128}|[A-Za-z0-9_-]{1,128})$/),
+          cursor,
+        ),
+      accountId,
+      email: email?.toLowerCase(),
+    });
+    page.grants = grants.items;
+    page.nextCursor = grants.nextCursor;
+    ids = page.grants.map((g) => g.accountId);
+  } else if (section === "documents") {
+    const docs = await deps.repository.list(tenant, "documents", {
+      limit: 25,
+      includeArchived: "false",
+      cursor,
+      accountId,
+    });
+    page.nextCursor = docs.nextCursor;
+    page.documents = await Promise.all(
+      docs.items.map(async ({ id, data, createdAt }) => ({
+        id,
+        accountId: data.accountId,
+        name: data.name,
+        category: data.category,
+        bytes: data.bytes,
+        createdAt,
+        shared: await deps.store.shared(tenant, id),
+      })),
+    );
+    page.pendingUploads = await deps.uploads?.list(tenant, accountId);
+    ids = [...page.documents, ...(page.pendingUploads ?? [])].map(
+      (r) => r.accountId,
+    );
+  } else {
+    const result = await deps.store.list<PortalRequest>(tenant, "requests", {
+      after: cursor && parseAms(AmsId, cursor),
+      limit: 13,
+      accountId,
+    });
+    page.requests = result.slice(0, 12);
+    page.nextCursor = result.length > 12 ? page.requests[11].id : null;
+    page.members = (await deps.members(tenant))
+      .filter(
+        (m) => m.active && ["admin", "manager", "member"].includes(m.role),
+      )
+      .map(({ id, name, role }) => ({ id, name, role }));
+    page.pendingUploads = await deps.uploads?.list(tenant, accountId);
+    ids = page.requests.map((r) => r.accountId);
+    const policies = await Promise.all(
+      page.requests
+        .filter((r) => r.policyId)
+        .map(async (r) => {
+          const p = await deps.repository.get(tenant, "policies", r.policyId!);
+          if (!p || p.archivedAt || p.data.accountId !== r.accountId) return [];
+          const d = p.data;
+          return [
+            {
+              id: p.id,
+              accountId: r.accountId,
+              line: d.line,
+              number: d.number,
+              carrier: d.carrier,
+              effectiveDate: d.effectiveDate,
+              expirationDate: d.expirationDate,
+              status: d.status,
+              premiumCents: d.premiumCents,
+              billing: d.billing,
+              coverages: d.coverages,
+            },
+          ];
+        }),
+    );
+    page.policies = policies.flat();
+  }
+  const accounts = await Promise.all(
+    [...new Set(ids)].map((id) => deps.repository.get(tenant, "accounts", id)),
+  );
+  page.accounts = accounts.filter(active).map(staffAccount);
+  const visible = new Set(page.accounts.map((a) => a.id));
+  page.documents = page.documents.filter((d) => visible.has(d.accountId));
+  page.requests = page.requests.filter((r) => visible.has(r.accountId));
+  page.pendingUploads = page.pendingUploads?.filter((r) =>
+    visible.has(r.accountId),
+  );
+  page.policies = page.policies.filter((r) => visible.has(r.accountId));
+  return page;
+}

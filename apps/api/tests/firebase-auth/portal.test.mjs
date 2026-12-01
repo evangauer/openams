@@ -295,6 +295,18 @@ test("hosted client identity, durable transactions and tenant isolation", async 
     assert.equal((await send()).version, 3);
     assert.equal(await store.shared(tenant, file.id), false);
   });
+  await t.test("revoked historical grants do not prevent a returning contact from signing in", async () => {
+    const grants = db.collection("portal_agencies").doc(tenant).collection("grants");
+    const active = (await grants.doc(grant.id).get()).data();
+    const batch = db.batch();
+    for (let n = 0; n < 105; n++) {
+      const id = `history-${n}`;
+      batch.create(grants.doc(id), { ...active, value: JSON.stringify({ ...grant, id, revokedAt: clock.toISOString() }) });
+    }
+    await batch.commit();
+    const returning = await store.session(tenant, { idToken: identity.idToken });
+    assert.deepEqual((await store.accounts(returning)).map(g => g.id), [grant.id]);
+  });
   await t.test(
     "account selection is grant-scoped, rotates the session and never crosses agencies",
     async () => {

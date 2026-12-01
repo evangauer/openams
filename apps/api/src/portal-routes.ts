@@ -40,6 +40,7 @@ import {
 import type { AmsRouterDependencies } from "./routes.js";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
 import type { PortalUploads } from "./firebase/portal-uploads.js";
+import { staffPage } from "./portal-staff.js";
 import { clientPortalRequest } from "./portal-projection.js";
 import {
   clientSelfService,
@@ -181,9 +182,9 @@ async function snapshot(
       "shares",
       deps.hosted ? { accountId } : {},
     ),
-    deps.members(tenant),
+    actor ? deps.members(tenant) : Promise.resolve([]),
     deps.repository.get(tenant, "workspace", "agency"),
-    actor
+    actor && ["admin", "manager"].includes(actor.role)
       ? deps.store.list<PortalGrant>(tenant, "grants")
       : Promise.resolve([]),
     deps.uploads
@@ -822,6 +823,20 @@ export function mountPortalTeamRoutes(
       await fn(req, res, a);
     });
   router.get(
+    "/ams/portal/sections/:section",
+    handle(async (req, res, a) => {
+      res.json(
+        await staffPage(
+          deps,
+          a,
+          req.params.section,
+          req.query,
+          deps.hosted ? await portalInfo(deps, a.tenantId) : undefined,
+        ),
+      );
+    }),
+  );
+  router.get(
     "/ams/portal/snapshot",
     handle(async (_req, res, a) => {
       res.json(await snapshot(deps, a.tenantId, undefined, a));
@@ -931,7 +946,7 @@ export function mountPortalTeamRoutes(
   router.post(
     "/ams/portal/invitations",
     handle(async (req, res, a) => {
-      if (deps.hosted && !["admin", "manager"].includes(a.role))
+      if (!["admin", "manager"].includes(a.role))
         throw new AmsError(
           403,
           "permission_denied",
@@ -957,7 +972,7 @@ export function mountPortalTeamRoutes(
   router.post(
     "/ams/portal/invitations/:id/revoke",
     handle(async (req, res, a) => {
-      if (deps.hosted && !["admin", "manager"].includes(a.role))
+      if (!["admin", "manager"].includes(a.role))
         throw new AmsError(
           403,
           "permission_denied",

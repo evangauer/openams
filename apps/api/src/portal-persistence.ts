@@ -2,6 +2,7 @@ import type {
   PortalAttachment,
   PortalBrand,
   PortalGrant,
+  PortalGrantRow,
   PortalRequest,
 } from "@openams/contracts";
 
@@ -117,11 +118,17 @@ export interface PortalPersistence {
     bucket: "requests" | "grants" | "shares",
     options?: PortalListOptions,
   ): Promise<T[]>;
+  grantPage(
+    tenant: string,
+    options: PortalListOptions & { email?: string },
+  ): Promise<{ items: PortalGrantRow[]; nextCursor: string | null }>;
   shared(tenant: string, id: string): Promise<boolean>;
   invite(
     tenant: string,
     actor: string,
-    data: Pick<PortalGrant, "accountId" | "name" | "email">,
+    data: Pick<PortalGrant, "accountId" | "name" | "email"> & {
+      reissueGrantId?: string;
+    },
   ): Promise<{ grant: PortalGrant; token: string }>;
   exchange(token: string): Promise<string>;
   authenticate(token: string): Promise<PortalAccess>;

@@ -10,6 +10,7 @@ import type {
   PortalGrant,
   PortalRequest,
 } from "@openams/contracts";
+import { grantRow } from "../portal-staff.js";
 import { AmsError, digest } from "../repository.js";
 import type { PortalOutboxWriter } from "./portal-outbox.js";
 import {
@@ -161,10 +162,67 @@ export class FirestorePortal
       return decode<T>(row);
     });
   }
+  async grantPage(
+    tenant: string,
+    options: PortalListOptions & { email?: string },
+  ) {
+    const grants = this.collection(tenant, "grants").orderBy(
+      FieldPath.documentId(),
+    );
+    const project = (row: FirebaseFirestore.QueryDocumentSnapshot) =>
+      grantRow(
+        decode<PortalGrant>(row),
+        Boolean(row.get("principalKey")),
+        this.now(),
+        row.get("inviteExpiresAt"),
+      );
+    const legacyPrefix = "legacy:";
+    if (
+      options.email &&
+      !options.accountId &&
+      !options.after?.startsWith(legacyPrefix)
+    ) {
+      let query = grants.where("contactEmail", "==", options.email);
+      if (options.after) query = query.startAfter(options.after);
+      const { docs } = await query.limit(51).get();
+      if (docs.length > 0)
+        return {
+          items: docs.slice(0, 50).map(project),
+          nextCursor: docs.length > 50 ? docs[49].id : legacyPrefix,
+        };
+    }
+    // Early grants stored the email only in JSON. Continue through these in
+    // bounded pages after returning indexed results, without requiring a migration.
+    const legacy = Boolean(options.email && !options.accountId);
+    let query = options.accountId
+      ? grants.where("accountId", "==", options.accountId)
+      : grants;
+    const after = legacy
+      ? options.after?.slice(legacyPrefix.length)
+      : options.after;
+    if (after) query = query.startAfter(after);
+    const { docs } = await query.limit(51).get();
+    const rows = docs
+      .slice(0, 50)
+      .filter((row) => !legacy || !row.get("contactEmail"))
+      .map(project);
+    return {
+      items: rows.filter(
+        (row) => !options.email || row.email.toLowerCase() === options.email,
+      ),
+      nextCursor:
+        docs.length > 50 ? (legacy ? legacyPrefix : "") + docs[49].id : null,
+    };
+  }
   async invite(
     tenant: string,
     actor: string,
-    data: Pick<PortalGrant, "accountId" | "name" | "email">,
+    {
+      reissueGrantId,
+      ...data
+    }: Pick<PortalGrant, "accountId" | "name" | "email"> & {
+      reissueGrantId?: string;
+    },
   ) {
     const token = secret();
     const grant: PortalGrant = {
@@ -184,23 +242,43 @@ export class FirestorePortal
         typeof previousId === "string"
           ? await tx.get(this.collection(tenant, "grants").doc(previousId))
           : null;
+      if (
+        reissueGrantId &&
+        (!previous?.exists ||
+          previousId !== reissueGrantId ||
+          !["invite_expired", "grant_expired"].includes(
+            grantRow(
+              decode<PortalGrant>(previous),
+              Boolean(previous.get("principalKey")),
+              this.now(),
+              previous.get("inviteExpiresAt"),
+            ).state,
+          ))
+      )
+        throw conflict();
       if (previous?.exists) {
         const replaced = decode<PortalGrant>(previous);
         replaced.revokedAt = this.now().toISOString();
-        tx.update(previous.ref, { value: JSON.stringify(replaced) });
+        tx.update(previous.ref, {
+          value: JSON.stringify(replaced),
+          principalKey: null,
+        });
         this.audit(tx, tenant, actor, "invitation_replaced", replaced.id);
       }
+      const inviteDeadline = this.expires(24 * 3600000);
       tx.set(contact, { grantId: grant.id });
       tx.create(this.collection(tenant, "grants").doc(grant.id), {
         value: JSON.stringify(grant),
         accountId: grant.accountId,
         principalKey: null,
+        contactEmail: grant.email,
+        inviteExpiresAt: inviteDeadline.toDate().toISOString(),
       });
       tx.create(this.credential(token), {
         tenant,
         grantId: grant.id,
         kind: "invite",
-        expires: this.expires(24 * 3600000),
+        expires: inviteDeadline,
       });
       this.audit(tx, tenant, actor, "invite", grant.id);
       this.options.outbox?.enqueue(tx, tenant, {
@@ -212,6 +290,30 @@ export class FirestorePortal
       });
     });
     return { token, grant };
+  }
+  private async acceptedGrants(tenant: string, key: string, tx?: Transaction) {
+    const query = this.collection(tenant, "grants")
+      .where("principalKey", "==", key)
+      .orderBy(FieldPath.documentId());
+    const active: PortalGrant[] = [];
+    let after: string | undefined;
+    for (;;) {
+      const page = (after ? query.startAfter(after) : query).limit(100);
+      const rows = tx ? await tx.get(page) : await page.get();
+      active.push(
+        ...rows.docs
+          .map((row) => decode<PortalGrant>(row))
+          .filter((grant) => this.valid(grant)),
+      );
+      if (active.length > 100)
+        throw new AmsError(
+          422,
+          "portal_capacity",
+          "Ask your agency to review your account access.",
+        );
+      if (rows.size < 100) return active;
+      after = rows.docs[99].id;
+    }
   }
   async session(
     tenant: string,
@@ -252,22 +354,10 @@ export class FirestorePortal
       } else {
         // Only previously accepted grants are discoverable. Matching an email never
         // attaches an account, including after a provider account is deleted/recreated.
-        const grants = await tx.get(
-          this.collection(tenant, "grants")
-            .where("principalKey", "==", key)
-            .limit(101),
+        const grants = await this.acceptedGrants(tenant, key, tx);
+        const candidate = grants.find(
+          (g) => !input.grantId || input.grantId === g.id,
         );
-        if (grants.size > 100)
-          throw new AmsError(
-            422,
-            "portal_capacity",
-            "Ask your agency to review your account access.",
-          );
-        const candidate = grants.docs
-          .map((d) => decode<PortalGrant>(d))
-          .find(
-            (g) => this.valid(g) && (!input.grantId || input.grantId === g.id),
-          );
         if (!candidate) throw ended();
         grant = candidate;
       }
@@ -292,19 +382,11 @@ export class FirestorePortal
   }
   async accounts(token: string): Promise<PortalAccess[]> {
     const { credential: c } = await this.credentialAccess(token);
-    const rows = await this.collection(c.tenant, "grants")
-      .where("principalKey", "==", principalKey(c.principal!))
-      .limit(101)
-      .get();
-    if (rows.size > 100)
-      throw new AmsError(
-        422,
-        "portal_capacity",
-        "Ask your agency to review your account access.",
-      );
-    return rows.docs
-      .map((d) => ({ ...decode<PortalGrant>(d), tenantId: c.tenant }))
-      .filter((g) => this.valid(g));
+    const active = await this.acceptedGrants(
+      c.tenant,
+      principalKey(c.principal!),
+    );
+    return active.map((g) => ({ ...g, tenantId: c.tenant }));
   }
   async switchAccount(token: string, grantId: string) {
     const { credential: c } = await this.credentialAccess(token);
@@ -335,7 +417,7 @@ export class FirestorePortal
       if (!row.exists) throw missing();
       const grant = decode<PortalGrant>(row);
       grant.revokedAt = this.now().toISOString();
-      tx.update(ref, { value: JSON.stringify(grant) });
+      tx.update(ref, { value: JSON.stringify(grant), principalKey: null });
       this.audit(tx, tenant, actor, "revoke", id);
     });
   }
@@ -490,7 +572,10 @@ export class FirestorePortal
         for (const file of command.attachments ?? []) {
           tx.set(this.collection(tenant, "shares").doc(file.id), {
             accountId: request.accountId,
-            value: JSON.stringify({ id: file.id, accountId: request.accountId }),
+            value: JSON.stringify({
+              id: file.id,
+              accountId: request.accountId,
+            }),
           });
           this.audit(tx, tenant, actor, "share_document", file.id);
         }
