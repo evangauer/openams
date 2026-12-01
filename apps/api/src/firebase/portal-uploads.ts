@@ -572,11 +572,16 @@ export class FirestorePortalUploads implements PortalUploads {
       .doc("portal_upload_cursor");
     const after = String((await cursor.get()).get("after") || "");
     const ordered = [...new Set(tenants)].sort();
+    let lastVisited = after;
     for (const tenant of [
       ...ordered.filter((t) => t > after),
       ...ordered.filter((t) => t <= after),
     ]) {
-      if (Date.now() >= deadline) break;
+      if (Date.now() >= deadline) {
+        if (lastVisited !== after) await cursor.set({ after: lastVisited, updatedAt: Timestamp.fromDate(this.now()) });
+        break;
+      }
+      lastVisited = tenant;
       const rows = await this.uploads(tenant)
         .where("availableAt", "<=", Timestamp.fromDate(this.now()))
         .orderBy("availableAt")
@@ -625,10 +630,6 @@ export class FirestorePortalUploads implements PortalUploads {
           result.deferred++;
         }
       }
-      await cursor.set({
-        after: tenant,
-        updatedAt: Timestamp.fromDate(this.now()),
-      });
     }
     return result;
   }

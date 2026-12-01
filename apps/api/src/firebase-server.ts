@@ -320,13 +320,8 @@ const portal: PortalDependencies | undefined =
                       );
                     }
                   }
-                  if (!(await portalOutbox.admitSignIn(tenant, input.email)))
-                    throw new AmsError(
-                      429,
-                      "mail_limit",
-                      "A link was requested recently. Check your inbox before trying again.",
-                    );
                   try {
+                    if (!(await portalOutbox.admitSignIn(tenant, input.email, input.invitation))) return;
                     const generated = await auth.generateSignInWithEmailLink(
                       input.email,
                       {
@@ -351,11 +346,7 @@ const portal: PortalDependencies | undefined =
                       45000,
                     );
                   } catch {
-                    throw new AmsError(
-                      503,
-                      "sign_in_mail_unconfirmed",
-                      "Email acceptance could not be confirmed. Check your inbox before requesting another link.",
-                    );
+                    console.warn("Portal sign-in mail could not be confirmed.");
                   }
                 },
               }

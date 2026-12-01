@@ -167,8 +167,8 @@ export function PortalSignIn({
       )}
       {sent && (
         <p className="cp-notice" role="status">
-          Check your email for your sign-in link. Your invitation is also needed
-          the first time you open this portal.
+          If you have access, check your inbox for a sign-in link. For your first
+          sign-in, request the link from your current invitation.
         </p>
       )}
       <button className="cp-button cp-primary" disabled={busy}>

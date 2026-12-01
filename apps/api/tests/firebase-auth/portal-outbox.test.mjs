@@ -316,20 +316,14 @@ test("portal mail survives retries and rechecks every recipient without leaking 
   await t.test(
     "mail admission is durable across workers and bounds aliases per agency",
     async () => {
-      assert.equal(
-        await outbox.admitSignIn(tenant, "person+one@gmail.com"),
-        true,
-      );
-      assert.equal(
-        await outbox.admitSignIn(tenant, "p.e.r.s.o.n+two@gmail.com"),
-        true,
-      );
-      assert.equal(await outbox.admitSignIn(tenant, "person@gmail.com"), true);
-      assert.equal(
-        await outbox.admitSignIn(tenant, "person+four@gmail.com"),
-        false,
-      );
-      assert.equal(await outbox.admitSignIn(foreign, "person@gmail.com"), true);
+      const addresses = ["person+one@gmail.com", "p.e.r.s.o.n+two@gmail.com", "person@gmail.com", "person+four@gmail.com"];
+      assert.equal(await outbox.admitSignIn(tenant, addresses[0]), false);
+      for (const [index, email] of addresses.entries()) {
+        const { token } = await store.invite(tenant, "staff", { accountId: "account", name: "Fixture", email });
+        assert.equal(await outbox.admitSignIn(foreign, email, token), false);
+        assert.equal(await outbox.admitSignIn(tenant, addresses[(index+1)%4], token), false);
+        assert.equal(await outbox.admitSignIn(tenant, email, token), index < 3);
+      }
     },
   );
   await t.test(

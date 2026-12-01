@@ -212,3 +212,14 @@ npm run test:firebase-auth --workspace @openams/api
 # Optional real local ClamD, in addition to the protocol/failure fixtures:
 AMS_TEST_CLAMD_PORT=3310 node --test apps/api/tests/portal-scanner.test.mjs
 ```
+
+### Idle worker cost
+
+An instrumented local run of both workers with two empty fictional agencies
+issued six empty queue queries, two cursor reads and zero writes per complete
+sweep. Each additional enabled agency adds three queries per sweep (mail events,
+mail deliveries and uploads). A partial sweep persists its cursor for fairness.
+Historical account grants are paged for mail fanout, so expansion cost grows
+with that account’s history. One event supports 100 distinct active recipients.
+These operation counts are from local code instrumentation. Scheduler latency,
+billed reads and resource usage require measurement in a deployed environment.
