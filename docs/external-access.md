@@ -13,7 +13,7 @@ deployment without it gives every agency full access.
 | --- | --- |
 | `pending` | New agencies start here. Sign in, manage the team, and (administrators) follow the link. Records are unavailable. |
 | `active` | Everything. |
-| `read_only` | View and export everything; changes are refused (HTTP 402, `access_read_only`). |
+| `read_only` | View and export everything. Administrators and managers can revoke a client portal grant. Other changes are refused (HTTP 402, `access_read_only`). |
 | `suspended` | Sign in, manage the team, and (administrators) follow the link. Records are unavailable. |
 
 The outside system may also set a short plain-text `message` (up to 300 characters) that

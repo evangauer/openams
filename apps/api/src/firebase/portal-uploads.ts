@@ -14,6 +14,7 @@ import type {
 } from "@openams/contracts";
 import {
   addClientFile,
+  portalActivityKey,
   clientUploadFiling,
   type PortalAccess,
 } from "../portal-persistence.js";
@@ -283,7 +284,8 @@ export class FirestorePortalUploads implements PortalUploads {
       });
     });
   }
-  private async promote(tenant: string, job: Upload) {
+  private activeScans = 0;
+  private async scanAndPublish(tenant: string, job: Upload) {
     const row = await this.agency(tenant)
       .collection("grants")
       .doc(job.grantId)
@@ -460,11 +462,13 @@ export class FirestorePortalUploads implements PortalUploads {
           });
           if (conversation)
             tx.update(conversationRef!, {
+              activityKey: portalActivityKey(conversation),
               value: JSON.stringify(conversation),
             });
           else
             tx.create(requestRef, {
               accountId: job.accountId,
+              activityKey: portalActivityKey(request),
               value: JSON.stringify(request),
             });
           tx.create(this.agency(tenant).collection("audit").doc(), {
@@ -572,11 +576,20 @@ export class FirestorePortalUploads implements PortalUploads {
       .doc("portal_upload_cursor");
     const after = String((await cursor.get()).get("after") || "");
     const ordered = [...new Set(tenants)].sort();
+    let lastVisited = after;
     for (const tenant of [
       ...ordered.filter((t) => t > after),
       ...ordered.filter((t) => t <= after),
     ]) {
-      if (Date.now() >= deadline) break;
+      if (Date.now() >= deadline) {
+        if (lastVisited !== after)
+          await cursor.set({
+            after: lastVisited,
+            updatedAt: Timestamp.fromDate(this.now()),
+          });
+        break;
+      }
+      lastVisited = tenant;
       const rows = await this.uploads(tenant)
         .where("availableAt", "<=", Timestamp.fromDate(this.now()))
         .orderBy("availableAt")
@@ -592,15 +605,24 @@ export class FirestorePortalUploads implements PortalUploads {
           );
       for (const row of rows.docs) {
         if (deadline - Date.now() < 1000) break;
-        const job = await this.claim(tenant, row.id);
-        if (!job) continue;
+        if (this.activeScans >= 2) break;
+        this.activeScans++;
+        const job = await this.claim(tenant, row.id).catch(error => {
+          this.activeScans--;
+          throw error;
+        });
+        if (!job) {
+          this.activeScans--;
+          continue;
+        }
         try {
           await portalDeadline(
             async () => {
-              if (job.state === "processing") {
-                await this.promote(tenant, job);
-              } else {
-                await this.cleanup(tenant, job);
+              try {
+                if (job.state === "processing") await this.scanAndPublish(tenant, job);
+                else await this.cleanup(tenant, job);
+              } finally {
+                this.activeScans--;
               }
             },
             Math.min(
@@ -625,10 +647,6 @@ export class FirestorePortalUploads implements PortalUploads {
           result.deferred++;
         }
       }
-      await cursor.set({
-        after: tenant,
-        updatedAt: Timestamp.fromDate(this.now()),
-      });
     }
     return result;
   }

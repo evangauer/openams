@@ -3,8 +3,9 @@
 // the service inbox, what clients can see and do for themselves, and who has access.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, X } from "lucide-react";
+import type { PortalStaffPage } from "@openams/contracts";
 import { PageHeader } from "@/features/agency/page-header";
-import { api, type PortalRequest, type PortalSnapshot } from "./api";
+import { api, PortalApiError, type PortalRequest } from "./api";
 import { AccessPage, DocumentsPage, RequestsPage } from "./service-pages";
 import { RequestConversation } from "./request-panels";
 import { BrandSettings } from "./brand-settings";
@@ -27,63 +28,94 @@ export function PortalTeam({
   route,
   navigate,
   hosted,
+  role,
 }: {
   /** The part of the address after "portal/", for example "documents". */
   route: string;
   navigate: (view: string) => void;
   hosted: boolean;
+  role: string;
 }) {
-  const [data, setData] = useState<PortalSnapshot | null>(null);
+  const section: Section = Object.hasOwn(sections, route)
+    ? (route as Section)
+    : "inbox";
+  const [data, setData] = useState<PortalStaffPage | null>(null);
+  const [cursors, setCursors] = useState<string[]>([]);
+  const [lookup, setLookup] = useState({ email: "", accountId: "" });
+  const cursor = cursors.at(-1) ?? "";
+  const pageKey = JSON.stringify([section, cursor, lookup]);
+  const [loadedKey, setLoadedKey] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState<PortalRequest | null>(null);
+  const [detail, setDetail] = useState<PortalStaffPage | null>(null);
+  const selectedId = selected?.id;
   const loadSequence = useRef(0);
   const refresh = useCallback(async () => {
     const sequence = ++loadSequence.current;
     try {
-      const result = await api<PortalSnapshot>("/api/agency/portal/snapshot");
+      const query = new URLSearchParams();
+      if (selectedId) query.set("requestId", selectedId);
+      if (cursor) query.set("cursor", cursor);
+      if (lookup.email) query.set("email", lookup.email);
+      if (lookup.accountId) query.set("accountId", lookup.accountId);
+      const result = await api<PortalStaffPage>(
+        `/api/agency/portal/sections/${section}?${query}`,
+      );
       if (sequence !== loadSequence.current) return;
-      setData(result);
+      if (selectedId) {
+        if (result.requests[0]?.id !== selectedId) {
+          setSelected(null);
+          setNotice("This request is no longer available.");
+        } else setDetail(result);
+      } else {
+        setData(result);
+        setLoadedKey(pageKey);
+      }
       setError("");
     } catch (e) {
       if (sequence !== loadSequence.current) return;
+      if (e instanceof PortalApiError && [401, 403, 404].includes(e.status)) {
+        setDetail(null);
+        setData(null);
+        setLoadedKey("");
+        setSelected(null);
+        if (selectedId) setNotice("This request is no longer available.");
+      }
       setError(
         e instanceof Error ? e.message : "The client portal could not load.",
       );
     }
-  }, []);
+  }, [cursor, lookup, section, pageKey, selectedId]);
   useEffect(() => {
+    setDetail(null);
     void refresh();
     const onFocus = () => {
       if (!document.hidden) void refresh();
     };
     window.addEventListener("focus", onFocus);
-    const timer = window.setInterval(onFocus, 15000);
+    const timer =
+      section === "inbox" ? window.setInterval(onFocus, 15000) : undefined;
     return () => {
+      loadSequence.current++;
       window.removeEventListener("focus", onFocus);
       window.clearInterval(timer);
     };
-  }, [refresh]);
+  }, [refresh, section]);
   const available = (Object.keys(sections) as Section[]).filter(
     (key) =>
-      (key !== "settings" || (hosted && data?.actor?.role === "admin")) &&
+      (key !== "access" || ["admin", "manager"].includes(role)) &&
+      (key !== "settings" || (hosted && role === "admin")) &&
       (key !== "delivery" || Boolean(data?.portal?.mail)),
   );
-  const section: Section = available.includes(route as Section)
-    ? (route as Section)
-    : "inbox";
   const open = (next: Section) => {
     setNotice("");
     navigate(next === "inbox" ? "portal" : `portal/${next}`);
-    void refresh();
   };
   const changed = async (message: string) => {
     await refresh();
     setNotice(message);
   };
-  const waiting = data
-    ? data.requests.filter((r) => r.status !== "completed").length
-    : 0;
   const clientAddress = data?.portal?.url ?? (hosted ? "" : "/portal");
   return (
     <PortalAccent.Provider value="workspace">
@@ -124,12 +156,11 @@ export function PortalTeam({
             onClick={() => open(key)}
           >
             {sections[key]}
-            {key === "inbox" && waiting > 0 && <span>{waiting}</span>}
           </button>
         ))}
       </nav>
       <div className="cp-embedded" data-accent="workspace">
-        {error && (
+        {error && !(selected && detail) && (
           <div className="cp-error" role="alert">
             {error}
             <button onClick={() => void refresh()}>Try again</button>
@@ -137,8 +168,8 @@ export function PortalTeam({
         )}
         {data?.portal?.readOnly && (
           <div className="cp-callout" role="status">
-            Your agency is temporarily unable to accept changes. You can still
-            view and export your records.
+            Your agency is read-only. Administrators and managers can still
+            revoke client access.
           </div>
         )}
         {notice && (
@@ -153,32 +184,71 @@ export function PortalTeam({
             </button>
           </div>
         )}
-        {!data ? (
-          !error && <p role="status">Opening the client portal…</p>
-        ) : section === "inbox" ? (
-          <RequestsPage data={data} team select={setSelected} />
-        ) : section === "documents" ? (
-          <DocumentsPage data={data} team changed={changed} />
-        ) : section === "selfservice" ? (
-          <SelfServicePage data={data} changed={changed} />
-        ) : section === "access" ? (
-          <AccessPage data={data} changed={changed} />
-        ) : section === "settings" ? (
-          <BrandSettings changed={changed} />
-        ) : (
-          <DeliveryPage data={data} />
+        {loadedKey !== pageKey && !error && (
+          <p role="status">Opening the client portal…</p>
         )}
+        <div hidden={loadedKey !== pageKey}>
+          {section === "inbox" && cursor.startsWith("legacy:") && (
+            <p>
+              Earlier requests, ordered by recent activity within this page.
+            </p>
+          )}
+          {!data ? null : section === "inbox" ? (
+            <RequestsPage data={data} team select={setSelected} />
+          ) : section === "documents" ? (
+            <DocumentsPage data={data} team changed={changed} />
+          ) : section === "selfservice" ? (
+            <SelfServicePage key={loadedKey} data={data} changed={changed} />
+          ) : section === "access" ? (
+            <AccessPage
+              data={data}
+              changed={changed}
+              lookup={lookup}
+              search={(next) => {
+                setCursors([]);
+                setLookup(next);
+              }}
+            />
+          ) : section === "settings" ? (
+            <BrandSettings changed={changed} />
+          ) : (
+            <DeliveryPage data={data} />
+          )}
+          {data && (data.nextCursor || cursors.length > 0) && (
+            <nav aria-label="Result pages" className="cp-toolbar">
+              <button
+                className="cp-button"
+                disabled={!cursors.length}
+                onClick={() => setCursors((c) => c.slice(0, -1))}
+              >
+                Previous page
+              </button>
+              <button
+                className="cp-button"
+                disabled={!data.nextCursor}
+                onClick={() => setCursors((c) => [...c, data.nextCursor!])}
+              >
+                Next page
+              </button>
+            </nav>
+          )}
+        </div>
       </div>
-      {data && selected && (
+      {selected && !detail && !error && (
+        <p role="status">Opening the request…</p>
+      )}
+      {selected && detail?.requests[0]?.id === selected.id && (
         <RequestConversation
           key={selected.id}
-          request={data.requests.find((r) => r.id === selected.id) || selected}
-          data={data}
+          request={detail.requests[0]}
+          data={detail}
+          refresh={refresh}
+          refreshError={error}
           team
           onClose={() => setSelected(null)}
           onSaved={async () => {
             setSelected(null);
-            await changed("Your update has been saved.");
+            setNotice("Your update has been saved.");
           }}
         />
       )}

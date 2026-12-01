@@ -137,6 +137,7 @@ export async function sendPortalSignInLink(
     cache: "no-store",
   });
   const result = (await response.json().catch(() => null)) as {
+    handled?: boolean;
     sent?: boolean;
     message?: string;
   } | null;
@@ -145,7 +146,7 @@ export async function sendPortalSignInLink(
       result?.message ||
         "The sign-in link could not be requested. Check your inbox before retrying.",
     );
-  if (result?.sent === true) return;
+  if (result?.handled === true || result?.sent === true) return;
   await sendSignInLinkToEmail(auth, email, {
     url: `${window.location.origin}/portal/${site}${invitation ? `#invite=${encodeURIComponent(invitation)}` : ""}`,
     handleCodeInApp: true,

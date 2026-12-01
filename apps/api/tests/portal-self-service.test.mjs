@@ -8,6 +8,7 @@ import { AmsService } from "../dist/service.js";
 import { createPortalRouter } from "../dist/portal-routes.js";
 import { createAmsRouter } from "../dist/routes.js";
 import { processCertificatePdf } from "../dist/certificate-renderer.js";
+import { createAccessControl } from "../dist/firebase/external-access.js";
 import { digest } from "../dist/repository.js";
 import { portalBackend } from "./support/portal-backend.mjs";
 
@@ -137,20 +138,33 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     workspaceName: async () => "Example Agency",
     ...backend.deps,
   };
+  const control = backend.db && createAccessControl({
+    db: backend.db,
+    enabled: true,
+    actor: (res) => res.locals.actor,
+  });
+  async function accessState(state) {
+    await backend.db.collection("agency_access").doc(tenant).set({ state });
+    control.forget(tenant);
+  }
+  if (control) {
+    await accessState("active");
+    deps.hosted.access = async (tenantId) => (await control.access(tenantId)).state;
+  }
   const app = express();
   app.use(express.json({ limit: "300kb" }));
   app.use(createPortalRouter(deps));
   app.use(
     createAmsRouter({
       authenticate: (req, res, next) => {
-        if (!["staff", "member"].includes(req.headers.authorization))
+        if (!["staff", "member", "manager"].includes(req.headers.authorization))
           return res.status(401).json({ message: "Unauthorized" });
+        const role = req.headers.authorization === "staff" ? "admin" : req.headers.authorization;
+        res.locals.actor = { ...actor, role };
+        if (control) return control.gate(req, res, next);
         next();
       },
-      actor: (req) => ({
-        ...actor,
-        role: req.headers.authorization === "member" ? "member" : "admin",
-      }),
+      actor: (req) => req.res.locals.actor,
       enabled: async () => true,
       repository: () => repository,
       files,
@@ -175,7 +189,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     fetch(url + path, {
       method: body === undefined ? "GET" : "POST",
       headers: {
-        ...(["staff", "member"].includes(token)
+        ...(["staff", "member", "manager"].includes(token)
           ? { Authorization: token }
           : { Authorization: `Bearer ${token}`, ...backend.clientHeaders }),
         "Content-Type": "application/json",
@@ -675,7 +689,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
       status: "in_progress",
       ownerId: null,
       body: "Here it is.",
-      attachments: [theirs],
+      attachments: [mine, theirs],
     },
     422,
   );
@@ -690,18 +704,17 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     body: "Underwriter worksheet attached.",
     attachments: [internal],
   });
-  const updated = await post(
-    `/ams/portal/requests/${request.id}/update`,
-    "staff",
-    {
-      id: randomUUID(),
-      version: 2,
-      status: "completed",
-      ownerId: null,
-      body: "Here it is.",
-      attachments: [mine],
-    },
-  );
+  const command = {
+    id: randomUUID(),
+    version: 2,
+    status: "completed",
+    ownerId: null,
+    body: "Here it is.",
+    attachments: [mine],
+  };
+  const send = () => post(`/ams/portal/requests/${request.id}/update`, "staff", command);
+  const [updated, duplicate] = await Promise.all([send(), send()]);
+  assert.deepEqual(duplicate, updated);
   assert.deepEqual(
     updated.messages
       .filter((m) => m.attachments)
@@ -727,10 +740,47 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     (await call(`/portal/documents/${internal}/content`, client)).status,
     404,
   );
+  await post(`/ams/portal/documents/${mine}/share`, "staff", { shared: false });
+  assert.deepEqual(await send(), updated);
+  assert.equal((await call(`/portal/documents/${mine}/content`, client)).status, 404);
   await post(
     `/portal/requests/${request.id}/reply`,
     client,
     { id: randomUUID(), version: 3, body: "Thanks.", attachments: [mine] },
     422,
   );
+
+  if (control) {
+    const second = await sessionFor(account.id, "second@example.test");
+    const grant = await store.authenticate(client);
+    const revoke = `/ams/portal/invitations/${grant.id}/revoke`;
+    await post(`/ams/portal/documents/${mine}/share`, "staff", { shared: true });
+    await accessState("suspended");
+    await post(revoke, "staff", {}, 402);
+    await accessState("pending");
+    await post(revoke, "manager", {}, 402);
+    await accessState("read_only");
+    await post(revoke, "member", {}, 402);
+    await post("/ams/portal/invitations", "manager", {}, 402);
+    await post(`/ams/portal/documents/${mine}/share`, "staff", { shared: false }, 402);
+    assert.equal((await call(`/portal/documents/${mine}/content`, client)).status, 200);
+    await post(revoke, "manager", {});
+    assert.equal((await call("/portal/snapshot", client)).status, 401);
+    assert.equal((await call(`/portal/documents/${mine}/content`, client)).status, 401);
+    assert.equal((await call("/portal/snapshot", second)).status, 200);
+    assert.equal((await call(`/portal/documents/${mine}/content`, second)).status, 200);
+    const audit = await backend.db
+      .collection("portal_agencies")
+      .doc(tenant)
+      .collection("audit")
+      .where("target", "==", grant.id)
+      .get();
+    const revocations = audit.docs.filter(
+      (d) => d.get("action") === "revoke" && d.get("actor") === actor.userId,
+    );
+    assert.equal(revocations.length, 1);
+    const secondGrant = await store.authenticate(second);
+    await post(`/ams/portal/invitations/${secondGrant.id}/revoke`, "staff", {});
+    assert.equal((await call("/portal/snapshot", second)).status, 401);
+  }
 });

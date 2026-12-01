@@ -5,7 +5,8 @@ import {
 } from "./portal-routes.js";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
-import express, {
+import { boundedPortalUpload } from "./portal-upload-admission.js";
+import {
   Router,
   type Request,
   type Response,
@@ -287,8 +288,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
   );
   router.post(
     "/ams/accounts/:id/emails",
-    express.raw({ type: "application/octet-stream", limit: "20mb" }),
-    handle(async (request, response, actor) => {
+    boundedPortalUpload(handle(async (request, response, actor) => {
       if (!amsCanWrite(actor.role, "correspondence"))
         throw new AmsError(
           403,
@@ -327,7 +327,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         service: service(),
       });
       response.status(result.replayed ? 200 : 201).json(result);
-    }),
+    })),
   );
   router.post(
     "/ams/correspondence/file",
@@ -557,8 +557,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
   );
   router.post(
     "/ams/accounts/:id/documents",
-    express.raw({ type: "application/octet-stream", limit: "20mb" }),
-    handle(async (request, response, actor) => {
+    boundedPortalUpload(handle(async (request, response, actor) => {
       if (!amsCanWrite(actor.role, "documents"))
         throw new AmsError(
           403,
@@ -653,7 +652,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         },
       });
       response.status(result.replayed ? 200 : 201).json(result);
-    }),
+    })),
   );
   router.get(
     "/ams/documents/:id/content",

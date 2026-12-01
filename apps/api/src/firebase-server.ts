@@ -206,9 +206,9 @@ const portalOutbox =
           const account = await repository.get(tenant, "accounts", id);
           return Boolean(
             account &&
-            !account.archivedAt &&
-            !account.data.consolidation &&
-            account.data.status !== "archived",
+              !account.archivedAt &&
+              !account.data.consolidation &&
+              account.data.status !== "archived",
           );
         },
         members,
@@ -253,9 +253,13 @@ const portalUploads =
         namespace: bucket.name,
         quarantine: new CloudStorageAmsFiles(bucket, {
           prefix: "portal-quarantine",
+          maxReadBytes: 20 * 1024 * 1024,
           strictRemoval: true,
         }),
-        permanent: new CloudStorageAmsFiles(bucket, { strictRemoval: true }),
+        permanent: new CloudStorageAmsFiles(bucket, {
+          strictRemoval: true,
+          maxReadBytes: 20 * 1024 * 1024,
+        }),
         scanner: portalScanner,
         storageLimit: agencyLimits.storageBytes,
         members,
@@ -320,13 +324,15 @@ const portal: PortalDependencies | undefined =
                       );
                     }
                   }
-                  if (!(await portalOutbox.admitSignIn(tenant, input.email)))
-                    throw new AmsError(
-                      429,
-                      "mail_limit",
-                      "A link was requested recently. Check your inbox before trying again.",
-                    );
                   try {
+                    if (
+                      !(await portalOutbox.admitSignIn(
+                        tenant,
+                        input.email,
+                        input.invitation,
+                      ))
+                    )
+                      return;
                     const generated = await auth.generateSignInWithEmailLink(
                       input.email,
                       {
@@ -351,11 +357,7 @@ const portal: PortalDependencies | undefined =
                       45000,
                     );
                   } catch {
-                    throw new AmsError(
-                      503,
-                      "sign_in_mail_unconfirmed",
-                      "Email acceptance could not be confirmed. Check your inbox before requesting another link.",
-                    );
+                    console.warn("Portal sign-in mail could not be confirmed.");
                   }
                 },
               }

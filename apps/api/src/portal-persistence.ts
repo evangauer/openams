@@ -2,6 +2,7 @@ import type {
   PortalAttachment,
   PortalBrand,
   PortalGrant,
+  PortalGrantRow,
   PortalRequest,
 } from "@openams/contracts";
 
@@ -111,17 +112,33 @@ export type PortalListOptions = {
   after?: string;
   limit?: number;
 };
+/** Single-field ordering remains deterministic when several updates share a timestamp. */
+export const portalActivityKey = (
+  request: Pick<PortalRequest, "id" | "updatedAt">,
+) => request.updatedAt + "_" + request.id;
+
 export interface PortalPersistence {
+  conversation(tenant: string, id: string): Promise<PortalRequest | null>;
+  inboxPage(
+    tenant: string,
+    cursor?: string,
+  ): Promise<{ items: PortalRequest[]; nextCursor: string | null }>;
   list<T>(
     tenant: string,
     bucket: "requests" | "grants" | "shares",
     options?: PortalListOptions,
   ): Promise<T[]>;
+  grantPage(
+    tenant: string,
+    options: PortalListOptions & { email?: string },
+  ): Promise<{ items: PortalGrantRow[]; nextCursor: string | null }>;
   shared(tenant: string, id: string): Promise<boolean>;
   invite(
     tenant: string,
     actor: string,
-    data: Pick<PortalGrant, "accountId" | "name" | "email">,
+    data: Pick<PortalGrant, "accountId" | "name" | "email"> & {
+      reissueGrantId?: string;
+    },
   ): Promise<{ grant: PortalGrant; token: string }>;
   exchange(token: string): Promise<string>;
   authenticate(token: string): Promise<PortalAccess>;

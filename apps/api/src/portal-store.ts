@@ -1,10 +1,12 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { PortalGrant, PortalRequest } from "@openams/contracts";
+import { grantRow } from "./portal-staff.js";
 import { AmsError, digest } from "./repository.js";
 import type { SqliteAmsRepository } from "./sqlite-repository.js";
 import {
   addClientFile,
+  portalActivityKey,
   portalAttachments,
   type PortalAccess,
   type PortalClientFile,
@@ -29,6 +31,10 @@ export class PortalStore implements PortalPersistence {
       CREATE TABLE IF NOT EXISTS ams_portal(tenant TEXT NOT NULL,bucket TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(tenant,bucket,id));
       CREATE TABLE IF NOT EXISTS ams_portal_tokens(hash TEXT PRIMARY KEY,tenant TEXT NOT NULL,grant_id TEXT NOT NULL,kind TEXT NOT NULL,expires TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS ams_portal_audit(id INTEGER PRIMARY KEY,tenant TEXT NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS ams_portal_activity ON ams_portal(tenant,(json_extract(value,'$.updatedAt') || '_' || id) DESC) WHERE bucket='requests';
+      CREATE INDEX IF NOT EXISTS ams_portal_audit_target ON ams_portal_audit(tenant,target,action);
+      CREATE INDEX IF NOT EXISTS ams_portal_tokens_grant ON ams_portal_tokens(tenant,grant_id,kind);
+      CREATE INDEX IF NOT EXISTS ams_portal_grant_email ON ams_portal(tenant,lower(json_extract(value,'$.email')),id) WHERE bucket='grants';
     `);
     });
   }
@@ -87,23 +93,103 @@ export class PortalStore implements PortalPersistence {
     bucket: "requests" | "grants" | "shares",
     options: PortalListOptions = {},
   ): Promise<T[]> {
+    const accountClause = options.accountId
+      ? " AND json_extract(value,'$.accountId')=?"
+      : "";
     return this.run((db) =>
       db
         .prepare(
-          "SELECT value FROM ams_portal WHERE tenant=? AND bucket=? ORDER BY id",
+          "SELECT value FROM ams_portal WHERE tenant=? AND bucket=? AND id>?" +
+            accountClause +
+            " ORDER BY id LIMIT ?",
         )
-        .all(tenant, bucket)
-        .map((row) => JSON.parse(String(row.value)) as T)
-        .filter(
-          (row) =>
-            !options.accountId ||
-            (row as { accountId?: string }).accountId === options.accountId,
+        .all(
+          tenant,
+          bucket,
+          options.after ?? "",
+          ...(options.accountId ? [options.accountId] : []),
+          options.limit ?? -1,
         )
-        .filter(
-          (row) => !options.after || (row as { id: string }).id > options.after,
-        )
-        .slice(0, options.limit ?? Number.MAX_SAFE_INTEGER),
+        .map((row) => JSON.parse(String(row.value)) as T),
     );
+  }
+  private grantInfo(db: DatabaseSync, tenant: string, grant: PortalGrant) {
+    const accepted = Boolean(
+      db
+        .prepare(
+          "SELECT 1 FROM ams_portal_audit WHERE tenant=? AND target=? AND action='sign_in' LIMIT 1",
+        )
+        .get(tenant, grant.id),
+    );
+    const invite = db
+      .prepare(
+        "SELECT MAX(expires) AS deadline FROM ams_portal_tokens WHERE tenant=? AND grant_id=? AND kind='invite'",
+      )
+      .get(tenant, grant.id);
+    return grantRow(
+      grant,
+      accepted,
+      this.now(),
+      typeof invite?.deadline === "string" ? invite.deadline : undefined,
+    );
+  }
+  async conversation(tenant: string, id: string) {
+    return this.run((db) =>
+      this.read<PortalRequest>(db, tenant, "requests", id),
+    );
+  }
+  async inboxPage(tenant: string, cursor?: string) {
+    return this.run((db) => {
+      const activity = "(json_extract(value,'$.updatedAt') || '_' || id)";
+      const rows = db
+        .prepare(
+          "SELECT value FROM ams_portal WHERE tenant=? AND bucket='requests'" +
+            (cursor ? " AND " + activity + "<?" : "") +
+            " ORDER BY " +
+            activity +
+            " DESC LIMIT 13",
+        )
+        .all(tenant, ...(cursor ? [cursor] : []));
+      const items = rows
+        .slice(0, 12)
+        .map((row) => JSON.parse(String(row.value)) as PortalRequest);
+      return {
+        items,
+        nextCursor: rows.length > 12 ? portalActivityKey(items[11]) : null,
+      };
+    });
+  }
+  async grantPage(
+    tenant: string,
+    options: PortalListOptions & { email?: string },
+  ) {
+    return this.run((db) => {
+      const account = options.accountId
+        ? " AND json_extract(value,'$.accountId')=?"
+        : "";
+      const email = options.email
+        ? " AND lower(json_extract(value,'$.email'))=?"
+        : "";
+      const rows = db
+        .prepare(
+          "SELECT value FROM ams_portal WHERE tenant=? AND bucket='grants' AND id>?" +
+            account +
+            email +
+            " ORDER BY id LIMIT 51",
+        )
+        .all(
+          tenant,
+          options.after ?? "",
+          ...(options.accountId ? [options.accountId] : []),
+          ...(options.email ? [options.email] : []),
+        );
+      const items = rows
+        .slice(0, 50)
+        .map((row) =>
+          this.grantInfo(db, tenant, JSON.parse(String(row.value))),
+        );
+      return { items, nextCursor: rows.length > 50 ? items[49].id : null };
+    });
   }
   async recordAccess(
     tenant: string,
@@ -116,11 +202,17 @@ export class PortalStore implements PortalPersistence {
   async invite(
     tenant: string,
     actor: string,
-    data: Pick<PortalGrant, "accountId" | "name" | "email">,
+    {
+      reissueGrantId,
+      ...data
+    }: Pick<PortalGrant, "accountId" | "name" | "email"> & {
+      reissueGrantId?: string;
+    },
   ) {
     const token = randomBytes(32).toString("base64url");
     const grant: PortalGrant = {
       ...data,
+      email: data.email.toLowerCase(),
       id: randomUUID(),
       createdAt: this.now().toISOString(),
       expiresAt: new Date(this.now().getTime() + 30 * 86400000).toISOString(),
@@ -128,6 +220,33 @@ export class PortalStore implements PortalPersistence {
     };
     await this.run((db) =>
       this.atomic(db, () => {
+        const previous = db
+          .prepare(
+            "SELECT value FROM ams_portal WHERE tenant=? AND bucket='grants' AND lower(json_extract(value,'$.email'))=? AND json_extract(value,'$.accountId')=? AND json_extract(value,'$.revokedAt') IS NULL",
+          )
+          .all(tenant, grant.email, grant.accountId)
+          .map((row) => JSON.parse(String(row.value)) as PortalGrant);
+        if (
+          reissueGrantId &&
+          (previous.length !== 1 ||
+            previous[0].id !== reissueGrantId ||
+            !["invite_expired", "grant_expired"].includes(
+              this.grantInfo(db, tenant, previous[0]).state,
+            ))
+        ) {
+          throw new AmsError(
+            409,
+            "version_conflict",
+            "Access changed. Refresh before reissuing.",
+          );
+        }
+        for (const old of previous) {
+          this.put(db, tenant, "grants", old.id, {
+            ...old,
+            revokedAt: this.now().toISOString(),
+          });
+          this.audit(db, tenant, actor, "invitation_replaced", old.id);
+        }
         this.put(db, tenant, "grants", grant.id, grant);
         db.prepare("INSERT INTO ams_portal_tokens VALUES(?,?,?,?,?)").run(
           hash(token),
@@ -399,6 +518,15 @@ export class PortalStore implements PortalPersistence {
         this.put(db, tenant, "requests", id, request);
         this.put(db, tenant, "receipts", command.id, { actor, fingerprint });
         this.audit(db, tenant, actor, "request_updated", id);
+        if (!accountId && !command.internal && command.body) {
+          for (const file of command.attachments ?? []) {
+            this.put(db, tenant, "shares", file.id, {
+              id: file.id,
+              accountId: request.accountId,
+            });
+            this.audit(db, tenant, actor, "share_document", file.id);
+          }
+        }
         return request;
       }),
     );

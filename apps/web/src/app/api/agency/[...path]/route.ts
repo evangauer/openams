@@ -1,3 +1,4 @@
+import { withUploadCapacity } from "@/lib/server/upload-admission";
 import { NextResponse } from "next/server";
 import { clientAddressHeaders } from "@/lib/server/client-address";
 import {
@@ -31,7 +32,7 @@ async function proxy(
         localAmsEnabled() &&
         !process.env.AMS_PREVIEW)) &&
     (request.method === "GET"
-      ? /^portal\/(snapshot|brand|deliveries|accounts\/[A-Za-z0-9_-]+\/self-service|id-cards\/[A-Za-z0-9_-]+\/preview)$/
+      ? /^portal\/(snapshot|sections\/(inbox|documents|access|accounts|settings|delivery|selfservice)|brand|deliveries|accounts\/[A-Za-z0-9_-]+\/self-service|id-cards\/[A-Za-z0-9_-]+\/preview)$/
       : /^portal\/(brand|invitations|invitations\/[A-Za-z0-9_-]+\/revoke|requests\/[A-Za-z0-9_-]+\/(update|notes)|documents\/[A-Za-z0-9_-]+\/share|certificates\/[A-Za-z0-9_-]+\/self-service|id-cards\/[A-Za-z0-9_-]+|deliveries\/[A-Za-z0-9_-]+\/(retry|report|resume))$/
     ).test(path);
   if (
@@ -204,4 +205,9 @@ async function proxy(
   }
 }
 export const GET = proxy;
-export const POST = proxy;
+export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }) {
+  const path = (await context.params).path;
+  if (path[0] === "accounts" || path[0] === "certificate-templates")
+    return withUploadCapacity(() => proxy(request, context));
+  return proxy(request, context);
+}

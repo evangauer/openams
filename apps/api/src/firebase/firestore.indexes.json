@@ -126,6 +126,11 @@
       "indexes": []
     },
     {
+      "collectionGroup": "grants",
+      "fieldPath": "principal.email",
+      "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }]
+    },
+    {
       "collectionGroup": "mail_events",
       "fieldPath": "sealed",
       "indexes": []

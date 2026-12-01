@@ -184,11 +184,15 @@ retaining requests, shares and historical audit. It neither copies objects nor p
 the backup works. Reconcile restored storage and reissue access after validation;
 never resume sending a restored mail queue. A cloud restore drill is still required.
 
-Current pilot bounds: 500 portal records per collection/query, 4 MB per portal collection
-read, 1,000 core records per snapshot collection, and 256 KB/500 messages per conversation.
-Exceeding a bound produces an explicit error rather than a partial account. Validate
-pilot capacity before inviting clients. Large-agency pagination and message subcollections
-are required before broad rollout. Requests, grants, shares and audit are retained;
+Full snapshots retain limits of 500 portal records and 4 MB per portal collection
+read, 1,000 core records per snapshot collection, and 256 KB or 500 messages per
+conversation. Staff access management uses a separate paginated query. New grants
+support indexed exact-email lookup. Searching legacy grants can require several
+pages. An independent local browser run exercised two fictional agencies with
+1,053 documents and 507 grants, and 1,001 documents and 506 grants. Managers
+searched, revoked and reissued invitations without fetching a snapshot or a
+policy or document list. Validate client snapshot and conversation capacity
+before expanding the pilot. Requests, grants, shares and audit are retained;
 retention/deletion schedules require an agency policy and reviewed export procedure.
 
 ## Acceptance still required
@@ -212,3 +216,31 @@ npm run test:firebase-auth --workspace @openams/api
 # Optional real local ClamD, in addition to the protocol/failure fixtures:
 AMS_TEST_CLAMD_PORT=3310 node --test apps/api/tests/portal-scanner.test.mjs
 ```
+
+### Idle worker cost
+
+An instrumented local run of both workers with two empty fictional agencies
+issued six empty queue queries, two cursor reads and zero writes per complete
+sweep. Each additional enabled agency adds three queries per sweep (mail events,
+mail deliveries and uploads). A partial sweep persists its cursor for fairness.
+Historical account grants are paged for mail fanout, so expansion cost grows
+with that account’s history. One event supports 100 distinct active recipients.
+These operation counts are from local code instrumentation. Scheduler latency,
+billed reads and resource usage require measurement in a deployed environment.
+
+### Upload capacity
+
+The preview gateway, web upload handler and API each admit two concurrent
+portal uploads per process. A third upload receives HTTP 503 and can retry
+with the same command ID. Each file is limited to 20 MiB. The API retains
+its slot through the storage write even if the browser disconnects. Each
+upload worker instance separately admits two scan-and-publish operations
+and holds those slots until the underlying operations settle. Quarantine
+and permanent-file verification read at most 20 MiB per object.
+
+A local two-process run through the web proxy and API used four legitimate
+20 MiB files. Two completed immediately and two completed on retry. Ten
+concurrent manager reads succeeded in 17–38 ms. Peak summed resident memory
+sampled at 100 ms was 853 MiB with the development web server and SQLite.
+This measures local behavior only. Validate the release image's memory limit,
+concurrency, scan latency and staff response times in the target environment.

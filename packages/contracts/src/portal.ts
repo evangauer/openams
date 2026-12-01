@@ -59,6 +59,7 @@ export const PortalInviteInput = z
     accountId: id,
     name: z.string().trim().min(1).max(120),
     email: z.email().max(254),
+    reissueGrantId: id.optional(),
   })
   .strict();
 export type PortalAttachment = { id: string; name: string; bytes: number };
@@ -88,6 +89,19 @@ export type PortalGrant = {
   createdAt: string;
   expiresAt: string;
   revokedAt: string | null;
+};
+export type PortalGrantRow = PortalGrant & {
+  state:
+    | "pending"
+    | "invite_expired"
+    | "accepted"
+    | "grant_expired"
+    | "revoked";
+  inviteExpiresAt: string;
+};
+export type PortalStaffPage = Omit<PortalSnapshot, "grants"> & {
+  nextCursor: string | null;
+  grants: PortalGrantRow[];
 };
 export type PortalDocument = {
   id: string;

@@ -11,7 +11,7 @@ export function clientPortalRequest(request: PortalRequest): PortalRequest {
     body: request.body,
     policyId: request.policyId,
     status: request.status,
-    ownerId: request.ownerId,
+    ownerId: null,
     version: request.version,
     createdAt: request.createdAt,
     updatedAt: request.updatedAt,

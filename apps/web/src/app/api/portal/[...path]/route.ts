@@ -1,3 +1,4 @@
+import { withUploadCapacity } from "@/lib/server/upload-admission";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import {
@@ -230,4 +231,9 @@ async function proxy(
   }
 }
 export const GET = proxy;
-export const POST = proxy;
+export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }) {
+  const path = (await context.params).path;
+  if (path.at(-1) === "documents")
+    return withUploadCapacity(() => proxy(request, context));
+  return proxy(request, context);
+}

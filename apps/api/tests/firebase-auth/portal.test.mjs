@@ -267,6 +267,46 @@ test("hosted client identity, durable transactions and tenant isolation", async 
       assert.equal(events.size, 1);
     },
   );
+  await t.test("a failed staff notification rolls back the reply, shares, receipt and audit together", async () => {
+    const collection = (name) => db.collection("portal_agencies").doc(tenant).collection(name);
+    const before = (await collection("audit").get()).size;
+    const file = { id: randomUUID(), accountId: person.accountId, name: "fixture.txt", bytes: 7 };
+    const command = { id: randomUUID(), version: 2, status: "open", body: "Attached.", attachments: [file] };
+    const event = collection("mail_events").doc(`update_${command.id}`);
+    let fail = true;
+    const writer = new FirestorePortal(db, proof, () => clock, {
+      outbox: { enqueue(tx, _tenant, value) {
+        tx.create(event, value);
+        if (fail) throw new Error("Fictional mail failure");
+      } },
+    });
+    const send = () => writer.update(tenant, "staff", null, request.id, command, "Example Agent");
+    await assert.rejects(send(), /Fictional mail failure/);
+    assert.equal(await store.shared(tenant, file.id), false);
+    assert.equal((await collection("receipts").doc(command.id).get()).exists, false);
+    assert.equal((await event.get()).exists, false);
+    assert.equal((await collection("audit").get()).size, before);
+    fail = false;
+    await Promise.all([send(), send()]);
+    assert.equal((await event.get()).get("kind"), "client_update");
+    assert.equal((await collection("audit").get()).size, before + 2);
+    assert.equal(await store.shared(tenant, file.id), true);
+    await store.share(tenant, "staff", file.id, false);
+    assert.equal((await send()).version, 3);
+    assert.equal(await store.shared(tenant, file.id), false);
+  });
+  await t.test("revoked historical grants do not prevent a returning contact from signing in", async () => {
+    const grants = db.collection("portal_agencies").doc(tenant).collection("grants");
+    const active = (await grants.doc(grant.id).get()).data();
+    const batch = db.batch();
+    for (let n = 0; n < 105; n++) {
+      const id = `history-${n}`;
+      batch.create(grants.doc(id), { ...active, value: JSON.stringify({ ...grant, id, revokedAt: clock.toISOString() }) });
+    }
+    await batch.commit();
+    const returning = await store.session(tenant, { idToken: identity.idToken });
+    assert.deepEqual((await store.accounts(returning)).map(g => g.id), [grant.id]);
+  });
   await t.test(
     "account selection is grant-scoped, rotates the session and never crosses agencies",
     async () => {

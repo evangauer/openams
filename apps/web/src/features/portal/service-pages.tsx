@@ -1,4 +1,6 @@
 "use client";
+import type { PortalGrantRow, PortalStaffPage } from "@openams/contracts";
+import { AccountPicker } from "./account-picker";
 import { useRef, useState } from "react";
 import {
   ArrowRight,
@@ -48,32 +50,34 @@ export function RequestsPage({
     <>
       <div className="cp-toolbar">
         <div className="cp-tabs" aria-label="Request status">
-          {[["all", "All requests"], ...Object.entries(statusLabels)].map(
-            ([key, label]) => (
-              <button
-                key={key}
-                aria-pressed={filter === key}
-                onClick={() => {
-                  setFilter(key);
-                  setLimit(20);
-                }}
-              >
-                {team && key === "waiting" ? "Waiting on client" : label}
-                <span>
-                  {
-                    data.requests.filter(
-                      (r) => key === "all" || r.status === key,
-                    ).length
-                  }
-                </span>
-              </button>
-            ),
-          )}
+          {[
+            ["all", team ? "All on this page" : "All requests"],
+            ...Object.entries(statusLabels),
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              aria-pressed={filter === key}
+              onClick={() => {
+                setFilter(key);
+                setLimit(20);
+              }}
+            >
+              {team && key === "waiting" ? "Waiting on client" : label}
+              <span>
+                {
+                  data.requests.filter((r) => key === "all" || r.status === key)
+                    .length
+                }
+              </span>
+            </button>
+          ))}
         </div>
         <SearchBox
           value={query}
           onChange={setQuery}
-          placeholder="Search requests"
+          placeholder={
+            team ? "Search this page of requests" : "Search requests"
+          }
         />
       </div>
       <div className="cp-table-wrap">
@@ -209,7 +213,9 @@ export function DocumentsPage({
         <SearchBox
           value={query}
           onChange={setQuery}
-          placeholder="Find a document"
+          placeholder={
+            team ? "Find a document on this page" : "Find a document"
+          }
         />
         <div className="cp-filters">
           {team && (
@@ -218,7 +224,9 @@ export function DocumentsPage({
               value={account}
               onChange={(e) => setAccount(e.target.value)}
             >
-              <option value="">All accounts</option>
+              <option value="">
+                {team ? "All accounts on this page" : "All accounts"}
+              </option>
               {data.accounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
@@ -433,8 +441,12 @@ export function DocumentsPage({
 export function AccessPage({
   data,
   changed,
+  lookup,
+  search,
 }: {
-  data: PortalSnapshot;
+  data: PortalStaffPage;
+  lookup: { email: string; accountId: string };
+  search: (lookup: { email: string; accountId: string }) => void;
   changed: (message: string) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
@@ -442,12 +454,14 @@ export function AccessPage({
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState("");
   const [copied, setCopied] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(lookup.email);
+  const [filterAccount, setFilterAccount] = useState(lookup.accountId);
+  const [inviteAccount, setInviteAccount] = useState("");
+  const [reissue, setReissue] = useState<PortalGrantRow | null>(null);
   const [revoke, setRevoke] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<"manual" | "queued">("manual");
-  const canManage =
-    !data.portal?.readOnly &&
-    (!data.portal || ["admin", "manager"].includes(data.actor?.role || ""));
+  const canManage = ["admin", "manager"].includes(data.actor?.role || "");
+  const canInvite = canManage && !data.portal?.readOnly;
   async function invite(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -459,7 +473,8 @@ export function AccessPage({
         url?: string;
         delivery?: "manual" | "queued";
       }>("/api/agency/portal/invitations", {
-        accountId: form.get("accountId"),
+        accountId: reissue?.accountId ?? form.get("accountId"),
+        ...(reissue ? { reissueGrantId: reissue.id } : {}),
         name: form.get("name"),
         email: form.get("email"),
       });
@@ -492,28 +507,39 @@ export function AccessPage({
       setBusy(false);
     }
   }
-  const grants = data.grants.filter((g) =>
-    `${g.name} ${g.email} ${accountName(data, g.accountId)}`
-      .toLowerCase()
-      .includes(query.toLowerCase()),
-  );
+  const grants = data.grants;
   return (
     <>
       <div className="cp-toolbar">
-        <SearchBox
-          value={query}
-          onChange={setQuery}
-          placeholder="Find a client"
-        />
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            search({ email: query.trim(), accountId: filterAccount });
+          }}
+        >
+          <label>
+            Contact email
+            <input
+              type="email"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Exact email address"
+            />
+          </label>
+          <AccountPicker value={filterAccount} onChange={setFilterAccount} />
+          <button className="cp-button">Find access</button>
+        </form>
         <button
           className="cp-button cp-primary"
-          disabled={!canManage}
+          disabled={!canInvite}
           title={
             canManage
               ? undefined
               : "An administrator or manager manages client access."
           }
           onClick={() => {
+            setReissue(null);
+            setInviteAccount(filterAccount);
             setOpen(true);
             setLink("");
             setError("");
@@ -549,18 +575,31 @@ export function AccessPage({
                 </td>
                 <td>{accountName(data, g.accountId)}</td>
                 <td>
-                  <Status
-                    status={
-                      g.revokedAt
-                        ? "revoked"
-                        : g.expiresAt < new Date().toISOString()
-                          ? "expired"
-                          : "active"
-                    }
-                  />
+                  <Status status={g.state} />
                 </td>
-                <td className="cp-nowrap">{date(g.expiresAt)}</td>
+                <td className="cp-nowrap">
+                  {date(
+                    ["pending", "invite_expired"].includes(g.state)
+                      ? g.inviteExpiresAt
+                      : g.expiresAt,
+                  )}
+                </td>
                 <td>
+                  {canInvite &&
+                    ["invite_expired", "grant_expired"].includes(g.state) && (
+                      <button
+                        className="cp-text-button"
+                        onClick={() => {
+                          setReissue(g);
+                          setLink("");
+                          setCopied(false);
+                          setError("");
+                          setOpen(true);
+                        }}
+                      >
+                        Reissue invitation
+                      </button>
+                    )}
                   {!g.revokedAt && canManage && (
                     <button
                       className="cp-text-button cp-danger"
@@ -575,12 +614,17 @@ export function AccessPage({
           </tbody>
         </table>
         {!grants.length && (
-          <Empty title="Give clients a place of their own">
-            Invite a contact to securely access their account.
+          <Empty title="No matching contacts on this page">
+            {data.nextCursor
+              ? "Continue to the next page to check more invitations."
+              : "Search by email or account, or invite a contact."}
           </Empty>
         )}
       </div>
       <p className="cp-help-text">
+        All invited contacts on an account can see its policies, shared files,
+        and client-visible conversations, including messages from other
+        contacts.{" "}
         {data.portal
           ? "Invitation links are single use and expire in 24 hours. Clients verify their email before accessing an account. Inviting the same email again replaces its previous access to that account. Access expires after one year; sessions after eight hours."
           : "Invitation links are single use and expire in 24 hours. Local access expires after 30 days; sessions after 12 hours."}{" "}
@@ -590,7 +634,13 @@ export function AccessPage({
       </p>
       {open && (
         <Drawer
-          title={link ? "An invitation, ready to share" : "Invite a client"}
+          title={
+            link
+              ? "An invitation, ready to share"
+              : reissue
+                ? "Reissue invitation"
+                : "Invite a client"
+          }
           description="Each invitation opens one account and only its shared information."
           onClose={() => {
             if (!busy) setOpen(false);
@@ -642,20 +692,20 @@ export function AccessPage({
           ) : (
             <form className="cp-drawer-form" onSubmit={(e) => void invite(e)}>
               <div className="cp-drawer-body">
-                <label>
-                  Account
-                  <select name="accountId" required>
-                    <option value="">Choose an account</option>
-                    {data.accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {reissue ? (
+                  <p>Account: {accountName(data, reissue.accountId)}</p>
+                ) : (
+                  <AccountPicker
+                    required
+                    value={inviteAccount}
+                    onChange={setInviteAccount}
+                  />
+                )}
                 <label>
                   Client name
                   <input
+                    defaultValue={reissue?.name}
+                    readOnly={Boolean(reissue)}
                     name="name"
                     required
                     maxLength={120}
@@ -665,6 +715,8 @@ export function AccessPage({
                 <label>
                   Email address
                   <input
+                    defaultValue={reissue?.email}
+                    readOnly={Boolean(reissue)}
                     name="email"
                     type="email"
                     required
