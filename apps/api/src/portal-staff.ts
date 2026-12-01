@@ -39,6 +39,7 @@ const querySchema = z
     cursor: z.string().min(1).max(500).optional(),
     email: z.email().max(254).optional(),
     accountId: AmsId.optional(),
+    requestId: AmsId.optional(),
     query: z.string().trim().max(200).optional(),
   })
   .strict();
@@ -76,6 +77,7 @@ export async function staffPage(
     accountId,
     email,
     query: search,
+    requestId,
   } = parseAms(querySchema, query);
   const tenant = actor.tenantId;
   const page: PortalStaffPage = {
@@ -150,41 +152,61 @@ export async function staffPage(
       (r) => r.accountId,
     );
   } else {
-    const result = await deps.store.inboxPage(tenant, cursor);
-    page.requests = result.items;
-    page.nextCursor = result.nextCursor;
+    if (requestId) {
+      const request = await deps.store.conversation(tenant, requestId);
+      if (!request)
+        throw new AmsError(404, "not_found", "This request is not available.");
+      page.requests = [request];
+      page.pendingUploads = (
+        await deps.uploads?.list(tenant, request.accountId)
+      )?.filter((upload) => upload.requestId === requestId);
+    } else {
+      const result = await deps.store.inboxPage(tenant, cursor);
+      // The staff table needs the title and status. Conversation bodies and
+      // attachments load only when a staff member opens that request.
+      page.requests = result.items.map((r) => ({
+        ...r,
+        body: "",
+        messages: [],
+      }));
+      page.nextCursor = result.nextCursor;
+    }
     page.members = (await deps.members(tenant))
       .filter(
         (m) => m.active && ["admin", "manager", "member"].includes(m.role),
       )
       .map(({ id, name, role }) => ({ id, name, role }));
-    page.pendingUploads = await deps.uploads?.list(tenant, accountId);
     ids = page.requests.map((r) => r.accountId);
-    const policies = await Promise.all(
-      page.requests
-        .filter((r) => r.policyId)
-        .map(async (r) => {
-          const p = await deps.repository.get(tenant, "policies", r.policyId!);
-          if (!p || p.archivedAt || p.data.accountId !== r.accountId) return [];
-          const d = p.data;
-          return [
-            {
-              id: p.id,
-              accountId: r.accountId,
-              line: d.line,
-              number: d.number,
-              carrier: d.carrier,
-              effectiveDate: d.effectiveDate,
-              expirationDate: d.expirationDate,
-              status: d.status,
-              premiumCents: d.premiumCents,
-              billing: d.billing,
-              coverages: d.coverages,
-            },
-          ];
-        }),
-    );
-    page.policies = policies.flat();
+    const selected = requestId ? page.requests[0] : undefined;
+    if (selected?.policyId) {
+      const policy = await deps.repository.get(
+        tenant,
+        "policies",
+        selected.policyId,
+      );
+      if (
+        policy &&
+        !policy.archivedAt &&
+        policy.data.accountId === selected.accountId
+      ) {
+        const d = policy.data;
+        page.policies = [
+          {
+            id: policy.id,
+            accountId: selected.accountId,
+            line: d.line,
+            number: d.number,
+            carrier: d.carrier,
+            effectiveDate: d.effectiveDate,
+            expirationDate: d.expirationDate,
+            status: d.status,
+            premiumCents: d.premiumCents,
+            billing: d.billing,
+            coverages: d.coverages,
+          },
+        ];
+      }
+    }
   }
   const accounts = await Promise.all(
     [...new Set(ids)].map((id) => deps.repository.get(tenant, "accounts", id)),

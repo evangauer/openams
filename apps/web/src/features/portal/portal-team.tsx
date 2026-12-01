@@ -48,11 +48,14 @@ export function PortalTeam({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState<PortalRequest | null>(null);
+  const [detail, setDetail] = useState<PortalStaffPage | null>(null);
+  const selectedId = selected?.id;
   const loadSequence = useRef(0);
   const refresh = useCallback(async () => {
     const sequence = ++loadSequence.current;
     try {
       const query = new URLSearchParams();
+      if (selectedId) query.set("requestId", selectedId);
       if (cursor) query.set("cursor", cursor);
       if (lookup.email) query.set("email", lookup.email);
       if (lookup.accountId) query.set("accountId", lookup.accountId);
@@ -60,18 +63,29 @@ export function PortalTeam({
         `/api/agency/portal/sections/${section}?${query}`,
       );
       if (sequence !== loadSequence.current) return;
-      setData(result);
-      setLoadedKey(pageKey);
+      if (selectedId) {
+        if (result.requests[0]?.id !== selectedId) {
+          setSelected(null);
+          setNotice("This request is no longer available.");
+        } else setDetail(result);
+      } else {
+        setData(result);
+        setLoadedKey(pageKey);
+      }
       setError("");
     } catch (e) {
       if (sequence !== loadSequence.current) return;
+      if (selectedId) {
+        setSelected(null);
+        setNotice("Unable to refresh the selected request.");
+      }
       setError(
         e instanceof Error ? e.message : "The client portal could not load.",
       );
     }
-  }, [cursor, lookup, section, pageKey]);
+  }, [cursor, lookup, section, pageKey, selectedId]);
   useEffect(() => {
-    setSelected(null);
+    setDetail(null);
     void refresh();
     const onFocus = () => {
       if (!document.hidden) void refresh();
@@ -217,16 +231,17 @@ export function PortalTeam({
           )}
         </div>
       </div>
-      {data && selected && (
+      {selected && !detail && <p role="status">Opening the request…</p>}
+      {selected && detail?.requests[0]?.id === selected.id && (
         <RequestConversation
           key={selected.id}
-          request={data.requests.find((r) => r.id === selected.id) || selected}
-          data={data}
+          request={detail.requests[0]}
+          data={detail}
           team
           onClose={() => setSelected(null)}
           onSaved={async () => {
             setSelected(null);
-            await changed("Your update has been saved.");
+            setNotice("Your update has been saved.");
           }}
         />
       )}

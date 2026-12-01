@@ -118,6 +118,7 @@ export const portalActivityKey = (
 ) => request.updatedAt + "_" + request.id;
 
 export interface PortalPersistence {
+  conversation(tenant: string, id: string): Promise<PortalRequest | null>;
   inboxPage(
     tenant: string,
     cursor?: string,

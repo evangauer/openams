@@ -292,6 +292,20 @@ test("staff look up and withdraw account access independently of large agency li
       .reverse()
       .map((r) => r.id),
   );
+  assert.ok(
+    inbox.requests.every((r) => r.body === "" && r.messages.length === 0),
+  );
+  const detailPath = `portal/sections/inbox?requestId=${requests[0].id}`;
+  const detail = await (await call(detailPath)).json();
+  assert.deepEqual(
+    detail.requests.map((r) => r.id),
+    [requests[0].id],
+  );
+  assert.equal(detail.requests[0].body, requests[0].body);
+  assert.equal(
+    (await call(detailPath, { headers: { "x-other": "1" } })).status,
+    404,
+  );
   const nextInbox = await (
     await call(
       `portal/sections/inbox?cursor=${encodeURIComponent(inbox.nextCursor)}`,

@@ -133,6 +133,11 @@ export class PortalStore implements PortalPersistence {
       typeof invite?.deadline === "string" ? invite.deadline : undefined,
     );
   }
+  async conversation(tenant: string, id: string) {
+    return this.run((db) =>
+      this.read<PortalRequest>(db, tenant, "requests", id),
+    );
+  }
   async inboxPage(tenant: string, cursor?: string) {
     return this.run((db) => {
       const activity = "(json_extract(value,'$.updatedAt') || '_' || id)";

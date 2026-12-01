@@ -164,6 +164,10 @@ export class FirestorePortal
       return decode<T>(row);
     });
   }
+  async conversation(tenant: string, id: string) {
+    const row = await this.collection(tenant, "requests").doc(id).get();
+    return row.exists ? decode<PortalRequest>(row) : null;
+  }
   async inboxPage(tenant: string, cursor?: string) {
     const requests = this.collection(tenant, "requests");
     const legacy = "legacy:";
