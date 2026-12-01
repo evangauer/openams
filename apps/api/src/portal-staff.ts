@@ -5,7 +5,6 @@ import {
   type AmsRecord,
   type PortalGrant,
   type PortalGrantRow,
-  type PortalRequest,
   type PortalSnapshot,
   type PortalStaffPage,
 } from "@openams/contracts";
@@ -151,13 +150,9 @@ export async function staffPage(
       (r) => r.accountId,
     );
   } else {
-    const result = await deps.store.list<PortalRequest>(tenant, "requests", {
-      after: cursor && parseAms(AmsId, cursor),
-      limit: 13,
-      accountId,
-    });
-    page.requests = result.slice(0, 12);
-    page.nextCursor = result.length > 12 ? page.requests[11].id : null;
+    const result = await deps.store.inboxPage(tenant, cursor);
+    page.requests = result.items;
+    page.nextCursor = result.nextCursor;
     page.members = (await deps.members(tenant))
       .filter(
         (m) => m.active && ["admin", "manager", "member"].includes(m.role),

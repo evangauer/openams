@@ -112,7 +112,16 @@ export type PortalListOptions = {
   after?: string;
   limit?: number;
 };
+/** Single-field ordering remains deterministic when several updates share a timestamp. */
+export const portalActivityKey = (
+  request: Pick<PortalRequest, "id" | "updatedAt">,
+) => request.updatedAt + "_" + request.id;
+
 export interface PortalPersistence {
+  inboxPage(
+    tenant: string,
+    cursor?: string,
+  ): Promise<{ items: PortalRequest[]; nextCursor: string | null }>;
   list<T>(
     tenant: string,
     bucket: "requests" | "grants" | "shares",

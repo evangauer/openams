@@ -6,6 +6,7 @@ import { AmsError, digest } from "./repository.js";
 import type { SqliteAmsRepository } from "./sqlite-repository.js";
 import {
   addClientFile,
+  portalActivityKey,
   portalAttachments,
   type PortalAccess,
   type PortalClientFile,
@@ -30,6 +31,7 @@ export class PortalStore implements PortalPersistence {
       CREATE TABLE IF NOT EXISTS ams_portal(tenant TEXT NOT NULL,bucket TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(tenant,bucket,id));
       CREATE TABLE IF NOT EXISTS ams_portal_tokens(hash TEXT PRIMARY KEY,tenant TEXT NOT NULL,grant_id TEXT NOT NULL,kind TEXT NOT NULL,expires TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS ams_portal_audit(id INTEGER PRIMARY KEY,tenant TEXT NOT NULL,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,at TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS ams_portal_activity ON ams_portal(tenant,(json_extract(value,'$.updatedAt') || '_' || id) DESC) WHERE bucket='requests';
       CREATE INDEX IF NOT EXISTS ams_portal_audit_target ON ams_portal_audit(tenant,target,action);
       CREATE INDEX IF NOT EXISTS ams_portal_tokens_grant ON ams_portal_tokens(tenant,grant_id,kind);
       CREATE INDEX IF NOT EXISTS ams_portal_grant_email ON ams_portal(tenant,lower(json_extract(value,'$.email')),id) WHERE bucket='grants';
@@ -130,6 +132,27 @@ export class PortalStore implements PortalPersistence {
       this.now(),
       typeof invite?.deadline === "string" ? invite.deadline : undefined,
     );
+  }
+  async inboxPage(tenant: string, cursor?: string) {
+    return this.run((db) => {
+      const activity = "(json_extract(value,'$.updatedAt') || '_' || id)";
+      const rows = db
+        .prepare(
+          "SELECT value FROM ams_portal WHERE tenant=? AND bucket='requests'" +
+            (cursor ? " AND " + activity + "<?" : "") +
+            " ORDER BY " +
+            activity +
+            " DESC LIMIT 13",
+        )
+        .all(tenant, ...(cursor ? [cursor] : []));
+      const items = rows
+        .slice(0, 12)
+        .map((row) => JSON.parse(String(row.value)) as PortalRequest);
+      return {
+        items,
+        nextCursor: rows.length > 12 ? portalActivityKey(items[11]) : null,
+      };
+    });
   }
   async grantPage(
     tenant: string,

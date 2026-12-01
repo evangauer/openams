@@ -134,7 +134,19 @@ Staff sections load independently. Client access lets managers and administrator
 page through grants, search by exact contact email or account, and revoke a grant
 even when the agency is read-only. Each contact on an account can see the same
 shared files and client-visible conversations. Revoking one contact leaves other
-contacts’ grants intact. The visible staff inbox refreshes every 15 seconds.
+contacts’ grants intact. Only the visible staff inbox polls every 15 seconds. Client access, account
+selection, documents, and self-service use separate pages. Document and inbox filters
+and counts refer to the displayed page. New activity appears first in the inbox.
+Firestore requests saved before activity indexing remain accessible in subsequent
+pages, sorted within each historical page. Updating a request adds it to the recent
+activity index.
+
+Client access supports exact email lookup and filtering by account. New grants use
+the email index. In Firestore, older grants can lack an indexed email. Continue
+through the historical pages to find all matches. The account filter uses the stored
+account ID across both generations. Revoked contacts and expired links remain
+visible. Reissuing an expired link checks the current grant inside the same
+transaction that replaces it.
 Conversation updates use record versions to protect newer work.
 
 ## Local evaluation boundaries

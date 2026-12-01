@@ -213,6 +213,94 @@ test("staff look up and withdraw account access independently of large agency li
   );
   assert.equal((await call(revoke, { body: {} })).status, 200);
   assert.deepEqual(lists, ["accounts"]);
+  const person = {
+    accountId: a.id,
+    name: "Example Reissue",
+    email: "reissue@example.test",
+  };
+  const invite = async (input) => {
+    const res = await call("portal/invitations", { body: input });
+    const result = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(result));
+    return result;
+  };
+  const issued = await invite(person);
+  const pending = await store.grantPage(tenant, { email: person.email });
+  assert.equal(pending.items[0].state, "pending");
+  const reissue = { ...person, reissueGrantId: issued.grant.id };
+  assert.equal(
+    (await call("portal/invitations", { body: reissue })).status,
+    409,
+  );
+  const past = "2021-01-01T00:00:00.000Z";
+  if (db) {
+    await db
+      .doc(`portal_agencies/${tenant}/grants/${issued.grant.id}`)
+      .update({ inviteExpiresAt: past });
+  } else {
+    await repository.exclusive((sql) =>
+      sql
+        .prepare(
+          "UPDATE ams_portal_tokens SET expires=? WHERE tenant=? AND grant_id=? AND kind='invite'",
+        )
+        .run(past, tenant, issued.grant.id),
+    );
+  }
+  const results = await Promise.all([
+    call("portal/invitations", { body: reissue }),
+    call("portal/invitations", { body: reissue }),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+  const states = await store.grantPage(tenant, { email: person.email });
+  assert.deepEqual(states.items.map((g) => g.state).sort(), [
+    "pending",
+    "revoked",
+  ]);
+  const token = await backend.session(
+    { ...person, email: "accepted@example.test" },
+    { invite, exchange: (token) => store.exchange(token) },
+  );
+  const accepted = await store.authenticate(token);
+  const acceptedRows = await store.grantPage(tenant, { email: accepted.email });
+  assert.equal(acceptedRows.items[0].state, "accepted");
+  assert.deepEqual(lists, ["accounts"]);
+  const requests = [];
+  for (let i = 0; i < 13; i++) {
+    const at = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();
+    const request = {
+      id: randomUUID(),
+      accountId: a.id,
+      clientName: person.name,
+      kind: "change",
+      title: "Fictional service request",
+      body: "Please update our mailing address.",
+      policyId: null,
+      status: "open",
+      ownerId: null,
+      version: 1,
+      createdAt: at,
+      updatedAt: at,
+      messages: [],
+    };
+    requests.push(await store.create(tenant, accepted.id, request));
+  }
+  const inbox = await (await call("portal/sections/inbox")).json();
+  assert.deepEqual(
+    inbox.requests.map((r) => r.id),
+    requests
+      .slice(1)
+      .reverse()
+      .map((r) => r.id),
+  );
+  const nextInbox = await (
+    await call(
+      `portal/sections/inbox?cursor=${encodeURIComponent(inbox.nextCursor)}`,
+    )
+  ).json();
+  assert.deepEqual(
+    nextInbox.requests.map((r) => r.id),
+    [requests[0].id],
+  );
   const docs = await (await call("portal/sections/documents")).json();
   assert.equal(docs.documents.length, 25);
   assert.ok(docs.nextCursor);

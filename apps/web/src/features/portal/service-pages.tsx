@@ -50,27 +50,27 @@ export function RequestsPage({
     <>
       <div className="cp-toolbar">
         <div className="cp-tabs" aria-label="Request status">
-          {[["all", "All requests"], ...Object.entries(statusLabels)].map(
-            ([key, label]) => (
-              <button
-                key={key}
-                aria-pressed={filter === key}
-                onClick={() => {
-                  setFilter(key);
-                  setLimit(20);
-                }}
-              >
-                {team && key === "waiting" ? "Waiting on client" : label}
-                <span>
-                  {
-                    data.requests.filter(
-                      (r) => key === "all" || r.status === key,
-                    ).length
-                  }
-                </span>
-              </button>
-            ),
-          )}
+          {[
+            ["all", team ? "All on this page" : "All requests"],
+            ...Object.entries(statusLabels),
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              aria-pressed={filter === key}
+              onClick={() => {
+                setFilter(key);
+                setLimit(20);
+              }}
+            >
+              {team && key === "waiting" ? "Waiting on client" : label}
+              <span>
+                {
+                  data.requests.filter((r) => key === "all" || r.status === key)
+                    .length
+                }
+              </span>
+            </button>
+          ))}
         </div>
         <SearchBox
           value={query}
@@ -213,7 +213,9 @@ export function DocumentsPage({
         <SearchBox
           value={query}
           onChange={setQuery}
-          placeholder="Find a document"
+          placeholder={
+            team ? "Find a document on this page" : "Find a document"
+          }
         />
         <div className="cp-filters">
           {team && (
@@ -222,7 +224,9 @@ export function DocumentsPage({
               value={account}
               onChange={(e) => setAccount(e.target.value)}
             >
-              <option value="">All accounts</option>
+              <option value="">
+                {team ? "All accounts on this page" : "All accounts"}
+              </option>
               {data.accounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}

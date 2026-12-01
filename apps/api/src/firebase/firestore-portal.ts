@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   FieldPath,
+  FieldValue,
   Timestamp,
   type Firestore,
   type Transaction,
@@ -15,6 +16,7 @@ import { AmsError, digest } from "../repository.js";
 import type { PortalOutboxWriter } from "./portal-outbox.js";
 import {
   addClientFile,
+  portalActivityKey,
   portalAttachments,
   type HostedPortalIdentity,
   type PortalAccess,
@@ -162,6 +164,40 @@ export class FirestorePortal
       return decode<T>(row);
     });
   }
+  async inboxPage(tenant: string, cursor?: string) {
+    const requests = this.collection(tenant, "requests");
+    const legacy = "legacy:";
+    if (!cursor?.startsWith(legacy)) {
+      const ordered = requests.orderBy("activityKey", "desc");
+      const { docs } = await (cursor ? ordered.startAfter(cursor) : ordered)
+        .limit(13)
+        .get();
+      if (docs.length)
+        return {
+          items: docs.slice(0, 12).map((row) => decode<PortalRequest>(row)),
+          nextCursor:
+            docs.length > 12 ? String(docs[11].get("activityKey")) : legacy,
+        };
+    }
+    const byId = requests.orderBy(FieldPath.documentId());
+    const after = cursor?.startsWith(legacy)
+      ? cursor.slice(legacy.length)
+      : undefined;
+    if (after && !/^[a-zA-Z0-9_-]{1,128}$/.test(after))
+      throw new AmsError(400, "invalid_cursor", "Restart the inbox search.");
+    const { docs } = await (after ? byId.startAfter(after) : byId)
+      .limit(13)
+      .get();
+    const items = docs
+      .slice(0, 12)
+      .filter((row) => !row.get("activityKey"))
+      .map((row) => decode<PortalRequest>(row));
+    items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return {
+      items,
+      nextCursor: docs.length > 12 ? legacy + docs[11].id : null,
+    };
+  }
   async grantPage(
     tenant: string,
     options: PortalListOptions & { email?: string },
@@ -262,6 +298,7 @@ export class FirestorePortal
         tx.update(previous.ref, {
           value: JSON.stringify(replaced),
           principalKey: null,
+          principal: FieldValue.delete(),
         });
         this.audit(tx, tenant, actor, "invitation_replaced", replaced.id);
       }
@@ -417,7 +454,11 @@ export class FirestorePortal
       if (!row.exists) throw missing();
       const grant = decode<PortalGrant>(row);
       grant.revokedAt = this.now().toISOString();
-      tx.update(ref, { value: JSON.stringify(grant), principalKey: null });
+      tx.update(ref, {
+        value: JSON.stringify(grant),
+        principalKey: null,
+        principal: FieldValue.delete(),
+      });
       this.audit(tx, tenant, actor, "revoke", id);
     });
   }
@@ -484,6 +525,7 @@ export class FirestorePortal
         return decode<PortalRequest>(current);
       tx.create(ref, {
         accountId: request.accountId,
+        activityKey: portalActivityKey(request),
         value: JSON.stringify(request),
       });
       tx.create(receipt, { actor, fingerprint });
@@ -565,7 +607,7 @@ export class FirestorePortal
           "conversation_full",
           "Start a new request to continue this conversation.",
         );
-      tx.update(ref, { value });
+      tx.update(ref, { value, activityKey: portalActivityKey(request) });
       tx.create(receipt, { actor, fingerprint });
       this.audit(tx, tenant, actor, "request_updated", id);
       if (!accountId && !command.internal && command.body) {
@@ -610,7 +652,10 @@ export class FirestorePortal
         !addClientFile(request, file, name, this.now().toISOString(), eventId)
       )
         return request;
-      tx.update(ref, { value: JSON.stringify(request) });
+      tx.update(ref, {
+        value: JSON.stringify(request),
+        activityKey: portalActivityKey(request),
+      });
       this.audit(tx, tenant, actor, "request_updated", id);
       this.options.outbox?.enqueue(tx, tenant, {
         id: `file_${file.messageId}`,

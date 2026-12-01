@@ -43,6 +43,8 @@ export function PortalTeam({
   const [cursors, setCursors] = useState<string[]>([]);
   const [lookup, setLookup] = useState({ email: "", accountId: "" });
   const cursor = cursors.at(-1) ?? "";
+  const pageKey = JSON.stringify([section, cursor, lookup]);
+  const [loadedKey, setLoadedKey] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState<PortalRequest | null>(null);
@@ -59,6 +61,7 @@ export function PortalTeam({
       );
       if (sequence !== loadSequence.current) return;
       setData(result);
+      setLoadedKey(pageKey);
       setError("");
     } catch (e) {
       if (sequence !== loadSequence.current) return;
@@ -66,9 +69,9 @@ export function PortalTeam({
         e instanceof Error ? e.message : "The client portal could not load.",
       );
     }
-  }, [cursor, lookup, section]);
+  }, [cursor, lookup, section, pageKey]);
   useEffect(() => {
-    setData(null);
+    setSelected(null);
     void refresh();
     const onFocus = () => {
       if (!document.hidden) void refresh();
@@ -148,8 +151,8 @@ export function PortalTeam({
         )}
         {data?.portal?.readOnly && (
           <div className="cp-callout" role="status">
-            Your agency is temporarily unable to accept changes. You can still
-            view and export your records.
+            Your agency is read-only. Administrators and managers can still
+            revoke client access.
           </div>
         )}
         {notice && (
@@ -164,47 +167,55 @@ export function PortalTeam({
             </button>
           </div>
         )}
-        {!data ? (
-          !error && <p role="status">Opening the client portal…</p>
-        ) : section === "inbox" ? (
-          <RequestsPage data={data} team select={setSelected} />
-        ) : section === "documents" ? (
-          <DocumentsPage data={data} team changed={changed} />
-        ) : section === "selfservice" ? (
-          <SelfServicePage data={data} changed={changed} />
-        ) : section === "access" ? (
-          <AccessPage
-            data={data}
-            changed={changed}
-            lookup={lookup}
-            search={(next) => {
-              setCursors([]);
-              setLookup(next);
-            }}
-          />
-        ) : section === "settings" ? (
-          <BrandSettings changed={changed} />
-        ) : (
-          <DeliveryPage data={data} />
+        {loadedKey !== pageKey && !error && (
+          <p role="status">Opening the client portal…</p>
         )}
-        {data && (data.nextCursor || cursors.length > 0) && (
-          <nav aria-label="Result pages" className="cp-toolbar">
-            <button
-              className="cp-button"
-              disabled={!cursors.length}
-              onClick={() => setCursors((c) => c.slice(0, -1))}
-            >
-              Previous page
-            </button>
-            <button
-              className="cp-button"
-              disabled={!data.nextCursor}
-              onClick={() => setCursors((c) => [...c, data.nextCursor!])}
-            >
-              Next page
-            </button>
-          </nav>
-        )}
+        <div hidden={loadedKey !== pageKey}>
+          {section === "inbox" && cursor.startsWith("legacy:") && (
+            <p>
+              Earlier requests, ordered by recent activity within this page.
+            </p>
+          )}
+          {!data ? null : section === "inbox" ? (
+            <RequestsPage data={data} team select={setSelected} />
+          ) : section === "documents" ? (
+            <DocumentsPage data={data} team changed={changed} />
+          ) : section === "selfservice" ? (
+            <SelfServicePage key={loadedKey} data={data} changed={changed} />
+          ) : section === "access" ? (
+            <AccessPage
+              data={data}
+              changed={changed}
+              lookup={lookup}
+              search={(next) => {
+                setCursors([]);
+                setLookup(next);
+              }}
+            />
+          ) : section === "settings" ? (
+            <BrandSettings changed={changed} />
+          ) : (
+            <DeliveryPage data={data} />
+          )}
+          {data && (data.nextCursor || cursors.length > 0) && (
+            <nav aria-label="Result pages" className="cp-toolbar">
+              <button
+                className="cp-button"
+                disabled={!cursors.length}
+                onClick={() => setCursors((c) => c.slice(0, -1))}
+              >
+                Previous page
+              </button>
+              <button
+                className="cp-button"
+                disabled={!data.nextCursor}
+                onClick={() => setCursors((c) => [...c, data.nextCursor!])}
+              >
+                Next page
+              </button>
+            </nav>
+          )}
+        </div>
       </div>
       {data && selected && (
         <RequestConversation

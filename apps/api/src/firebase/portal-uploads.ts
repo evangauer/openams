@@ -14,6 +14,7 @@ import type {
 } from "@openams/contracts";
 import {
   addClientFile,
+  portalActivityKey,
   clientUploadFiling,
   type PortalAccess,
 } from "../portal-persistence.js";
@@ -461,11 +462,13 @@ export class FirestorePortalUploads implements PortalUploads {
           });
           if (conversation)
             tx.update(conversationRef!, {
+              activityKey: portalActivityKey(conversation),
               value: JSON.stringify(conversation),
             });
           else
             tx.create(requestRef, {
               accountId: job.accountId,
+              activityKey: portalActivityKey(request),
               value: JSON.stringify(request),
             });
           tx.create(this.agency(tenant).collection("audit").doc(), {
