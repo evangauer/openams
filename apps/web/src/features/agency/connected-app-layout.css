@@ -1,0 +1,107 @@
+.agency-app[data-connected-app] {
+  display: flex;
+  height: 100dvh;
+  min-height: 0;
+}
+
+.agency-app[data-connected-app] .agency-body {
+  min-height: 0;
+}
+
+.agency-app[data-connected-app] .agency-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+.agency-connected-app-frame {
+  display: block;
+  flex: 1 1 0;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+
+.agency-app[data-connected-app] .agency-navigation-toggle {
+  display: none;
+}
+
+@media (max-width: 780px) {
+  .agency-app[data-connected-app] {
+    flex-direction: column;
+  }
+}
+
+@media (min-width: 781px) {
+  .agency-app[data-connected-app] .agency-sidebar {
+    height: 100dvh;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  .agency-app[data-connected-app] .agency-navigation-toggle {
+    position: absolute;
+    top: 20px;
+    right: 10px;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: inherit;
+  }
+
+  .agency-app[data-connected-app] .agency-navigation-toggle:hover {
+    background: var(--portal-hover, var(--agency-soft));
+  }
+
+  .agency-app[data-navigation-collapsed] .agency-sidebar {
+    width: 56px;
+    padding: 10px 8px;
+  }
+
+  .agency-app[data-navigation-collapsed] .agency-navigation-toggle {
+    position: static;
+    order: -1;
+    flex-shrink: 0;
+    margin-inline: auto;
+  }
+
+  .agency-app[data-navigation-collapsed] .agency-sidebar :is(.agency-brand, .agency-person, .agency-signout, nav button) {
+    position: relative;
+    justify-content: center;
+    gap: 0;
+    width: 100%;
+    padding-inline: 0;
+  }
+
+  .agency-app[data-navigation-collapsed] .agency-sidebar .agency-brand {
+    height: 52px;
+    border-bottom: 0;
+  }
+
+  .agency-app[data-navigation-collapsed] .agency-sidebar :is(nav, .agency-sidebar-bottom) {
+    padding-inline: 0;
+  }
+
+  .agency-app[data-navigation-collapsed] .agency-sidebar :is(.agency-org, .agency-connection, .relay-agents, .brand-nav-label, .brand-unpin, .brand-tools-chevron, .agency-person > svg) {
+    display: none;
+  }
+
+  .agency-app[data-navigation-collapsed] .agency-sidebar :is(nav button > span, nav button > em, .agency-brand > span:not(.agency-mark), .agency-person > span:not(.agency-avatar), .agency-signout > span) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

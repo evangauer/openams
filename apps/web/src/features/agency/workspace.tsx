@@ -32,6 +32,8 @@ import {
   Layers3,
   Loader2,
   LogOut,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   Search,
@@ -151,6 +153,7 @@ function WorkspaceProviders({
   );
 }
 import "./hosted-identity.css";
+import "./connected-app-layout.css";
 
 type View =
   | AmsKind
@@ -274,6 +277,24 @@ export function AgencyWorkspace({
   const [session, setSession] = useState<AgencySession | null>(null);
   const allowedApps = session ? connectedApps.filter(app => app.roles.includes(session.actor.role)) : [];
   const activeApp = path === "app" ? allowedApps.find(app => app.id === accountId) : undefined;
+  const [navigationCollapsed, setNavigationCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      setNavigationCollapsed(localStorage.getItem("openams.connected-app.navigation") === "collapsed");
+    } catch {
+      // Navigation remains usable when browser storage is unavailable.
+    }
+  }, []);
+  function toggleConnectedAppNavigation() {
+    const collapsed = !navigationCollapsed;
+    setNavigationCollapsed(collapsed);
+    try {
+      localStorage.setItem("openams.connected-app.navigation", collapsed ? "collapsed" : "expanded");
+    } catch {
+      // Keep the selection for the current workspace.
+    }
+  }
+  const navigationLabel = navigationCollapsed ? "Expand navigation" : "Collapse navigation";
   const onReady = hosted?.onReady;
   useEffect(() => {
     if (session) onReady?.();
@@ -692,12 +713,17 @@ export function AgencyWorkspace({
       hosted={Boolean(hosted)}
       onResume={() => void refresh()}
     >
-      <div className="agency-app" data-brand={brand}>
+      <div
+        className="agency-app"
+        data-brand={brand}
+        data-connected-app={activeApp ? "" : undefined}
+        data-navigation-collapsed={activeApp && navigationCollapsed ? "" : undefined}
+      >
         <a href="#agency-main" className="agency-skip">
           Skip to workspace
         </a>
-        <aside className="agency-sidebar">
-          <button className="agency-brand" onClick={() => navigate("home")}>
+        <aside id="agency-sidebar" className="agency-sidebar">
+          <button className="agency-brand" title="OpenAMS" onClick={() => navigate("home")}>
             <span className="agency-mark">
               <Layers3 size={21} />
             </span>
@@ -712,6 +738,19 @@ export function AgencyWorkspace({
               </small>
             </span>
           </button>
+          {activeApp && (
+            <button
+              type="button"
+              className="agency-navigation-toggle"
+              aria-controls="agency-sidebar"
+              aria-expanded={!navigationCollapsed}
+              aria-label={navigationLabel}
+              title={navigationLabel}
+              onClick={toggleConnectedAppNavigation}
+            >
+              {navigationCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+            </button>
+          )}
           <PortalMenuButton />
           <div className="agency-org">
             <Building2 size={17} />
@@ -731,9 +770,8 @@ export function AgencyWorkspace({
                   (item.view !== "forms" || Boolean(session.formsEnabled)),
               )}
               isCurrent={(target) =>
-                view === target ||
-                (target === "financials" &&
-                  financeKinds.includes(view as AmsKind))
+                !activeApp && (view === target ||
+                  (target === "financials" && financeKinds.includes(view as AmsKind)))
               }
               navigate={navigate}
               taskCount={
@@ -756,12 +794,12 @@ export function AgencyWorkspace({
                   <button
                     key={target}
                     aria-current={
-                      view === target ||
-                      (target === "financials" &&
-                        financeKinds.includes(view as AmsKind))
+                      !activeApp && (view === target ||
+                        (target === "financials" && financeKinds.includes(view as AmsKind)))
                         ? "page"
                         : undefined
                     }
+                    title={label}
                     onClick={() => navigate(target)}
                   >
                     <Icon size={17} />
@@ -783,7 +821,7 @@ export function AgencyWorkspace({
             <nav aria-label="Connected apps">
               {allowedApps.map(app => (
                 <button key={app.id} aria-current={activeApp?.id === app.id ? "page" : undefined}
-                  onClick={() => navigate(`app/${app.id}`)}>
+                  title={app.label} onClick={() => navigate(`app/${app.id}`)}>
                   <Layers3 size={17} />
                   <span>{app.label}</span>
                 </button>
@@ -812,6 +850,7 @@ export function AgencyWorkspace({
             )}
             <button
               className="agency-person"
+              title={session.actor.name}
               onClick={() => navigate("settings")}
             >
               <span className="agency-avatar" aria-hidden="true">
@@ -833,19 +872,21 @@ export function AgencyWorkspace({
             {hosted?.manageAccount && (
               <button
                 className="agency-signout"
+                title="Manage account"
                 onClick={() => void hosted.manageAccount?.()}
               >
                 <Settings2 size={15} />
-                Manage account
+                <span>Manage account</span>
               </button>
             )}
             {hosted && (
               <button
                 className="agency-signout"
+                title="Sign out"
                 onClick={() => void hosted.signOut()}
               >
                 <LogOut size={15} />
-                Sign out
+                <span>Sign out</span>
               </button>
             )}
           </div>
@@ -854,7 +895,7 @@ export function AgencyWorkspace({
           {session.demo && <DemoBanner busy={demoBusy} publicDemo={Boolean(publicDemo)} {...demoActions} />}
           {/* The OpenAMS take has no top bar: pages open on their own heading and the
               person sits at the foot of the sidebar. */}
-          {theme !== "brand" && (
+          {theme !== "brand" && !activeApp && (
             <header className="agency-topbar">
               {brand === "relay" && (
                 <RelayTopbar
@@ -1248,12 +1289,14 @@ export function AgencyWorkspace({
               </>
             )}
           </main>
-          <footer className="agency-workspace-footer">
-            <span>
-              {brand === "openams" ? "OpenAMS" : "Relay"} · Agency workspace
-            </span>
-            <span>Every save has a history.</span>
-          </footer>
+          {!activeApp && (
+            <footer className="agency-workspace-footer">
+              <span>
+                {brand === "openams" ? "OpenAMS" : "Relay"} · Agency workspace
+              </span>
+              <span>Every save has a history.</span>
+            </footer>
+          )}
         </div>
         {selected && (
           <RecordDetail
