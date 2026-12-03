@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { parseConnectedApps } from "../src/lib/connected-apps";
+import { connectedAppSigner } from "../src/lib/server/connected-app-signing";
+
+const host = "https://workspace.example";
+const entry = { id: "sample-app", label: "Sample app", url: "https://tool.example/work" };
+const parse = (value: unknown) => parseConnectedApps(JSON.stringify(value), host, false);
+
+assert.deepEqual(parseConnectedApps("", undefined, false), []);
+assert.equal(parse([entry])[0].origin, "https://tool.example");
+assert(!parse([entry])[0].roles.includes("viewer"));
+for (const url of [host, "http://tool.example", "https://me@tool.example", "https://tool.example/?x=1", "https://tool.example/#x"]) {
+  assert.throws(() => parse([{ ...entry, url }]));
+}
+assert.throws(() => parse([entry, entry]));
+assert.throws(() => parse([{ ...entry, roles: ["owner"] }]));
+
+const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const signer = connectedAppSigner(privateKey.export({ type: "pkcs8", format: "pem" }).toString());
+const claims = {
+  iss: host, aud: "https://tool.example", app: entry.id,
+  sub: "fictional-user", agency: "fictional-agency", agency_name: "Fictional agency",
+  role: "member", email: "producer@agency.example", name: "Fictional producer",
+  access: "read_only" as const,
+};
+const { token, expiresAt } = signer.issue(claims, 1_800_000_000_000);
+const [header, payload, signature] = token.split(".");
+const decode = (value: string) => JSON.parse(Buffer.from(value, "base64url").toString());
+const { iat, exp, jti, ...body } = decode(payload);
+assert.deepEqual(body, claims);
+assert.deepEqual(decode(header), { alg: "ES256", typ: "JWT", kid: signer.jwk.kid });
+assert.equal(exp - iat, 60);
+assert.equal(expiresAt, new Date(exp * 1000).toISOString());
+assert.match(jti, /^[\w-]{22}$/);
+assert.notEqual(decode(signer.issue(claims).token.split(".")[1]).jti, jti);
+assert(!("d" in signer.jwk));
+assert(verify("sha256", Buffer.from(`${header}.${payload}`), {
+  key: createPublicKey({ key: signer.jwk, format: "jwk" }),
+  dsaEncoding: "ieee-p1363",
+}, Buffer.from(signature, "base64url")));

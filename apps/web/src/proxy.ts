@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { connectedAppSettings } from "./lib/server/connected-apps";
 import { mailboxCallbackPolicy } from "./lib/mailbox-security";
 
 // Firebase Auth and App Check (reCAPTCHA Enterprise) endpoints, allowed ahead of the
@@ -32,6 +33,7 @@ export function contentSecurityPolicy(
   env = process.env.NODE_ENV,
   /** A hosted form an agency embeds in its own website. It reads no session. */
   embeddable = false,
+  appOrigins: string[] = [],
 ) {
   const dev = env === "development";
   return [
@@ -51,7 +53,7 @@ export function contentSecurityPolicy(
     // reCAPTCHA Enterprise reports client signals to www.google.com/recaptcha/.
     ["connect-src 'self'", ...FIREBASE_CONNECT, ...RECAPTCHA_CONNECT, ...authEmulatorOrigin(dev)].join(" "),
     // The certificate review step previews the prepared PDF in a blob: iframe.
-    ["frame-src 'self' blob:", ...RECAPTCHA_FRAMES].join(" "),
+    ["frame-src 'self' blob:", ...RECAPTCHA_FRAMES, ...appOrigins].join(" "),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -63,9 +65,12 @@ export function contentSecurityPolicy(
 export function proxy(request: NextRequest) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const callback = /^\/api\/mailbox\/callback\/(gmail|microsoft365)$/.test(request.nextUrl.pathname);
+  const appOrigins = request.nextUrl.pathname === "/"
+    ? [...new Set(connectedAppSettings()?.apps.map(app => app.origin))]
+    : [];
   const policy = callback
     ? mailboxCallbackPolicy(nonce)
-    : contentSecurityPolicy(nonce, undefined, isHostedFormPath(request.nextUrl.pathname));
+    : contentSecurityPolicy(nonce, undefined, isHostedFormPath(request.nextUrl.pathname), appOrigins);
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", policy);
