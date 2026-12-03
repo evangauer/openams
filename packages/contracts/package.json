@@ -9,6 +9,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./connected-app-grant": {
+      "types": "./dist/connected-app-grant.d.ts",
+      "import": "./dist/connected-app-grant.js",
+      "default": "./dist/connected-app-grant.js"
+    },
+    "./connected-apps": {
+      "types": "./dist/connected-apps.d.ts",
+      "import": "./dist/connected-apps.js",
+      "default": "./dist/connected-apps.js"
     }
   },
   "scripts": {

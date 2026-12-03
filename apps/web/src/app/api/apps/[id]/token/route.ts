@@ -1,5 +1,6 @@
 import { effectiveApps } from "@/lib/connected-apps";
 import { verifiedIdentity } from "@/lib/server/workspace-identity";
+import { issueConnectedAppGrant } from "@openams/contracts/connected-app-grant";
 import { NextResponse } from "next/server";
 import { amsContext } from "@/lib/server/ams-context";
 import { connectedAppSettings } from "@/lib/server/connected-apps";
@@ -45,9 +46,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (count >= 30 || (!count && issuance.size >= 10_000)) return refuse(429, "Try again in a minute.");
   issuance.set(uid, count + 1);
 
+  const issuedAt = Date.now();
   return NextResponse.json(settings.signer.issue({
     iss: settings.issuer, aud: app.origin, app: app.id, sub: uid,
     agency: membership.tenantId, agency_name: membership.agencyName,
     role: membership.role, email, name: membership.name, access,
-  }), { headers: noStore });
+    ...(app.authorization ? {
+      authorization_grant: issueConnectedAppGrant(
+        { app: app.id, user: uid, agency: membership.tenantId, role: membership.role },
+        process.env.AMS_APPS_SIGNING_KEY!, settings.issuer, issuedAt,
+      ),
+    } : {}),
+  }, issuedAt), { headers: noStore });
 }

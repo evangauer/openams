@@ -103,9 +103,9 @@ const refusals: Record<Exclude<AccessState, "active">, { code: string; message: 
 /** Enforces each agency's access state on `/ams` and reports it to the workspace. */
 export function createAccessControl(deps: { db: Firestore; enabled: boolean; actor: (response: Response) => AmsActor | undefined }) {
   const cache = new Map<string, { at: number; value: AccessView; invitationTtlHours: number | null }>();
-  async function read(tenantId: string) {
+  async function read(tenantId: string, fresh = false) {
     const hit = cache.get(tenantId);
-    if (hit && Date.now() - hit.at < ACCESS_CACHE_MS) return hit;
+    if (!fresh && hit && Date.now() - hit.at < ACCESS_CACHE_MS) return hit;
     const snapshot = await deps.db.collection(ACCESS_COLLECTION).doc(tenantId).get();
     const parsed = snapshot.exists ? StoredAccess.safeParse(snapshot.data()) : null;
     // No record yet: a new agency waits for the outside system to activate it.
@@ -143,7 +143,8 @@ export function createAccessControl(deps: { db: Firestore; enabled: boolean; act
   return {
     gate,
     /** The agency's access for /identity/me, or null when access control is off. */
-    access: async (tenantId: string) => (deps.enabled ? view(tenantId) : null),
+    access: async (tenantId: string, fresh = false) =>
+      deps.enabled ? (await read(tenantId, fresh)).value : null,
     /** The agency's own invitation lifetime in hours, or null for the deployment's. */
     invitationTtlHours: async (tenantId: string) =>
       deps.enabled ? (await read(tenantId)).invitationTtlHours : null,
