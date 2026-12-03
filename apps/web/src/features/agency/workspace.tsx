@@ -1,4 +1,7 @@
 "use client";
+
+import type { ConnectedApp } from "@/lib/connected-apps";
+import { ConnectedAppPage } from "./connected-app-page";
 import Link from "next/link";
 import {
   useCallback,
@@ -238,7 +241,9 @@ export function AgencyWorkspace({
   local,
   hosted,
   publicDemo,
+  connectedApps = [],
 }: {
+  connectedApps?: ConnectedApp[];
   local: boolean;
   /**
    * The public demo (AMS_PREVIEW=public): no roles to choose; each browser gets a private
@@ -267,6 +272,8 @@ export function AgencyWorkspace({
     ? (path as View)
     : "home";
   const [session, setSession] = useState<AgencySession | null>(null);
+  const allowedApps = session ? connectedApps.filter(app => app.roles.includes(session.actor.role)) : [];
+  const activeApp = path === "app" ? allowedApps.find(app => app.id === accountId) : undefined;
   const onReady = hosted?.onReady;
   useEffect(() => {
     if (session) onReady?.();
@@ -772,6 +779,17 @@ export function AgencyWorkspace({
                 ))}
             </nav>
           )}
+          {allowedApps.length > 0 && (
+            <nav aria-label="Connected apps">
+              {allowedApps.map(app => (
+                <button key={app.id} aria-current={activeApp?.id === app.id ? "page" : undefined}
+                  onClick={() => navigate(`app/${app.id}`)}>
+                  <Layers3 size={17} />
+                  <span>{app.label}</span>
+                </button>
+              ))}
+            </nav>
+          )}
           {brand === "relay" && <RelayAgents session={session} />}
           <div className="agency-sidebar-bottom">
             {brand === "relay" && (
@@ -935,7 +953,16 @@ export function AgencyWorkspace({
                 </button>
               </div>
             )}
-            {view === "home" ? (
+            {activeApp ? (
+              <ConnectedAppPage
+                key={activeApp.id}
+                app={activeApp}
+                onOpenAccount={id => {
+                  if (findAccount(book, id)) navigate(`accounts/${id}`);
+                }}
+                onToast={setMessage}
+              />
+            ) : view === "home" ? (
               <HomeView
                 book={book}
                 session={session}
