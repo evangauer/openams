@@ -967,7 +967,7 @@ export function AgencyWorkspace({
               </div>
             </header>
           )}
-          <main id="agency-main" className="agency-main">
+          <main id="agency-main" className={activeApp ? "agency-connected-app-main" : "agency-main"}>
             {error && (
               <div className="agency-alert" role="alert">
                 {error}
