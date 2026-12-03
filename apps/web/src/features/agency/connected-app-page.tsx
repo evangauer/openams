@@ -55,12 +55,12 @@ export function ConnectedAppPage({
 
   return <iframe
     ref={frame}
+    className="agency-connected-app-frame"
     title={app.label}
     src={app.url}
     sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
     referrerPolicy="no-referrer"
     allow="clipboard-write"
-    style={{ width: "100%", minHeight: "75vh", border: 0 }}
     onLoad={() => {
       const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
       frame.current?.contentWindow?.postMessage({ openams: 1, type: "context", theme }, app.origin);

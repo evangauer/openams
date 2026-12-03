@@ -249,6 +249,7 @@ export function BrandNav({
                 type="button"
                 className="brand-tools-item"
                 aria-current={isCurrent(view) ? "page" : undefined}
+      title={label}
                 onClick={() => go(view)}
               >
                 <Icon size={16} />
@@ -329,6 +330,7 @@ export function BrandNav({
         <button
           type="button"
           className="team-chat-nav"
+          title="Team chat"
           aria-expanded={chat.isOpen}
           aria-controls={chat.isOpen ? "team-chat" : undefined}
           aria-label={
@@ -371,6 +373,7 @@ export function BrandNav({
           type="button"
           ref={toolsButton}
           className="brand-tools-button"
+          title="Tools"
           aria-expanded={open}
           aria-controls="brand-tools-panel"
           aria-current={toolsCurrent ? "page" : undefined}
