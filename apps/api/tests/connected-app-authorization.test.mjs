@@ -3,9 +3,11 @@ import { generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import { test } from "node:test";
 import express from "express";
+import { rateLimit } from "express-rate-limit";
 import { issueConnectedAppGrant } from "@openams/contracts/connected-app-grant";
 import { createAccessControl } from "../dist/firebase/external-access.js";
 import { createFirebaseAuthenticate, createIdentityRouter } from "../dist/firebase/identity.js";
+import { requestLimitOptions } from "../dist/firebase/rate-limit.js";
 
 test("a connected app grant tracks current membership and agency access", async (t) => {
   const origin = "https://workspace.example";
@@ -49,7 +51,7 @@ test("a connected app grant tracks current membership and agency access", async 
   const app = express();
   app.use(express.json());
   app.use(createIdentityRouter({ auth, db, access: { view: controls.access } }));
-  app.use("/ams/session", createFirebaseAuthenticate({ auth, db }), controls.gate, (_request, response) => response.sendStatus(200));
+  app.use("/ams/session", rateLimit(requestLimitOptions(200)), createFirebaseAuthenticate({ auth, db }), controls.gate, (_request, response) => response.sendStatus(200));
   const server = app.listen(0, "127.0.0.1");
   t.after(() => new Promise((resolve) => server.close(resolve)));
   await once(server, "listening");

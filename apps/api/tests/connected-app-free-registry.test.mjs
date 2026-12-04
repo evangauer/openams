@@ -7,10 +7,12 @@ import { generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import { test } from "node:test";
 import express from "express";
+import { rateLimit } from "express-rate-limit";
 import { issueConnectedAppGrant } from "@openams/contracts/connected-app-grant";
 import { appRegistryFromEnv, createAppRegistry, createAppRegistryApi } from "../dist/firebase/connected-app-registry.js";
 import { createAccessControl } from "../dist/firebase/external-access.js";
 import { createFirebaseAuthenticate, createIdentityRouter } from "../dist/firebase/identity.js";
+import { requestLimitOptions } from "../dist/firebase/rate-limit.js";
 
 const origin = "https://workspace.example";
 
@@ -80,7 +82,7 @@ test("availableWithoutPlan round-trips through the run-time app list and gates a
     authorize: (request, response, next) =>
       request.headers.authorization === "Bearer controller" ? next() : response.status(404).json({ error: "not_found" }),
   }));
-  app.use("/ams/session", createFirebaseAuthenticate({ auth, db }), controls.gate, (_request, response) => response.sendStatus(200));
+  app.use("/ams/session", rateLimit(requestLimitOptions(200)), createFirebaseAuthenticate({ auth, db }), controls.gate, (_request, response) => response.sendStatus(200));
   const server = app.listen(0, "127.0.0.1");
   t.after(() => new Promise((resolve) => server.close(resolve)));
   await once(server, "listening");
