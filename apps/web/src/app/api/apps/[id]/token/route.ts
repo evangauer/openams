@@ -1,22 +1,8 @@
-import { AmsRoleSchema } from "@openams/contracts";
+import { agencyApps, verifiedIdentity } from "@/lib/server/navigation-policy";
 import { NextResponse } from "next/server";
-import { z } from "zod";
 import { amsContext } from "@/lib/server/ams-context";
 import { connectedAppSettings } from "@/lib/server/connected-apps";
 import { hostedMutationRefusal, noStore, refuse } from "@/lib/server/hosted-request";
-
-const verifiedIdentity = z.object({
-  uid: z.string().min(1),
-  email: z.string().min(1),
-  membership: z.object({
-    tenantId: z.string().min(1),
-    name: z.string(),
-    agencyName: z.string(),
-    role: AmsRoleSchema,
-    active: z.boolean(),
-  }).nullable(),
-  access: z.object({ state: z.enum(["active", "read_only", "pending", "suspended"]) }).nullable(),
-});
 
 const issuance = new Map<string, number>();
 let minute = -1;
@@ -46,6 +32,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const access = identity.data.access?.state ?? "active";
   if (!membership?.active || !app.roles.includes(membership.role) || access === "pending" || access === "suspended")
     return refuse(403, "You do not have access to this app.");
+
+  const effective = await agencyApps([app], membership.tenantId).catch(() => null);
+  if (!effective) return refuse(503, "Could not verify app access.");
+  if (!effective[0].roles.includes(membership.role)) return refuse(403, "You do not have access to this app.");
 
   const currentMinute = Math.floor(Date.now() / 60_000);
   if (currentMinute !== minute) {

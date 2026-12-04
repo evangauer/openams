@@ -275,7 +275,26 @@ export function AgencyWorkspace({
     ? (path as View)
     : "home";
   const [session, setSession] = useState<AgencySession | null>(null);
-  const allowedApps = session ? connectedApps.filter(app => app.roles.includes(session.actor.role)) : [];
+  const actorKey = session && JSON.stringify([session.actor.tenantId, session.actor.userId, session.actor.role]);
+  const [navigation, setNavigation] = useState<{ key: string; apps: ConnectedApp[] } | null>(null);
+  const hasApps = connectedApps.length > 0;
+  useEffect(() => {
+    if (!actorKey || !hasApps) return;
+    const controller = new AbortController();
+    async function refresh() {
+      try {
+        const response = await fetch("/api/apps/navigation", { cache: "no-store", signal: controller.signal });
+        const apps = response.ok ? await response.json() as ConnectedApp[] : [];
+        if (!controller.signal.aborted) setNavigation({ key: actorKey!, apps });
+      } catch {
+        if (!controller.signal.aborted) setNavigation(null);
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [actorKey, hasApps]);
+  const allowedApps = navigation && navigation.key === actorKey ? navigation.apps : [];
   const visibleNavigation = nav.filter(
                 (item) =>
                   (item.view !== "financials" || session?.readableKinds.includes("invoices")) &&
