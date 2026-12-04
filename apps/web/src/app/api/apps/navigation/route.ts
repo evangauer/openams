@@ -1,6 +1,6 @@
 import { amsContext } from "@/lib/server/ams-context";
 import { connectedAppSettings } from "@/lib/server/connected-apps";
-import { agencyApps, verifiedIdentity } from "@/lib/server/navigation-policy";
+import { applyAppRules, navigationRules, verifiedIdentity } from "@/lib/server/navigation-policy";
 import { noStore, refuse } from "@/lib/server/hosted-request";
 
 export async function GET(request: Request) {
@@ -14,8 +14,10 @@ export async function GET(request: Request) {
     const { membership, access } = verifiedIdentity.parse(await identity.json());
     if (!membership?.active || access?.state === "pending" || access?.state === "suspended")
       return refuse(403, "Workspace access unavailable.");
-    const apps = await agencyApps(connectedAppSettings()?.apps ?? [], membership.tenantId);
-    return Response.json(apps.filter(app => app.roles.includes(membership.role)), { headers: noStore });
+    const rules = await navigationRules(membership.tenantId);
+    const apps = applyAppRules(connectedAppSettings()?.apps ?? [], rules);
+    const hidden = rules.filter(rule => rule.id.startsWith("tab:") && !rule.roles.includes(membership.role)).map(rule => rule.id.slice(4));
+    return Response.json({ apps: apps.filter(app => app.roles.includes(membership.role)), hidden }, { headers: noStore });
   } catch {
     return refuse(503, "Navigation unavailable.");
   }

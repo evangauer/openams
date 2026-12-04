@@ -276,7 +276,7 @@ export function AgencyWorkspace({
     : "home";
   const [session, setSession] = useState<AgencySession | null>(null);
   const actorKey = session && JSON.stringify([session.actor.tenantId, session.actor.userId, session.actor.role]);
-  const [navigation, setNavigation] = useState<{ key: string; apps: ConnectedApp[] } | null>(null);
+  const [navigation, setNavigation] = useState<{ key: string; apps: ConnectedApp[]; hidden: string[] } | null>(null);
   const hasApps = connectedApps.length > 0;
   useEffect(() => {
     if (!actorKey || !hasApps) return;
@@ -284,8 +284,8 @@ export function AgencyWorkspace({
     async function refresh() {
       try {
         const response = await fetch("/api/apps/navigation", { cache: "no-store", signal: controller.signal });
-        const apps = response.ok ? await response.json() as ConnectedApp[] : [];
-        if (!controller.signal.aborted) setNavigation({ key: actorKey!, apps });
+        const result = response.ok ? await response.json() : { apps: [], hidden: [] };
+        if (!controller.signal.aborted) setNavigation({ ...result, key: actorKey! });
       } catch {
         if (!controller.signal.aborted) setNavigation(null);
       }
@@ -295,8 +295,10 @@ export function AgencyWorkspace({
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [actorKey, hasApps]);
   const allowedApps = navigation && navigation.key === actorKey ? navigation.apps : [];
+  const hidden = navigation?.key === actorKey ? navigation?.hidden : [];
   const visibleNavigation = nav.filter(
                 (item) =>
+                  !hidden?.includes(item.view) &&
                   (item.view !== "financials" || session?.readableKinds.includes("invoices")) &&
                   (item.view !== "inbox" || Boolean(session?.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
                   (item.view !== "forms" || Boolean(session?.formsEnabled)),
@@ -794,18 +796,12 @@ export function AgencyWorkspace({
               </small>
             </span>
           </div>
-          {theme === "brand" && !placedApps.length ? (
+          {theme === "brand" ? (
             <BrandNav
-              items={nav.filter(
-                (item) =>
-                  (item.view !== "financials" || session.readableKinds.includes("invoices")) &&
-                  (item.view !== "inbox" || Boolean(session.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
-                  (item.view !== "forms" || Boolean(session.formsEnabled)),
-              )}
-              isCurrent={(target) =>
-                !activeApp && (view === target ||
-                  (target === "financials" && financeKinds.includes(view as AmsKind)))
-              }
+              slots={placedApps.map(app => ({ view: `app/${app.id}`, label: app.label, icon: Layers3, position: app.position! }))}
+              items={visibleNavigation}
+              isCurrent={(target) => activeApp ? target === `app/${activeApp.id}` :
+                view === target || (target === "financials" && financeKinds.includes(view as AmsKind))}
               navigate={navigate}
               taskCount={
                 (book.tasks || []).filter(

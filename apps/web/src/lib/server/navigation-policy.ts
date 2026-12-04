@@ -6,11 +6,11 @@ import type { ConnectedApp } from "../connected-apps";
 const rules = z.array(z.object({
   id: z.string(), position: z.number().int().min(1).max(128),
   roles: z.array(AmsRoleSchema),
-})).max(8);
+})).max(32);
 
-export async function agencyApps(apps: ConnectedApp[], agency: string) {
+export async function navigationRules(agency: string) {
   const endpoint = process.env.AMS_NAVIGATION_POLICY_URL;
-  if (!endpoint) return apps;
+  if (!endpoint) return [];
   const url = new URL(endpoint);
   const secret = process.env.AMS_NAVIGATION_POLICY_SECRET;
   if (url.protocol !== "https:" || !secret) throw new Error("Invalid navigation policy configuration");
@@ -18,7 +18,10 @@ export async function agencyApps(apps: ConnectedApp[], agency: string) {
   const response = await fetch(url, { headers: { Authorization: `Bearer ${secret}` },
     redirect: "error", cache: "no-store", signal: AbortSignal.timeout(3000) });
   if (!response.ok) throw new Error("Navigation policy unavailable");
-  const policy = rules.parse(await response.json());
+  return rules.parse(await response.json());
+}
+
+export function applyAppRules(apps: ConnectedApp[], policy: z.infer<typeof rules>) {
   return apps.map(app => {
     const rule = policy.find(entry => entry.id === app.id);
     return rule ? { ...app, position: rule.position, roles: app.roles.filter(role => rule.roles.includes(role)) } : app;

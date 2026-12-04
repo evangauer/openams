@@ -1,4 +1,4 @@
-import { agencyApps, verifiedIdentity } from "@/lib/server/navigation-policy";
+import { applyAppRules, navigationRules, verifiedIdentity } from "@/lib/server/navigation-policy";
 import { NextResponse } from "next/server";
 import { amsContext } from "@/lib/server/ams-context";
 import { connectedAppSettings } from "@/lib/server/connected-apps";
@@ -33,7 +33,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!membership?.active || !app.roles.includes(membership.role) || access === "pending" || access === "suspended")
     return refuse(403, "You do not have access to this app.");
 
-  const effective = await agencyApps([app], membership.tenantId).catch(() => null);
+  const effective = await navigationRules(membership.tenantId).then(rules => applyAppRules([app], rules)).catch(() => null);
   if (!effective) return refuse(503, "Could not verify app access.");
   if (!effective[0].roles.includes(membership.role)) return refuse(403, "You do not have access to this app.");
 
