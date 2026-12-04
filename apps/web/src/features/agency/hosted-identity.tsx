@@ -25,7 +25,7 @@ import {
   usingAuthEmulator,
 } from "@/lib/firebase-client";
 import { AgencyWorkspace } from "./workspace";
-import { applyAppRules, type ConnectedApp } from "@/lib/connected-apps";
+import { effectiveApps, type ConnectedApp } from "@/lib/connected-apps";
 import { documentSmsSignin, phoneSetupRequested } from "@/lib/auth-methods";
 import { ACCESS_REFUSED_EVENT } from "./model";
 import {
@@ -1148,7 +1148,7 @@ export function HostedAgency({ connectedApps = [] }: { connectedApps?: Connected
       {showNotice && <AccessNotice access={access} admin={admin} ready={workspaceReady} />}
       <AgencyWorkspace
         local={false}
-        connectedApps={applyAppRules(connectedApps, access?.apps ?? [])}
+        connectedApps={effectiveApps(connectedApps, access)}
         hosted={{
           signOut: signOutAndReload,
           onReady: markWorkspaceReady,

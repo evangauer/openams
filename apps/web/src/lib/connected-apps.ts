@@ -41,6 +41,18 @@ export function parseConnectedApps(raw: string | undefined, appUrl: string | und
  * can move an app or narrow its roles, never widen them; rules for unknown apps do nothing.
  * An app registered for listed agencies only is off for an agency without a rule.
  */
+/**
+ * The apps one agency may use, from its access record: its own rules, or every app off
+ * when its stored rules can't be read (fail closed).
+ */
+export function effectiveApps(
+  apps: ConnectedApp[],
+  access: { apps?: ConnectedAppAccessRule[] | null; appsUnavailable?: boolean } | null | undefined,
+) {
+  if (access?.appsUnavailable) return apps.map(app => ({ ...app, roles: [] }));
+  return applyAppRules(apps, access?.apps ?? []);
+}
+
 export function applyAppRules(apps: ConnectedApp[], rules: ConnectedAppAccessRule[]) {
   return apps.map(app => {
     const rule = rules.find(entry => entry.id === app.id);

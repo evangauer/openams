@@ -92,7 +92,7 @@ export const ConnectedAppAccessRuleSchema = z
   .object({
     id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/),
     position: z.number().int().min(1).max(128).optional(),
-    roles: z.array(AmsRoleSchema).max(5),
+    roles: z.array(AmsRoleSchema).max(5).refine((roles) => new Set(roles).size === roles.length, "Roles must be unique."),
   })
   .strict();
 export type ConnectedAppAccessRule = z.infer<typeof ConnectedAppAccessRuleSchema>;

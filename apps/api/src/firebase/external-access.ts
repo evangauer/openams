@@ -31,6 +31,8 @@ export interface AccessView {
   message: string | null;
   /** This agency's connected-app rules; null: the deployment's AMS_APPS as registered. */
   apps: ConnectedAppAccessRule[] | null;
+  /** Present when stored rules can't be read: every connected app is off until replaced. */
+  appsUnavailable?: true;
 }
 
 export interface ExternalAccessConfig {
@@ -67,9 +69,19 @@ const StoredAccess = z.object({
   message: z.string().max(300).nullable().optional(),
   /** This agency's invitation lifetime in hours; absent or null: the deployment's. */
   invitationTtlHours: InvitationTtlHours.nullable().optional(),
-  /** This agency's connected-app rules; absent or null: the deployment's. */
-  apps: ConnectedAppAccessRulesSchema.nullable().optional(),
 });
+/**
+ * Read apart from the state, so rules that no longer parse turn connected apps off for
+ * the agency (fail closed) without touching its access state or invitation lifetime.
+ */
+function storedApps(tenantId: string, raw: unknown): Pick<AccessView, "apps" | "appsUnavailable"> {
+  if (raw === undefined || raw === null) return { apps: null };
+  const parsed = ConnectedAppAccessRulesSchema.safeParse(raw);
+  if (parsed.success) return { apps: parsed.data };
+  console.warn(`Stored connected-app rules for agency ${tenantId} can't be read; its connected apps are off until they are replaced.`);
+  return { apps: null, appsUnavailable: true };
+}
+const ExpectedRevision = z.number().int().min(0).optional();
 const ACCESS_CACHE_MS = 30_000;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -98,7 +110,7 @@ export function createAccessControl(deps: { db: Firestore; enabled: boolean; act
     const parsed = snapshot.exists ? StoredAccess.safeParse(snapshot.data()) : null;
     // No record yet: a new agency waits for the outside system to activate it.
     const value: AccessView = parsed?.success
-      ? { state: parsed.data.state, message: parsed.data.message ?? null, apps: parsed.data.apps ?? null }
+      ? { state: parsed.data.state, message: parsed.data.message ?? null, ...storedApps(tenantId, snapshot.get("apps")) }
       : { state: "pending", message: null, apps: null };
     const entry = {
       at: Date.now(),
@@ -191,7 +203,8 @@ export function createAccessApi(deps: {
         state: parsed?.success ? parsed.data.state : "pending",
         message: parsed?.success ? (parsed.data.message ?? null) : null,
         invitationTtlHours: parsed?.success ? (parsed.data.invitationTtlHours ?? null) : null,
-        apps: parsed?.success ? (parsed.data.apps ?? null) : null,
+        ...storedApps(tenantId, access.exists ? access.get("apps") : undefined),
+        appsRevision: access.exists ? (access.get("appsRevision") ?? 0) : 0,
       });
     } catch (error) {
       next(error);
@@ -204,19 +217,24 @@ export function createAccessApi(deps: {
     try {
       const tenantId = parseId(request, response);
       if (!tenantId) return;
-      const body = z.object({ apps: ConnectedAppAccessRulesSchema.nullable() }).strict().safeParse(request.body);
+      const body = z.object({ apps: ConnectedAppAccessRulesSchema.nullable(), expectedRevision: ExpectedRevision })
+        .strict().safeParse(request.body);
       if (!body.success) {
         response.status(400).json({
           error: "invalid_request",
-          message: "Send { apps: [{ id, roles, position? }] } with up to 8 unique apps, or { apps: null }.",
+          message: "Send { apps: [{ id, roles, position? }] } with up to 8 unique apps, or { apps: null }, and optionally expectedRevision.",
         });
         return;
       }
       const at = Timestamp.fromDate(now());
-      const revision = await deps.db.runTransaction(async (tx) => {
+      const result = await deps.db.runTransaction(async (tx) => {
         const [agency, before] = await tx.getAll(agencyRef(tenantId), accessRef(tenantId));
         if (!agency.exists) return null;
-        const revision = (before.get("appsRevision") ?? 0) + 1;
+        const current: number = before.get("appsRevision") ?? 0;
+        // Optional compare-and-set: a caller that read revision N refuses to overwrite a newer one.
+        if (body.data.expectedRevision !== undefined && body.data.expectedRevision !== current)
+          return { conflict: current };
+        const revision = current + 1;
         tx.set(accessRef(tenantId), {
           ...(!before.exists ? { state: "pending", message: null } : {}),
           apps: body.data.apps,
@@ -228,14 +246,22 @@ export function createAccessApi(deps: {
           beforeApps: before.get("apps") ?? null,
           afterApps: body.data.apps, at,
         });
-        return revision;
+        return { revision };
       });
-      if (revision === null) {
+      if (result === null) {
         response.status(404).json({ error: "not_found", message: "Not found." });
         return;
       }
+      if ("conflict" in result) {
+        response.status(409).json({
+          error: "apps_conflict",
+          message: "These rules changed since they were read. Read them again before setting them.",
+          revision: result.conflict,
+        });
+        return;
+      }
       deps.onChange?.(tenantId);
-      response.json({ tenantId, apps: body.data.apps, revision });
+      response.json({ tenantId, apps: body.data.apps, revision: result.revision });
     } catch (error) {
       next(error);
     }

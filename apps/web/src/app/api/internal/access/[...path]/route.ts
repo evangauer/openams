@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { connectedAppSettings } from "@/lib/server/connected-apps";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,6 +29,14 @@ async function forward(request: Request, context: { params: Promise<{ path: stri
       return NextResponse.json({ message: "Unsupported request format." }, { status: 415 });
     body = await request.text();
     if (body.length > BODY_LIMIT) return NextResponse.json({ message: "This request is too large." }, { status: 413 });
+    if (target.endsWith("/apps")) {
+      const unknown = unregisteredApps(body);
+      if (unknown.length)
+        return NextResponse.json({
+          error: "unknown_app",
+          message: `Not registered in AMS_APPS: ${unknown.join(", ")}.`,
+        }, { status: 400 });
+    }
     headers.set("Content-Type", "application/json");
   }
   try {
@@ -47,5 +56,23 @@ async function forward(request: Request, context: { params: Promise<{ path: stri
     return NextResponse.json({ message: "Access control unavailable." }, { status: 503 });
   }
 }
+/**
+ * Rule ids that name no registered app. Only this process reads AMS_APPS, so it refuses
+ * them here rather than letting a mistyped id be stored and silently do nothing.
+ * A body that isn't the expected shape passes through for the API to refuse.
+ */
+function unregisteredApps(body: string): string[] {
+  let rules: unknown;
+  try {
+    rules = (JSON.parse(body) as { apps?: unknown })?.apps;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(rules)) return [];
+  const registered = new Set((connectedAppSettings()?.apps ?? []).map(app => app.id));
+  return [...new Set(rules.map(rule => (rule as { id?: unknown })?.id)
+    .filter((id): id is string => typeof id === "string" && !registered.has(id)))].map(id => id.slice(0, 32));
+}
+
 export const GET = forward;
 export const PUT = forward;

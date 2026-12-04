@@ -1,4 +1,4 @@
-import { applyAppRules } from "@/lib/connected-apps";
+import { effectiveApps } from "@/lib/connected-apps";
 import { verifiedIdentity } from "@/lib/server/workspace-identity";
 import { NextResponse } from "next/server";
 import { amsContext } from "@/lib/server/ams-context";
@@ -32,7 +32,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const { uid, email, membership } = identity.data;
   const access = identity.data.access?.state ?? "active";
   // The agency's own rules (external access control) can narrow the registered roles.
-  const [effective] = applyAppRules([app], identity.data.access?.apps ?? []);
+  const [effective] = effectiveApps([app], identity.data.access);
   if (!membership?.active || !effective.roles.includes(membership.role) || access === "pending" || access === "suspended")
     return refuse(403, "You do not have access to this app.");
 

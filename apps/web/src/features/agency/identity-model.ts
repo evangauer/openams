@@ -33,6 +33,8 @@ export interface IdentityMe {
     message: string | null;
     /** This agency's connected-app rules; null: the deployment's as registered. */
     apps?: ConnectedAppAccessRule[] | null;
+    /** Stored rules can't be read: every connected app is off until they are replaced. */
+    appsUnavailable?: boolean;
   } | null;
   membership: IdentityMembership | null;
   pendingInvitations: {

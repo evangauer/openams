@@ -17,5 +17,6 @@ export const verifiedIdentity = z.object({
     state: z.enum(["active", "read_only", "pending", "suspended"]),
     /** The agency's own connected-app rules (external access control). */
     apps: ConnectedAppAccessRulesSchema.nullable().optional(),
+    appsUnavailable: z.boolean().optional(),
   }).nullable(),
 });

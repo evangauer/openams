@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
-import { applyAppRules, parseConnectedApps } from "../src/lib/connected-apps";
+import { applyAppRules, effectiveApps, parseConnectedApps } from "../src/lib/connected-apps";
 import { connectedAppSigner } from "../src/lib/server/connected-app-signing";
 
 const host = "https://workspace.example";
@@ -61,3 +61,9 @@ assert.throws(() => parse([{ ...entry, agencies: "some" }]));
 const placed = parse([{ ...entry, position: 3, roles: ["admin", "member"] }]);
 assert.equal(applyAppRules(placed, [{ id: entry.id, roles: ["member"] }])[0].position, 3);
 assert.deepEqual(applyAppRules(placed, [{ id: entry.id, roles: ["member"] }])[0].roles, ["member"]);
+
+// Unreadable stored rules turn every app off; no access record keeps the registered apps.
+assert.deepEqual(effectiveApps(registered, { apps: null, appsUnavailable: true })[0].roles, []);
+assert.deepEqual(effectiveApps(registered, null)[0].roles, ["admin", "member"]);
+assert.deepEqual(effectiveApps(listed, null)[0].roles, []);
+assert.deepEqual(effectiveApps(registered, { apps: [{ id: entry.id, roles: ["member"] }] })[0].roles, ["member"]);

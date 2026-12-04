@@ -57,11 +57,17 @@ If the deployment registers [connected apps](connected-apps.md), use
 ```
 
 Each rule names a registered app and can set its sidebar position or narrow its roles.
-An empty `roles` list turns it off for the agency. Up to eight rules, one per app. Send
+An empty `roles` list turns it off for the agency. Up to eight rules, one per app, each
+naming an app registered in `AMS_APPS` (others are refused with `unknown_app`). Send
 `{ "apps": null }` to return to the deployment's settings. Setting the state leaves the
-rules unchanged. The access GET includes `apps`, the agency's people see them in
+rules unchanged.
+
+The access GET includes `apps` and `appsRevision`. To avoid overwriting a newer change,
+send the revision you read as `expectedRevision`; a mismatch is refused with HTTP 409
+(`apps_conflict`) and the current revision. The agency's people see the rules in
 `/identity/me`, and each change is recorded in the agency's audit trail (`apps.changed`).
-The same authorization applies.
+If stored rules can't be read, both report `appsUnavailable: true` and the agency's
+connected apps are off until the rules are set again. The same authorization applies.
 
 ## The link
 
