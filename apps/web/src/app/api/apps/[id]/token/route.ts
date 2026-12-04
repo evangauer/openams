@@ -10,7 +10,7 @@ const issuance = new Map<string, number>();
 let minute = -1;
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const settings = connectedAppSettings();
+  const settings = await connectedAppSettings();
   const { id } = await params;
   const app = settings?.apps.find(entry => entry.id === id);
   if (!settings || !app) return refuse(404, "Connected app unavailable.");

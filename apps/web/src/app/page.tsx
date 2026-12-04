@@ -12,10 +12,10 @@ import { HostedAgency } from "@/features/agency/hosted-identity";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Agency workspace · OpenAMS" };
 
-export default function AgencyPage() {
+export default async function AgencyPage() {
   if (firebaseAuthMode())
     return firebaseApiUrl() ? (
-      <HostedAgency connectedApps={connectedAppSettings()?.apps ?? []} />
+      <HostedAgency connectedApps={(await connectedAppSettings())?.apps ?? []} />
     ) : (
       <main className="setup-notice">
         <h1>OpenAMS sign-in isn&apos;t configured</h1>

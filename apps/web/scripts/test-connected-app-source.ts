@@ -1,0 +1,87 @@
+// With AMS_APPS_SOURCE=external the web process learns the app list from the API at run
+// time: the page policy, the published key and the access proxy all follow it.
+// Fictional origins only.
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { NextRequest } from "next/server";
+
+let registered: unknown[] = [];
+let down = false;
+const seen: string[] = [];
+const api = createServer((request, response) => {
+  seen.push(`${request.method} ${request.url}`);
+  if (down) {
+    response.writeHead(500).end();
+    return;
+  }
+  response.writeHead(200, { "Content-Type": "application/json" });
+  response.end(JSON.stringify(request.url?.startsWith("/internal/connected-apps") ? { apps: registered } : { tenantId: "agency_fixture" }));
+});
+api.listen(0, "127.0.0.1");
+await once(api, "listening");
+const { port } = api.address() as { port: number };
+
+const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+Object.assign(process.env, {
+  AMS_AUTH_MODE: "firebase",
+  AMS_API_URL: `http://127.0.0.1:${port}`,
+  AMS_APP_URL: "https://workspace.example",
+  AMS_APPS_SOURCE: "external",
+  AMS_APPS_SIGNING_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+});
+delete process.env.AMS_APPS;
+const { connectedAppSettings, checkConnectedAppConfig, forgetConnectedApps } = await import("../src/lib/server/connected-apps");
+const { proxy } = await import("../src/proxy");
+const jwks = await import("../src/app/.well-known/jwks.json/route");
+const { PUT } = await import("../src/app/api/internal/access/[...path]/route");
+
+checkConnectedAppConfig();
+// No app yet: nothing is framed, but the key is already published for apps to pin.
+assert.deepEqual((await connectedAppSettings())?.apps, []);
+assert.equal((await jwks.GET()).status, 200);
+const policy = async () => (await proxy(new NextRequest("https://workspace.example/"))).headers.get("Content-Security-Policy")!;
+assert.doesNotMatch(await policy(), /tool\.example/);
+
+// A list set at run time applies once this process reads it again (within 30 seconds).
+registered = [{ id: "sample-app", label: "Sample", url: "https://tool.example/work", roles: ["admin"], agencies: "all" }];
+assert.deepEqual((await connectedAppSettings())?.apps, []);
+const fresh = await connectedAppSettings({ fresh: true });
+assert.equal(fresh?.apps[0].origin, "https://tool.example");
+assert.match(await policy(), /frame-src[^;]* https:\/\/tool\.example/);
+
+// A list this process can't accept (the workspace's own origin) shows no app.
+forgetConnectedApps();
+registered = [{ id: "sample-app", label: "Sample", url: "https://workspace.example/work" }];
+assert.deepEqual((await connectedAppSettings())?.apps, []);
+
+// The API being down keeps the last list for a while, and shows none when there is none.
+registered = [{ id: "sample-app", label: "Sample", url: "https://tool.example/work" }];
+await connectedAppSettings({ fresh: true });
+down = true;
+assert.equal((await connectedAppSettings({ fresh: true }))?.apps.length, 1);
+forgetConnectedApps();
+assert.deepEqual((await connectedAppSettings())?.apps, []);
+down = false;
+
+// The access proxy forwards the deployment's app list, and checks rules against the current one.
+const put = (path: string, body: unknown) => PUT(
+  new Request(`https://workspace.example/api/internal/access/${path}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json", authorization: "Bearer controller" },
+    body: JSON.stringify(body),
+  }),
+  { params: Promise.resolve({ path: path.split("/") }) },
+);
+seen.length = 0;
+assert.equal((await put("v1/apps", { apps: registered })).status, 200);
+assert.deepEqual(seen, ["PUT /internal/access/v1/apps"]);
+assert.equal((await put("v1/apps", { apps: [{ id: "big", label: "Big", url: `https://tool.example/${"x".repeat(17_000)}` }] })).status, 413);
+assert.equal((await put("v1/agencies/agency_fixture/apps", { apps: [{ id: "sample-app", roles: ["admin"] }] })).status, 200);
+const unknown = await put("v1/agencies/agency_fixture/apps", { apps: [{ id: "another-app", roles: ["admin"] }] });
+assert.equal(unknown.status, 400);
+assert.equal((await unknown.json()).error, "unknown_app");
+
+api.close();
+console.log("Connected app source: a run-time list reaches the page policy, the key and the access proxy.");
