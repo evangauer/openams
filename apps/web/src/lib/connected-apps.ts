@@ -5,10 +5,11 @@ const appEntry = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/),
   label: z.string().trim().min(1).max(40),
   url: z.string().url(),
+  position: z.number().int().min(1).max(128).optional(),
   roles: z.array(AmsRoleSchema).min(1).default(["admin", "manager", "member", "accountant"]),
 }).strict();
 
-export type ConnectedApp = { id: string; label: string; url: string; origin: string; roles: AmsRole[] };
+export type ConnectedApp = { id: string; label: string; url: string; origin: string; position?: number; roles: AmsRole[] };
 
 export function parseConnectedApps(raw: string | undefined, appUrl: string | undefined, development: boolean) {
   if (!raw?.trim()) return [];

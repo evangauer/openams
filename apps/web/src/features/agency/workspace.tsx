@@ -276,6 +276,20 @@ export function AgencyWorkspace({
     : "home";
   const [session, setSession] = useState<AgencySession | null>(null);
   const allowedApps = session ? connectedApps.filter(app => app.roles.includes(session.actor.role)) : [];
+  const visibleNavigation = nav.filter(
+                (item) =>
+                  (item.view !== "financials" || session?.readableKinds.includes("invoices")) &&
+                  (item.view !== "inbox" || Boolean(session?.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
+                  (item.view !== "forms" || Boolean(session?.formsEnabled)),
+              );
+  const placedApps = allowedApps.filter(app => app.position !== undefined);
+  const sidebarItems = visibleNavigation.map(({view, label, icon}) => ({view: String(view), label, icon}));
+  let lastIndex = -1;
+  for (const app of placedApps.sort((a, b) => a.position! - b.position!)) {
+    const index = Math.min(sidebarItems.length, Math.max(lastIndex + 1, app.position! - 1));
+    sidebarItems.splice(index, 0, {view: `app/${app.id}`, label: app.label, icon: Layers3});
+    lastIndex = index;
+  }
   const activeApp = path === "app" ? allowedApps.find(app => app.id === accountId) : undefined;
   const [navigationCollapsed, setNavigationCollapsed] = useState(false);
   useEffect(() => {
@@ -761,7 +775,7 @@ export function AgencyWorkspace({
               </small>
             </span>
           </div>
-          {theme === "brand" ? (
+          {theme === "brand" && !placedApps.length ? (
             <BrandNav
               items={nav.filter(
                 (item) =>
@@ -783,18 +797,11 @@ export function AgencyWorkspace({
             />
           ) : (
             <nav aria-label="Agency navigation">
-              {nav
-                .filter(
-                  (item) =>
-                    (item.view !== "financials" || session.readableKinds.includes("invoices")) &&
-                    (item.view !== "inbox" || Boolean(session.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
-                    (item.view !== "forms" || Boolean(session.formsEnabled)),
-                )
-                .map(({ view: target, label, icon: Icon }) => (
+              {sidebarItems.map(({ view: target, label, icon: Icon }) => (
                   <button
                     key={target}
                     aria-current={
-                      !activeApp && (view === target ||
+                      (activeApp ? target === `app/${activeApp.id}` : view === target ||
                         (target === "financials" && financeKinds.includes(view as AmsKind)))
                         ? "page"
                         : undefined
@@ -817,9 +824,9 @@ export function AgencyWorkspace({
                 ))}
             </nav>
           )}
-          {allowedApps.length > 0 && (
+          {allowedApps.some(app => app.position === undefined) && (
             <nav aria-label="Connected apps">
-              {allowedApps.map(app => (
+              {allowedApps.filter(app => app.position === undefined).map(app => (
                 <button key={app.id} aria-current={activeApp?.id === app.id ? "page" : undefined}
                   title={app.label} onClick={() => navigate(`app/${app.id}`)}>
                   <Layers3 size={17} />
