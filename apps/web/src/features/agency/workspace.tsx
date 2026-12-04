@@ -244,8 +244,10 @@ export function AgencyWorkspace({
   local,
   hosted,
   publicDemo,
+  managedNavigation = false,
   connectedApps = [],
 }: {
+  managedNavigation?: boolean;
   connectedApps?: ConnectedApp[];
   local: boolean;
   /**
@@ -277,9 +279,9 @@ export function AgencyWorkspace({
   const [session, setSession] = useState<AgencySession | null>(null);
   const actorKey = session && JSON.stringify([session.actor.tenantId, session.actor.userId, session.actor.role]);
   const [navigation, setNavigation] = useState<{ key: string; apps: ConnectedApp[]; hidden: string[] } | null>(null);
-  const hasApps = connectedApps.length > 0;
+
   useEffect(() => {
-    if (!actorKey || !hasApps) return;
+    if (!actorKey || !managedNavigation) return;
     const controller = new AbortController();
     async function refresh() {
       try {
@@ -293,8 +295,8 @@ export function AgencyWorkspace({
     void refresh();
     const timer = window.setInterval(refresh, 30000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [actorKey, hasApps]);
-  const allowedApps = navigation && navigation.key === actorKey ? navigation.apps : [];
+  }, [actorKey, managedNavigation]);
+  const allowedApps = !managedNavigation ? connectedApps.filter(app => session && app.roles.includes(session.actor.role)) : navigation && navigation.key === actorKey ? navigation.apps : [];
   const hidden = navigation?.key === actorKey ? navigation?.hidden : [];
   const visibleNavigation = nav.filter(
                 (item) =>

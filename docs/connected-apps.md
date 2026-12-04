@@ -46,3 +46,9 @@ Rules can only narrow registered roles. Failure to retrieve valid rules prevents
 new launches and token issuance. Open workspaces refresh navigation every 30
 seconds. Existing assertions expire normally. Applications that establish their
 own sessions must enforce their own session lifetime.
+
+A rule with the reserved ID prefix `tab:` controls visibility of a built-in
+navigation item for the listed roles (for example, `tab:reports`). Its position
+is ignored. Built-in route and data authorization continue to use workspace
+permissions. Team management and billing recovery remain available through
+the account menu and access screen.

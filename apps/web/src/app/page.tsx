@@ -15,7 +15,7 @@ export const metadata = { title: "Agency workspace · OpenAMS" };
 export default function AgencyPage() {
   if (firebaseAuthMode())
     return firebaseApiUrl() ? (
-      <HostedAgency connectedApps={connectedAppSettings()?.apps ?? []} />
+      <HostedAgency managedNavigation={Boolean(process.env.AMS_NAVIGATION_POLICY_URL)} connectedApps={connectedAppSettings()?.apps ?? []} />
     ) : (
       <main className="setup-notice">
         <h1>OpenAMS sign-in isn&apos;t configured</h1>

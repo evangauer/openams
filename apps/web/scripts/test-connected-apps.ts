@@ -39,3 +39,7 @@ assert(verify("sha256", Buffer.from(`${header}.${payload}`), {
   key: createPublicKey({ key: signer.jwk, format: "jwk" }),
   dsaEncoding: "ieee-p1363",
 }, Buffer.from(signature, "base64url")));
+
+assert.equal(parse([{ ...entry, position: 1 }])[0].position, 1);
+for (const position of [0, -1, 1.5, 129])
+  assert.throws(() => parse([{ ...entry, position }]));
