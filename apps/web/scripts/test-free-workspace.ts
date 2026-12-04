@@ -64,6 +64,12 @@ const query = `${origin}/?agency=Fixture&email=owner%40example.test&entry=listin
 const fragment = `${origin}/?entry=listing#handoff=opaque-fixture`;
 assert.equal(listingEntryFromUrl(query, 1)?.href, `${origin}/?agency=Fixture&email=owner%40example.test`);
 assert.equal(listingEntryFromUrl(fragment, 1)?.entry.handoff, "opaque-fixture");
+// Newer links carry the suggestion in the fragment too; only the token and flag are taken here.
+const fragmentWithSuggestion = `${origin}/?entry=listing#handoff=opaque-fixture&email=owner%40example.test&agency=Fixture`;
+assert.deepEqual(listingEntryFromUrl(fragmentWithSuggestion, 1), {
+  entry: { savedAt: 1, email: "owner@example.test", handoff: "opaque-fixture" },
+  href: `${origin}/#email=owner%40example.test&agency=Fixture`,
+});
 const store = new Map<string, string>();
 const location = { href: query };
 Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {

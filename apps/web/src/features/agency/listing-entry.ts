@@ -1,4 +1,4 @@
-import { parseSetupSuggestion } from "./setup-suggestion";
+import { linkParams, parseSetupSuggestion, withoutLinkParams } from "./setup-suggestion";
 
 const KEY = "openams.listingEntry";
 const SIGNED_IN_KEY = "openams.listingSignIn";
@@ -12,16 +12,14 @@ const validToken = (value: unknown): value is string =>
 export function listingEntryFromUrl(href: string, now: number) {
   const url = new URL(href);
   if (url.searchParams.get("entry") !== "listing") return null;
-  // Prefer a fragment for new links, so the token stays out of the initial HTTP request.
-  const fragment = new URLSearchParams(url.hash.slice(1));
-  const inFragment = fragment.get("handoff");
-  const token = inFragment ?? url.searchParams.get("handoff");
-  const email = parseSetupSuggestion(url.search)?.email;
+  // Prefer a fragment for new links, so the token (and the suggested email and agency) stay
+  // out of the initial HTTP request.
+  const params = linkParams(href);
+  const token = params.get("handoff");
+  const email = parseSetupSuggestion(params.toString())?.email;
   const entry: ListingEntry = { savedAt: now, ...(email ? { email } : {}), ...(validToken(token) ? { handoff: token } : {}) };
-  url.searchParams.delete("handoff");
-  url.searchParams.delete("entry");
-  if (inFragment !== null) url.hash = "";
-  return { entry, href: url.href };
+  // Leave the suggestion for takeSetupSuggestion, which removes it in turn.
+  return { entry, href: withoutLinkParams(href, ["handoff", "entry"]) };
 }
 
 function validEntry(value: unknown): ListingEntry | null {

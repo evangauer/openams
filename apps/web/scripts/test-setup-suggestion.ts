@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   decodeSetupSuggestion,
   encodeSetupSuggestion,
+  linkParams,
   parseSetupSuggestion,
   withoutSetupSuggestion,
 } from "../src/features/agency/setup-suggestion";
@@ -47,5 +48,18 @@ assert.equal(
   "https://ams.example/?scheme=dusk#top",
 );
 assert.equal(withoutSetupSuggestion("https://ams.example/?agency=Harbor"), "https://ams.example/");
+
+// Newer links put the suggestion in the fragment, which wins over the query; a route
+// fragment carries no parameters.
+assert.deepEqual(
+  parseSetupSuggestion(linkParams("https://ams.example/?agency=Old#agency=Harbor&email=sam%40harbor.example").toString()),
+  { agencyName: "Harbor", email: "sam@harbor.example" },
+);
+assert.equal(linkParams("https://ams.example/#app/listing").toString(), "");
+assert.equal(
+  withoutSetupSuggestion("https://ams.example/?scheme=dusk#agency=Harbor&email=sam%40harbor.example"),
+  "https://ams.example/?scheme=dusk",
+);
+assert.equal(withoutSetupSuggestion("https://ams.example/#app/listing"), "https://ams.example/#app/listing");
 
 console.log("Setup suggestion checks passed.");

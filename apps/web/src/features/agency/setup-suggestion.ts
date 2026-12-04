@@ -56,12 +56,35 @@ export function decodeSetupSuggestion(stored: string | null, now: number): Setup
   }
 }
 
+/**
+ * A link's parameters. Newer links carry them in the fragment, which never reaches HTTP
+ * logs or a Referer; the fragment wins over the query. A route fragment ("#app/listing")
+ * has no parameters.
+ */
+export function linkParams(href: string) {
+  const url = new URL(href);
+  const params = new URLSearchParams(url.search);
+  const hash = url.hash.slice(1);
+  if (hash.includes("=")) for (const [key, value] of new URLSearchParams(hash)) params.set(key, value);
+  return params;
+}
+
+/** The same URL without the given link parameters, from both the query and the fragment. */
+export function withoutLinkParams(href: string, keys: readonly string[]) {
+  const url = new URL(href);
+  for (const key of keys) url.searchParams.delete(key);
+  const hash = url.hash.slice(1);
+  if (hash.includes("=")) {
+    const fragment = new URLSearchParams(hash);
+    for (const key of keys) fragment.delete(key);
+    url.hash = fragment.toString();
+  }
+  return url.toString();
+}
+
 /** The same URL without the suggestion, so it isn't bookmarked, shared or sent as a referrer. */
 export function withoutSetupSuggestion(href: string) {
-  const url = new URL(href);
-  url.searchParams.delete("agency");
-  url.searchParams.delete("email");
-  return url.toString();
+  return withoutLinkParams(href, ["agency", "email"]);
 }
 
 /**
@@ -71,7 +94,7 @@ export function withoutSetupSuggestion(href: string) {
 export function takeSetupSuggestion(): SetupSuggestion | null {
   if (typeof window === "undefined") return null;
   try {
-    const fromLink = parseSetupSuggestion(window.location.search);
+    const fromLink = parseSetupSuggestion(linkParams(window.location.href).toString());
     if (fromLink) {
       window.localStorage.setItem(SETUP_SUGGESTION_KEY, encodeSetupSuggestion(fromLink, Date.now()));
       window.history.replaceState(window.history.state, "", withoutSetupSuggestion(window.location.href));
