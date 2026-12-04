@@ -56,7 +56,8 @@ If the deployment registers [connected apps](connected-apps.md), use
 { "apps": [{ "id": "sample-app", "position": 2, "roles": ["admin", "manager"] }] }
 ```
 
-Each rule names a registered app and can set its sidebar position or narrow its roles.
+Each rule names a registered app and can narrow its roles. A `position` only suggests
+where the app starts in a sidebar nobody has arranged; each person's own layout wins.
 An empty `roles` list turns it off for the agency. Up to eight rules, one per app, each
 naming an app registered in `AMS_APPS` (others are refused with `unknown_app`). Send
 `{ "apps": null }` to return to the deployment's settings. Setting the state leaves the

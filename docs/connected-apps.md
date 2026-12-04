@@ -39,8 +39,13 @@ each `jti` exactly once at the application exchange. Keep assertions out of URLs
 and logs. Verify application permissions independently of the identity
 assertion. Honor the agency's `read_only` state for application writes.
 
-An optional integer `position` from 1 to 128 places an app in the visible sidebar.
-Positions start at one and clamp to the end. Unpositioned apps follow navigation.
+Each person arranges their own sidebar under Settings, connected apps included: they
+can reorder everything, move an app under Tools, or bring it back. Their layout is kept
+on their device. An app a person has never seen joins the end of their sidebar.
+
+An optional integer `position` from 1 to 128 only suggests where an app starts for
+someone who hasn't arranged their sidebar. Positions start at one and clamp to the end;
+apps without one follow the standard pages.
 
 ## Per-agency rules
 
