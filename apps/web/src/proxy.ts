@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { connectedAppSettings } from "./lib/server/connected-apps";
+import { connectedAppSettings, connectedAppsChange, environmentAppSettings } from "./lib/server/connected-apps";
 import { mailboxCallbackPolicy } from "./lib/mailbox-security";
 
 // Firebase Auth and App Check (reCAPTCHA Enterprise) endpoints, allowed ahead of the
@@ -62,12 +62,18 @@ export function contentSecurityPolicy(
   ].join("; ");
 }
 
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname !== "/") return respond(request, []);
+  // Only a list that can change at run time has to be awaited.
+  const settings = connectedAppsChange() ? await connectedAppSettings() : environmentAppSettings();
+  return respond(request, appOrigins(settings?.apps));
+}
+
+const appOrigins = (apps: { origin: string }[] = []) => [...new Set(apps.map(app => app.origin))];
+
+function respond(request: NextRequest, appOrigins: string[]) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const callback = /^\/api\/mailbox\/callback\/(gmail|microsoft365)$/.test(request.nextUrl.pathname);
-  const appOrigins = request.nextUrl.pathname === "/"
-    ? [...new Set(connectedAppSettings()?.apps.map(app => app.origin))]
-    : [];
   const policy = callback
     ? mailboxCallbackPolicy(nonce)
     : contentSecurityPolicy(nonce, undefined, isHostedFormPath(request.nextUrl.pathname), appOrigins);

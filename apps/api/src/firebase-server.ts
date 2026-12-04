@@ -1,4 +1,3 @@
-import { parseConnectedApps } from "@openams/contracts/connected-apps";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
@@ -32,6 +31,7 @@ import {
 import { createStatusApi } from "./firebase/status.js";
 import { invitationMailFromEnv } from "./firebase/invitation-mail.js";
 import { signInMailFromEnv } from "./firebase/sign-in-mail.js";
+import { appRegistryFromEnv, createAppRegistry, createAppRegistryApi } from "./firebase/connected-app-registry.js";
 import {
   createAccessApi,
   createAccessControl,
@@ -156,10 +156,9 @@ app.post(
 );
 // Optional external access control (docs/external-access.md). Off by default.
 const accessConfig = externalAccessFromEnv();
-// Connected apps that check current authorization ask this process; refuse a malformed
-// registry at startup rather than on the first check (docs/connected-apps.md).
-if (process.env.AMS_APPS?.trim())
-  parseConnectedApps(process.env.AMS_APPS, process.env.AMS_APP_URL, process.env.NODE_ENV === "development");
+// Connected apps (docs/connected-apps.md): refuse a malformed AMS_APPS at startup rather
+// than on first use. With AMS_APPS_SOURCE=external the list can be replaced at run time.
+const appRegistry = createAppRegistry({ db, config: appRegistryFromEnv() });
 if (accessConfig.enabled && !appOrigin)
   throw new Error("AMS_ACCESS_CONTROL=external needs AMS_APP_URL.");
 // Optional sign-in email in the OpenAMS look, through the same SMTP settings as
@@ -191,20 +190,21 @@ app.use(
         : undefined,
     invitationMail: invitationMailFromEnv(process.env, appOrigin ?? undefined),
     agencyInvitationTtlHours: accessConfig.enabled ? accessControl.invitationTtlHours : undefined,
+    connectedApps: async () => (await appRegistry.read()).apps,
     signInMail:
       signInMail && appOrigin ? { appOrigin, send: signInMail } : undefined,
   }),
 );
+const authorizeAccess = createSchedulerAuthorization({
+  serviceAccount: accessConfig.enabled ? accessConfig.serviceAccount : undefined,
+  audience: appOrigin ? `${appOrigin}/api/internal/access` : undefined,
+});
+app.use(createAppRegistryApi({ registry: appRegistry, db, enabled: accessConfig.enabled, authorize: authorizeAccess }));
 app.use(
   createAccessApi({
     db,
     enabled: accessConfig.enabled,
-    authorize: createSchedulerAuthorization({
-      serviceAccount: accessConfig.enabled
-        ? accessConfig.serviceAccount
-        : undefined,
-      audience: appOrigin ? `${appOrigin}/api/internal/access` : undefined,
-    }),
+    authorize: authorizeAccess,
     onChange: accessControl.forget,
   }),
 );

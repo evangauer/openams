@@ -32,7 +32,7 @@ import express, {
 } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readConnectedAppGrant } from "@openams/contracts/connected-app-grant";
-import { effectiveApps, parseConnectedApps } from "@openams/contracts/connected-apps";
+import { effectiveApps, parseConnectedApps, type ConnectedApp } from "@openams/contracts/connected-apps";
 import { z } from "zod";
 import type { BaseAuth, DecodedIdToken } from "firebase-admin/auth";
 import type { AppCheck } from "firebase-admin/app-check";
@@ -663,6 +663,8 @@ export interface IdentityRouterDependencies {
     view: (tenantId: string, fresh?: boolean) => Promise<AccessView | null>;
     link: { appOrigin: string; url: string; secret: string };
   };
+  /** The deployment's connected apps when they can change at run time; otherwise AMS_APPS. */
+  connectedApps?: () => Promise<ConnectedApp[]>;
   /**
    * Optional: emails the invitee when an invitation is created (AMS_SMTP_URL and
    * AMS_MAIL_FROM). Without it invitations are only recorded.
@@ -1051,10 +1053,12 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       response.set("Cache-Control", "no-store");
       const pem = process.env.AMS_APPS_SIGNING_KEY;
       const appUrl = process.env.AMS_APP_URL;
-      if (!pem || !appUrl || !process.env.AMS_APPS) { response.sendStatus(404); return; }
+      if (!pem || !appUrl) { response.sendStatus(404); return; }
       const id = request.params.id;
-      const app = parseConnectedApps(process.env.AMS_APPS, appUrl, process.env.NODE_ENV === "development")
-        .find((entry) => entry.id === id && entry.authorization);
+      const registered = deps.connectedApps
+        ? await deps.connectedApps()
+        : parseConnectedApps(process.env.AMS_APPS, appUrl, process.env.NODE_ENV === "development");
+      const app = registered.find((entry) => entry.id === id && entry.authorization);
       if (!app) { response.sendStatus(404); return; }
       const grant = readConnectedAppGrant(request.body?.grant, app.id, pem, new URL(appUrl).origin, now().getTime());
       if (!grant || !app.roles.includes(grant.role)) { response.sendStatus(401); return; }
