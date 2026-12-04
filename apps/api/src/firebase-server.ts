@@ -195,10 +195,29 @@ app.use(
       signInMail && appOrigin ? { appOrigin, send: signInMail } : undefined,
   }),
 );
-const authorizeAccess = createSchedulerAuthorization({
-  serviceAccount: accessConfig.enabled ? accessConfig.serviceAccount : undefined,
-  audience: appOrigin ? `${appOrigin}/api/internal/access` : undefined,
-});
+/** Runs handlers in order, stopping at the first that answers or fails. */
+const inSequence =
+  (...handlers: express.RequestHandler[]): express.RequestHandler =>
+  (request, response, next) => {
+    const step =
+      (index: number) =>
+      (error?: unknown): void => {
+        const handler = handlers[index];
+        if (error || !handler) return next(error);
+        void handler(request, response, step(index + 1));
+      };
+    step(0)();
+  };
+// Per-client pre-auth admission limits run only after a feature's `enabled` check passes,
+// so disabled endpoints still answer 404 without disclosure and forged tokens are capped
+// before Google OIDC verification.
+const authorizeAccess = inSequence(
+  rateLimit(requestLimitOptions(120)),
+  createSchedulerAuthorization({
+    serviceAccount: accessConfig.enabled ? accessConfig.serviceAccount : undefined,
+    audience: appOrigin ? `${appOrigin}/api/internal/access` : undefined,
+  }),
+);
 app.use(createAppRegistryApi({ registry: appRegistry, db, enabled: accessConfig.enabled, authorize: authorizeAccess }));
 app.use(
   createAccessApi({
@@ -220,10 +239,13 @@ app.use(
     db,
     signup: signupModeFromEnv(),
     enabled: statusEnabled,
-    authorize: createSchedulerAuthorization({
-      serviceAccount: statusEnabled ? statusServiceAccount : undefined,
-      audience: appOrigin ? `${appOrigin}/api/internal/status` : undefined,
-    }),
+    authorize: inSequence(
+      rateLimit(requestLimitOptions(60)),
+      createSchedulerAuthorization({
+        serviceAccount: statusEnabled ? statusServiceAccount : undefined,
+        audience: appOrigin ? `${appOrigin}/api/internal/status` : undefined,
+      }),
+    ),
   }),
 );
 const authenticateWithLimit = rateLimitedAuthenticate(
@@ -231,19 +253,6 @@ const authenticateWithLimit = rateLimitedAuthenticate(
   (response) => (response.locals.amsActor as AmsActor | undefined)?.userId,
   new TokenBuckets({ capacity: 200, refillPerSecond: 5 }),
 );
-/** Runs handlers in order, stopping at the first that answers or fails. */
-const inSequence =
-  (...handlers: express.RequestHandler[]): express.RequestHandler =>
-  (request, response, next) => {
-    const step =
-      (index: number) =>
-      (error?: unknown): void => {
-        const handler = handlers[index];
-        if (error || !handler) return next(error);
-        void handler(request, response, step(index + 1));
-      };
-    step(0)();
-  };
 const tenantOf = (response: express.Response) =>
   (response.locals.amsActor as AmsActor | undefined)?.tenantId;
 const agencyRequests = agencyRequestLimit(

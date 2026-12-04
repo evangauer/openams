@@ -16,8 +16,14 @@ const api = createServer((request, response) => {
     response.writeHead(500).end();
     return;
   }
-  response.writeHead(200, { "Content-Type": "application/json" });
-  response.end(JSON.stringify(request.url?.startsWith("/internal/connected-apps") ? { apps: registered } : { tenantId: "agency_fixture" }));
+  if (request.url?.startsWith("/internal/connected-apps")) {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ apps: registered }));
+    return;
+  }
+  const authorized = request.headers.authorization === "Bearer controller";
+  response.writeHead(authorized ? 200 : 404, { "Content-Type": "application/json" });
+  response.end(JSON.stringify(authorized ? { tenantId: "agency_fixture" } : { error: "not_found", message: "Not found." }));
 });
 api.listen(0, "127.0.0.1");
 await once(api, "listening");
@@ -66,10 +72,13 @@ assert.deepEqual((await connectedAppSettings())?.apps, []);
 down = false;
 
 // The access proxy forwards the deployment's app list, and checks rules against the current one.
-const put = (path: string, body: unknown) => PUT(
+const put = (path: string, body: unknown, bearer: string | null = "controller") => PUT(
   new Request(`https://workspace.example/api/internal/access/${path}`, {
     method: "PUT",
-    headers: { "content-type": "application/json", authorization: "Bearer controller" },
+    headers: {
+      "content-type": "application/json",
+      ...(bearer !== null ? { authorization: `Bearer ${bearer}` } : {}),
+    },
     body: JSON.stringify(body),
   }),
   { params: Promise.resolve({ path: path.split("/") }) },
@@ -78,6 +87,14 @@ seen.length = 0;
 assert.equal((await put("v1/apps", { apps: registered })).status, 200);
 assert.deepEqual(seen, ["PUT /internal/access/v1/apps"]);
 assert.equal((await put("v1/apps", { apps: [{ id: "big", label: "Big", url: `https://tool.example/${"x".repeat(17_000)}` }] })).status, 413);
+
+// Unauthenticated or unauthorized callers never trigger an uncached registry read.
+seen.length = 0;
+assert.equal((await put("v1/agencies/agency_fixture/apps", { apps: [{ id: "another-app", roles: ["admin"] }] }, null)).status, 404);
+assert.equal(seen.length, 0);
+assert.equal((await put("v1/agencies/agency_fixture/apps", { apps: [{ id: "another-app", roles: ["admin"] }] }, "stranger")).status, 404);
+assert.deepEqual(seen, ["GET /internal/access/v1/agencies/agency_fixture"]);
+
 assert.equal((await put("v1/agencies/agency_fixture/apps", { apps: [{ id: "sample-app", roles: ["admin"] }] })).status, 200);
 const unknown = await put("v1/agencies/agency_fixture/apps", { apps: [{ id: "another-app", roles: ["admin"] }] });
 assert.equal(unknown.status, 400);
