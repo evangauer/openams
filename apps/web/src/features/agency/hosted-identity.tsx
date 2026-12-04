@@ -2,6 +2,7 @@
 // Hosted sign-in (AMS_AUTH_MODE=firebase): email link → server session cookie, then
 // create an agency or accept an invitation, then the existing workspace.
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -1108,14 +1109,13 @@ export function HostedJoin() {
   );
 }
 
-const ACCESS_STARTED_PARAMS = ["access", "billing"];
+const ACCESS_RETURN_PARAMS = ["access", "billing"];
 
 function resetWorkspaceHash() {
   const url = new URL(window.location.href);
   url.hash = "";
-  for (const param of ACCESS_STARTED_PARAMS) {
-    if (url.searchParams.get(param) === "started") url.searchParams.delete(param);
-  }
+  // A return from the access page (started, canceled, …) belongs to the agency that left.
+  for (const param of ACCESS_RETURN_PARAMS) url.searchParams.delete(param);
   window.history.replaceState(window.history.state, "", url);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
@@ -1146,39 +1146,92 @@ export function needsListingChoice(me: IdentityMe, entry: ListingEntry | null) {
   return Boolean(entry?.handoff && !entry.targetTenantId && (me.membership || me.memberships?.length));
 }
 
-export function ListingConnectionChoice({ me, agencyName, onCreate, onLink, onDismiss }: {
+function listingMemberships(me: IdentityMe) {
+  return me.memberships ?? (me.membership?.active ? [me.membership] : []);
+}
+
+/** The agency a listing link names as already linked, when it is one of this user's agencies. */
+export function hintedListingTenant(me: IdentityMe, entry: ListingEntry | null) {
+  const tenantId = entry?.tenantHint;
+  if (!tenantId || !needsListingChoice(me, entry)) return;
+  return listingMemberships(me).some((membership) => membership.tenantId === tenantId) ? tenantId : undefined;
+}
+
+/** Makes the agency active (when it isn't) and, for a listing entry, binds its handoff there. */
+async function activateTenant(tenantId: string, activeTenantId: string | undefined, listingEmail?: string, signal?: AbortSignal) {
+  const changed = tenantId !== activeTenantId;
+  if (changed) {
+    await identityRequest("active-tenant", { tenantId }, signal);
+    announceTenantChanged();
+    resetWorkspaceHash();
+  }
+  if (listingEmail) bindListingEntryTenant(listingEmail, tenantId);
+  return changed;
+}
+
+/**
+ * A listing link that names one of the user's agencies goes there without asking, as choosing
+ * that agency would. Returns the identity to continue with; on failure, the choice remains.
+ */
+export async function followListingHint(me: IdentityMe, signal: AbortSignal) {
+  const tenantId = hintedListingTenant(me, listingEntryFor(me.email));
+  if (!tenantId) return me;
+  let changed: boolean;
+  try {
+    changed = await activateTenant(tenantId, me.membership?.active ? me.membership.tenantId : undefined, me.email, signal);
+  } catch (failure) {
+    if (signal.aborted) throw failure;
+    return me;
+  }
+  return changed ? loadIdentity(signal) : me;
+}
+
+export function ListingConnectionChoice({ me, agencyName, tenantHint, onCreate, onLink, onDismiss }: {
   me: IdentityMe;
   agencyName?: string;
+  /** The agency the listing says it is already linked to. */
+  tenantHint?: string;
   onCreate: () => void;
   onLink: (tenantId: string) => Promise<void>;
   onDismiss: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const memberships = me.memberships ?? (me.membership?.active ? [me.membership] : []);
+  const memberships = listingMemberships(me);
   return (
-    <Card title={`Connect ${agencyName || "this listing"}`}>
-      {me.setupAvailable && <button className="agency-button primary" disabled={busy} onClick={onCreate}>
-        {`Create "${agencyName || "new agency"}"`} <ArrowRight size={15} />
-      </button>}
+    <Card title={`Connect ${agencyName || "this listing"}`}
+      lead={memberships.length ? "Choose the agency this listing belongs to." : undefined}>
       {memberships.length > 0 && <div className="agency-hosted-form">
-        <h2>Or link to an existing agency</h2>
-        {memberships.map(({ tenantId, agencyName: name }) => <button
-          key={tenantId}
-          className="agency-button"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            setError("");
-            try {
-              await onLink(tenantId);
-            } catch (failure) {
-              setError(failure instanceof Error ? failure.message : "Could not link the listing.");
-              setBusy(false);
-            }
-          }}
-        >{name}</button>)}
+        <h2>Your agencies</h2>
+        {memberships.map(({ tenantId, agencyName: name, role }) => {
+          const linked = tenantId === tenantHint;
+          // Linking a listing to an agency takes an administrator; one already linked can be opened by anyone in it.
+          const unavailable = role !== "admin" && !linked;
+          const note = linked ? "Already linked to this listing." :
+            unavailable ? "Only an administrator of this agency can link it." : "";
+          return <Fragment key={tenantId}>
+            <button
+              className="agency-button"
+              disabled={busy || unavailable}
+              aria-describedby={note ? `listing-agency-${tenantId}` : undefined}
+              onClick={async () => {
+                setBusy(true);
+                setError("");
+                try {
+                  await onLink(tenantId);
+                } catch (failure) {
+                  setError(failure instanceof Error ? failure.message : "Could not link the listing.");
+                  setBusy(false);
+                }
+              }}
+            >{name}</button>
+            {note && <small className="agency-hosted-choice-note" id={`listing-agency-${tenantId}`}>{note}</small>}
+          </Fragment>;
+        })}
       </div>}
+      {me.setupAvailable && <button className="agency-button" disabled={busy} onClick={onCreate}>
+        {`${memberships.length ? "Or create" : "Create"} "${agencyName || "new agency"}"`} <ArrowRight size={15} />
+      </button>}
       {error && <p role="alert">{error}</p>}
       <button className="agency-button quiet" disabled={busy} onClick={onDismiss}>Cancel</button>
     </Card>
@@ -1219,9 +1272,12 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     setWorkspaceReady(false);
     setWorkspaceTenant(null);
     void loadIdentity(controller.signal)
-      .then(async (me) => {
-        await recoverListingEntry(me.email);
+      .then(async (loaded) => {
+        await recoverListingEntry(loaded.email);
         if (controller.signal.aborted) return;
+        const me = await followListingHint(loaded, controller.signal);
+        if (controller.signal.aborted) return;
+        if (me !== loaded) setActivating(null);
         enterListing(me, connectedApps);
         setWorkspaceTenant(me.membership?.tenantId ?? null);
         setState({ kind: "me", me });
@@ -1259,7 +1315,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
   useEffect(() => {
     if (!activeTenantId || !hasExternalAccess) return;
     const url = new URL(window.location.href);
-    const started = ACCESS_STARTED_PARAMS.filter((param) => url.searchParams.get(param) === "started");
+    const started = ACCESS_RETURN_PARAMS.filter((param) => url.searchParams.get(param) === "started");
     if (!started.length) return;
     if (accessState === "active") {
       for (const param of started) url.searchParams.delete(param);
@@ -1296,13 +1352,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
   }, [accessState, activeTenantId, hasExternalAccess, load]);
 
   async function switchTenant(tenantId: string, listingEmail?: string) {
-    if (tenantId !== activeTenantId) {
-      await identityRequest("active-tenant", { tenantId });
-      announceTenantChanged();
-      resetWorkspaceHash();
-      setActivating(null);
-    }
-    if (listingEmail) bindListingEntryTenant(listingEmail, tenantId);
+    if (await activateTenant(tenantId, activeTenantId, listingEmail)) setActivating(null);
     load();
   }
 
@@ -1324,7 +1374,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
   const entry = listingEntryFor(identity.email);
   const connectingListing = needsListingChoice(identity, entry);
   if (connectingListing && !showSetup)
-    return <ListingConnectionChoice me={identity} agencyName={entry?.agencyName}
+    return <ListingConnectionChoice me={identity} agencyName={entry?.agencyName} tenantHint={entry?.tenantHint}
       onCreate={() => setShowSetup(true)}
       onLink={(tenantId) => switchTenant(tenantId, identity.email)}
       onDismiss={() => {

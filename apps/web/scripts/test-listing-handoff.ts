@@ -18,8 +18,9 @@ registerHooks({
       : next(specifier, context);
   },
 });
-const { createAgency, enterListing, ListingConnectionChoice, needsListingChoice } =
-  await import("../src/features/agency/hosted-identity");
+const {
+  createAgency, enterListing, followListingHint, hintedListingTenant, ListingConnectionChoice, needsListingChoice,
+} = await import("../src/features/agency/hosted-identity");
 
 const origin = "https://workspace.example";
 const email = "owner@example.test";
@@ -37,9 +38,9 @@ const me: IdentityMe = {
   access: { state: "active", message: null }, pendingInvitations: [], freeAppIds: [listing.id],
 };
 
-function capture() {
+function capture(href = fragment) {
   const store = new Map<string, string>();
-  const location = { href: fragment };
+  const location = { href };
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
     getItem: (key: string) => store.get(key) ?? null,
     setItem: (key: string, value: string) => store.set(key, value),
@@ -80,8 +81,8 @@ test("a signed-in user chooses the target, and only the new agency receives and 
     me, agencyName: entry?.agencyName, onCreate: () => {}, onLink: async () => {}, onDismiss: () => {},
   }));
   assert.match(choice, /<h1>Connect Second Fixture Agency<\/h1>/);
-  assert.match(choice, /Create &quot;Second Fixture Agency&quot;/);
-  assert.match(choice, /Or link to an existing agency/);
+  assert.match(choice, /Or create &quot;Second Fixture Agency&quot;/);
+  assert.match(choice, /Your agencies/);
   assert.match(choice, /First Fixture Agency/);
   assert.match(choice, /Cancel/);
   assert.doesNotMatch(choice, /<iframe/);
@@ -189,4 +190,121 @@ test("a listing handoff expires after an hour", ({ mock }) => {
   now += 60 * 60_000;
   assert.equal(listingEntryFor(email), null);
   assert.equal(store.size, 0);
+});
+
+const hinted = `${origin}/?entry=listing&billing=canceled#handoff=${handoff}&email=owner%40example.test&tenant=${second.tenantId}&agency=Second+Fixture+Agency`;
+const both: IdentityMe = {
+  ...me,
+  memberships: [
+    { ...first, access: { state: "active", message: null } },
+    { ...second, access: { state: "active", message: null } },
+  ],
+};
+
+test("a tenant hint is captured and stripped; a malformed one is ignored", () => {
+  assert.deepEqual(listingEntryFromUrl(hinted, 1), {
+    entry: { savedAt: 1, email, handoff, agencyName, tenantHint: second.tenantId },
+    href: `${origin}/?billing=canceled#email=owner%40example.test&agency=Second+Fixture+Agency`,
+  });
+  const query = `${origin}/?entry=listing&handoff=${handoff}&tenant=${second.tenantId}`;
+  assert.deepEqual(listingEntryFromUrl(query, 1), {
+    entry: { savedAt: 1, handoff, tenantHint: second.tenantId }, href: `${origin}/`,
+  });
+  for (const tenant of ["bad%20tenant", "a/b", "", "x".repeat(129)]) {
+    const result = listingEntryFromUrl(`${origin}/?entry=listing#handoff=${handoff}&tenant=${tenant}`, 1);
+    assert.deepEqual(result, { entry: { savedAt: 1, handoff }, href: `${origin}/` });
+  }
+  const { location } = capture(hinted);
+  assert.equal(new URL(location.href).hash, "#email=owner%40example.test&agency=Second+Fixture+Agency");
+  assert.equal(listingEntryFor(email)?.tenantHint, second.tenantId);
+
+  capture(`${origin}/?entry=listing#handoff=${handoff}&tenant=bad.tenant`);
+  const entry = listingEntryFor(email);
+  assert.equal(entry?.tenantHint, undefined);
+  assert.equal(hintedListingTenant(both, entry), undefined);
+  assert.ok(needsListingChoice(both, entry));
+});
+
+test("a hint naming one of the user's agencies binds and opens it without a prompt", async ({ mock }) => {
+  const { location } = capture(hinted);
+  assert.equal(hintedListingTenant(both, listingEntryFor(email)), second.tenantId);
+  const switched: IdentityMe = { ...both, membership: second };
+  const request = mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/auth/active-tenant") {
+      assert.deepEqual(JSON.parse(String(init.body)), { tenantId: second.tenantId });
+      return Response.json({});
+    }
+    assert.equal(url, "/api/identity/me");
+    return Response.json(switched);
+  });
+  const result = await followListingHint(both, new AbortController().signal);
+  assert.equal(request.mock.callCount(), 2);
+  assert.equal(result.membership?.tenantId, second.tenantId);
+  const entry = listingEntryFor(email);
+  assert.equal(entry?.targetTenantId, second.tenantId);
+  assert.equal(needsListingChoice(result, entry), false); // HostedAgency renders the choice only when this holds.
+  // Switching agency leaves no access-page return behind, whatever its value.
+  assert.equal(new URL(location.href).searchParams.has("billing"), false);
+  enterListing(result, [listing]);
+  assert.equal(new URL(location.href).hash, "#app/listing");
+  assert.equal(listingEntryFor(email)?.landedTenantId, second.tenantId);
+  assert.equal(await followListingHint(result, new AbortController().signal), result);
+  assert.equal(request.mock.callCount(), 2);
+});
+
+test("a hint naming the active agency binds without switching, even for a non-admin", async ({ mock }) => {
+  const { location } = capture(hinted);
+  const member = { ...second, role: "member" as const };
+  const current: IdentityMe = { ...me, membership: member, memberships: [{ ...member, access: { state: "active", message: null } }] };
+  const request = mock.method(globalThis, "fetch", async () => Response.json({}));
+  assert.equal(await followListingHint(current, new AbortController().signal), current);
+  assert.equal(request.mock.callCount(), 0);
+  assert.equal(listingEntryFor(email)?.targetTenantId, second.tenantId);
+  enterListing(current, [{ ...listing, roles: [...listing.roles, "member"] }]);
+  assert.equal(new URL(location.href).hash, "#app/listing");
+});
+
+test("a hint for an agency the user isn't in still asks, existing agencies first", async ({ mock }) => {
+  capture(hinted.replace(second.tenantId, "fixture-elsewhere"));
+  const viewer = { ...second, role: "viewer" as const };
+  const mixed: IdentityMe = { ...me, memberships: [
+    { ...first, access: { state: "active", message: null } },
+    { ...viewer, access: { state: "active", message: null } },
+  ] };
+  const entry = listingEntryFor(email);
+  assert.equal(entry?.tenantHint, "fixture-elsewhere");
+  assert.equal(hintedListingTenant(mixed, entry), undefined);
+  const request = mock.method(globalThis, "fetch", async () => Response.json({}));
+  assert.equal(await followListingHint(mixed, new AbortController().signal), mixed);
+  assert.equal(request.mock.callCount(), 0);
+  assert.ok(needsListingChoice(mixed, listingEntryFor(email)));
+
+  const render = (tenantHint?: string) => renderToStaticMarkup(createElement(ListingConnectionChoice, {
+    me: mixed, agencyName, tenantHint, onCreate: () => {}, onLink: async () => {}, onDismiss: () => {},
+  }));
+  const choice = render(entry?.tenantHint);
+  const firstAt = choice.indexOf("First Fixture Agency");
+  const createAt = choice.indexOf("Or create &quot;Second Fixture Agency&quot;");
+  assert.ok(firstAt > 0 && createAt > firstAt, "existing agencies come before Create");
+  assert.doesNotMatch(choice, /class="agency-button primary"/);
+  assert.match(choice, /<button class="agency-button">Or create/);
+  // A non-admin agency stays listed, but can't be linked.
+  assert.match(choice, /<button class="agency-button" disabled="" aria-describedby="listing-agency-fixture-second">Second Fixture Agency<\/button>/);
+  assert.match(choice, /Only an administrator of this agency can link it\./);
+  assert.match(choice, /<button class="agency-button">First Fixture Agency<\/button>/);
+  assert.match(choice, /Cancel/);
+
+  // An agency already linked to the listing can be opened by any member.
+  const linked = render(second.tenantId);
+  assert.match(linked, /<button class="agency-button" aria-describedby="listing-agency-fixture-second">Second Fixture Agency<\/button>/);
+  assert.match(linked, /Already linked to this listing\./);
+  assert.doesNotMatch(linked, /Only an administrator/);
+});
+
+test("a failed switch to the hinted agency leaves the choice", async ({ mock }) => {
+  capture(hinted);
+  mock.method(globalThis, "fetch", async () => Response.json({ error: "unavailable" }, { status: 503 }));
+  assert.equal(await followListingHint(both, new AbortController().signal), both);
+  assert.equal(listingEntryFor(email)?.targetTenantId, undefined);
+  assert.ok(needsListingChoice(both, listingEntryFor(email)));
 });

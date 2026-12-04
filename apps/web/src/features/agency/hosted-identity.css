@@ -11,6 +11,11 @@
 .agency-hosted-form .agency-button {
   min-height: 44px;
 }
+.agency-hosted-form .agency-hosted-choice-note {
+  margin-top: -6px;
+  color: var(--color-ink-subtle, #697563);
+  font-size: 13px;
+}
 .agency-hosted-form [role="alert"] {
   color: #9b3b2e;
   font-size: 13px;

@@ -10,6 +10,8 @@ export type ListingEntry = {
   email?: string;
   agencyName?: string;
   handoff?: string;
+  /** The agency the listing says it is already linked to. A hint only: it binds only to one of the user's agencies. */
+  tenantHint?: string;
   targetTenantId?: string;
   landedTenantId?: string;
   /** A listing visit recorded before landings were tenant-scoped. */
@@ -17,6 +19,7 @@ export type ListingEntry = {
 };
 const validToken = (value: unknown): value is string =>
   typeof value === "string" && /^[\x21-\x7e]{1,8192}$/.test(value);
+const validTenant = (value: unknown): value is string => typeof value === "string" && /^[\w-]{1,128}$/.test(value);
 
 export function listingEntryFromUrl(href: string, now: number) {
   const url = new URL(href);
@@ -25,10 +28,15 @@ export function listingEntryFromUrl(href: string, now: number) {
   // out of the initial HTTP request.
   const params = linkParams(href);
   const token = params.get("handoff");
+  const tenant = params.get("tenant");
   const suggestion = parseSetupSuggestion(params.toString());
-  const entry: ListingEntry = { savedAt: now, ...suggestion, ...(validToken(token) ? { handoff: token } : {}) };
+  const entry: ListingEntry = {
+    savedAt: now, ...suggestion,
+    ...(validToken(token) ? { handoff: token } : {}),
+    ...(validTenant(tenant) ? { tenantHint: tenant } : {}),
+  };
   // Leave the suggestion for takeSetupSuggestion, which removes it in turn.
-  return { entry, href: withoutLinkParams(href, ["handoff", "entry"]) };
+  return { entry, href: withoutLinkParams(href, ["handoff", "tenant", "entry"]) };
 }
 
 function validEntry(value: unknown): ListingEntry | null {
@@ -36,6 +44,7 @@ function validEntry(value: unknown): ListingEntry | null {
   if (!entry || typeof entry.savedAt !== "number" || !Number.isFinite(entry.savedAt) ||
       entry.savedAt > Date.now() || Date.now() - entry.savedAt >= MAX_AGE) return null;
   if (entry.handoff !== undefined && !validToken(entry.handoff)) return null;
+  if (entry.tenantHint !== undefined && !validTenant(entry.tenantHint)) return { ...entry, tenantHint: undefined };
   return entry;
 }
 
