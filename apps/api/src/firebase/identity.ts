@@ -31,6 +31,8 @@ import express, {
   type Response,
 } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { readConnectedAppGrant } from "@openams/contracts/connected-app-grant";
+import { effectiveApps, parseConnectedApps } from "@openams/contracts/connected-apps";
 import { z } from "zod";
 import type { BaseAuth, DecodedIdToken } from "firebase-admin/auth";
 import type { AppCheck } from "firebase-admin/app-check";
@@ -658,7 +660,7 @@ export interface IdentityRouterDependencies {
    * state for /identity/me, and the signed link administrators follow to the outside page.
    */
   access?: {
-    view: (tenantId: string) => Promise<AccessView | null>;
+    view: (tenantId: string, fresh?: boolean) => Promise<AccessView | null>;
     link: { appOrigin: string; url: string; secret: string };
   };
   /**
@@ -737,6 +739,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
   // guessed anyway; this bounds the cost of trying.
   const linkAdmission = rateLimit(requestLimitOptions(30));
   const linkBuckets = new TokenBuckets({ capacity: 20, refillPerSecond: 0.1 });
+  const appAuthorizationBuckets = new TokenBuckets({ capacity: 120, refillPerSecond: 4 });
   const linkLimited: RequestHandler = (_request, response, next) => {
     if (linkBuckets.take((response.locals as Locals).identity.uid)) next();
     else
@@ -1039,6 +1042,36 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
     }
     return open;
   }
+
+  // Loopback counterpart to the connected-app endpoint in the web process.
+  // A signed grant is bound to a single app, user, agency and role.
+  router.post(
+    "/identity/connected-apps/:id/authorization",
+    route(async (request, response) => {
+      response.set("Cache-Control", "no-store");
+      const pem = process.env.AMS_APPS_SIGNING_KEY;
+      const appUrl = process.env.AMS_APP_URL;
+      if (!pem || !appUrl || !process.env.AMS_APPS) { response.sendStatus(404); return; }
+      const id = request.params.id;
+      const app = parseConnectedApps(process.env.AMS_APPS, appUrl, process.env.NODE_ENV === "development")
+        .find((entry) => entry.id === id && entry.authorization);
+      if (!app) { response.sendStatus(404); return; }
+      const grant = readConnectedAppGrant(request.body?.grant, app.id, pem, new URL(appUrl).origin, now().getTime());
+      if (!grant || !app.roles.includes(grant.role)) { response.sendStatus(401); return; }
+      if (!appAuthorizationBuckets.take(JSON.stringify([app.id, grant.user]))) { response.sendStatus(429); return; }
+      const membership = await loadMembership(deps.db, grant.user);
+      if (membership?.tenantId !== grant.agency || !membership.member.active || membership.member.role !== grant.role) {
+        response.sendStatus(403);
+        return;
+      }
+      // Read fresh, so a changed state or narrowed app rule applies to the next check.
+      const view = (await deps.access?.view(grant.agency, true)) ?? null;
+      const access = view?.state ?? "active";
+      if (access !== "active" && access !== "read_only") { response.sendStatus(403); return; }
+      if (!effectiveApps([app], view)[0]!.roles.includes(grant.role)) { response.sendStatus(403); return; }
+      response.json({ access });
+    }),
+  );
 
   router.get(
     "/identity/me",

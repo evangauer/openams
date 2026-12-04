@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { issueConnectedAppGrant, readConnectedAppGrant } from "@openams/contracts/connected-app-grant";
 import { applyAppRules, effectiveApps, parseConnectedApps } from "../src/lib/connected-apps";
 import { connectedAppSigner } from "../src/lib/server/connected-app-signing";
 
@@ -17,7 +18,19 @@ assert.throws(() => parse([entry, entry]));
 assert.throws(() => parse([{ ...entry, roles: ["owner"] }]));
 
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-const signer = connectedAppSigner(privateKey.export({ type: "pkcs8", format: "pem" }).toString());
+const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+const signer = connectedAppSigner(pem);
+const grantTime = 1_800_000_000_000;
+const grant = issueConnectedAppGrant({
+  app: entry.id, user: "fictional-user", agency: "fictional-agency", role: "member",
+}, pem, host, grantTime);
+assert.equal(readConnectedAppGrant(grant, entry.id, pem, host, grantTime)?.user, "fictional-user");
+assert.equal(readConnectedAppGrant(grant, "another-app", pem, host, grantTime), null);
+assert.equal(readConnectedAppGrant(grant, entry.id, pem, "https://different.example", grantTime), null);
+assert.equal(readConnectedAppGrant(grant, entry.id, pem, host, grantTime + 300_000), null);
+// The grant key comes from the key, not its formatting.
+assert.equal(readConnectedAppGrant(grant, entry.id, pem.replace(/\n/g, "\\n"), host, grantTime)?.role, "member");
+assert.equal(parse([{ ...entry, authorization: true }])[0].authorization, true);
 const claims = {
   iss: host, aud: "https://tool.example", app: entry.id,
   sub: "fictional-user", agency: "fictional-agency", agency_name: "Fictional agency",

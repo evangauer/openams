@@ -1,3 +1,4 @@
+import { parseConnectedApps } from "@openams/contracts/connected-apps";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
@@ -155,6 +156,10 @@ app.post(
 );
 // Optional external access control (docs/external-access.md). Off by default.
 const accessConfig = externalAccessFromEnv();
+// Connected apps that check current authorization ask this process; refuse a malformed
+// registry at startup rather than on the first check (docs/connected-apps.md).
+if (process.env.AMS_APPS?.trim())
+  parseConnectedApps(process.env.AMS_APPS, process.env.AMS_APP_URL, process.env.NODE_ENV === "development");
 if (accessConfig.enabled && !appOrigin)
   throw new Error("AMS_ACCESS_CONTROL=external needs AMS_APP_URL.");
 // Optional sign-in email in the OpenAMS look, through the same SMTP settings as

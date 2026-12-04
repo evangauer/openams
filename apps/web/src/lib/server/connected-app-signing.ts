@@ -17,6 +17,7 @@ export function connectedAppSigner(pem: string | undefined) {
       iss: string; aud: string; app: string; sub: string; agency: string;
       agency_name: string; role: string; email: string; name?: string;
       access: "active" | "read_only";
+      authorization_grant?: string;
     }, now = Date.now()) {
       const iat = Math.floor(now / 1000);
       const exp = iat + 60;

@@ -62,6 +62,29 @@ external access control off ignores stored rules.
 Rules decide who can open an app, not who can see that it exists: every registered app's
 label and URL are part of the workspace page.
 
+## Current authorization
+
+Set `"authorization": true` for an app that needs to confirm, before doing work, that
+the person still has access. Its launch assertion then includes an
+`authorization_grant` bound to the app, the person, the agency and the person's role,
+valid for five minutes.
+
+From the app server, send `POST /api/apps/<id>/authorization` to the pinned workspace
+origin with JSON `{ "grant": "<authorization_grant>" }`. The response is only
+`{ "access": "active" }` or `{ "access": "read_only" }`, never cacheable. It is denied
+when the grant is expired or invalid, the membership is inactive or its role changed,
+the agency's access is pending or suspended, the agency's rules no longer allow the app
+for that role, or the app no longer has the feature. Deny the operation when the check
+can't be made, and get a fresh launch when the grant expires.
+
+The grant travels inside the launch assertion, so the browser that launched the app can
+see it. Anyone holding it can ask this one question for five minutes, and the answer
+reveals only whether that person's access is active or read-only. Keep it with the app
+session on the server and out of URLs and logs.
+
+The API process answers these checks, so it needs the same `AMS_APP_URL`, `AMS_APPS`
+and `AMS_APPS_SIGNING_KEY` as the web process. Without them every check is denied.
+
 ## What an assertion shares
 
 The assertion goes to the app's origin. It carries the agency ID and name, the person's
