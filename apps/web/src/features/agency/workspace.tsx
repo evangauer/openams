@@ -243,7 +243,7 @@ export function AgencySwitcher({
   );
 }
 
-function UpgradeButton({ label, open }: { label: string; open: () => Promise<void> }) {
+function ActivationButton({ open }: { open: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return <>
@@ -253,21 +253,21 @@ function UpgradeButton({ label, open }: { label: string; open: () => Promise<voi
       try {
         await open();
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : "Could not open the trial page.");
+        setError(failure instanceof Error ? failure.message : "Could not open the activation page.");
         setBusy(false);
       }
-    }}>{busy ? "Opening…" : label}</button>
+    }}>{busy ? "Opening…" : "Activate OpenAMS"}</button>
     {error && <p role="alert">{error}</p>}
   </>;
 }
 
 export function FeaturePreview({
-  label, description, icon: Icon, upgrade, demoUrl,
+  label, description, icon: Icon, activate, demoUrl,
 }: {
   label: string;
   description: string;
   icon: typeof Home;
-  upgrade?: () => Promise<void>;
+  activate?: () => Promise<void>;
   demoUrl?: string;
 }) {
   return (
@@ -275,7 +275,7 @@ export function FeaturePreview({
       <span className="agency-preview-icon"><Icon size={22} aria-hidden="true" /></span>
       <PageHeader eyebrow="FEATURE PREVIEW" title={label} description={description} />
       <div className="agency-feature-preview-actions">
-        {upgrade ? <UpgradeButton label="Start 14-day free trial" open={upgrade} /> : <p>Ask your admin to upgrade.</p>}
+        {activate ? <ActivationButton open={activate} /> : <p>Ask your agency&apos;s administrator to activate OpenAMS.</p>}
         {demoUrl && <a className="agency-button" href={demoUrl} target="_blank" rel="noreferrer"><CirclePlay size={16} /> Explore the demo</a>}
       </div>
     </section>
@@ -283,13 +283,13 @@ export function FeaturePreview({
 }
 
 export function FreeAgencyWorkspace({
-  me, membership, apps, switcher, upgrade, signOut, banner, demoUrl,
+  me, membership, apps, switcher, activate, signOut, banner, demoUrl,
 }: {
   me: IdentityMe;
   membership: IdentityMembership;
   apps: ConnectedApp[];
   switcher: ReactNode;
-  upgrade?: () => Promise<void>;
+  activate?: () => Promise<void>;
   signOut: () => Promise<void>;
   banner?: ReactNode;
   demoUrl?: string;
@@ -317,8 +317,8 @@ export function FreeAgencyWorkspace({
         </div>
         {switcher}
         <div className="agency-free-nav">
-          <h2>Included Free</h2>
-          <nav aria-label="Included Free">
+          <h2>Available now</h2>
+          <nav aria-label="Available now">
             {apps.map(({ id, label }) => (
               <button key={id} aria-current={app?.id === id ? "page" : undefined} onClick={() => go(`app/${id}`)}>
                 <Layers3 size={17} /> {label}
@@ -339,7 +339,7 @@ export function FreeAgencyWorkspace({
         </div>
         <div className="agency-unlock-card">
           <strong>Unlock OpenAMS</strong>
-          {upgrade ? <UpgradeButton label="Start free trial" open={upgrade} /> : <small>Ask your admin to upgrade</small>}
+          {activate ? <ActivationButton open={activate} /> : <small>Ask your administrator to activate OpenAMS</small>}
         </div>
         <button className="agency-button quiet agency-free-signout" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button>
       </aside>
@@ -361,7 +361,7 @@ export function FreeAgencyWorkspace({
             </section>
           ) : preview ? (
             <FeaturePreview key={preview.view} label={preview.label} icon={preview.icon}
-              description={previewDescriptions[preview.view]!} upgrade={upgrade} demoUrl={demoUrl} />
+              description={previewDescriptions[preview.view]!} activate={activate} demoUrl={demoUrl} />
           ) : null}
         </main>
       </div>

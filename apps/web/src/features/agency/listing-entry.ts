@@ -5,7 +5,16 @@ const SIGNED_IN_KEY = "openams.listingSignIn";
 const CHANNEL = "openams.listingEntry";
 const MAX_AGE = 60 * 60_000;
 
-type ListingEntry = { savedAt: number; email?: string; handoff?: string; landed?: true };
+export type ListingEntry = {
+  savedAt: number;
+  email?: string;
+  agencyName?: string;
+  handoff?: string;
+  targetTenantId?: string;
+  landedTenantId?: string;
+  /** A listing visit recorded before landings were tenant-scoped. */
+  landed?: true;
+};
 const validToken = (value: unknown): value is string =>
   typeof value === "string" && /^[\x21-\x7e]{1,8192}$/.test(value);
 
@@ -16,8 +25,8 @@ export function listingEntryFromUrl(href: string, now: number) {
   // out of the initial HTTP request.
   const params = linkParams(href);
   const token = params.get("handoff");
-  const email = parseSetupSuggestion(params.toString())?.email;
-  const entry: ListingEntry = { savedAt: now, ...(email ? { email } : {}), ...(validToken(token) ? { handoff: token } : {}) };
+  const suggestion = parseSetupSuggestion(params.toString());
+  const entry: ListingEntry = { savedAt: now, ...suggestion, ...(validToken(token) ? { handoff: token } : {}) };
   // Leave the suggestion for takeSetupSuggestion, which removes it in turn.
   return { entry, href: withoutLinkParams(href, ["handoff", "entry"]) };
 }
@@ -25,7 +34,7 @@ export function listingEntryFromUrl(href: string, now: number) {
 function validEntry(value: unknown): ListingEntry | null {
   const entry = value as ListingEntry | null;
   if (!entry || typeof entry.savedAt !== "number" || !Number.isFinite(entry.savedAt) ||
-      entry.savedAt > Date.now() || Date.now() - entry.savedAt > MAX_AGE) return null;
+      entry.savedAt > Date.now() || Date.now() - entry.savedAt >= MAX_AGE) return null;
   if (entry.handoff !== undefined && !validToken(entry.handoff)) return null;
   return entry;
 }
@@ -42,7 +51,10 @@ function save(entry: ListingEntry | null) {
 
 function read(): ListingEntry | null {
   try {
-    return validEntry(JSON.parse(sessionStorage.getItem(KEY) ?? "null"));
+    const stored = sessionStorage.getItem(KEY);
+    const entry = validEntry(JSON.parse(stored ?? "null"));
+    if (stored && !entry) save(null);
+    return entry;
   } catch {
     return null;
   }
@@ -52,7 +64,7 @@ export function captureListingEntry() {
   const current = listingEntryFromUrl(window.location.href, Date.now());
   if (!current) return;
   window.history.replaceState(window.history.state, "", current.href);
-  save(current.entry);
+  if (current.entry.handoff || !read()?.handoff) save(current.entry);
 }
 
 export function clearListingEntry() {
@@ -64,9 +76,29 @@ export function listingEntryFor(email: string) {
   return entry && (!entry.email || entry.email === email) ? entry : null;
 }
 
-export function markListingLanded(email: string) {
+export function bindListingEntryTenant(email: string, tenantId: string) {
   const entry = listingEntryFor(email);
-  if (entry) save({ ...entry, landed: true });
+  if (entry?.handoff && !entry.targetTenantId) save({ ...entry, email, targetTenantId: tenantId });
+}
+
+export function clearListingHandoff(email: string, tenantId?: string) {
+  const entry = listingEntryFor(email);
+  if (!entry?.handoff) return;
+  // A dismissal drops the whole entry. An acknowledgement keeps the landing state.
+  if (tenantId === undefined) save(null);
+  else if (entry.targetTenantId === tenantId) save({ ...entry, handoff: undefined });
+}
+
+export function shouldEnterListing(email: string, tenantId: string) {
+  const entry = listingEntryFor(email);
+  if (!entry) return false;
+  if (entry.targetTenantId) return entry.targetTenantId === tenantId && entry.landedTenantId !== tenantId;
+  return !entry.handoff && !entry.landedTenantId && !entry.landed;
+}
+
+export function markListingLanded(email: string, tenantId: string) {
+  const entry = listingEntryFor(email);
+  if (entry) save({ ...entry, landedTenantId: tenantId });
 }
 
 export function rememberListingSignInEmail(email: string) {
@@ -86,11 +118,17 @@ export function markSignInCompleted() {
 export function shareListingEntry() {
   if (!read()?.email || typeof BroadcastChannel === "undefined") return;
   const channel = new BroadcastChannel(CHANNEL);
+  let offered: { requestId: string; entry: ListingEntry } | undefined;
   channel.onmessage = ({ data }) => {
     const entry = read();
     if (!entry?.email || data?.email !== entry.email || typeof data.requestId !== "string") return;
-    if (data.type === "request") channel.postMessage({ type: "entry", requestId: data.requestId, entry });
-    if (data.type === "received") clearListingEntry();
+    if (data.type === "request") {
+      offered = { requestId: data.requestId, entry };
+      channel.postMessage({ type: "entry", ...offered });
+    }
+    if (data.type === "received" && offered && offered.requestId === data.requestId &&
+        offered.entry.savedAt === entry.savedAt && offered.entry.handoff === entry.handoff &&
+        offered.entry.targetTenantId === entry.targetTenantId) clearListingEntry();
   };
   return () => channel.close();
 }
@@ -120,14 +158,23 @@ export async function recoverListingEntry(email: string) {
   });
 }
 
+export function listingHandoffFor(
+  app: { id: string; availableWithoutPlan: boolean },
+  email?: string,
+  tenantId?: string,
+) {
+  if (app.id !== "listing" || !app.availableWithoutPlan || !email || !tenantId) return;
+  const entry = listingEntryFor(email);
+  if (entry?.targetTenantId === tenantId) return entry.handoff;
+}
+
 export function sendListingContext(
   target: Pick<Window, "postMessage">,
   app: { id: string; origin: string; availableWithoutPlan: boolean },
   theme: "dark" | "light",
   email?: string,
+  tenantId?: string,
 ) {
-  const entry = app.id === "listing" && app.availableWithoutPlan && email ? listingEntryFor(email) : null;
-  const handoff = entry?.handoff;
+  const handoff = listingHandoffFor(app, email, tenantId);
   target.postMessage({ openams: 1, type: "context", theme, ...(handoff ? { handoff } : {}) }, app.origin);
-  if (entry && handoff) save({ ...entry, handoff: undefined });
 }

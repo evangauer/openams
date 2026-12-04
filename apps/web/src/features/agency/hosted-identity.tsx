@@ -27,8 +27,10 @@ import {
 import { AgencySwitcher, AgencyWorkspace, FreeAgencyWorkspace } from "./workspace";
 import { ACTIVATION_POLL_LIMIT, ACTIVATION_POLL_MS } from "./free-workspace-model";
 import {
-  captureListingEntry, clearListingEntry, listingEntryFor, markListingLanded,
-  markSignInCompleted, recoverListingEntry, rememberListingSignInEmail, shareListingEntry,
+  bindListingEntryTenant, captureListingEntry, clearListingEntry, clearListingHandoff,
+  listingEntryFor, markListingLanded, markSignInCompleted, recoverListingEntry,
+  rememberListingSignInEmail, shareListingEntry, shouldEnterListing,
+  type ListingEntry,
 } from "./listing-entry";
 import { announceTenantChanged, setWorkspaceTenant, TENANT_CHANGED_KEY } from "./workspace-tenant";
 import { effectiveApps, type ConnectedApp } from "@/lib/connected-apps";
@@ -630,20 +632,27 @@ function timeZones(): string[] {
     return ["UTC"];
   }
 }
-/**
- * A signed-in person without a membership: join by invitation, or, for the
- * administrator named at install, set up this instance's one agency.
- */
+export async function createAgency(email: string, setup: {
+  name: string; timeZone: string; displayName?: string; acceptTerms?: string;
+}) {
+  const { membership } = await identityRequest<{ membership: { tenantId: string } }>("agencies", setup);
+  bindListingEntryTenant(email, membership.tenantId);
+  return membership;
+}
+
+/** Accept an invitation or set up an agency. */
 function JoinOrSetUp({
   me,
   reload,
   suggestion,
   back,
   switcher,
+  connectingListing,
 }: {
   me: IdentityMe;
   back?: () => void;
   switcher?: ReactNode;
+  connectingListing?: boolean;
   reload: () => void;
   /** Values a link into the app suggested (setup-suggestion.ts). */
   suggestion: SetupSuggestion | null;
@@ -774,7 +783,7 @@ function JoinOrSetUp({
         onSubmit={(event) => {
           event.preventDefault();
           void run(async () => {
-            const { membership } = await identityRequest<{ membership: { tenantId: string } }>("agencies", {
+            const membership = await createAgency(me.email, {
               name: name.trim(),
               timeZone,
               ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
@@ -850,7 +859,9 @@ function JoinOrSetUp({
       </form>
       )}
       {!me.setupAvailable && !me.pendingInvitations.length && error && <p role="alert">{error}</p>}
-      {back && <button className="agency-button quiet" disabled={busy} onClick={back}>Back to workspace</button>}
+      {back && <button className="agency-button quiet" disabled={busy} onClick={back}>
+        {connectingListing ? "Back" : "Back to workspace"}
+      </button>}
       <button
         className="agency-button quiet"
         onClick={() => void signOutAndReload()}
@@ -1097,10 +1108,14 @@ export function HostedJoin() {
   );
 }
 
+const ACCESS_STARTED_PARAMS = ["access", "billing"];
+
 function resetWorkspaceHash() {
   const url = new URL(window.location.href);
   url.hash = "";
-  url.searchParams.delete("billing");
+  for (const param of ACCESS_STARTED_PARAMS) {
+    if (url.searchParams.get(param) === "started") url.searchParams.delete(param);
+  }
   window.history.replaceState(window.history.state, "", url);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
@@ -1118,13 +1133,56 @@ function resolvedApps(me: IdentityMe, apps: ConnectedApp[]) {
   return effectiveApps(apps, me.access).filter((app) => me.membership?.active && app.roles.includes(me.membership.role));
 }
 
-function enterListing(me: IdentityMe, apps: ConnectedApp[]) {
-  const entry = listingEntryFor(me.email);
-  if (!entry || entry.landed || !me.freeAppIds?.includes("listing") ||
+export function enterListing(me: IdentityMe, apps: ConnectedApp[]) {
+  const tenantId = me.membership?.tenantId;
+  if (!tenantId || !shouldEnterListing(me.email, tenantId) || !me.freeAppIds?.includes("listing") ||
       !resolvedApps(me, apps).some(({ id }) => id === "listing")) return;
   window.history.replaceState(window.history.state, "", "#app/listing");
   window.dispatchEvent(new HashChangeEvent("hashchange"));
-  markListingLanded(me.email);
+  markListingLanded(me.email, tenantId);
+}
+
+export function needsListingChoice(me: IdentityMe, entry: ListingEntry | null) {
+  return Boolean(entry?.handoff && !entry.targetTenantId && (me.membership || me.memberships?.length));
+}
+
+export function ListingConnectionChoice({ me, agencyName, onCreate, onLink, onDismiss }: {
+  me: IdentityMe;
+  agencyName?: string;
+  onCreate: () => void;
+  onLink: (tenantId: string) => Promise<void>;
+  onDismiss: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const memberships = me.memberships ?? (me.membership?.active ? [me.membership] : []);
+  return (
+    <Card title={`Connect ${agencyName || "this listing"}`}>
+      {me.setupAvailable && <button className="agency-button primary" disabled={busy} onClick={onCreate}>
+        {`Create "${agencyName || "new agency"}"`} <ArrowRight size={15} />
+      </button>}
+      {memberships.length > 0 && <div className="agency-hosted-form">
+        <h2>Or link to an existing agency</h2>
+        {memberships.map(({ tenantId, agencyName: name }) => <button
+          key={tenantId}
+          className="agency-button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError("");
+            try {
+              await onLink(tenantId);
+            } catch (failure) {
+              setError(failure instanceof Error ? failure.message : "Could not link the listing.");
+              setBusy(false);
+            }
+          }}
+        >{name}</button>)}
+      </div>}
+      {error && <p role="alert">{error}</p>}
+      <button className="agency-button quiet" disabled={busy} onClick={onDismiss}>Cancel</button>
+    </Card>
+  );
 }
 
 async function loadIdentity(signal: AbortSignal) {
@@ -1201,9 +1259,10 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
   useEffect(() => {
     if (!activeTenantId || !hasExternalAccess) return;
     const url = new URL(window.location.href);
-    if (url.searchParams.get("billing") !== "started") return;
+    const started = ACCESS_STARTED_PARAMS.filter((param) => url.searchParams.get(param) === "started");
+    if (!started.length) return;
     if (accessState === "active") {
-      url.searchParams.delete("billing");
+      for (const param of started) url.searchParams.delete(param);
       window.history.replaceState(window.history.state, "", url);
       setActivating(null);
       return;
@@ -1236,12 +1295,14 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [accessState, activeTenantId, hasExternalAccess, load]);
 
-  async function switchTenant(tenantId: string) {
-    await identityRequest("active-tenant", { tenantId });
-    announceTenantChanged();
-    resetWorkspaceHash();
-    clearListingEntry();
-    setActivating(null);
+  async function switchTenant(tenantId: string, listingEmail?: string) {
+    if (tenantId !== activeTenantId) {
+      await identityRequest("active-tenant", { tenantId });
+      announceTenantChanged();
+      resetWorkspaceHash();
+      setActivating(null);
+    }
+    if (listingEmail) bindListingEntryTenant(listingEmail, tenantId);
     load();
   }
 
@@ -1260,12 +1321,25 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     );
   const identity = state.me;
   const membership = identity.membership;
+  const entry = listingEntryFor(identity.email);
+  const connectingListing = needsListingChoice(identity, entry);
+  if (connectingListing && !showSetup)
+    return <ListingConnectionChoice me={identity} agencyName={entry?.agencyName}
+      onCreate={() => setShowSetup(true)}
+      onLink={(tenantId) => switchTenant(tenantId, identity.email)}
+      onDismiss={() => {
+        clearListingHandoff(identity.email);
+        clearSetupSuggestion();
+        setSuggestion(null);
+        load();
+      }} />;
   const switcher = <AgencySwitcher key={membership?.tenantId} me={identity} switchTenant={switchTenant}
     addAgency={identity.signup === "open" && identity.setupAvailable ? () => setShowSetup(true) : undefined}
     showInvitations={identity.pendingInvitations.length ? () => setShowSetup(true) : undefined} />;
   if (showSetup || !membership)
     return <JoinOrSetUp me={identity} reload={() => { setSuggestion(takeSetupSuggestion()); load(); }}
-      suggestion={suggestion} back={membership ? () => setShowSetup(false) : undefined}
+      suggestion={entry?.handoff ? entry : suggestion} connectingListing={connectingListing}
+      back={membership || connectingListing ? () => setShowSetup(false) : undefined}
       switcher={!membership && identity.memberships?.length ? switcher : undefined} />;
   if (!membership.active)
     return (
@@ -1287,11 +1361,11 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
   );
   if (access?.state === "pending" && freeApps.length)
     return <FreeAgencyWorkspace key={membership.tenantId} me={identity} membership={membership} apps={freeApps}
-      switcher={switcher} upgrade={admin ? openAccessLink : undefined} signOut={signOutAndReload}
+      switcher={switcher} activate={admin ? openAccessLink : undefined} signOut={signOutAndReload}
       banner={banner} demoUrl={previewDemoUrl()} />;
   if (access?.state === "pending" || access?.state === "suspended")
     return <AccessGate tenantId={membership.tenantId} agencyName={membership.agencyName} access={access} admin={admin} switcher={switcher}
-      banner={banner} autoContinue={!listingEntryFor(identity.email) && !activating} />;
+      banner={banner} autoContinue={!entry && !activating} />;
   const showNotice = !activating && access && (access.state === "read_only" || access.message);
   return (
     <>

@@ -36,10 +36,14 @@ The frame appears at `#app/<id>`. It requests an assertion by posting
 origin. Check that replies come from that origin and the parent window.
 `token.response` returns the request ID, token, and expiration, or an error.
 The workspace also sends a `context` message with its light or dark theme.
-A listing entry can use `/?entry=listing&agency=Fixture&email=owner@example.test#handoff=<opaque-token>`.
-The host preserves the handoff in session storage during sign-in and setup. It sends
-the token once, as the optional `handoff` field in the context message to the registered
-free app with ID `listing`. The receiving app verifies the token independently.
+A listing entry can use `/?entry=listing#handoff=<opaque-token>&agency=Fixture&email=owner@example.test`.
+The host preserves the handoff in session storage during sign-in and setup. It binds
+the handoff to the agency the user creates or selects, and sends it as the optional
+`handoff` field in both the successful `token.response` and the `context` message
+for that agency's registered app with ID `listing` and `availableWithoutPlan: true`.
+After verifying and redeeming the handoff, the iframe sends
+`{ openams: 1, type: "handoff.done" }` to the workspace origin. The host keeps the
+handoff available until acknowledgement, dismissal, or expiry after 60 minutes.
 The host also accepts `handoff` in the query for older links. Use the fragment for
 new links so the token is absent from HTTP requests and ingress logs.
 A frame can request `open` with `target: { kind: "account", id }` for a visible
