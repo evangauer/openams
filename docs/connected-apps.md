@@ -43,7 +43,8 @@ With [external access control](external-access.md), the outside system can set r
 for one agency with `PUT /api/internal/access/v1/agencies/{agencyId}/apps`. A rule can
 move an app or narrow the roles registered for it, never add an app or widen its roles.
 An empty role list turns the app off for that agency, and apps without a rule keep the
-deployment's settings. OpenAMS never calls out to fetch rules: they are stored with the
+deployment's settings. Register an app with `"agencies": "listed"` to show it only to
+agencies that have a rule for it. OpenAMS never calls out to fetch rules: they are stored with the
 agency's access state, recorded in its audit trail, and checked again whenever an
 assertion is issued. A change applies to new assertions within 30 seconds and to the
 sidebar the next time the workspace loads. Existing assertions expire normally.

@@ -7,9 +7,14 @@ const appEntry = z.object({
   url: z.string().url(),
   position: z.number().int().min(1).max(128).optional(),
   roles: z.array(AmsRoleSchema).min(1).default(["admin", "manager", "member", "accountant"]),
+  /** "listed": only agencies with their own rule for this app see it (external access control). */
+  agencies: z.enum(["all", "listed"]).default("all"),
 }).strict();
 
-export type ConnectedApp = { id: string; label: string; url: string; origin: string; position?: number; roles: AmsRole[] };
+export type ConnectedApp = {
+  id: string; label: string; url: string; origin: string; position?: number; roles: AmsRole[];
+  agencies: "all" | "listed";
+};
 
 export function parseConnectedApps(raw: string | undefined, appUrl: string | undefined, development: boolean) {
   if (!raw?.trim()) return [];
@@ -34,11 +39,12 @@ export function parseConnectedApps(raw: string | undefined, appUrl: string | und
 /**
  * Applies one agency's rules (external access control) to the registered apps. A rule
  * can move an app or narrow its roles, never widen them; rules for unknown apps do nothing.
+ * An app registered for listed agencies only is off for an agency without a rule.
  */
 export function applyAppRules(apps: ConnectedApp[], rules: ConnectedAppAccessRule[]) {
   return apps.map(app => {
     const rule = rules.find(entry => entry.id === app.id);
-    if (!rule) return app;
+    if (!rule) return app.agencies === "listed" ? { ...app, roles: [] } : app;
     return {
       ...app,
       position: rule.position ?? app.position,
