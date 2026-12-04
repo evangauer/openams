@@ -31,11 +31,25 @@ async function forward(request: Request, context: { params: Promise<{ path: stri
     if (body.length > BODY_LIMIT) return NextResponse.json({ message: "This request is too large." }, { status: 413 });
     if (target.endsWith("/apps")) {
       const unknown = unregisteredApps(body);
-      if (unknown.length)
+      if (unknown.length) {
+        // Say so only to the authorized caller: anyone else gets the API's own answer
+        // (404 when access control is off or the caller isn't the service account).
+        const verifyHeaders = new Headers(headers);
+        verifyHeaders.delete("Content-Type");
+        const verified = await fetch(`${apiUrl}/internal/access/${target.replace(/\/apps$/, "")}`, {
+          headers: verifyHeaders, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20_000),
+        }).catch(() => null);
+        if (!verified) return NextResponse.json({ message: "Access control unavailable." }, { status: 503 });
+        if (!verified.ok)
+          return new Response(verified.body, {
+            status: verified.status,
+            headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+          });
         return NextResponse.json({
           error: "unknown_app",
           message: `Not registered in AMS_APPS: ${unknown.join(", ")}.`,
-        }, { status: 400 });
+        }, { status: 400, headers: { "Cache-Control": "no-store" } });
+      }
     }
     headers.set("Content-Type", "application/json");
   }
