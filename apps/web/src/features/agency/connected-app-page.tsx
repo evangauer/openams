@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { sendListingContext } from "./listing-entry";
 import type { ConnectedApp } from "@/lib/connected-apps";
 
 export function ConnectedAppPage({
-  app, onOpenAccount, onToast,
+  app, onOpenAccount, onToast, handoffEmail, tenantId,
 }: {
   app: ConnectedApp;
+  handoffEmail?: string;
+  tenantId?: string;
   onOpenAccount: (id: string) => void;
   onToast: (text: string) => void;
 }) {
@@ -34,7 +37,7 @@ export function ConnectedAppPage({
       try {
         const response = await fetch(`/api/apps/${app.id}/token`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...(tenantId ? { "X-OpenAMS-Workspace": tenantId } : {}) },
           signal: controller.signal,
         });
         if (!response.ok) throw new Error("App launch denied");
@@ -51,7 +54,7 @@ export function ConnectedAppPage({
       controller.abort();
       window.removeEventListener("message", receive);
     };
-  }, [app.id, app.origin]);
+  }, [app.id, app.origin, tenantId]);
 
   return <iframe
     ref={frame}
@@ -63,7 +66,8 @@ export function ConnectedAppPage({
     allow="clipboard-write"
     onLoad={() => {
       const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-      frame.current?.contentWindow?.postMessage({ openams: 1, type: "context", theme }, app.origin);
+      const target = frame.current?.contentWindow;
+      if (target) sendListingContext(target, app, theme, handoffEmail);
     }}
   />;
 }

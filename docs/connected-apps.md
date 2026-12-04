@@ -9,7 +9,9 @@ navigation. Set `AMS_APPS` to a JSON array of up to eight entries.
     "id": "sample-app",
     "label": "Sample app",
     "url": "https://tool.example/work",
-    "roles": ["admin", "manager", "member"]
+    "roles": ["admin", "manager", "member"],
+    "availableWithoutPlan": true,
+    "authorization": true
   }
 ]
 ```
@@ -18,6 +20,11 @@ Each entry may also set `position` (below) and `agencies`: `"all"` (the default)
 the app to every agency for its roles, and `"listed"` shows it only to agencies that have
 their own rule for it ([per-agency rules](#per-agency-rules)). Without external access
 control there are no per-agency rules, so a `"listed"` app is never shown.
+Set `"availableWithoutPlan": true` to grant the app access during `pending`,
+`active`, and `read_only` core access states. It defaults to false. Suspension,
+membership and role checks, and per-agency app rules still apply. A pending agency
+with a free app can open it and manage its team while the core modules are shown as
+previews. Set `NEXT_PUBLIC_DEMO_URL` at build time to link those previews to an HTTPS demo.
 
 Set `AMS_APP_URL` to the canonical workspace URL and supply a dedicated PKCS#8
 PEM P-256 key as `AMS_APPS_SIGNING_KEY`. The signing key belongs in your
@@ -29,6 +36,12 @@ The frame appears at `#app/<id>`. It requests an assertion by posting
 origin. Check that replies come from that origin and the parent window.
 `token.response` returns the request ID, token, and expiration, or an error.
 The workspace also sends a `context` message with its light or dark theme.
+A listing entry can use `/?entry=listing&agency=Fixture&email=owner@example.test#handoff=<opaque-token>`.
+The host preserves the handoff in session storage during sign-in and setup. It sends
+the token once, as the optional `handoff` field in the context message to the registered
+free app with ID `listing`. The receiving app verifies the token independently.
+The host also accepts `handoff` in the query for older links. Use the fragment for
+new links so the token is absent from HTTP requests and ingress logs.
 A frame can request `open` with `target: { kind: "account", id }` for a visible
 account or `toast` with plain text up to 200 characters.
 
@@ -37,7 +50,9 @@ The application server verifies ES256 against the workspace public key from
 application origin as the audience. Assertions expire after 60 seconds. Consume
 each `jti` exactly once at the application exchange. Keep assertions out of URLs
 and logs. Verify application permissions independently of the identity
-assertion. Honor the agency's `read_only` state for application writes.
+assertion. Honor the assertion's `access` claim for application writes.
+Free apps receive `access: "active"` and a separate `core_access` claim with the
+agency's core state.
 
 Each person arranges their own sidebar under Settings, connected apps included: they
 can reorder everything, move an app under Tools, or bring it back. Their layout is kept
@@ -58,8 +73,7 @@ settings (or stay hidden, for `"listed"` apps).
 
 OpenAMS never calls out to fetch rules: they are stored with the agency's access state,
 recorded in its audit trail, and checked again whenever an assertion is issued. A change
-applies to new assertions within 30 seconds and to the sidebar the next time the
-workspace loads. Existing assertions expire normally. Applications that establish their
+applies to the next assertion and to the sidebar the next time the workspace loads. Existing assertions expire normally. Applications that establish their
 own sessions must enforce their own session lifetime. If stored rules can't be read,
 every connected app is off for that agency until the rules are replaced. Turning
 external access control off ignores stored rules.
@@ -78,7 +92,8 @@ startup fails without them.
 - `GET /api/internal/access/v1/apps` returns `{ apps, revision, managed }`. `managed` is
   false when the list is `AMS_APPS` only.
 - `PUT /api/internal/access/v1/apps` with `{ "apps": [ ... ], "expectedRevision": 3 }`
-  replaces the whole list. Entries follow the same rules as `AMS_APPS`. With
+  replaces the whole list. Entries follow the same rules as `AMS_APPS`, including
+  `availableWithoutPlan`, which is stored and read back only when it is `true`. With
   `expectedRevision`, a list that changed since it was read is refused with 409
   `apps_conflict`. Without `AMS_APPS_SOURCE=external` the answer is 409 `apps_not_managed`.
 
@@ -101,20 +116,23 @@ the person still has access. Its launch assertion then includes an
 valid for five minutes.
 
 From the app server, send `POST /api/apps/<id>/authorization` to the pinned workspace
-origin with JSON `{ "grant": "<authorization_grant>" }`. The response is only
-`{ "access": "active" }` or `{ "access": "read_only" }`, never cacheable. It is denied
-when the grant is expired or invalid, the membership is inactive or its role changed,
-the agency's access is pending or suspended, the agency's rules no longer allow the app
-for that role, or the app no longer has the feature. Deny the operation when the check
+origin with JSON `{ "grant": "<authorization_grant>" }`. The non-cacheable response
+contains `access` (`"active"` or `"read_only"`). Free apps receive `access: "active"`
+and a separate `coreAccess` field with the agency's core state. The check uses the
+grant's agency even after the person selects a different one. It is denied when
+the grant is expired or invalid, the membership is inactive or its role changed,
+the agency is suspended, the agency is pending and the app requires core access,
+the agency's rules no longer allow the app for that role, or the app no longer
+has the feature. Deny the operation when the check
 can't be made, and get a fresh launch when the grant expires.
 
 The grant travels inside the launch assertion, so the browser that launched the app can
-see it. Anyone holding it can ask this one question for five minutes, and the answer
-reveals only whether that person's access is active or read-only. Keep it with the app
+see it. Anyone holding it can check that person's app access for five minutes. Keep it with the app
 session on the server and out of URLs and logs.
 
-The API process answers these checks, so it needs the same `AMS_APP_URL`, `AMS_APPS`,
-`AMS_APPS_SOURCE` and `AMS_APPS_SIGNING_KEY` as the web process. Without them every check is denied.
+The API process resolves free app visibility and answers current authorization checks,
+so it needs the same `AMS_APP_URL`, `AMS_APPS`, `AMS_APPS_SOURCE` and `AMS_APPS_SIGNING_KEY`
+as the web process. Without them every check is denied.
 
 ## What an assertion shares
 

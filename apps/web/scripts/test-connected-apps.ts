@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { connectedAppAccess } from "@openams/contracts/connected-apps";
 import { issueConnectedAppGrant, readConnectedAppGrant } from "@openams/contracts/connected-app-grant";
 import { applyAppRules, effectiveApps, parseConnectedApps } from "../src/lib/connected-apps";
 import { connectedAppSigner } from "../src/lib/server/connected-app-signing";
@@ -80,3 +81,20 @@ assert.deepEqual(effectiveApps(registered, { apps: null, appsUnavailable: true }
 assert.deepEqual(effectiveApps(registered, null)[0].roles, ["admin", "member"]);
 assert.deepEqual(effectiveApps(listed, null)[0].roles, []);
 assert.deepEqual(effectiveApps(registered, { apps: [{ id: entry.id, roles: ["member"] }] })[0].roles, ["member"]);
+
+
+assert.equal(parse([entry])[0].availableWithoutPlan, false);
+assert.throws(() => parse([{ ...entry, availableWithoutPlan: "true" }]));
+const [free] = parse([{ ...entry, agencies: "listed", position: 3, authorization: true, availableWithoutPlan: true }]);
+assert.equal(free.availableWithoutPlan, true);
+assert.equal(free.agencies, "listed");
+assert.equal(free.position, 3);
+assert.equal(free.authorization, true);
+const rules = [{ id: free.id, roles: ["member" as const] }];
+for (const state of ["active", "pending", "read_only"] as const) {
+  assert.deepEqual(connectedAppAccess(free, "member", { state, apps: rules }), { access: "active", coreAccess: state });
+}
+assert.equal(connectedAppAccess(free, "member", { state: "suspended", apps: rules }), null);
+assert.equal(connectedAppAccess(free, "viewer", { state: "pending", apps: rules }), null);
+assert.equal(connectedAppAccess(free, "member", { state: "pending", apps: [] }), null);
+assert.equal(connectedAppAccess(free, "member", { state: "pending", apps: rules, appsUnavailable: true }), null);

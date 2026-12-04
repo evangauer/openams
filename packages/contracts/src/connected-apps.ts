@@ -4,6 +4,9 @@
 import { AmsRoleSchema, type AmsRole, type ConnectedAppAccessRule } from "./index.js";
 import { z } from "zod";
 
+export const ConnectedAppCoreAccessSchema = z.enum(["pending", "active", "read_only", "suspended"]);
+export type ConnectedAppCoreAccess = z.infer<typeof ConnectedAppCoreAccessSchema>;
+
 const appEntry = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/),
   label: z.string().trim().min(1).max(40),
@@ -14,12 +17,18 @@ const appEntry = z.object({
   agencies: z.enum(["all", "listed"]).default("all"),
   /** The app checks current authorization with a short-lived grant (docs/connected-apps.md). */
   authorization: z.literal(true).optional(),
+  /**
+   * The app stays open while the agency's core access is pending, active or read_only
+   * (external access control); suspension still closes it. docs/connected-apps.md
+   */
+  availableWithoutPlan: z.boolean().default(false),
 }).strict();
 
 export type ConnectedApp = {
   id: string; label: string; url: string; origin: string; position?: number; roles: AmsRole[];
   agencies: "all" | "listed";
   authorization?: true;
+  availableWithoutPlan: boolean;
 };
 
 export const MAX_CONNECTED_APPS = 8;
@@ -55,9 +64,13 @@ export function checkConnectedApps(value: unknown, appUrl: string | undefined, d
   });
 }
 
-/** An app as it was registered: without the origin derived from its URL. */
-export function connectedAppEntry({ origin: _origin, ...entry }: ConnectedApp) {
-  return entry;
+/**
+ * An app as it was registered: without the origin derived from its URL, and with
+ * `availableWithoutPlan` only when it is set, so a list without free apps reads and
+ * stores exactly as before the option existed.
+ */
+export function connectedAppEntry({ origin: _origin, availableWithoutPlan, ...entry }: ConnectedApp): ConnectedAppEntry {
+  return availableWithoutPlan ? { ...entry, availableWithoutPlan } : entry;
 }
 
 /**
@@ -87,4 +100,16 @@ export function applyAppRules(apps: ConnectedApp[], rules: ConnectedAppAccessRul
       roles: app.roles.filter(role => rule.roles.includes(role)),
     };
   });
+}
+
+/** Resolves app access separately from the core gate, after applying agency rules. */
+export function connectedAppAccess(
+  app: ConnectedApp,
+  role: AmsRole,
+  view: (NonNullable<Parameters<typeof effectiveApps>[1]> & { state?: ConnectedAppCoreAccess }) | null,
+): { access: "active" | "read_only"; coreAccess?: ConnectedAppCoreAccess } | null {
+  const state = view?.state ?? "active";
+  if (state === "suspended" || !effectiveApps([app], view)[0]!.roles.includes(role)) return null;
+  if (app.availableWithoutPlan) return { access: "active", coreAccess: state };
+  return state === "pending" ? null : { access: state };
 }

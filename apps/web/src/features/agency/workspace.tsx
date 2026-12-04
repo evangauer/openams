@@ -30,6 +30,7 @@ import {
   Landmark,
   Layers3,
   Loader2,
+  LockKeyhole,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -78,7 +79,9 @@ import { AgencyProfileForm, workspaceRecord } from "./agency-profile";
 import { AgencyEditor, type EditIntent } from "./editor";
 import { TeamChatProvider } from "./team-chat";
 import { SessionGuard } from "./session-guard";
-import { TeamPage } from "./team";
+import { TeamManagement, TeamPage } from "./team";
+import type { IdentityMe, IdentityMembership } from "./identity-model";
+import { freeWorkspaceRoute } from "./free-workspace-model";
 import { PageHeader } from "./page-header";
 import { SuggestionBox } from "./suggestions";
 import { FormsView } from "./forms";
@@ -175,6 +178,197 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "team", label: "Team", icon: Users },
   { view: "suggestions", label: "Suggestion box", icon: Lightbulb },
 ];
+const previewDescriptions: Partial<Record<View, string>> = {
+  home: "See what's due today, who owns it, and which client follow-ups need your attention.",
+  accounts: "Keep each client's contacts, policies, documents, and service history together.",
+  inbox: "Review incoming messages and file correspondence with the right client account.",
+  forms: "Collect client information through shareable forms and review submissions in one place.",
+  renewals: "Track upcoming renewals, assign owners, and follow each policy through renewal.",
+  tasks: "Assign work, set due dates, and track follow-ups across the agency.",
+  services: "Track client service requests from intake through completion.",
+  policies: "See coverage, carriers, effective dates, and policy history in one record.",
+  policychanges: "Schedule endorsements and other changes by effective date.",
+  certificates: "Prepare certificates, track holders, and keep an issuance history.",
+  claims: "Record claims and keep follow-ups and client updates with the account.",
+  documents: "Keep policy documents and client files with the accounts they belong to.",
+  financials: "Review commissions, statements, invoices, and payments against your book.",
+  reports: "Review your book, upcoming renewals, and servicing activity by agency or producer.",
+  audit: "See who changed a record and when.",
+};
+const previewNav = nav.filter(({ view }) => previewDescriptions[view]);
+const previewRoutes = previewNav.map(({ view }) => view);
+
+export function AgencySwitcher({
+  me, switchTenant, addAgency, showInvitations,
+}: {
+  me: IdentityMe;
+  switchTenant: (tenantId: string) => Promise<void>;
+  addAgency?: () => void;
+  showInvitations?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const entries = me.memberships ?? (me.membership ? [me.membership] : []);
+  const selected = me.membership?.tenantId ?? "";
+  return (
+    <div className="agency-switcher">
+      <label>
+        <span>Agency</span>
+        <select
+          aria-label="Switch agency"
+          value={selected}
+          disabled={busy || entries.length === 0}
+          onChange={async (event) => {
+            setError("");
+            setBusy(true);
+            try {
+              await switchTenant(event.target.value);
+            } catch (failure) {
+              setError(failure instanceof Error ? failure.message : "Could not switch agencies.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {!entries.some(({ tenantId }) => tenantId === selected) && <option value={selected} disabled>
+            {me.membership?.agencyName || "Select an agency"}
+          </option>}
+          {entries.map(({ tenantId, agencyName }) => <option key={tenantId} value={tenantId}>{agencyName}</option>)}
+        </select>
+      </label>
+      {addAgency && <button type="button" onClick={addAgency} disabled={busy}><Plus size={14} /> Add another agency</button>}
+      {showInvitations && <button type="button" onClick={showInvitations} disabled={busy}>Agency invitations</button>}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function UpgradeButton({ label, open }: { label: string; open: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return <>
+    <button type="button" className="agency-button primary" disabled={busy} onClick={async () => {
+      setError("");
+      setBusy(true);
+      try {
+        await open();
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : "Could not open the trial page.");
+        setBusy(false);
+      }
+    }}>{busy ? "Opening…" : label}</button>
+    {error && <p role="alert">{error}</p>}
+  </>;
+}
+
+export function FeaturePreview({
+  label, description, icon: Icon, upgrade, demoUrl,
+}: {
+  label: string;
+  description: string;
+  icon: typeof Home;
+  upgrade?: () => Promise<void>;
+  demoUrl?: string;
+}) {
+  return (
+    <section className="agency-panel agency-feature-preview">
+      <span className="agency-preview-icon"><Icon size={22} aria-hidden="true" /></span>
+      <PageHeader eyebrow="FEATURE PREVIEW" title={label} description={description} />
+      <div className="agency-feature-preview-actions">
+        {upgrade ? <UpgradeButton label="Start 14-day free trial" open={upgrade} /> : <p>Ask your admin to upgrade.</p>}
+        {demoUrl && <a className="agency-button" href={demoUrl} target="_blank" rel="noreferrer"><CirclePlay size={16} /> Explore the demo</a>}
+      </div>
+    </section>
+  );
+}
+
+export function FreeAgencyWorkspace({
+  me, membership, apps, switcher, upgrade, signOut, banner, demoUrl,
+}: {
+  me: IdentityMe;
+  membership: IdentityMembership;
+  apps: ConnectedApp[];
+  switcher: ReactNode;
+  upgrade?: () => Promise<void>;
+  signOut: () => Promise<void>;
+  banner?: ReactNode;
+  demoUrl?: string;
+}) {
+  const hash = useSyncExternalStore(subscribeHash, getHash, () => "");
+  const route = freeWorkspaceRoute(hash, apps, previewRoutes);
+  const app = apps.find(({ id }) => route === `app/${id}`);
+  const preview = previewNav.find(({ view }) => view === route);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    const current = getHash();
+    const destination = freeWorkspaceRoute(current, apps, previewRoutes);
+    if (current !== `#${destination}`) {
+      window.history.replaceState(window.history.state, "", `#${destination}`);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    }
+  }, [apps, hash]);
+
+  return (
+    <div className="agency-app agency-free-workspace" data-connected-app={app ? "" : undefined}>
+      <aside className="agency-sidebar">
+        <div className="agency-brand">
+          <span className="agency-mark"><Layers3 size={21} /></span>
+          <span>OpenAMS</span>
+        </div>
+        {switcher}
+        <div className="agency-free-nav">
+          <h2>Included Free</h2>
+          <nav aria-label="Included Free">
+            {apps.map(({ id, label }) => (
+              <button key={id} aria-current={app?.id === id ? "page" : undefined} onClick={() => go(`app/${id}`)}>
+                <Layers3 size={17} /> {label}
+              </button>
+            ))}
+            <button aria-current={route === "team" ? "page" : undefined} onClick={() => go("team")}>
+              <Users size={17} /> Team
+            </button>
+          </nav>
+          <h2>OpenAMS (Preview)</h2>
+          <nav aria-label="OpenAMS previews">
+            {previewNav.map(({ view, label, icon: Icon }) => (
+              <button key={view} aria-current={route === view ? "page" : undefined} onClick={() => go(view)}>
+                <Icon size={17} /> {label} <LockKeyhole className="agency-preview-lock" size={13} aria-label="Preview" />
+              </button>
+            ))}
+          </nav>
+        </div>
+        <div className="agency-unlock-card">
+          <strong>Unlock OpenAMS</strong>
+          {upgrade ? <UpgradeButton label="Start free trial" open={upgrade} /> : <small>Ask your admin to upgrade</small>}
+        </div>
+        <button className="agency-button quiet agency-free-signout" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button>
+      </aside>
+      <div className="agency-body">
+        {banner}
+        {notice && <div className="agency-alert" role="status">{notice}<button onClick={() => setNotice("")}>Dismiss</button></div>}
+        <main id="agency-main" className={app ? "agency-connected-app-main" : "agency-main"}>
+          {app ? (
+            <ConnectedAppPage key={app.id} app={app} handoffEmail={me.email} tenantId={membership.tenantId}
+              onOpenAccount={() => go("accounts")} onToast={setNotice} />
+          ) : route === "team" ? (
+            <section className="agency-panel agency-team-panel">
+              <h1>Team</h1>
+              <TeamManagement session={{
+                actor: { userId: me.uid, tenantId: membership.tenantId, name: membership.name, role: membership.role },
+                members: [],
+                workspaceName: membership.agencyName,
+              }} />
+            </section>
+          ) : preview ? (
+            <FeaturePreview key={preview.view} label={preview.label} icon={preview.icon}
+              description={previewDescriptions[preview.view]!} upgrade={upgrade} demoUrl={demoUrl} />
+          ) : null}
+        </main>
+      </div>
+    </div>
+  );
+}
+
 const financeKinds: AmsKind[] = [
   "commissions",
   "statements",
@@ -249,6 +443,8 @@ export function AgencyWorkspace({
   hosted?: {
     signOut: () => Promise<void>;
     manageAccount?: () => Promise<void>;
+    agencySwitcher?: ReactNode;
+    handoffEmail?: string;
     /** Called once the workspace has loaded, so notices can wait for it. */
     onReady?: () => void;
   };
@@ -756,7 +952,7 @@ export function AgencyWorkspace({
             </button>
           )}
           <PortalMenuButton />
-          <div className="agency-org">
+          {hosted?.agencySwitcher ?? <div className="agency-org">
             <Building2 size={17} />
             <span>
               {session.workspaceName}
@@ -764,7 +960,7 @@ export function AgencyWorkspace({
                 {publicDemo ? "Demo" : local ? "Local development" : human(session.actor.role)}
               </small>
             </span>
-          </div>
+          </div>}
           {theme === "brand" ? (
             <BrandNav
               items={sidebarChoices}
@@ -949,6 +1145,8 @@ export function AgencyWorkspace({
               <ConnectedAppPage
                 key={activeApp.id}
                 app={activeApp}
+                tenantId={session.actor.tenantId}
+                handoffEmail={hosted?.handoffEmail}
                 onOpenAccount={id => {
                   if (findAccount(book, id)) navigate(`accounts/${id}`);
                 }}

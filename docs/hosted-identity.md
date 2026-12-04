@@ -46,6 +46,7 @@ Check are injected; the module never calls `initializeApp`.
 | `POST /identity/session` | anyone with a fresh ID token | App Check enforced when an `AppCheck` instance is passed |
 | `POST /identity/sign-in-link` | anyone | `{ sent: true }` when the deployment emailed the link, `{ sent: false }` to use Firebase's email; App Check as above |
 | `POST /identity/sign-out` | session | `revokeRefreshTokens` (signs out every device) |
+| `POST /identity/active-tenant` | session | `{ tenantId }` selects a verified active membership and returns `{ activeTenantId }` |
 | `GET /identity/me` | session | membership, open invitations for the verified email (no link secrets), and `setupAvailable` (false while an invitation is open) |
 | `POST /identity/agencies` | no membership and no open invitation; `admin` mode: `AMS_ADMIN_EMAIL` and no agency yet; `open` mode: anyone within limits | tenant id `agency_` + 24 random URL-safe chars; `409 invitation_pending` while an invitation is open |
 | `GET/POST /identity/invitations`, `POST /identity/invitations/:id/revoke\|resend` | admin, manager | creating or resending returns the link secret (`token`) only when no email went out; resending replaces the secret |
@@ -55,9 +56,26 @@ Check are injected; the module never calls `initializeApp`.
 | `GET /identity/members` | any active member | |
 | `POST /identity/members/:uid/role\|deactivate\|reactivate` | admin; manager for non-admins | last-admin protection |
 
+### Selecting an agency
+
+`GET /identity/me` returns the effective `activeTenantId` and a `memberships` array
+with the agency ID, name, role, and access state and message for each active
+membership. The existing `membership` and `access` fields describe the effective
+agency. `freeAppIds` lists registered apps with free access granted to the member.
+
+`POST /api/auth/active-tenant` forwards the selected tenant to the identity API and
+writes the host-only, HTTP-only `__Host-openams_tenant` cookie on success.
+Local HTTP development on loopback uses `openams_tenant_dev`. The web proxy derives
+the upstream `X-OpenAMS-Tenant` header from this cookie. The API only honors this
+override after finding an active member record for the authenticated UID in that
+agency. A stale workspace tab carrying a different expected tenant must reload.
+Sign-out clears the selection cookie.
+
 ### Firestore layout (owned here)
 
-- `identity_users/{uid}`: `email`, `tenantId | null`
+- `identity_users/{uid}`: `email`, `tenantIds: string[]`, `activeTenantId: string | null`.
+  Documents without `tenantIds` read their legacy `tenantId`. Writes keep
+  `tenantId` equal to `activeTenantId` for older deployments.
 - `identity_agencies/{tenantId}`: `name`, `timeZone`, `createdBy`, `createdAt`
 - `identity_agencies/{tenantId}/members/{uid}`: `role`, `name`, `email`, `active`, timestamps
 - `identity_invitations/{id}`: `tenantId`, `email`, `role`, `status` (`pending`, `accepted`, `declined`, `revoked`), `tokenHash` (sha256 of the link secret), `invitedBy`, `invitedByEmail`, `createdAt`, `expiresAt` (+ accepted/declined/revoked fields)
@@ -65,9 +83,10 @@ Check are injected; the module never calls `initializeApp`.
   created with the agency, so a second setup fails even when two requests race
 - `tenants/{tenantId}/identity_audit/{auto}`: actor, action, target, before/after role and active
 
-Membership writes (agency creation, acceptance, role change, deactivation) update
-`identity_users` and `members` in one Firestore transaction, together with the limit
-counters and the audit entry. Mutations re-read the acting member inside the
+Agency creation and invitation acceptance update `identity_users` and `members`
+in one Firestore transaction, together with applicable limit counters and the
+audit entry. Agency creation and acceptance select the resulting membership.
+Role changes and deactivation update the agency's member record and audit trail. Mutations re-read the acting member inside the
 transaction, so a concurrent demotion is honored. Clients should have **no** direct
 Firestore access to these collections; deny them in security rules.
 
@@ -126,19 +145,20 @@ Firestore access to these collections; deny them in security rules.
   fails. The answer never depends on whether the address has an account, and sign-in
   keeps working when the mail service is down. Its images come from the app's own origin
   (`/brand/email/`); with images blocked, the email still reads.
-- **One membership per user (v1).** A deactivated member keeps their membership and
-  cannot create or join another agency until an administrator reactivates them.
+- **An account can belong to several agencies.** Each agency controls its own
+  membership and role. An invitation can add a membership to an existing account.
+  The membership limit is 20 agencies per account.
 - **`admin` mode: one agency per deployment.** Only an address listed in
   `AMS_ADMIN_EMAIL` (exact match after lowercasing; `+tag` aliases are different
   addresses) can set up the agency, and only while none exists. Anyone else who signs in
   is asked to get an invitation. With `AMS_ADMIN_EMAIL` unset, nobody can set up an agency.
-- **`open` mode: one agency per uid and per mailbox, ever.** Aliases of one inbox (`+tags`,
-  and dots for Gmail) count as one mailbox. Each email domain may create
+- **`open` mode: create additional agencies from the agency switcher.** Aliases of an
+  inbox (`+tags` and dots for Gmail) share one canonical mailbox. A mailbox can create
+  agencies from a single account, up to the membership limit. Each domain may create
   `AMS_AGENCY_DOMAIN_DAILY_LIMIT` agencies per UTC day (default 5; large public mail
   providers are exempt). A deployment-wide backstop (`AMS_AGENCY_DAILY_LIMIT`, default
   1000) pauses sign-up, and the API logs `OpenAMS agency sign-ups today` once half of it is
-  used so you can alert on it. Every agency is isolated by the tenant taken from the
-  stored membership; App Check is required outside the emulators.
+  used so you can alert on it. App Check is required outside the emulators.
 - Invitations are capped per agency per day (`AMS_INVITATION_DAILY_LIMIT`, default 50).
 - **Invitations show who sent them** (the inviter's email) and when the agency was
   created, with a prompt to join only an agency the invitee recognizes.
@@ -153,7 +173,8 @@ Firestore access to these collections; deny them in security rules.
   long instead. The trade: on instances that had already seen the session, a revocation,
   deactivation or role change can take up to that long to apply. The instance that
   handles the sign-out, deactivation or role change forgets that person at once, and a
-  remembered session never outlives the session's own expiry.
+  remembered session never outlives the session's own expiry. Explicit tenant overrides
+  always recheck the requested agency's membership.
 
 ## Links that prefill sign-in and setup
 

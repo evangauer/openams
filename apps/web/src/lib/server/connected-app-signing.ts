@@ -1,3 +1,4 @@
+import type { ConnectedAppCoreAccess } from "@openams/contracts/connected-apps";
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign } from "node:crypto";
 
 export function connectedAppSigner(pem: string | undefined) {
@@ -17,6 +18,7 @@ export function connectedAppSigner(pem: string | undefined) {
       iss: string; aud: string; app: string; sub: string; agency: string;
       agency_name: string; role: string; email: string; name?: string;
       access: "active" | "read_only";
+      core_access?: ConnectedAppCoreAccess;
       authorization_grant?: string;
     }, now = Date.now()) {
       const iat = Math.floor(now / 1000);

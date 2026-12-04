@@ -18,12 +18,13 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { z } from "zod";
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import { ConnectedAppAccessRulesSchema, type AmsActor, type ConnectedAppAccessRule } from "@openams/contracts";
+import { ConnectedAppCoreAccessSchema } from "@openams/contracts/connected-apps";
 import { IDENTITY_COLLECTIONS } from "./identity.js";
 import { MAX_INVITATION_TTL_HOURS } from "./invitation-policy.js";
 
 export const ACCESS_COLLECTION = "agency_access";
 export const ACCESS_PATH = "/internal/access/v1/agencies/:tenantId";
-export const ACCESS_STATES = ["pending", "active", "read_only", "suspended"] as const;
+export const ACCESS_STATES = ConnectedAppCoreAccessSchema.options;
 export type AccessState = (typeof ACCESS_STATES)[number];
 export interface AccessView {
   state: AccessState;

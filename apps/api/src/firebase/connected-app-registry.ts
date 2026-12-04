@@ -145,7 +145,7 @@ export function createAppRegistryApi(deps: {
       const body = z.object({ apps: z.array(z.unknown()), expectedRevision: z.number().int().min(0).optional() })
         .strict().safeParse(request.body);
       let apps: ConnectedApp[] | null = null;
-      let problem = "Send { apps: [{ id, label, url, roles?, position?, agencies?, authorization? }] } with up to 8 unique apps, and optionally expectedRevision.";
+      let problem = "Send { apps: [{ id, label, url, roles?, position?, agencies?, authorization?, availableWithoutPlan? }] } with up to 8 unique apps, and optionally expectedRevision.";
       if (body.success) {
         try {
           apps = checkConnectedApps(body.data.apps, config.appUrl, config.development);

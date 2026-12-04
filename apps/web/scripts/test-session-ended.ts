@@ -7,20 +7,13 @@ import { createRequire, registerHooks } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// `server-only` throws outside the React server build; `next/headers` needs a request
-// scope. Stand in for both: the cookie jar is whatever this program puts on globalThis.
+// `server-only` throws outside the React server build.
 const serverOnlyEmpty = pathToFileURL(
   join(dirname(createRequire(import.meta.url).resolve("server-only")), "empty.js"),
 ).href;
-const headersStub =
-  "data:text/javascript," +
-  encodeURIComponent(
-    "export async function cookies(){const jar=globalThis.__testCookies||{};return{get:(name)=>name in jar?{name,value:jar[name]}:undefined};}",
-  );
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "server-only") return { url: serverOnlyEmpty, shortCircuit: true };
-    if (specifier === "next/headers") return { url: headersStub, shortCircuit: true };
     return next(specifier, context);
   },
 });
@@ -172,9 +165,6 @@ const api = createServer((incoming, response) => {
 await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
 const port = (api.address() as { port: number }).port;
 Object.assign(process.env, { AMS_AUTH_MODE: "firebase", AMS_API_URL: `http://127.0.0.1:${port}` });
-(globalThis as { __testCookies?: Record<string, string> }).__testCookies = {
-  "__Host-openams_session": "s".repeat(40),
-};
 const agency = await import("../src/app/api/agency/[...path]/route");
 const origin = "http://localhost:4600";
 const upload = () =>
@@ -187,6 +177,7 @@ const upload = () =>
         "sec-fetch-site": "same-origin",
         "content-type": "application/octet-stream",
         "x-file-name": "loss-runs.pdf",
+        cookie: `__Host-openams_session=${"s".repeat(40)}`,
       },
       body: new Uint8Array([1, 2, 3]),
     }),

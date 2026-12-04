@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { cookies } from "next/headers";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { tenantCookie, tenantIdPattern } from "./tenant-cookie";
 import { IAP_HEADER, verifyIapAssertion } from "./iap";
 
 export const AMS_LOCAL_COOKIE = "openams_local";
@@ -117,7 +117,7 @@ export function localAmsTokens(): Record<string, string> {
 export async function amsContext(
   request: Request,
 ): Promise<
-  | { ok: true; url: string; token: string }
+  | { ok: true; url: string; token: string; tenantId?: string }
   | { ok: false; response: NextResponse }
 > {
   if (firebaseAuthMode()) {
@@ -130,7 +130,8 @@ export async function amsContext(
           { status: 503 },
         ),
       };
-    const token = (await cookies()).get(AMS_SESSION_COOKIE)?.value;
+    const jar = request instanceof NextRequest ? request.cookies : new NextRequest(request.url, { headers: request.headers }).cookies;
+    const token = jar.get(AMS_SESSION_COOKIE)?.value;
     if (!token || !/^[A-Za-z0-9._-]{20,8192}$/.test(token))
       return {
         ok: false,
@@ -139,7 +140,8 @@ export async function amsContext(
           { status: 401 },
         ),
       };
-    return { ok: true, url, token };
+    const tenantId = jar.get(tenantCookie(request).name)?.value;
+    return { ok: true, url, token, ...(tenantId && tenantIdPattern.test(tenantId) ? { tenantId } : {}) };
   }
   if (!localAmsEnabled())
     return {
@@ -161,7 +163,8 @@ export async function amsContext(
         { status: 403 },
       ),
     };
-  const token = (await cookies()).get(AMS_LOCAL_COOKIE)?.value;
+  const jar = request instanceof NextRequest ? request.cookies : new NextRequest(request.url, { headers: request.headers }).cookies;
+  const token = jar.get(AMS_LOCAL_COOKIE)?.value;
   if (amsPublicDemo()) {
     // The API decides whether the sandbox exists and is still alive.
     if (!token || !AMS_SANDBOX_TOKEN.test(token))
@@ -183,4 +186,14 @@ export async function amsContext(
       ),
     };
   return { ok: true, url: process.env.AMS_LOCAL_API_URL!, token };
+}
+
+/** Only the host's tenant cookie supplies the upstream override. */
+export function amsAuthorization({ token, tenantId }: { token: string; tenantId?: string }, request: Request) {
+  const expected = request.headers.get("X-OpenAMS-Workspace");
+  return {
+    Authorization: `Bearer ${token}`,
+    ...(tenantId ? { "X-OpenAMS-Tenant": tenantId } : {}),
+    ...(expected ? { "X-OpenAMS-Workspace": expected } : {}),
+  };
 }

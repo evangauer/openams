@@ -1,3 +1,4 @@
+import { ConnectedAppCoreAccessSchema } from "@openams/contracts/connected-apps";
 import { NextResponse } from "next/server";
 import { readConnectedAppGrant } from "@openams/contracts/connected-app-grant";
 import { z } from "zod";
@@ -5,6 +6,10 @@ import { firebaseApiUrl } from "@/lib/server/ams-context";
 import { connectedAppSettings } from "@/lib/server/connected-apps";
 import { noStore, refuse } from "@/lib/server/hosted-request";
 
+const authorizationSchema = z.object({
+  access: z.enum(["active", "read_only"]),
+  coreAccess: ConnectedAppCoreAccessSchema.optional(),
+});
 const bodySchema = z.strictObject({ grant: z.string().max(640) });
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -27,7 +32,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }).catch(() => null);
   if (result?.status === 401 || result?.status === 403) return refuse(result.status, "App authorization denied.");
   if (!result?.ok) return refuse(503, "Could not verify app authorization.");
-  const state = z.enum(["active", "read_only"]).safeParse((await result.json().catch(() => null))?.access);
+  const state = authorizationSchema.safeParse(await result.json().catch(() => null));
   if (!state.success) return refuse(503, "Could not verify app authorization.");
-  return NextResponse.json({ access: state.data }, { headers: noStore });
+  return NextResponse.json(state.data, { headers: noStore });
 }

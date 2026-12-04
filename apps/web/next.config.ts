@@ -31,6 +31,8 @@ const nextConfig: NextConfig = {
   },
   env: firebaseWebEnv(),
   devIndicators: false,
+  // Keep compatibility handoff URLs out of Next's request log.
+  logging: { incomingRequests: { ignore: [/[?&]handoff=/] } },
   // Don't let `next dev` write an AGENTS.md into the workspace; the repo has its own.
   agentRules: false,
   poweredByHeader: false,
@@ -59,6 +61,11 @@ const nextConfig: NextConfig = {
         // in its own website; src/proxy.ts sets the matching frame-ancestors policy.
         source: "/((?!f/).*)",
         headers: [{ key: "X-Frame-Options", value: "DENY" }],
+      },
+      {
+        // The workspace accepts legacy listing links that carry a handoff in the query.
+        source: "/",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
       {
         // Email sign-in links carry a one-time code in the URL.
