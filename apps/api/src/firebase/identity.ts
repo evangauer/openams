@@ -4,8 +4,8 @@
 // Agency creation has two modes (AMS_SIGNUP):
 // - "admin" (default): the deployment serves one agency, created once by an administrator
 //   email named at install (AMS_ADMIN_EMAIL); everyone else joins by invitation.
-// - "open": anyone with a verified email can create an agency, one per person and per
-//   mailbox, with per-domain and deployment-wide daily caps. For running OpenAMS as a
+// - "open": anyone with a verified email can create agencies, with per-account,
+//   per-domain and deployment-wide caps. For running OpenAMS as a
 //   service for many agencies; every agency is isolated by the server-derived tenant.
 //
 // Instances of Auth, Firestore and App Check are injected; this module never calls
@@ -16,7 +16,7 @@
 //
 // Security invariants (see docs/hosted-identity.md):
 // - Every request verifies the session cookie with the revocation check.
-// - The tenant id always comes from the stored membership, never from the client.
+// - The selected tenant always requires a server-verified membership.
 // - Membership writes keep identity_users and members consistent in one transaction.
 // - Nobody can grant a role above their own; the last active admin cannot be removed.
 // - In "admin" mode only an install-time administrator email can create the agency, once.
@@ -32,12 +32,13 @@ import express, {
 } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readConnectedAppGrant } from "@openams/contracts/connected-app-grant";
-import { effectiveApps, parseConnectedApps, type ConnectedApp } from "@openams/contracts/connected-apps";
+import { connectedAppAccess, parseConnectedApps, type ConnectedApp } from "@openams/contracts/connected-apps";
 import { z } from "zod";
 import type { BaseAuth, DecodedIdToken } from "firebase-admin/auth";
 import type { AppCheck } from "firebase-admin/app-check";
 import {
   Timestamp,
+  type DocumentSnapshot,
   type Firestore,
   type Transaction,
 } from "firebase-admin/firestore";
@@ -265,6 +266,16 @@ const Email = z
 const DisplayName = z.string().trim().min(1).max(100).regex(noControl);
 const AgencyName = z.string().trim().min(1).max(120).regex(noControl);
 const MemberId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const ActiveTenantBody = z.strictObject({ tenantId: MemberId });
+const MAX_AGENCIES = 20;
+const TENANT_HEADER = "X-OpenAMS-Tenant";
+const WORKSPACE_HEADER = "X-OpenAMS-Workspace";
+
+function assertWorkspace(request: Request, tenantId: string | undefined) {
+  const expected = request.header(WORKSPACE_HEADER);
+  if (expected !== undefined && expected !== tenantId)
+    throw new IdentityError(409, "workspace_changed", "The active agency changed. Reload this tab to continue.");
+}
 const InvitationId = z.string().regex(/^[A-Za-z0-9_-]{16,64}$/);
 const SessionBody = z
   .object({ idToken: z.string().min(20).max(8192) })
@@ -444,12 +455,13 @@ export class SessionCache {
   get enabled() {
     return this.seconds > 0;
   }
-  private key(token: string) {
-    return createHash("sha256").update(token).digest("hex");
+  /** One entry per session and selected agency (X-OpenAMS-Tenant), so a selection never borrows another's. */
+  private key(token: string, tenant?: string) {
+    return createHash("sha256").update(tenant === undefined ? token : `${token}\n${tenant}`).digest("hex");
   }
-  get(token: string) {
+  get(token: string, tenant?: string) {
     if (!this.enabled) return null;
-    const key = this.key(token);
+    const key = this.key(token, tenant);
     const entry = this.entries.get(key);
     if (!entry) return null;
     if (entry.until <= this.now()) {
@@ -458,12 +470,12 @@ export class SessionCache {
     }
     return { actor: entry.actor, expiresAt: entry.expiresAt };
   }
-  set(token: string, actor: AmsActor, expiresAt: number) {
+  set(token: string, actor: AmsActor, expiresAt: number, tenant?: string) {
     if (!this.enabled) return;
     const until = Math.min(this.now() + this.seconds * 1000, expiresAt * 1000);
     if (until <= this.now()) return;
     if (this.entries.size >= 50_000) this.entries.clear();
-    this.entries.set(this.key(token), { until, actor, expiresAt });
+    this.entries.set(this.key(token, tenant), { until, actor, expiresAt });
   }
   /** Drop every remembered session of one person (sign-out, deactivation, role change). */
   forgetUser(uid: string) {
@@ -509,17 +521,57 @@ async function verifySession(auth: BaseAuth, request: Request, requireMfa = fals
   }
   return { uid: decoded.uid, email: normalizeEmail(decoded.email), expiresAt: decoded.exp };
 }
+function tenantSelection(user: DocumentSnapshot) {
+  const legacy = user.get("tenantId");
+  const stored = user.get("tenantIds");
+  const ids = Array.isArray(stored) ? stored : stored === undefined ? [legacy] : [];
+  const tenantIds = [...new Set(ids.filter((id): id is string => MemberId.safeParse(id).success))];
+  const selected = user.get("activeTenantId");
+  const activeTenantId = selected === undefined ? legacy : selected;
+  return { tenantIds, activeTenantId: typeof activeTenantId === "string" && tenantIds.includes(activeTenantId) ? activeTenantId : null };
+}
+
+function selectedTenantFields(tenantIds: string[], activeTenantId: string) {
+  return { tenantIds, activeTenantId, tenantId: activeTenantId };
+}
+
+function assertAgencyCapacity(tenantIds: string[]) {
+  if (tenantIds.length >= MAX_AGENCIES)
+    throw new IdentityError(429, "agency_limit_reached", `You can belong to up to ${MAX_AGENCIES} agencies.`);
+}
+
+function tenantRefused() {
+  return new IdentityError(403, "tenant_not_allowed", "You don't have an active membership in that agency.");
+}
+
+async function membershipFor(r: ReturnType<typeof refs>, uid: string, tenantId: string): Promise<Membership | null> {
+  const snapshot = await r.member(tenantId, uid).get();
+  if (!snapshot.exists) return null;
+  const member = StoredMember.safeParse(snapshot.data());
+  return member.success ? { tenantId, member: member.data } : null;
+}
+
 async function loadMembership(
   db: Firestore,
   uid: string,
+  override?: string,
+  selection?: ReturnType<typeof tenantSelection>,
 ): Promise<Membership | null> {
   const r = refs(db);
-  const user = await r.user(uid).get();
-  const tenantId = user.get("tenantId");
-  if (typeof tenantId !== "string") return null;
-  const member = await r.member(tenantId, uid).get();
-  if (!member.exists) return null;
-  return { tenantId, member: memberOf(member.data()) };
+  if (override !== undefined) {
+    const parsed = MemberId.safeParse(override);
+    if (!parsed.success) throw tenantRefused();
+    const membership = await membershipFor(r, uid, parsed.data);
+    if (!membership?.member.active) throw tenantRefused();
+    return membership;
+  }
+  const { activeTenantId } = selection ?? tenantSelection(await r.user(uid).get());
+  return activeTenantId ? membershipFor(r, uid, activeTenantId) : null;
+}
+
+/** AMS_APPS, unless the deployment's list can change at run time (connected-app-registry.ts). */
+function environmentApps(): ConnectedApp[] {
+  return parseConnectedApps(process.env.AMS_APPS, process.env.AMS_APP_URL, process.env.NODE_ENV === "development");
 }
 
 /**
@@ -539,10 +591,20 @@ export function createFirebaseAuthenticate(deps: {
   const requireMfa = deps.requireMfa ?? mfaRequiredFromEnv();
   const allowSms = (deps.allowSms ?? smsSigninFromEnv()) && !requireMfa;
   return async (request, response, next) => {
+    const override = request.header(TENANT_HEADER);
+    // An explicit selection is remembered apart from the stored one, and only after its
+    // membership was verified for this session.
     const remembered = deps.sessions?.enabled
-      ? deps.sessions.get(/^Bearer (.+)$/.exec(request.header("authorization") ?? "")?.[1] ?? "")
+      ? deps.sessions.get(/^Bearer (.+)$/.exec(request.header("authorization") ?? "")?.[1] ?? "", override)
       : null;
     if (remembered) {
+      try {
+        assertWorkspace(request, remembered.actor.tenantId);
+      } catch (error) {
+        if (!(error instanceof IdentityError)) throw error;
+        response.status(error.status).json({ error: error.code, message: error.message });
+        return;
+      }
       response.locals.amsActor = remembered.actor;
       response.locals.amsSessionExpiresAt = remembered.expiresAt;
       next();
@@ -560,8 +622,13 @@ export function createFirebaseAuthenticate(deps: {
     }
     // A failed read is not the person's session ending: don't sign them out for it.
     try {
-      membership = await loadMembership(deps.db, identity.uid);
-    } catch {
+      membership = await loadMembership(deps.db, identity.uid, override);
+      assertWorkspace(request, membership?.tenantId);
+    } catch (error) {
+      if (error instanceof IdentityError) {
+        response.status(error.status).json({ error: error.code, message: error.message });
+        return;
+      }
       console.error("OpenAMS membership lookup failed.");
       response.status(503).json({
         error: "unavailable",
@@ -591,7 +658,7 @@ export function createFirebaseAuthenticate(deps: {
     } satisfies AmsActor;
     response.locals.amsActor = actor;
     response.locals.amsSessionExpiresAt = identity.expiresAt;
-    if (deps.sessions?.enabled) deps.sessions.set(bearer(request), actor, identity.expiresAt);
+    if (deps.sessions?.enabled) deps.sessions.set(bearer(request), actor, identity.expiresAt, override);
     next();
   };
 }
@@ -748,6 +815,9 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       next(new IdentityError(429, "rate_limited", "Too many requests. Wait a minute and try again."));
   };
   const r = refs(deps.db);
+  /** The deployment's connected apps now: the stored list when it can change at run time, else AMS_APPS. */
+  const registeredApps = async (): Promise<ConnectedApp[]> =>
+    deps.connectedApps ? await deps.connectedApps() : environmentApps();
   const audit = (
     tx: Transaction,
     tenantId: string,
@@ -809,6 +879,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         const membership = await loadMembership(
           deps.db,
           (response.locals as Locals).identity.uid,
+          request.header(TENANT_HEADER),
         );
         if (!membership)
           throw new IdentityError(
@@ -822,6 +893,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
             "membership_inactive",
             "Your agency membership is not active.",
           );
+        assertWorkspace(request, membership.tenantId);
         if (roles && !roles.includes(membership.member.role))
           throw new IdentityError(
             403,
@@ -1055,39 +1127,59 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       const appUrl = process.env.AMS_APP_URL;
       if (!pem || !appUrl) { response.sendStatus(404); return; }
       const id = request.params.id;
-      const registered = deps.connectedApps
-        ? await deps.connectedApps()
-        : parseConnectedApps(process.env.AMS_APPS, appUrl, process.env.NODE_ENV === "development");
-      const app = registered.find((entry) => entry.id === id && entry.authorization);
+      const app = (await registeredApps()).find((entry) => entry.id === id && entry.authorization);
       if (!app) { response.sendStatus(404); return; }
       const grant = readConnectedAppGrant(request.body?.grant, app.id, pem, new URL(appUrl).origin, now().getTime());
       if (!grant || !app.roles.includes(grant.role)) { response.sendStatus(401); return; }
       if (!appAuthorizationBuckets.take(JSON.stringify([app.id, grant.user]))) { response.sendStatus(429); return; }
-      const membership = await loadMembership(deps.db, grant.user);
-      if (membership?.tenantId !== grant.agency || !membership.member.active || membership.member.role !== grant.role) {
+      const membership = await membershipFor(r, grant.user, grant.agency);
+      if (!membership?.member.active || membership.member.role !== grant.role) {
         response.sendStatus(403);
         return;
       }
       // Read fresh, so a changed state or narrowed app rule applies to the next check.
       const view = (await deps.access?.view(grant.agency, true)) ?? null;
-      const access = view?.state ?? "active";
-      if (access !== "active" && access !== "read_only") { response.sendStatus(403); return; }
-      if (!effectiveApps([app], view)[0]!.roles.includes(grant.role)) { response.sendStatus(403); return; }
-      response.json({ access });
+      const entitlement = connectedAppAccess(app, grant.role, view);
+      if (!entitlement) { response.sendStatus(403); return; }
+      response.json(entitlement);
     }),
   );
 
   router.get(
     "/identity/me",
     sessionThen,
-    route(async (_request, response) => {
+    route(async (request, response) => {
       const { uid, email } = response.locals.identity;
-      const membership = await loadMembership(deps.db, uid);
-      const agency = membership
-        ? await r.agency(membership.tenantId).get()
-        : null;
+      const selection = tenantSelection(await r.user(uid).get());
+      const membership = await loadMembership(deps.db, uid, request.header(TENANT_HEADER), selection);
+      assertWorkspace(request, membership?.tenantId);
+      const tenantIds = [...new Set([...selection.tenantIds, ...(membership ? [membership.tenantId] : [])])];
+      const agenciesForUser = await Promise.all(tenantIds.map(async (tenantId) => {
+        const entry = tenantId === membership?.tenantId ? membership : await membershipFor(r, uid, tenantId);
+        if (!entry) return null;
+        const [agency, access] = await Promise.all([
+          r.agency(tenantId).get(),
+          deps.access?.view(tenantId, tenantId === membership?.tenantId) ?? null,
+        ]);
+        if (!agency.exists) return null;
+        return { ...entry, agencyName: String(agency.get("name") ?? ""), access };
+      }));
+      const activeAgency = agenciesForUser.find((entry) => entry?.tenantId === membership?.tenantId);
+      const access = activeAgency?.access ?? null;
+      // Apps the member may open whatever the agency's core state (availableWithoutPlan).
+      // If the registry can't be read, none: the workspace then gates as it did before.
+      const freeAppIds = membership?.member.active && activeAgency
+        ? await registeredApps().then(
+          (apps) => apps.filter((app) => app.availableWithoutPlan && connectedAppAccess(app, membership.member.role, access))
+            .map((app) => app.id),
+          () => {
+            console.warn("The connected-app list couldn't be read; no app is offered without core access.");
+            return [];
+          },
+        )
+        : [];
       const current = now();
-      const invitations = membership ? [] : await openInvitationsFor(email, current);
+      const invitations = await openInvitationsFor(email, current);
       const agencies = new Map<string, { name: string; createdAt: string | null }>();
       for (const { data } of invitations)
         if (!agencies.has(data.tenantId)) {
@@ -1101,15 +1193,14 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
                 : null,
           });
         }
-      // Open sign-up: anyone without a membership may try (limits apply on create).
+      // Open sign-up allows additional agencies up to the membership cap.
       // Otherwise first-run setup: only an install-time administrator, only while this
       // instance has no agency. Someone with an open invitation accepts or declines it
       // first (POST /identity/agencies refuses too).
       const setupAvailable =
-        !membership &&
         invitations.length === 0 &&
-        (signup === "open" ||
-          (adminEmails.has(email) && (await r.anyAgency.get()).empty));
+        (signup === "open" ? selection.tenantIds.length < MAX_AGENCIES :
+          !membership && adminEmails.has(email) && (await r.anyAgency.get()).empty);
       response.json({
         uid,
         email,
@@ -1117,14 +1208,22 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         signup,
         mfaRequired: requireMfa,
         terms,
-        access: membership && deps.access ? await deps.access.view(membership.tenantId) : null,
+        access,
+        freeAppIds,
+        activeTenantId: membership?.tenantId ?? null,
+        memberships: agenciesForUser.flatMap((entry) => entry?.member.active ? [{
+          tenantId: entry.tenantId,
+          agencyName: entry.agencyName,
+          role: entry.member.role,
+          access: { state: entry.access?.state ?? "active", message: entry.access?.message ?? null },
+        }] : []),
         membership: membership
           ? {
               tenantId: membership.tenantId,
               role: membership.member.role,
               name: membership.member.name,
               active: membership.member.active,
-              agencyName: String(agency?.get("name") ?? ""),
+              agencyName: activeAgency?.agencyName ?? "",
             }
           : null,
         // Shown so the person knows to open their invitation link. The id lets them
@@ -1140,6 +1239,32 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
           linkRequired: Boolean(data.tokenHash),
         })),
       });
+    }),
+  );
+
+  router.post(
+    "/identity/active-tenant",
+    sessionThen,
+    route(async (request, response) => {
+      const { tenantId } = ActiveTenantBody.parse(request.body);
+      const { uid, email } = response.locals.identity;
+      const userRef = r.user(uid);
+      await deps.db.runTransaction(async (tx) => {
+        const [user, agency, snapshot] = await tx.getAll(userRef, r.agency(tenantId), r.member(tenantId, uid));
+        const member = StoredMember.safeParse(snapshot.data());
+        if (!member.success || !member.data.active) throw tenantRefused();
+        if (!agency.exists) throw notFound();
+        const { tenantIds } = tenantSelection(user);
+        if (!tenantIds.includes(tenantId)) {
+          assertAgencyCapacity(tenantIds);
+          tenantIds.push(tenantId);
+        }
+        tx.set(userRef, {
+          email, ...selectedTenantFields(tenantIds, tenantId), updatedAt: Timestamp.fromDate(now()),
+        }, { merge: true });
+      });
+      deps.sessions?.forgetUser(uid);
+      response.json({ activeTenantId: tenantId });
     }),
   );
 
@@ -1173,9 +1298,8 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       const name = input.displayName ?? emailName(email);
       // "admin" mode: created with the agency, so a second setup fails even under a race.
       const instanceRef = r.limit("instance_agency");
-      // "open" mode: one agency per person and per mailbox, ever; daily caps.
+      // "open" mode: cap memberships, reserve the canonical mailbox to one UID, and limit daily sign-ups.
       const { mailbox, domain } = canonicalMailbox(email);
-      const creatorRef = r.limit(`agency_creator_${uid}`);
       const mailboxRef = r.limit(`agency_mailbox_${sha(mailbox)}`);
       const domainRef = PUBLIC_MAIL_DOMAINS.has(domain)
         ? null
@@ -1184,8 +1308,10 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       let dailyCount = 0;
       await deps.db.runTransaction(async (tx) => {
         const [user, agency] = await tx.getAll(userRef, agencyRef);
-        if (typeof user.get("tenantId") === "string")
+        const { tenantIds } = tenantSelection(user);
+        if (signup !== "open" && tenantIds.length)
           throw new IdentityError(409, "already_member", "You already belong to an agency.");
+        assertAgencyCapacity(tenantIds);
         if (agency.exists) throw new IdentityError(409, "conflict", "Try again.");
         // Someone invited to an agency accepts or declines that first. Read in the
         // transaction, so an invitation arriving at the same moment is seen.
@@ -1201,15 +1327,17 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         }
         const at = Timestamp.fromDate(current);
         if (signup === "open") {
-          const [creator, mailboxUsed, day, ...rest] = await tx.getAll(
-            creatorRef,
+          const [mailboxUsed, day, ...rest] = await tx.getAll(
             mailboxRef,
             dayRef,
             ...(domainRef ? [domainRef] : []),
           );
           const domainDay = rest[0];
-          if (creator.exists || mailboxUsed.exists)
-            throw new IdentityError(429, "agency_limit_reached", "This email address has already created an agency.");
+          const originalAgency = mailboxUsed.get("tenantId");
+          const mailboxOwner = mailboxUsed.get("uid") ??
+            (MemberId.safeParse(originalAgency).success ? (await tx.get(r.agency(originalAgency))).get("createdBy") : undefined);
+          if (mailboxUsed.exists && mailboxOwner !== uid)
+            throw new IdentityError(429, "agency_limit_reached", "This mailbox is already associated with another account.");
           const domainCount = Number(domainDay?.get("count") ?? 0);
           if (domainRef && domainCount >= limits.agenciesPerDomainPerDay)
             throw new IdentityError(
@@ -1220,8 +1348,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
           const count = Number(day.get("count") ?? 0);
           if (count >= limits.agenciesPerDay)
             throw new IdentityError(429, "agency_daily_limit", "New agency sign-ups are paused for today. Try again tomorrow.");
-          tx.create(creatorRef, { tenantId, createdAt: at });
-          tx.create(mailboxRef, { tenantId, createdAt: at });
+          if (!mailboxUsed.exists) tx.create(mailboxRef, { uid, tenantId, createdAt: at });
           tx.set(dayRef, { count: count + 1, updatedAt: at });
           if (domainRef) tx.set(domainRef, { count: domainCount + 1, updatedAt: at });
           dailyCount = count + 1;
@@ -1253,7 +1380,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
           createdAt: at,
           updatedAt: at,
         });
-        tx.set(userRef, { email, tenantId, updatedAt: at });
+        tx.set(userRef, { email, ...selectedTenantFields([...tenantIds, tenantId], tenantId), updatedAt: at }, { merge: true });
         audit(tx, tenantId, {
           actorUid: uid,
           action: "agency.created",
@@ -1262,6 +1389,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
           afterActive: true,
         });
       });
+      deps.sessions?.forgetUser(uid);
       // A log-based alert on this line warns before the backstop cap is hit.
       if (dailyCount >= Math.ceil(limits.agenciesPerDay / 2))
         console.warn(`OpenAMS agency sign-ups today: ${dailyCount} of ${limits.agenciesPerDay} (daily backstop).`);
@@ -1647,12 +1775,13 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       const { uid, email } = response.locals.identity;
       const current = now();
       const ttlHours = await ttlForInvitation(input.invitationId);
-      const [snapshot, user] = await deps.db.getAll(r.invitations.doc(input.invitationId), r.user(uid));
+      const snapshot = await r.invitations.doc(input.invitationId).get();
       const invite = checkInvitation(snapshot.data() as InvitationDoc | undefined, input.token, email, "refuse");
       assertOpen(invite, ttlHours, current);
-      const [agency, inviterDoc] = await deps.db.getAll(
+      const [agency, inviterDoc, member] = await deps.db.getAll(
         r.agency(invite.tenantId),
         r.member(invite.tenantId, invite.invitedBy),
+        r.member(invite.tenantId, uid),
       );
       if (!agency.exists) throw notFound();
       const inviter = inviterDoc.exists ? memberOf(inviterDoc.data()) : null;
@@ -1669,12 +1798,12 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
           invitedByEmail: invite.invitedByEmail ?? null,
           expiresAt: new Date(closesAt(invite, ttlHours)).toISOString(),
         },
-        alreadyMember: typeof user.get("tenantId") === "string",
+        alreadyMember: member.exists,
       });
     }),
   );
 
-  // Accept: the invitation link's secret and the verified invited email, no membership yet.
+  // Accept: the invitation link's secret and verified email. Memberships in other agencies remain intact.
   router.post(
     "/identity/invitations/accept",
     linkAdmission,
@@ -1694,12 +1823,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         const invite = checkInvitation(snapshot.data() as InvitationDoc | undefined, input.token, email, "allow");
         withoutLink = !invite.tokenHash;
         assertOpen(invite, ttlHours, current);
-        if (typeof user.get("tenantId") === "string")
-          throw new IdentityError(
-            409,
-            "already_member",
-            "You already belong to an agency.",
-          );
+        const { tenantIds } = tenantSelection(user);
         const memberRef = r.member(invite.tenantId, uid);
         const [agency, member, inviterDoc] = await tx.getAll(
           r.agency(invite.tenantId),
@@ -1731,7 +1855,11 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
           createdAt: at,
           updatedAt: at,
         });
-        tx.set(userRef, { email, tenantId: invite.tenantId, updatedAt: at });
+        if (!tenantIds.includes(invite.tenantId)) {
+          assertAgencyCapacity(tenantIds);
+          tenantIds.push(invite.tenantId);
+        }
+        tx.set(userRef, { email, ...selectedTenantFields(tenantIds, invite.tenantId), updatedAt: at }, { merge: true });
         tx.update(ref, { status: "accepted", acceptedBy: uid, acceptedAt: at });
         audit(tx, invite.tenantId, {
           actorUid: uid,
@@ -1750,6 +1878,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
           agencyName: String(agency.get("name") ?? ""),
         };
       });
+      deps.sessions?.forgetUser(uid);
       // Counted so the path for invitations sent before links existed can be removed
       // once none are left. Nothing identifying is logged.
       if (withoutLink) console.info("invitation_accepted_without_link");

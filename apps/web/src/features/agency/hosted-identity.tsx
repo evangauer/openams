@@ -24,7 +24,13 @@ import {
   signInErrorMessage,
   usingAuthEmulator,
 } from "@/lib/firebase-client";
-import { AgencyWorkspace } from "./workspace";
+import { AgencySwitcher, AgencyWorkspace, FreeAgencyWorkspace } from "./workspace";
+import { ACTIVATION_POLL_LIMIT, ACTIVATION_POLL_MS } from "./free-workspace-model";
+import {
+  captureListingEntry, clearListingEntry, listingEntryFor, markListingLanded,
+  markSignInCompleted, recoverListingEntry, rememberListingSignInEmail, shareListingEntry,
+} from "./listing-entry";
+import { announceTenantChanged, setWorkspaceTenant, TENANT_CHANGED_KEY } from "./workspace-tenant";
 import { effectiveApps, type ConnectedApp } from "@/lib/connected-apps";
 import { documentSmsSignin, phoneSetupRequested } from "@/lib/auth-methods";
 import { ACCESS_REFUSED_EVENT } from "./model";
@@ -254,11 +260,13 @@ function NewLink({ email: initial, reason }: { email: string; reason: string }) 
 }
 async function signOutAndReload() {
   clearJoinLink();
+  clearListingEntry();
   await hostedSignOut();
   window.location.replace("/");
 }
 /** Where a finished sign-in goes: back to an invitation link waiting in this browser, or home. */
 function afterSignIn() {
+  if (window.location.pathname === "/sign-in/finish") markSignInCompleted();
   window.location.replace(hasJoinLink() ? "/join" : "/");
 }
 
@@ -348,6 +356,7 @@ function SignInForm({
           const address = email.trim().toLowerCase();
           try {
             await sendSignInLink(address, method === "add-phone");
+            rememberListingSignInEmail(address);
             setSent(address);
           } catch (failure) {
             setError(signInErrorMessage(failure));
@@ -629,8 +638,12 @@ function JoinOrSetUp({
   me,
   reload,
   suggestion,
+  back,
+  switcher,
 }: {
   me: IdentityMe;
+  back?: () => void;
+  switcher?: ReactNode;
   reload: () => void;
   /** Values a link into the app suggested (setup-suggestion.ts). */
   suggestion: SetupSuggestion | null;
@@ -664,7 +677,7 @@ function JoinOrSetUp({
           ? "You have an invitation"
           : me.setupAvailable
             ? me.signup === "open"
-              ? "Create your agency"
+              ? me.membership ? "Add another agency" : "Create your agency"
               : "Set up your agency"
             : "Waiting for an invitation"
       }
@@ -679,6 +692,7 @@ function JoinOrSetUp({
         )
       }
     >
+      {switcher}
       {me.pendingInvitations.length > 0 && (
         <div className="agency-login-roles">
           <p className="agency-invite-note">
@@ -721,14 +735,16 @@ function JoinOrSetUp({
                   className="agency-button primary"
                   disabled={busy}
                   onClick={() =>
-                    void run(() =>
-                      identityRequest("invitations/accept", {
+                    void run(async () => {
+                      await identityRequest("invitations/accept", {
                         invitationId: invitation.id,
                         ...(displayName.trim()
                           ? { displayName: displayName.trim() }
                           : {}),
-                      }),
-                    )
+                      });
+                      announceTenantChanged();
+                      resetWorkspaceHash();
+                    })
                   }
                 >
                   Join {invitation.agencyName} as {human(invitation.role)}
@@ -758,16 +774,18 @@ function JoinOrSetUp({
         onSubmit={(event) => {
           event.preventDefault();
           void run(async () => {
-            await identityRequest("agencies", {
+            const { membership } = await identityRequest<{ membership: { tenantId: string } }>("agencies", {
               name: name.trim(),
               timeZone,
               ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
               ...(me.terms && agreed ? { acceptTerms: me.terms.version } : {}),
             });
             clearSetupSuggestion();
-            // If this agency now waits on an outside system, go straight to its page.
+            announceTenantChanged();
+            resetWorkspaceHash();
             try {
-              window.sessionStorage.setItem(CONTINUE_ACCESS_KEY, "1");
+              if (listingEntryFor(me.email)) window.sessionStorage.removeItem(CONTINUE_ACCESS_KEY);
+              else window.sessionStorage.setItem(CONTINUE_ACCESS_KEY, membership.tenantId);
             } catch {
               // The Continue button is still there.
             }
@@ -832,6 +850,7 @@ function JoinOrSetUp({
       </form>
       )}
       {!me.setupAvailable && !me.pendingInvitations.length && error && <p role="alert">{error}</p>}
+      {back && <button className="agency-button quiet" disabled={busy} onClick={back}>Back to workspace</button>}
       <button
         className="agency-button quiet"
         onClick={() => void signOutAndReload()}
@@ -990,7 +1009,10 @@ export function HostedJoin() {
     try {
       await identityRequest(path, body);
       clearJoinLink();
-      if (path === "invitations/accept") window.location.replace("/");
+      if (path === "invitations/accept") {
+        announceTenantChanged();
+        window.location.replace("/");
+      }
       else setState({ kind: "declined" });
     } catch (failure) {
       const code = (failure as { code?: string }).code ?? "";
@@ -1006,11 +1028,11 @@ export function HostedJoin() {
   if (preview.alreadyMember)
     return (
       <Card
-        title="You're already in an agency"
-        lead={`Signed in as ${me.email}, which already belongs to ${me.membership?.agencyName || "an agency"}. A person can belong to one agency here.`}
+        title="You already belong to this agency"
+        lead={`Sign in as ${me.email} to open ${invitation.agencyName}.`}
       >
         <a className="agency-button primary" href="/" onClick={() => clearJoinLink()}>
-          Open your agency <ArrowRight size={15} />
+          Return to workspace <ArrowRight size={15} />
         </a>
         <button className="agency-button quiet" onClick={() => void signOutAndReload()}>
           <LogOut size={15} />
@@ -1075,83 +1097,215 @@ export function HostedJoin() {
   );
 }
 
+function resetWorkspaceHash() {
+  const url = new URL(window.location.href);
+  url.hash = "";
+  url.searchParams.delete("billing");
+  window.history.replaceState(window.history.state, "", url);
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+}
+
+function previewDemoUrl() {
+  try {
+    const url = new URL(process.env.NEXT_PUBLIC_DEMO_URL ?? "");
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolvedApps(me: IdentityMe, apps: ConnectedApp[]) {
+  return effectiveApps(apps, me.access).filter((app) => me.membership?.active && app.roles.includes(me.membership.role));
+}
+
+function enterListing(me: IdentityMe, apps: ConnectedApp[]) {
+  const entry = listingEntryFor(me.email);
+  if (!entry || entry.landed || !me.freeAppIds?.includes("listing") ||
+      !resolvedApps(me, apps).some(({ id }) => id === "listing")) return;
+  window.history.replaceState(window.history.state, "", "#app/listing");
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  markListingLanded(me.email);
+}
+
+async function loadIdentity(signal: AbortSignal) {
+  try {
+    return await identityRequest<IdentityMe>("me", undefined, signal);
+  } catch (failure) {
+    // The proxy clears a cookie whose membership was lost; retry with the persisted selection.
+    if ((failure as { code?: string }).code !== "tenant_not_allowed") throw failure;
+    return identityRequest<IdentityMe>("me", undefined, signal);
+  }
+}
+
 /** Root of the hosted app: decides between sign-in, joining or setup, and the workspace. */
-export function HostedAgency({ connectedApps = [] }: { connectedApps?: ConnectedApp[] } = {}) {
+const NO_CONNECTED_APPS: ConnectedApp[] = [];
+
+export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedApps?: ConnectedApp[] } = {}) {
   const [state, setState] = useState<
     | { kind: "loading" }
     | { kind: "signed-out" }
     | { kind: "error"; message: string }
     | { kind: "me"; me: IdentityMe }
   >({ kind: "loading" });
-  const load = useCallback(() => {
-    setState({ kind: "loading" });
-    identityRequest<IdentityMe>("me")
-      .then((me) => setState({ kind: "me", me }))
-      .catch((failure: { status?: number; message?: string }) =>
-        setState(
-          failure.status === 401
-            ? { kind: "signed-out" }
-            : {
-                kind: "error",
-                message: failure.message || "Unable to reach OpenAMS.",
-              },
-        ),
-      );
-  }, []);
-  // Read before the first request finishes, so the forms below start out prefilled.
   const [suggestion, setSuggestion] = useState<SetupSuggestion | null>(null);
-  useEffect(() => setSuggestion(takeSetupSuggestion()), []);
-  useEffect(load, [load]);
+  const [showSetup, setShowSetup] = useState(false);
   const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [activating, setActivating] = useState<"waiting" | "timed_out" | null>(null);
+  const loading = useRef<AbortController | null>(null);
+  const load = useCallback(() => {
+    loading.current?.abort();
+    const controller = new AbortController();
+    loading.current = controller;
+    setState({ kind: "loading" });
+    setShowSetup(false);
+    setWorkspaceReady(false);
+    setWorkspaceTenant(null);
+    void loadIdentity(controller.signal)
+      .then(async (me) => {
+        await recoverListingEntry(me.email);
+        if (controller.signal.aborted) return;
+        enterListing(me, connectedApps);
+        setWorkspaceTenant(me.membership?.tenantId ?? null);
+        setState({ kind: "me", me });
+      })
+      .catch((failure: { status?: number; message?: string }) => {
+        if (controller.signal.aborted) return;
+        setState(failure.status === 401
+          ? { kind: "signed-out" }
+          : { kind: "error", message: failure.message || "Unable to reach OpenAMS." });
+      });
+  }, [connectedApps]);
+  useEffect(() => {
+    captureListingEntry();
+    setSuggestion(takeSetupSuggestion());
+    const stopSharing = shareListingEntry();
+    load();
+    const followSelection = (event: StorageEvent) => {
+      if (event.key !== TENANT_CHANGED_KEY) return;
+      resetWorkspaceHash();
+      setActivating(null);
+      load();
+    };
+    window.addEventListener("storage", followSelection);
+    return () => {
+      loading.current?.abort();
+      stopSharing?.();
+      window.removeEventListener("storage", followSelection);
+    };
+  }, [load]);
   const markWorkspaceReady = useCallback(() => setWorkspaceReady(true), []);
+  const me = state.kind === "me" ? state.me : null;
+  const activeTenantId = me?.membership?.active ? me.membership.tenantId : undefined;
+  const accessState = me?.access?.state;
+  const hasExternalAccess = Boolean(accessState);
+  useEffect(() => {
+    if (!activeTenantId || !hasExternalAccess) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("billing") !== "started") return;
+    if (accessState === "active") {
+      url.searchParams.delete("billing");
+      window.history.replaceState(window.history.state, "", url);
+      setActivating(null);
+      return;
+    }
+    const controller = new AbortController();
+    let timer: number;
+    let attempts = 0;
+    setActivating("waiting");
+    async function poll() {
+      attempts++;
+      try {
+        const latest = await identityRequest<IdentityMe>("me", undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!latest.membership?.active || latest.membership.tenantId !== activeTenantId) {
+          load();
+          return;
+        }
+        if (latest.access?.state === "active") {
+          setState({ kind: "me", me: latest });
+          return;
+        }
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        if ((failure as { status?: number }).status === 401) { load(); return; }
+      }
+      if (attempts < ACTIVATION_POLL_LIMIT) timer = window.setTimeout(poll, ACTIVATION_POLL_MS);
+      else setActivating("timed_out");
+    }
+    timer = window.setTimeout(poll, ACTIVATION_POLL_MS);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [accessState, activeTenantId, hasExternalAccess, load]);
+
+  async function switchTenant(tenantId: string) {
+    await identityRequest("active-tenant", { tenantId });
+    announceTenantChanged();
+    resetWorkspaceHash();
+    clearListingEntry();
+    setActivating(null);
+    load();
+  }
+
   if (!firebaseClientConfigured())
     return (
-      <Card
-        title="Sign-in isn't configured"
-        lead="This deployment is missing its Firebase web configuration. See .env.example."
-      />
+      <Card title="Sign-in isn't configured"
+        lead="This deployment is missing its Firebase web configuration. See .env.example." />
     );
   if (state.kind === "loading") return <Opening />;
   if (state.kind === "signed-out") return <SignInForm suggestion={suggestion} />;
   if (state.kind === "error")
     return (
       <Card title="Agency management" lead={state.message}>
-        <button className="agency-button" onClick={load}>
-          Try again
-        </button>
+        <button className="agency-button" onClick={load}>Try again</button>
       </Card>
     );
-  const { me } = state;
-  if (!me.membership) return <JoinOrSetUp me={me} reload={load} suggestion={suggestion} />;
-  if (!me.membership.active)
+  const identity = state.me;
+  const membership = identity.membership;
+  const switcher = <AgencySwitcher key={membership?.tenantId} me={identity} switchTenant={switchTenant}
+    addAgency={identity.signup === "open" && identity.setupAvailable ? () => setShowSetup(true) : undefined}
+    showInvitations={identity.pendingInvitations.length ? () => setShowSetup(true) : undefined} />;
+  if (showSetup || !membership)
+    return <JoinOrSetUp me={identity} reload={() => { setSuggestion(takeSetupSuggestion()); load(); }}
+      suggestion={suggestion} back={membership ? () => setShowSetup(false) : undefined}
+      switcher={!membership && identity.memberships?.length ? switcher : undefined} />;
+  if (!membership.active)
     return (
-      <Card
-        title="Your access is paused"
-        lead={`An administrator of ${me.membership.agencyName} has deactivated your membership. Ask them to reactivate it.`}
-      >
-        <button
-          className="agency-button"
-          onClick={() => void signOutAndReload()}
-        >
-          <LogOut size={15} />
-          Sign out
-        </button>
+      <Card title="Your access is paused"
+        lead={`An administrator of ${membership.agencyName} has deactivated your membership. Ask them to reactivate it.`}>
+        {switcher}
+        <button className="agency-button" onClick={() => void signOutAndReload()}><LogOut size={15} /> Sign out</button>
       </Card>
     );
-  const access = me.access ?? null;
-  const admin = me.membership.role === "admin";
-  const showNotice = access && (access.state === "read_only" || access.message);
-  if (access && (access.state === "pending" || access.state === "suspended"))
-    return <AccessGate agencyName={me.membership.agencyName} access={access} admin={admin} />;
+  const access = identity.access ?? null;
+  const admin = membership.role === "admin";
+  const apps = resolvedApps(identity, connectedApps);
+  const freeApps = apps.filter(({ id, availableWithoutPlan }) => availableWithoutPlan && identity.freeAppIds?.includes(id));
+  const banner = activating && (
+    <div className="agency-access-banner" role="status">
+      {activating === "waiting" ? "Activating OpenAMS…" : "Activation is still pending. Refresh to check again."}
+      {activating === "timed_out" && <button className="agency-access-link" onClick={() => window.location.reload()}>Refresh</button>}
+    </div>
+  );
+  if (access?.state === "pending" && freeApps.length)
+    return <FreeAgencyWorkspace key={membership.tenantId} me={identity} membership={membership} apps={freeApps}
+      switcher={switcher} upgrade={admin ? openAccessLink : undefined} signOut={signOutAndReload}
+      banner={banner} demoUrl={previewDemoUrl()} />;
+  if (access?.state === "pending" || access?.state === "suspended")
+    return <AccessGate tenantId={membership.tenantId} agencyName={membership.agencyName} access={access} admin={admin} switcher={switcher}
+      banner={banner} autoContinue={!listingEntryFor(identity.email) && !activating} />;
+  const showNotice = !activating && access && (access.state === "read_only" || access.message);
   return (
     <>
+      {banner}
       {showNotice && <AccessNotice access={access} admin={admin} ready={workspaceReady} />}
       <AgencyWorkspace
+        key={membership.tenantId}
         local={false}
-        connectedApps={effectiveApps(connectedApps, access)}
+        connectedApps={apps}
         hosted={{
           signOut: signOutAndReload,
           onReady: markWorkspaceReady,
+          agencySwitcher: switcher,
+          handoffEmail: identity.email,
           ...(access && admin ? { manageAccount: openAccessLink } : {}),
         }}
       />
@@ -1166,7 +1320,7 @@ async function openAccessLink() {
   window.location.assign(url);
 }
 
-function AccessButton({ label, continueOnce = false }: { label: string; continueOnce?: boolean }) {
+function AccessButton({ label, continueOnce }: { label: string; continueOnce?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const open = useCallback(() => {
@@ -1182,7 +1336,7 @@ function AccessButton({ label, continueOnce = false }: { label: string; continue
   useEffect(() => {
     if (!continueOnce) return;
     try {
-      if (!window.sessionStorage.getItem(CONTINUE_ACCESS_KEY)) return;
+      if (window.sessionStorage.getItem(CONTINUE_ACCESS_KEY) !== continueOnce) return;
       window.sessionStorage.removeItem(CONTINUE_ACCESS_KEY);
     } catch {
       return;
@@ -1206,11 +1360,19 @@ function AccessButton({ label, continueOnce = false }: { label: string; continue
 
 /** A pending or suspended agency: nothing but the way to (re)activate it. */
 function AccessGate({
+  tenantId,
   agencyName,
   access,
   admin,
+  switcher,
+  banner,
+  autoContinue,
 }: {
+  tenantId: string;
   agencyName: string;
+  switcher: ReactNode;
+  banner: ReactNode;
+  autoContinue: boolean;
   access: NonNullable<IdentityMe["access"]>;
   admin: boolean;
 }) {
@@ -1225,8 +1387,10 @@ function AccessGate({
           : "Access to this agency is paused. Your records are safe.")
       }
     >
+      {banner}
+      {switcher}
       {admin ? (
-        <AccessButton label={pending ? "Continue" : "Restore access"} continueOnce={pending} />
+        <AccessButton label={pending ? "Continue" : "Restore access"} continueOnce={pending && autoContinue ? tenantId : undefined} />
       ) : (
         <p className="agency-invite-note">Ask your agency&apos;s administrator to finish this step.</p>
       )}

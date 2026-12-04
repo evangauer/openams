@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { clientAddressHeaders } from "@/lib/server/client-address";
-import { amsContext, amsPublicDemo, localAmsEnabled } from "@/lib/server/ams-context";
+import { amsAuthorization, amsContext, amsPublicDemo, localAmsEnabled } from "@/lib/server/ams-context";
 import { mutationOriginAllowed } from "@/lib/request-origin";
 
 export const runtime = "nodejs";
@@ -30,7 +30,7 @@ async function proxy(
   const ctx = await amsContext(request);
   if (!ctx.ok) return ctx.response;
   const headers = new Headers({
-    Authorization: `Bearer ${ctx.token}`,
+    ...amsAuthorization(ctx, request),
     Accept: "application/json",
     ...clientAddressHeaders(request),
   });
@@ -67,7 +67,7 @@ async function proxy(
       const check = await fetch(`${ctx.url}/ams/upload-check`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${ctx.token}`,
+          ...amsAuthorization(ctx, request),
           Accept: "application/json",
           ...clientAddressHeaders(request),
         },

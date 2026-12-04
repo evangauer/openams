@@ -1,6 +1,7 @@
 // Hosted sign-in mode switch and the cookie-setting auth routes, against a stub
 // loopback API. Firebase itself is exercised by the API's emulator tests.
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { createRequire, registerHooks } from "node:module";
 import { dirname, join } from "node:path";
@@ -194,6 +195,95 @@ assert.equal(unverified.status, 401);
 assert.equal((await unverified.json()).error, "app_check_failed");
 reply = { status: 200, body: { sent: "yes" } };
 assert.equal((await signInLink.POST(post("/api/auth/sign-in-link", { email: "casey@harbor-test.example" }))).status, 502);
+
+const tenantRoute = await import("../src/app/api/auth/active-tenant/route");
+const tokenRoute = await import("../src/app/api/apps/[id]/token/route");
+const authorizationRoute = await import("../src/app/api/apps/[id]/authorization/route");
+const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const key = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+const listing = { id: "listing", label: "Listing", url: "https://listing.example", agencies: "listed", authorization: true };
+const listingParams = { params: Promise.resolve({ id: listing.id }) };
+env.AMS_APP_URL = origin;
+env.AMS_APPS_SIGNING_KEY = key;
+const tenant = "fictional-tenant";
+const otherTenant = "another-tenant";
+const cookies = `__Host-openams_session=${sessionCookie}; openams_tenant_dev=${tenant}`;
+function authenticate(path: string, data: unknown, headers: Record<string, string> = {}) {
+  return post(path, data, { cookie: cookies, ...headers });
+}
+const switchPath = "/api/auth/active-tenant";
+reply = { status: 403, body: { error: "tenant_not_allowed", message: "Agency unavailable." } };
+const refusedSwitch = await tenantRoute.POST(authenticate(switchPath, { tenantId: otherTenant }));
+assert.equal(refusedSwitch.status, 403);
+assert.equal(refusedSwitch.headers.get("set-cookie"), null);
+reply = { status: 200, body: { activeTenantId: otherTenant } };
+const switched = await tenantRoute.POST(authenticate(switchPath, { tenantId: otherTenant }));
+assert.match(switched.headers.get("set-cookie")!, /^openams_tenant_dev=another-tenant; Path=\/; HttpOnly; SameSite=lax/i);
+assert.equal(seen.at(-1)?.path, "/identity/active-tenant");
+assert.equal(seen.at(-1)?.headers["x-openams-tenant"], undefined);
+const cleared = await tenantRoute.POST(authenticate(switchPath, { tenantId: null }));
+assert.match(cleared.headers.get("set-cookie")!, /^openams_tenant_dev=;.*Max-Age=0/i);
+env.NODE_ENV = "production";
+const secureSwitch = await tenantRoute.POST(authenticate(switchPath, { tenantId: otherTenant }));
+assert.match(secureSwitch.headers.get("set-cookie")!, /^__Host-openams_tenant=another-tenant; Path=\/; Secure; HttpOnly/i);
+env.NODE_ENV = "development";
+
+const profile = {
+  uid: "fictional-user",
+  email: "producer@agency.example",
+  membership: { tenantId: tenant, role: "member", active: true, agencyName: "Fictional Agency", name: "Producer" },
+};
+const rules = [{ id: listing.id, roles: ["member"] }];
+const launch = () => tokenRoute.POST(authenticate("/api/apps/listing/token", {}, {
+  "X-OpenAMS-Tenant": "spoofed-client-header",
+  "X-OpenAMS-Workspace": tenant,
+}), listingParams);
+
+let grant: string | undefined;
+for (const availableWithoutPlan of [false, true]) {
+  env.AMS_APPS = JSON.stringify([{ ...listing, availableWithoutPlan }]);
+  for (const state of ["pending", "active", "read_only", "suspended"]) {
+    reply = { status: 200, body: { ...profile, access: { state, apps: rules } } };
+    const response = await launch();
+    if (state === "suspended" || (state === "pending" && !availableWithoutPlan)) {
+      assert.equal(response.status, 403);
+      continue;
+    }
+    assert.equal(response.status, 200);
+    const jwt = (await response.json()).token;
+    const payload = JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString());
+    assert.equal(payload.agency, tenant);
+    assert.equal(payload.access, availableWithoutPlan ? "active" : state);
+    assert.equal(payload.core_access, availableWithoutPlan ? state : undefined);
+    assert.equal(seen.at(-1)?.headers["x-openams-tenant"], tenant);
+    assert.equal(seen.at(-1)?.headers["x-openams-workspace"], tenant);
+    grant = payload.authorization_grant;
+  }
+}
+for (const body of [
+  { ...profile, access: { state: "pending", apps: [] } },
+  { ...profile, membership: { ...profile.membership, active: false }, access: { state: "pending", apps: rules } },
+  { ...profile, membership: { ...profile.membership, role: "viewer" }, access: { state: "pending", apps: rules } },
+]) {
+  reply = { status: 200, body };
+  assert.equal((await launch()).status, 403);
+}
+reply = { status: 200, body: { access: "active", coreAccess: "pending", unrelated: "discarded" } };
+const rechecked = await authorizationRoute.POST(post("/api/apps/listing/authorization", { grant }), listingParams);
+assert.equal(rechecked.status, 200);
+assert.deepEqual(await rechecked.json(), { access: "active", coreAccess: "pending" });
+assert.equal(seen.at(-1)?.path, "/identity/connected-apps/listing/authorization");
+
+for (const path of ["agencies", "invitations/accept"]) {
+  reply = { status: 200, body: { membership: { tenantId: otherTenant } } };
+  const response = await identity.POST(authenticate(`/api/identity/${path}`, {}), params(path));
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("set-cookie")!, /^openams_tenant_dev=another-tenant;/);
+}
+reply = { status: 403, body: { error: "tenant_not_allowed" } };
+const stale = await identity.GET(new Request(origin + "/api/identity/me", { headers: { cookie: cookies } }), params("me"));
+assert.equal(stale.status, 403);
+assert.match(stale.headers.get("set-cookie")!, /^openams_tenant_dev=;.*Max-Age=0/i);
 
 api.close();
 console.log("Hosted sign-in routes: mode switch, CSRF barriers, session cookie and sign-in link verified.");

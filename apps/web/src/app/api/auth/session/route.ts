@@ -1,3 +1,4 @@
+import { setTenantCookie } from "@/lib/server/tenant-cookie";
 import { NextResponse } from "next/server";
 import { clientAddressHeaders } from "@/lib/server/client-address";
 import { z } from "zod";
@@ -93,5 +94,6 @@ export async function POST(request: Request) {
     path: "/",
     maxAge,
   });
+  setTenantCookie(response, request, null);
   return response;
 }

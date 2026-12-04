@@ -1,3 +1,4 @@
+import { workspaceHeaders } from "./workspace-tenant";
 import { amsCalendarDate } from "@openams/contracts";
 import type {
   AmsActor,
@@ -205,7 +206,7 @@ export type SessionRecovery =
 export async function checkSessionRecovery(
   actor: Pick<AmsActor, "userId" | "tenantId">,
 ): Promise<SessionRecovery> {
-  const response = await fetch("/api/agency/session", { cache: "no-store" }).catch(() => null);
+  const response = await fetch("/api/agency/session", { cache: "no-store", headers: workspaceHeaders() }).catch(() => null);
   if (!response) return { kind: "unknown" };
   const next = (await response.json().catch(() => null)) as
     | (Partial<AgencySession> & { error?: string; code?: string })
@@ -229,6 +230,7 @@ const STATUS_MESSAGES: Record<number, string> = {
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/agency/${path}`, {
     ...init,
+    headers: workspaceHeaders(init?.headers),
     cache: "no-store",
   });
   const value = await response.json().catch(() => ({}));

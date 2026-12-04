@@ -43,8 +43,8 @@ export function TeamManagement({
   session,
   changed,
 }: {
-  session: AgencySession;
-  changed: () => void;
+  session: Pick<AgencySession, "actor" | "members" | "workspaceName">;
+  changed?: () => void;
 }) {
   const actorRole = session.actor.role;
   const manager = actorRole === "admin" || actorRole === "manager";
@@ -82,7 +82,7 @@ export function TeamManagement({
       const done = await action();
       if (done) setNotice(done);
       await load();
-      changed();
+      changed?.();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The request failed.");
     } finally {

@@ -336,7 +336,7 @@ test("only the install-time administrator can set up the agency, and only once",
 
   // Once set up, the instance never creates a second agency, even for the administrator
   // with the membership link cleared.
-  await db().collection("identity_users").doc(people.avery.uid).update({ tenantId: null });
+  await db().collection("identity_users").doc(people.avery.uid).set({ tenantId: null });
   const me = await json(await call("/identity/me", { cookie: people.avery.cookie }), 200);
   assert.equal(me.setupAvailable, false);
   const exists = await json(

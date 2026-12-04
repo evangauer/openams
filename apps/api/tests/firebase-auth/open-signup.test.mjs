@@ -1,5 +1,5 @@
 // Open sign-up (AMS_SIGNUP=open) against the Firebase Auth and Firestore emulators:
-// anyone with a verified email can create an agency, one per person and per mailbox,
+// anyone with a verified email can create agencies within account and mailbox limits,
 // with per-domain and deployment-wide daily caps, and agencies stay isolated.
 // Run with `npm run test:firebase-auth --workspace @openams/api`. All people and agencies
 // here are fictional.
@@ -16,6 +16,7 @@ import { getFirestore } from "firebase-admin/firestore";
 import {
   createFirebaseAuthenticate,
   createIdentityRouter,
+  SessionCache,
   firestoreMembers,
   firestoreTimeZone,
   firestoreWorkspaceName,
@@ -45,10 +46,11 @@ before(async () => {
   const web = express();
   web.use(express.json({ limit: "300kb" }));
   // adminEmails is set to prove it is ignored in open mode.
-  web.use(createIdentityRouter({ auth, db, limits, signup: "open", adminEmails: ["nobody@example.com"], invitationMail: async (mail) => void mailed.push(mail.to) }));
+  const sessions = new SessionCache(30);
+  web.use(createIdentityRouter({ auth, db, sessions, limits, signup: "open", adminEmails: ["nobody@example.com"], invitationMail: async (mail) => void mailed.push(mail.to) }));
   web.use(
     createAmsRouter({
-      authenticate: createFirebaseAuthenticate({ auth, db }),
+      authenticate: createFirebaseAuthenticate({ auth, db, sessions }),
       actor: (request) => request.res.locals.amsActor,
       enabled: async () => true,
       repository: () => repository,
@@ -90,10 +92,10 @@ async function signIn(email) {
   assert.equal(response.status, 200, JSON.stringify(session));
   return { uid: localId, cookie: session.sessionCookie };
 }
-const call = (path, { cookie, body } = {}) =>
+const call = (path, { cookie, body, headers = {} } = {}) =>
   fetch(url + path, {
     method: body === undefined ? "GET" : "POST",
-    headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(cookie ? { authorization: `Bearer ${cookie}` } : {}) },
+    headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...(cookie ? { authorization: `Bearer ${cookie}` } : {}), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 async function json(response, status) {
@@ -106,7 +108,7 @@ const create = (person, name, status = 201) =>
 
 const people = {};
 
-test("anyone with a verified email can create one agency", async () => {
+test("anyone with a verified email can create an agency", async () => {
   people.avery = await signIn("avery.admin@harbor-test.example");
   const me = await json(await call("/identity/me", { cookie: people.avery.cookie }), 200);
   assert.equal(me.signup, "open");
@@ -115,9 +117,9 @@ test("anyone with a verified email can create one agency", async () => {
   assert.match(membership.tenantId, /^agency_[A-Za-z0-9_-]{24}$/);
   assert.equal(membership.role, "admin");
   people.avery.tenantId = membership.tenantId;
-  assert.equal((await create(people.avery, "Second Agency", 409)).error, "already_member");
   const after = await json(await call("/identity/me", { cookie: people.avery.cookie }), 200);
-  assert.equal(after.setupAvailable, false);
+  assert.equal(after.setupAvailable, true);
+  assert.equal(after.activeTenantId, membership.tenantId);
 
   // A second, unrelated person creates their own agency: no "one per deployment" limit.
   people.blake = await signIn("blake.owner@lakeside-test.example");
@@ -142,13 +144,9 @@ test("self-created agencies are isolated from each other", async () => {
   assert.equal(session.workspaceName, "Lakeside Test Insurance");
 });
 
-test("one agency per person and per mailbox, ever", async () => {
+test("canonical mailbox aliases cannot create agencies under separate accounts", async () => {
   const quinn = await signIn("quinn.founder@harbor-test.example");
   await create(quinn, "Quinn Test Brokerage");
-  // Even with the membership link cleared, the same person can't create another.
-  await db().collection("identity_users").doc(quinn.uid).update({ tenantId: null });
-  assert.equal((await create(quinn, "Another", 429)).error, "agency_limit_reached");
-  // Aliases of one mailbox count as one sign-up.
   const alias = await signIn("quinn.founder+second@harbor-test.example");
   assert.equal((await create(alias, "Alias Agency", 429)).error, "agency_limit_reached");
 });
@@ -178,4 +176,67 @@ test("without access control, an agency's invitations are emailed only up to the
   assert.deepEqual(mailed, ["one.invitee@stranger-test.example", "two.invitee@stranger-test.example"]);
   // The invitation beyond the cap is still recorded, so the inviter can send the steps themselves.
   assert.equal(results[2].invitation.email, "three.invitee@stranger-test.example");
+});
+
+test("account creation, switching and invitation acceptance honor each agency's active membership", async () => {
+  const person = await signIn("owner@multi-agency-fixture.example");
+  const first = (await create(person, "First Fixture Agency")).membership.tenantId;
+  const userRef = db().collection("identity_users").doc(person.uid);
+  const email = "owner@multi-agency-fixture.example";
+  // Existing deployments only wrote tenantId and must keep working until the first update.
+  await userRef.set({ email, tenantId: first });
+  const asUser = (path, options = {}) => call(path, { ...options, cookie: person.cookie });
+  const useTenant = (tenantId) => ({ "X-OpenAMS-Tenant": tenantId });
+  const profile = () => asUser("/identity/me").then((response) => json(response, 200));
+  assert.equal((await profile()).activeTenantId, first);
+  assert.deepEqual((await profile()).memberships, [
+    { tenantId: first, agencyName: "First Fixture Agency", role: "admin", access: { state: "active", message: null } },
+  ]);
+  const second = (await create(person, "Second Fixture Agency")).membership.tenantId;
+  const created = await profile();
+  assert.equal(created.activeTenantId, second);
+  assert.deepEqual(created.memberships.map(({ tenantId }) => tenantId), [first, second]);
+
+  // A verified override selects another membership for only this request, even with
+  // the regular API session cached. A stale tab's expected tenant refuses writes.
+  assert.equal((await json(await asUser("/ams/session"), 200)).actor.tenantId, second);
+  const overridden = await json(await asUser("/identity/me", { headers: useTenant(first) }), 200);
+  assert.equal(overridden.activeTenantId, first);
+  assert.equal(overridden.membership.tenantId, first);
+  assert.equal((await json(await asUser("/ams/session", { headers: useTenant(first) }), 200)).actor.tenantId, first);
+  assert.equal((await asUser("/ams/commands", { headers: { ...useTenant(first), "X-OpenAMS-Workspace": second }, body: {} })).status, 409);
+  assert.equal((await profile()).activeTenantId, second);
+
+  // Another tenant ID cannot be used by guessing a header or posting it as a switch.
+  for (const path of ["/identity/me", "/identity/members", "/ams/session"])
+    assert.equal((await asUser(path, { headers: useTenant(people.blake.tenantId) })).status, 403);
+  assert.equal((await asUser("/identity/active-tenant", { body: { tenantId: people.blake.tenantId } })).status, 403);
+  assert.equal((await asUser("/ams/session", { headers: useTenant("../bad") })).status, 403);
+  assert.deepEqual(await json(await asUser("/identity/active-tenant", { body: { tenantId: first } }), 200), { activeTenantId: first });
+  assert.equal((await json(await asUser("/ams/session"), 200)).actor.tenantId, first);
+
+  const { invitation, token } = await json(await call("/identity/invitations", {
+    cookie: people.blake.cookie, body: { email, role: "member" },
+  }), 201);
+  const link = { invitationId: invitation.id, token };
+  assert.equal((await json(await asUser("/identity/invitations/preview", { body: link }), 200)).alreadyMember, false);
+  assert.equal((await json(await asUser("/identity/invitations/accept", { body: link }), 200)).membership.tenantId, people.blake.tenantId);
+  const joined = await profile();
+  assert.equal(joined.activeTenantId, people.blake.tenantId);
+  assert.deepEqual(joined.memberships.map(({ tenantId, role }) => [tenantId, role]), [
+    [first, "admin"], [second, "admin"], [people.blake.tenantId, "member"],
+  ]);
+  const stored = (await userRef.get()).data();
+  assert.deepEqual(stored.tenantIds, [first, second, people.blake.tenantId]);
+  assert.equal(stored.tenantId, stored.activeTenantId);
+
+  const joinedMember = db().collection("identity_agencies").doc(people.blake.tenantId).collection("members").doc(person.uid);
+  await joinedMember.update({ active: false });
+  assert.equal((await asUser("/identity/me", { headers: useTenant(people.blake.tenantId) })).status, 403);
+  assert.equal((await asUser("/ams/session", { headers: useTenant(people.blake.tenantId) })).status, 403);
+  assert.equal((await asUser("/identity/active-tenant", { body: { tenantId: people.blake.tenantId } })).status, 403);
+  assert.deepEqual((await profile()).memberships.map(({ tenantId }) => tenantId), [first, second]);
+
+  await userRef.update({ tenantIds: [first, second, ...Array.from({ length: 18 }, (_, i) => `fixture_${i}`)] });
+  assert.equal((await create(person, "Capped Agency", 429)).error, "agency_limit_reached");
 });

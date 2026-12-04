@@ -1,3 +1,4 @@
+import { workspaceHeaders } from "./workspace-tenant";
 import type { AmsMember, ConnectedAppAccessRule } from "@openams/contracts";
 import { AgencyRequestError, announceSessionEnded } from "./model";
 
@@ -16,6 +17,7 @@ export interface IdentityMembership {
   active: boolean;
   agencyName: string;
 }
+type AgencyAccess = { state: "pending" | "active" | "read_only" | "suspended"; message: string | null };
 export interface IdentityMe {
   uid: string;
   email: string;
@@ -28,15 +30,16 @@ export interface IdentityMe {
   /** Terms whoever creates an agency accepts on its behalf (AMS_TERMS_URL / AMS_TERMS_VERSION). */
   terms?: { url: string; version: string } | null;
   /** External access control (null when the deployment doesn't use it). */
-  access?: {
-    state: "pending" | "active" | "read_only" | "suspended";
-    message: string | null;
+  access?: AgencyAccess & {
     /** This agency's connected-app rules; null: the deployment's as registered. */
     apps?: ConnectedAppAccessRule[] | null;
     /** Stored rules can't be read: every connected app is off until they are replaced. */
     appsUnavailable?: boolean;
   } | null;
   membership: IdentityMembership | null;
+  activeTenantId?: string | null;
+  memberships?: { tenantId: string; agencyName: string; role: IdentityRole; access: AgencyAccess }[];
+  freeAppIds?: string[];
   pendingInvitations: {
     id: string;
     agencyName: string;
@@ -64,11 +67,14 @@ export function canAssignRole(actor: IdentityRole, target: IdentityRole) {
 export async function identityRequest<T>(
   path: string,
   body?: unknown,
+  signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(`/api/identity/${path}`, {
+  const route = path === "active-tenant" ? "/api/auth/active-tenant" : `/api/identity/${path}`;
+  const response = await fetch(route, {
+    signal,
     method: body === undefined ? "GET" : "POST",
     headers:
-      body === undefined ? undefined : { "Content-Type": "application/json" },
+      path === "me" ? undefined : workspaceHeaders(body === undefined ? undefined : { "Content-Type": "application/json" }),
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   });
