@@ -524,7 +524,7 @@ function ProfileEditor({
       }}
     >
       <DialogContent
-        data-brand="relay"
+        data-brand="openams"
         className="agency-dialog account-profile-dialog"
       >
         <DialogHeader>
@@ -816,7 +816,7 @@ function ConsolidationReview({
       }}
     >
       <DialogContent
-        data-brand="relay"
+        data-brand="openams"
         className="agency-dialog account-profile-dialog"
       >
         <DialogHeader>
@@ -978,7 +978,7 @@ function UndoConsolidation({
       }}
     >
       <DialogContent
-        data-brand="relay"
+        data-brand="openams"
         className="agency-dialog account-profile-dialog"
       >
         <DialogHeader>

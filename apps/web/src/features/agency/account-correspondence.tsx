@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Download, Mail, Paperclip, Upload } from "lucide-react";
 import {
   Dialog,
@@ -26,45 +26,6 @@ type FilingContext = {
   session: AgencySession;
   saved: (records: AmsRecord[]) => void;
 };
-export const EmailFilingContext = createContext<FilingContext | null>(null);
-export function NativeEmailFilingButton({
-  leadId,
-  messageId,
-}: {
-  leadId: string;
-  messageId: string;
-}) {
-  const context = useContext(EmailFilingContext);
-  const [open, setOpen] = useState(false);
-  if (
-    !context?.session.originalEmailFilingEnabled ||
-    !context.session.writableKinds.includes("correspondence")
-  )
-    return null;
-  const already = context.book.correspondence?.some(
-    (r) =>
-      (r as AmsRecord<"correspondence">).data.sourceMessageId === messageId,
-  );
-  return (
-    <>
-      <button
-        className="agency-button"
-        disabled={already}
-        onClick={() => setOpen(true)}
-      >
-        <Mail size={14} />
-        {already ? "Filed in agency account" : "File email in account"}
-      </button>
-      {open && (
-        <EmailFilingDialog
-          {...context}
-          source={{ leadId, messageId }}
-          close={() => setOpen(false)}
-        />
-      )}
-    </>
-  );
-}
 export function AccountCorrespondence({
   account,
   book,
@@ -101,12 +62,12 @@ export function AccountCorrespondence({
         )}
       </div>
       {!rows.length ? (
-        <p className="account-relay-note">
+        <p className="account-detail-note">
           File an original email to keep its message and attachments with this
           account. Everyone with account access can read filed correspondence.
         </p>
       ) : (
-        <div className="account-relay-list">
+        <div className="account-detail-list">
           {rows.slice(0, 8).map((row) => (
             <article key={row.id}>
               <div>
@@ -140,7 +101,7 @@ export function AccountCorrespondence({
         </div>
       )}
       {rows.length > 8 && (
-        <p className="account-relay-note">
+        <p className="account-detail-note">
           Recent 8 of {rows.length} filed emails. Search this account or use All
           records to see the full correspondence history.
         </p>
@@ -162,10 +123,8 @@ export function EmailFilingDialog({
   book,
   saved,
   close,
-  source,
 }: FilingContext & {
   close: () => void;
-  source?: { leadId: string; messageId: string };
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [policyId, setPolicyId] = useState("");
@@ -179,7 +138,7 @@ export function EmailFilingDialog({
   async function submit() {
     if (flight.current) return;
     if (!pending.current) {
-      if (!consent || (!source && !file)) {
+      if (!consent || !file) {
         setError(
           "Choose an original email and confirm sharing it with your agency.",
         );
@@ -192,20 +151,6 @@ export function EmailFilingDialog({
         direction,
         shareWithAgency: true,
       };
-      if (source)
-        pending.current = {
-          path: "correspondence/file",
-          init: {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              ...filing,
-              ...source,
-              accountId: account.id,
-            }),
-          },
-        };
-      else {
         const query = new URLSearchParams({
           commandId: filing.commandId,
           expectedVersion: filing.expectedVersion,
@@ -219,12 +164,11 @@ export function EmailFilingDialog({
             method: "POST",
             headers: {
               "Content-Type": "application/octet-stream",
-              "x-file-name": encodeURIComponent(file!.name),
+              "x-file-name": encodeURIComponent(file.name),
             },
-            body: file!,
+            body: file,
           },
         };
-      }
     }
     flight.current = true;
     setBusy(true);
@@ -266,7 +210,7 @@ export function EmailFilingDialog({
     >
       <DialogContent
         className="agency-dialog account-profile-dialog agency-email-filing"
-        data-brand="relay"
+        data-brand="openams"
       >
         <DialogHeader>
           <DialogTitle>File email in {account.data.name}</DialogTitle>
@@ -285,7 +229,6 @@ export function EmailFilingDialog({
             className="account-profile-form"
             disabled={busy || uncertain}
           >
-            {!source && (
               <label>
                 Original email (.eml)
                 <input
@@ -300,7 +243,6 @@ export function EmailFilingDialog({
                   with up to 30 attachments.
                 </span>
               </label>
-            )}
             <label>
               Policy term
               <select
@@ -325,7 +267,6 @@ export function EmailFilingDialog({
                   ))}
               </select>
             </label>
-            {!source && (
               <label>
                 Direction
                 <select
@@ -338,7 +279,6 @@ export function EmailFilingDialog({
                   <option value="outbound">Sent</option>
                 </select>
               </label>
-            )}
             <label className="agency-email-consent">
               <input
                 type="checkbox"
@@ -356,7 +296,7 @@ export function EmailFilingDialog({
             <button
               className="agency-button primary"
               type="submit"
-              disabled={!consent || (!source && !file)}
+              disabled={!consent || !file}
             >
               <Mail size={15} />
               {busy ? "Filing email…" : "File original email"}
@@ -410,11 +350,11 @@ export function CorrespondenceDetail({
           {d.messageAt ? dateLabel(d.messageAt) : "Not recorded in source"}
         </dd>
       </dl>
-      <div className="account-relay-message-body">
+      <div className="account-detail-message-body">
         {d.body || "No readable text preview. Download the original email to review it."}
       </div>
       {d.bodyTruncated && (
-        <p className="account-relay-note">
+        <p className="account-detail-note">
           This preview was shortened. Download the original email to review the
           complete message.
         </p>
@@ -438,17 +378,15 @@ export function CorrespondenceDetail({
         })}
       </div>
       {!!d.unextractedAttachments.length && (
-        <p className="account-relay-note">
+        <p className="account-detail-note">
           These attachments remain inside the original email because their
           format could not be extracted as a supported document:{" "}
           {d.unextractedAttachments.join(", ")}.
         </p>
       )}
-      <p className="account-relay-note">
+      <p className="account-detail-note">
         Filed {dateLabel(d.filedAt)} ·{" "}
-        {d.source === "relay_mailbox"
-          ? "Original captured in Relay"
-          : d.source === "gmail"
+        {d.source === "gmail"
             ? "Original imported from Gmail"
           : d.source === "microsoft365"
             ? "Original imported from Microsoft 365"

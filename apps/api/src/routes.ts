@@ -48,18 +48,7 @@ export interface AmsRouterDependencies {
   workspaceName: (tenantId: string) => Promise<string>;
   certificateTemplates?: (tenantId: string) => Promise<string[]>;
   timeZone?: (tenantId: string) => Promise<string>;
-  /** A Relay workspace is connected (quoting, assistant). This does not attest to provider connection health. */
-  relayWorkspaceEnabled?: boolean;
   authorizeScheduler?: (request: Request, tenantId: string) => Promise<boolean>;
-  /** Relay extension: reads an original email from the connected Relay mailbox for filing. */
-  originalEmail?: (
-    request: Request,
-    input: { accountIds: string[]; leadId: string; messageId: string },
-  ) => Promise<{
-    bytes: Buffer;
-    filename: string;
-    direction: "inbound" | "outbound";
-  }>;
   /** Team chat and presence. Without it the workspace hides chat. */
   chat?: AmsChatStore;
   mailboxes?: {
@@ -211,9 +200,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         defaultOwnerId: setup?.data.defaultOwnerId ?? null,
         demoAvailable: Boolean(deps.demo),
         demo: deps.demo?.info(actor.tenantId) ?? null,
-        relayWorkspaceEnabled: deps.relayWorkspaceEnabled === true,
         chatEnabled: Boolean(deps.chat),
-        originalEmailFilingEnabled: Boolean(deps.originalEmail),
         mailboxReviewEnabled: Boolean(deps.mailboxes),
         formsEnabled: Boolean(deps.forms),
         formPublishingEnabled: Boolean(deps.forms && deps.forms.publishing !== false),
@@ -309,52 +296,6 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         filing,
         filename,
         bytes: request.body,
-        repository: deps.repository(),
-        files: deps.files,
-        service: service(),
-      });
-      response.status(result.replayed ? 200 : 201).json(result);
-    }),
-  );
-  router.post(
-    "/ams/correspondence/file",
-    handle(async (request, response, actor) => {
-      if (!amsCanWrite(actor.role, "correspondence"))
-        throw new AmsError(
-          403,
-          "permission_denied",
-          "Your role cannot file correspondence.",
-        );
-      if (!deps.originalEmail)
-        throw new AmsError(
-          503,
-          "mailbox_unavailable",
-          "Mailbox filing is unavailable in this workspace. You can file an exported .eml.",
-        );
-      const { accountId, leadId, messageId, ...filing } = parseAms(
-        EmailFilingInput.extend({
-          accountId: AmsId,
-          leadId: AmsId,
-          messageId: AmsId,
-        }).strict(),
-        request.body,
-      );
-      const accountIds = await accountScope(
-        deps.repository(),
-        actor.tenantId,
-        accountId,
-      );
-      const email = await deps.originalEmail(request, {
-        accountIds,
-        leadId,
-        messageId,
-      });
-      const result = await fileOriginalEmail({
-        actor,
-        accountId,
-        filing,
-        ...email,
-        source: { leadId, messageId, direction: email.direction },
         repository: deps.repository(),
         files: deps.files,
         service: service(),

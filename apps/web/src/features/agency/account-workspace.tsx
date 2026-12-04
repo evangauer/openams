@@ -48,15 +48,8 @@ import { AccountWorkflowLauncher } from "./account-workflows";
 import { AccountProfile } from "./account-profile";
 import { AccountCorrespondence } from "./account-correspondence";
 import { ReminderQueue } from "./task-follow-up";
-import { AccountRelay } from "./account-relay";
 import { useAccountCommand } from "./account-command";
 import { useAccountDraft } from "./account-drafts";
-import {
-  RelayAccountMark,
-  RelayAskButton,
-  RelayContactChips,
-  RelayPolicies,
-} from "./themes/relay-account";
 import {
   dateLabel,
   human,
@@ -337,7 +330,6 @@ export function AccountWorkspace({
   return (
     <div className="account-workspace">
       <header className="account-heading">
-        <RelayAccountMark />
         <div className="account-identity">
           <div>
             <h1>{d.name}</h1>
@@ -352,10 +344,8 @@ export function AccountWorkspace({
               .filter(Boolean)
               .join(" / ") || "Your client relationship, in one place."}
           </p>
-          <RelayContactChips account={account} />
         </div>
         <div className="account-heading-actions">
-          <RelayAskButton account={account} session={session} />
           {session.writableKinds.includes("accounts") && (
             <button
               className="agency-button quiet"
@@ -577,19 +567,6 @@ export function AccountWorkspace({
                 />
               </Section>
               {people("account-mobile-people")}
-              {session.readableKinds.includes("policies") && (
-                <RelayPolicies
-                  records={(scoped.policies || []) as AmsRecord<"policies">[]}
-                  renewals={scoped.renewals || []}
-                  date={date}
-                  open={open}
-                  add={
-                    session.writableKinds.includes("policies")
-                      ? () => create("policies")
-                      : undefined
-                  }
-                />
-              )}
               {coverage}
               {openWork.length > 0 && (
                 <div className="account-related-grid">
@@ -689,15 +666,6 @@ export function AccountWorkspace({
               saved={saved}
               open={open}
             />
-            {session.relayWorkspaceEnabled && (
-              <AccountRelay
-                account={account}
-                saved={saved}
-                accountId={account.id}
-                book={book}
-                session={session}
-              />
-            )}
           </div>
         ) : tab === "files" ? (
           <div className="account-single-column">

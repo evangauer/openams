@@ -186,7 +186,6 @@ export function AgencyEditor({
   close,
   saved,
   openAccount,
-  brand = "relay",
 }: {
   intent: EditIntent;
   book: Book;
@@ -195,7 +194,6 @@ export function AgencyEditor({
   saved: (records: AmsRecord[]) => void;
   /** Leaves the dialog for an account: a search match, or one just created. */
   openAccount?: (id: string) => void;
-  brand?: "relay" | "openams";
 }) {
   const action = intent.action || (intent.record ? "update" : "create");
   const scopedAccount = book.accounts?.find(
@@ -570,7 +568,7 @@ export function AgencyEditor({
     >
       <DialogContent
         className="agency-dialog"
-        data-brand={brand}
+        data-brand="openams"
         showClose={!busy && !uncertain}
       >
         <DialogHeader>

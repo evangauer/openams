@@ -7,7 +7,7 @@ import { SMS_SIGNIN_META, runtimeSmsSignin } from "@/lib/auth-methods";
 import "./globals.css";
 
 // Typefaces for the design takes under review: Plus Jakarta Sans (broker portal),
-// DM Sans (Relay) and Instrument Sans (the OpenAMS brand). All SIL Open Font License.
+// DM Sans and Instrument Sans (the OpenAMS brand). All SIL Open Font License.
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
   variable: "--font-jakarta",
