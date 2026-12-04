@@ -1,7 +1,7 @@
 import "server-only";
 import { AmsRoleSchema } from "@openams/contracts";
 import { z } from "zod";
-import type { ConnectedApp } from "../connected-apps";
+export { applyAppRules } from "../connected-apps";
 
 const rules = z.array(z.object({
   id: z.string(), position: z.number().int().min(1).max(128),
@@ -19,13 +19,6 @@ export async function navigationRules(agency: string) {
     redirect: "error", cache: "no-store", signal: AbortSignal.timeout(3000) });
   if (!response.ok) throw new Error("Navigation policy unavailable");
   return rules.parse(await response.json());
-}
-
-export function applyAppRules(apps: ConnectedApp[], policy: z.infer<typeof rules>) {
-  return apps.map(app => {
-    const rule = policy.find(entry => entry.id === app.id);
-    return rule ? { ...app, position: rule.position, roles: app.roles.filter(role => rule.roles.includes(role)) } : app;
-  });
 }
 
 export const verifiedIdentity = z.object({

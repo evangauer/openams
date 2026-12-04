@@ -30,3 +30,10 @@ export function parseConnectedApps(raw: string | undefined, appUrl: string | und
     return { ...entry, url: url.href, origin: url.origin };
   });
 }
+
+export function applyAppRules(apps: ConnectedApp[], policy: { id: string; position: number; roles: AmsRole[] }[]) {
+  return apps.map(app => {
+    const rule = policy.find(entry => entry.id === app.id);
+    return rule ? { ...app, position: rule.position, roles: app.roles.filter(role => rule.roles.includes(role)) } : app;
+  });
+}
