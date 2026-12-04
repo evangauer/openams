@@ -143,7 +143,7 @@ export function StatementImport({
         if (!open && !busy && !mutation.busy && !mutation.uncertain) close();
       }}
     >
-      <DialogContent data-brand="relay" className="agency-dialog">
+      <DialogContent data-brand="openams" className="agency-dialog">
         <DialogHeader>
           <DialogTitle>Review a carrier statement</DialogTitle>
           <DialogDescription>

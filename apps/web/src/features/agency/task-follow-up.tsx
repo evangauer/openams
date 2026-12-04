@@ -58,7 +58,7 @@ export function TaskFollowUp({
         )}
       </div>
       {!editing ? (
-        <p className="account-relay-note">
+        <p className="account-detail-note">
           {task.data.followUp?.reminderDaysBefore !== null &&
           task.data.followUp?.reminderDaysBefore !== undefined
             ? `Remind owner ${task.data.followUp.reminderDaysBefore === 0 ? "on the due date" : `${task.data.followUp.reminderDaysBefore} days before`}. `
@@ -341,13 +341,13 @@ export function ReminderQueue({
           </button>
         </div>
       </div>
-      <p className="account-relay-note">
+      <p className="account-detail-note">
         {scheduled} scheduled · In-app follow-ups
         {manager ? " · Review blocked reminders here." : "."}
       </p>
       {error && <p role="alert">{error}</p>}
       {!active.length && (
-        <p className="account-relay-note">
+        <p className="account-detail-note">
           No reminders need your attention. Set follow-ups on a task to bring it
           back here.
         </p>
@@ -374,7 +374,7 @@ export function ReminderQueue({
         </div>
       )}
       {active.length > 50 && (
-        <p className="account-relay-note">
+        <p className="account-detail-note">
           Showing the first 50 reminders. Complete or dismiss reviewed items to
           work through the queue.
         </p>

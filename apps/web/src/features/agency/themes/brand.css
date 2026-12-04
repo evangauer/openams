@@ -35,7 +35,6 @@ html[data-theme="brand"] {
   --s-warn-soft: #fcefd6;
   --s-danger: #b42318;
   --s-danger-soft: #fbe9e7;
-  --s-relay: #e0937c;
   --s-on-dark: #f6f5f1;
   --s-on-dark-muted: #c9cbd0;
   --s-dark-line: #3a3e47;
@@ -70,7 +69,6 @@ html[data-theme="brand"][data-scheme="dusk"] {
   --s-warn-soft: #fbe6cc;
   --s-danger: #b3342b;
   --s-danger-soft: #fbe6e3;
-  --s-relay: #f2a08f;
   --s-on-dark: #fbefe7;
   --s-on-dark-muted: #dcc8d6;
   --s-dark-line: #4d355e;
@@ -105,7 +103,6 @@ html[data-theme="brand"][data-scheme="prairie"] {
   --s-warn-soft: #f7ead0;
   --s-danger: #a3271c;
   --s-danger-soft: #f8e4e1;
-  --s-relay: #e8b86a;
   --s-on-dark: #f2f0e6;
   --s-on-dark-muted: #c6cbbf;
   --s-dark-line: #3b4a40;
@@ -140,7 +137,6 @@ html[data-theme="brand"][data-scheme="lakeshore"] {
   --s-warn-soft: #fcefd6;
   --s-danger: #b42318;
   --s-danger-soft: #fbe9e7;
-  --s-relay: #f0a483;
   --s-on-dark: #f3f2ee;
   --s-on-dark-muted: #c3ccd6;
   --s-dark-line: #2f4560;
@@ -175,7 +171,6 @@ html[data-theme="brand"][data-scheme="twilight"] {
   --s-warn-soft: #fbe6cc;
   --s-danger: #b3342b;
   --s-danger-soft: #fbe6e3;
-  --s-relay: #e0937c;
   --s-on-dark: #f6f0fb;
   --s-on-dark-muted: #d3c7e2;
   --s-dark-line: #4a3570;
@@ -280,14 +275,12 @@ html[data-theme="brand"] .agency-dialog {
 html[data-theme="brand"] :focus-visible {
   outline-color: var(--s-link);
 }
-html[data-theme="brand"] .agency-demo-banner :focus-visible,
-html[data-theme="brand"] .agency-connection :focus-visible {
+html[data-theme="brand"] .agency-demo-banner :focus-visible {
   outline-color: var(--s-on-dark-accent);
 }
 
 /* Accent fills take the scheme's on-accent text: dark on saffron and sunset orange,
    white on barn red and lake blue. */
-html[data-theme="brand"] .agency-connection a,
 html[data-theme="brand"] .agency-bootstrap-demo .agency-button,
 html[data-theme="brand"] .portal-team .portal-avatar[data-tone="2"] {
   color: var(--s-on-accent);
@@ -327,10 +320,6 @@ html[data-theme="brand"] .account-people li > svg {
 html[data-theme="brand"] .agency-button.primary:hover {
   border-color: var(--s-ink2);
   background: var(--s-ink2);
-}
-/* The Relay card is the one place the Relay color appears. */
-html[data-theme="brand"] .agency-connection > svg {
-  color: var(--s-relay);
 }
 
 /* ================================================================ appearance setting */
@@ -444,31 +433,6 @@ html[data-theme="brand"] .agency-demo-banner.public .agency-demo-link:hover {
   background: var(--s-accent-hover);
 }
 
-/* ================================================================ Relay card */
-
-/* Relay's own mark on Relay's solid clay (white text at 5.2:1). */
-html[data-theme="brand"] .agency-connection {
-  background: #a7553c;
-  color: #ffffff;
-  box-shadow: 0 16px 34px -16px rgba(143, 70, 48, 0.6);
-}
-html[data-theme="brand"] .agency-connection > svg {
-  display: none;
-}
-html[data-theme="brand"] .agency-connection::before {
-  content: "";
-  flex-shrink: 0;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  background: url("/brand/relay-mark.png") center / cover no-repeat;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
-}
-html[data-theme="brand"] .agency-connection small {
-  color: #ffffff;
-  opacity: 1;
-}
-
 /* ================================================================ account heading */
 
 /* Edit account is plain text beside the Add button, so the page has one clear action. */
@@ -505,9 +469,6 @@ html[data-theme="brand"] .account-tabbar .account-search-bar .agency-search {
 }
 
 /* ================================================================ person */
-
-/* With no top bar, the signed-in person sits under the Relay card, past a divider.
-   It opens Settings, as the top bar's account chip did in the broker portal take. */
 html[data-theme="brand"] .agency-person {
   display: flex;
   gap: 12px;

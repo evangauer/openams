@@ -2,7 +2,6 @@
 
 import type { ConnectedApp } from "@/lib/connected-apps";
 import { ConnectedAppPage } from "./connected-app-page";
-import Link from "next/link";
 import {
   useCallback,
   useEffect,
@@ -40,7 +39,6 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Lightbulb,
   Users,
   UsersRound,
@@ -92,11 +90,6 @@ import {
   PortalStatusTabs,
   PortalTopActions,
 } from "./themes/portal-parts";
-import {
-  RelayAgents,
-  RelayAssistantCard,
-  RelayTopbar,
-} from "./themes/relay-shell";
 import { BrandNav, BrandSchemePicker, BrandSidebarSettings, type NavItem } from "./themes/brand-parts";
 import { actionLabels } from "./fields";
 import {
@@ -123,7 +116,6 @@ import "./workspace.css";
 import "./account-workspace.css";
 // Design takes load last so they override the base styles they are scoped over.
 import "./themes/portal.css";
-import "./themes/relay.css";
 import "./themes/brand.css";
 import "./picker.css";
 import "./team-chat.css";
@@ -328,9 +320,7 @@ export function AgencyWorkspace({
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
-  // The Relay design take reuses the built-in Relay skin; every other take is OpenAMS.
   const theme = useAgencyTheme();
-  const brand: "openams" | "relay" = theme === "relay" ? "relay" : "openams";
   const [intent, setIntent] = useState<EditIntent | null>(null);
   const [selected, setSelected] = useState<AmsRecord | null>(null);
   const [message, setMessage] = useState("");
@@ -735,7 +725,7 @@ export function AgencyWorkspace({
     >
       <div
         className="agency-app"
-        data-brand={brand}
+        data-brand="openams"
         data-connected-app={activeApp ? "" : undefined}
         data-navigation-collapsed={activeApp && navigationCollapsed ? "" : undefined}
       >
@@ -749,13 +739,7 @@ export function AgencyWorkspace({
             </span>
             <span>
               OpenAMS
-              <small>
-                {brand === "openams"
-                  ? "Agency management"
-                  : session.relayWorkspaceEnabled
-                    ? "in Relay"
-                    : "Agency workspace"}
-              </small>
+              <small>Agency management</small>
             </span>
           </button>
           {activeApp && (
@@ -834,26 +818,7 @@ export function AgencyWorkspace({
               ))}
             </nav>
           )}
-          {brand === "relay" && <RelayAgents session={session} />}
           <div className="agency-sidebar-bottom">
-            {brand === "relay" && (
-              <div className="agency-connection">
-                <Sparkles size={16} />
-                <span>
-                  Relay quoting
-                  <small>
-                    {local
-                      ? "Connect in your live workspace"
-                      : "Your existing quoting workspace"}
-                  </small>
-                </span>
-                {session.relayWorkspaceEnabled && (
-                  <Link href="/" aria-label="Open Relay quoting">
-                    <ArrowRight size={16} />
-                  </Link>
-                )}
-              </div>
-            )}
             <button
               className="agency-person"
               title={session.actor.name}
@@ -903,26 +868,6 @@ export function AgencyWorkspace({
               person sits at the foot of the sidebar. */}
           {theme !== "brand" && !activeApp && (
             <header className="agency-topbar">
-              {brand === "relay" && (
-                <RelayTopbar
-                  view={view}
-                  title={
-                    nav.find((item) => item.view === view)?.label ||
-                    (view === "settings" ? "Settings" : titles[view as AmsKind])
-                  }
-                  inAccount={Boolean(account)}
-                  session={session}
-                  book={book}
-                  loading={loading}
-                  navigate={navigate}
-                  refresh={() => void refresh()}
-                  addAccount={
-                    session.writableKinds.includes("accounts")
-                      ? () => setIntent({ kind: "accounts" })
-                      : undefined
-                  }
-                />
-              )}
               <div>
                 {account ? (
                   <button
@@ -1299,7 +1244,7 @@ export function AgencyWorkspace({
           {!activeApp && (
             <footer className="agency-workspace-footer">
               <span>
-                {brand === "openams" ? "OpenAMS" : "Relay"} · Agency workspace
+                OpenAMS · Agency workspace
               </span>
               <span>Every save has a history.</span>
             </footer>
@@ -1308,7 +1253,6 @@ export function AgencyWorkspace({
         {selected && (
           <RecordDetail
             key={`${selected.kind}:${selected.id}`}
-            brand={brand}
             drawer={view === "accounts" && Boolean(account)}
             record={selected}
             book={book}
@@ -1334,7 +1278,6 @@ export function AgencyWorkspace({
         )}
         {intent && (
           <AgencyEditor
-            brand={brand}
             key={`${intent.kind}:${intent.record?.id || "new"}:${intent.action || "edit"}`}
             intent={intent}
             book={book}
@@ -1484,15 +1427,6 @@ function AccountHeader({
           </div>
         </div>
         <div className="agency-toolbar-spacer" />
-        {session.relayWorkspaceEnabled && (
-          <Link
-            className="agency-button"
-            href={`/accounts?accountId=${encodeURIComponent(account.id)}`}
-          >
-            Open Relay account
-            <ArrowRight size={14} />
-          </Link>
-        )}
         {session.writableKinds.includes("accounts") && (
           <button className="agency-button" onClick={edit}>
             Edit account
@@ -1608,7 +1542,6 @@ function HomeView({
           </button>
         </div>
       )}
-      <RelayAssistantCard session={session} />
       <ReminderQueue book={book} session={session} saved={saved} open={open} />
       {dueChanges.length > 0 && (
         <div className="agency-alert" role="status">
@@ -2065,7 +1998,6 @@ function editable(record: AmsRecord, session: AgencySession) {
 }
 function RecordDetail({
   drawer = false,
-  brand,
   record,
   book,
   session,
@@ -2075,7 +2007,6 @@ function RecordDetail({
   open,
 }: {
   drawer?: boolean;
-  brand: "relay" | "openams";
   record: AmsRecord;
   book: Book;
   session: AgencySession;
@@ -2155,7 +2086,7 @@ function RecordDetail({
       }}
     >
       <DialogContent
-        data-brand={brand}
+        data-brand="openams"
         className={`agency-dialog agency-detail${drawer ? " account-record-drawer" : ""}`}
         onCloseAutoFocus={(event) => {
           event.preventDefault();

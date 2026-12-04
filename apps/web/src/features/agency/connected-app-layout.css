@@ -89,7 +89,7 @@
     padding-inline: 0;
   }
 
-  .agency-app[data-navigation-collapsed] .agency-sidebar :is(.agency-org, .agency-connection, .relay-rail, .brand-nav-label, .brand-unpin, .brand-tools-chevron, .agency-person > svg) {
+  .agency-app[data-navigation-collapsed] .agency-sidebar :is(.agency-org, .brand-nav-label, .brand-unpin, .brand-tools-chevron, .agency-person > svg) {
     display: none;
   }
 

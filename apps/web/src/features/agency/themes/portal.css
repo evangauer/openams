@@ -109,8 +109,7 @@ html:is([data-theme="portal"], [data-theme="brand"]) :focus-visible {
   outline-offset: 2px;
   box-shadow: var(--shadow-focus);
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-demo-banner :focus-visible,
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-connection :focus-visible {
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-demo-banner :focus-visible {
   outline-color: var(--portal-cta);
 }
 html:is([data-theme="portal"], [data-theme="brand"]) ::selection {
@@ -276,47 +275,6 @@ html:is([data-theme="portal"], [data-theme="brand"])[data-portal-tasks="none"] .
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-sidebar-bottom {
   padding: 14px 20px 0;
-}
-/* The Relay connection becomes the portal's coloured promo card. */
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-connection {
-  position: relative;
-  gap: 12px;
-  padding: 16px 16px 16px 18px;
-  border: 0;
-  border-radius: 14px;
-  background: var(--portal-promo);
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.3;
-  box-shadow: 0 16px 34px -16px rgba(var(--portal-shadow-rgb), 0.55);
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-connection > svg {
-  flex-shrink: 0;
-  color: var(--portal-cta);
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-connection > span {
-  flex: 1;
-  min-width: 0;
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-connection small {
-  margin-top: 3px;
-  font-size: 12px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.8);
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-connection a {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--portal-cta);
-  color: var(--portal-navy);
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-connection a:hover {
-  background: var(--portal-cta-hover);
 }
 /* The account chip in the top bar replaces the sidebar's person block. */
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-person {
@@ -1612,11 +1570,10 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-follow-up {
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-follow-up > .account-section-heading {
   padding: 0 0 10px;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-follow-up > .account-relay-note,
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-email-detail .account-relay-note {
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-follow-up > .account-detail-note, html:is([data-theme="portal"], [data-theme="brand"]) .agency-email-detail .account-detail-note {
   padding: 0;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-email-detail .account-relay-note {
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-email-detail .account-detail-note {
   margin-top: 16px;
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-email-detail {
@@ -2267,15 +2224,14 @@ html:is([data-theme="portal"], [data-theme="brand"]) .account-section-caption {
   color: var(--portal-muted);
   font-size: 13px;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .account-empty,
-html:is([data-theme="portal"], [data-theme="brand"]) .account-relay-note {
+html:is([data-theme="portal"], [data-theme="brand"]) .account-empty, html:is([data-theme="portal"], [data-theme="brand"]) .account-detail-note {
   color: var(--portal-muted);
   font-size: 14px;
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .account-empty {
   padding: 4px 24px 22px;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .account-relay-note {
+html:is([data-theme="portal"], [data-theme="brand"]) .account-detail-note {
   padding: 4px 24px 14px;
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .account-show-more {
@@ -2660,14 +2616,10 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-reminder-row p {
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-reminder-queue h2 svg {
   color: var(--portal-teal);
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .account-relay-list article {
+html:is([data-theme="portal"], [data-theme="brand"]) .account-detail-list article {
   padding: 16px 24px;
   border-top-color: var(--portal-hairline);
   font-size: 14.5px;
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .account-relay-controls {
-  padding: 12px 24px;
-  font-size: 13.5px;
 }
 
 /* ================================================================ audit, reports, settings */
@@ -3422,8 +3374,7 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
   html:is([data-theme="portal"], [data-theme="brand"]) .account-table-scroll {
     padding-inline: 10px;
   }
-  html:is([data-theme="portal"], [data-theme="brand"]) .account-empty,
-  html:is([data-theme="portal"], [data-theme="brand"]) .account-relay-note {
+  html:is([data-theme="portal"], [data-theme="brand"]) .account-empty, html:is([data-theme="portal"], [data-theme="brand"]) .account-detail-note {
     padding-inline: 16px;
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .account-profile > header,

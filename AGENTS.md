@@ -4,9 +4,9 @@ This repository will be public. Treat everything you commit as published.
 
 - **Fictional data only.** Never copy real client, policy, carrier, prospect or
   agency names or records into code, fixtures, docs, screenshots or commit
-  messages. This includes names from private Get Talky or Relay material.
-- **No private Relay internals.** OpenAMS connects to Relay through public,
-  documented APIs. Do not copy Relay-internal code, hostnames, credentials or
+  messages. This includes names from private partner material.
+- **No private integration internals.** Connect external apps through public,
+  documented APIs. Do not copy private code, hostnames, credentials or
   operational notes into this repository without an explicit decision to open them.
 - **No control features.** OpenAMS is the AMS an agency uses. By default a deployment
   serves one agency; the optional open sign-up mode (`AMS_SIGNUP=open`) lets one

@@ -51,12 +51,6 @@ is built to be:
 - **Low cost.** Self-hosting has no license fee. [OpenAMS Cloud](https://openams.com/pricing) is the hosted version run by the maintainers, for agencies that don't want to run servers.
 - **Built to connect.** It will have a documented API and webhooks, so carriers, raters and AI tools can work with your book without a partner program.
 
-## Works with Relay
-
-OpenAMS is the system of record. [Relay](https://relayins.com) is an optional AI
-layer from the same team. It handles quoting, email filing and an assistant on top
-of your accounts. OpenAMS works fully without Relay, and connections stay opt-in.
-
 ## Try it locally
 
 You need Node.js 24.22.1 or a newer Node 24 release (`nvm use` reads `.nvmrc`).
