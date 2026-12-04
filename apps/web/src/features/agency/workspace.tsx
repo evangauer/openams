@@ -97,7 +97,7 @@ import {
   RelayAssistantCard,
   RelayTopbar,
 } from "./themes/relay-shell";
-import { BrandNav, BrandSchemePicker } from "./themes/brand-parts";
+import { BrandNav, BrandSchemePicker, BrandSidebarSettings, type NavItem } from "./themes/brand-parts";
 import { actionLabels } from "./fields";
 import {
   AgencyRequestError,
@@ -291,6 +291,11 @@ export function AgencyWorkspace({
     sidebarItems.splice(index, 0, {view: `app/${app.id}`, label: app.label, icon: Layers3});
     lastIndex = index;
   }
+  // Everything this person can open, for the sidebar they arrange themselves (Settings).
+  const sidebarChoices: NavItem[] = [
+    ...visibleNavigation.map(({view, label, icon}) => ({view: String(view), label, icon})),
+    ...allowedApps.map(app => ({view: `app/${app.id}`, label: app.label, icon: Layers3, app: true, position: app.position})),
+  ];
   const activeApp = path === "app" ? allowedApps.find(app => app.id === accountId) : undefined;
   const [navigationCollapsed, setNavigationCollapsed] = useState(false);
   useEffect(() => {
@@ -778,8 +783,7 @@ export function AgencyWorkspace({
           </div>
           {theme === "brand" ? (
             <BrandNav
-              slots={placedApps.map(app => ({ view: `app/${app.id}`, label: app.label, icon: Layers3, position: app.position! }))}
-              items={visibleNavigation}
+              items={sidebarChoices}
               isCurrent={(target) => activeApp ? target === `app/${activeApp.id}` :
                 view === target || (target === "financials" && financeKinds.includes(view as AmsKind))}
               navigate={navigate}
@@ -819,7 +823,7 @@ export function AgencyWorkspace({
                 ))}
             </nav>
           )}
-          {allowedApps.some(app => app.position === undefined) && (
+          {theme !== "brand" && allowedApps.some(app => app.position === undefined) && (
             <nav aria-label="Connected apps">
               {allowedApps.filter(app => app.position === undefined).map(app => (
                 <button key={app.id} aria-current={activeApp?.id === app.id ? "page" : undefined}
@@ -1049,6 +1053,7 @@ export function AgencyWorkspace({
                 saved={saved}
                 navigate={navigate}
                 openImport={() => setImporting(true)}
+                sidebarChoices={sidebarChoices}
               />
             ) : view === "accounts" &&
               account &&
@@ -2807,12 +2812,14 @@ function Settings({
   saved,
   navigate,
   openImport,
+  sidebarChoices,
 }: {
   session: AgencySession;
   setup?: AmsRecord<"workspace">;
   saved: (records: AmsRecord[]) => void;
   navigate: (path: string) => void;
   openImport: () => void;
+  sidebarChoices: NavItem[];
 }) {
   const active = session.members.filter((member) => member.active).length;
   return (
@@ -2820,9 +2827,10 @@ function Settings({
       <PageHeader
         eyebrow="WORKSPACE SETTINGS"
         title="Make it your agency."
-        description="Your agency calendar, team and existing book."
+        description="Your sidebar, agency calendar, team and existing book."
       />
       <BrandSchemePicker />
+      <BrandSidebarSettings items={sidebarChoices} />
       <section className="agency-panel agency-settings">
         <h2>Agency details and calendar</h2>
         <p>
