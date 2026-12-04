@@ -2,7 +2,6 @@
 
 import type { ConnectedApp } from "@/lib/connected-apps";
 import { ConnectedAppPage } from "./connected-app-page";
-import Link from "next/link";
 import {
   useCallback,
   useEffect,
@@ -40,7 +39,6 @@ import {
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Lightbulb,
   Users,
   UsersRound,
@@ -741,9 +739,7 @@ export function AgencyWorkspace({
             </span>
             <span>
               OpenAMS
-              <small>
-                Agency management
-              </small>
+              <small>Agency management</small>
             </span>
           </button>
           {activeApp && (

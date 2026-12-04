@@ -144,31 +144,24 @@ export function EmailFilingDialog({
         );
         return;
       }
-      const filing = {
+      const query = new URLSearchParams({
         commandId: crypto.randomUUID(),
         expectedVersion: account.version,
-        policyId: policyId || null,
         direction,
-        shareWithAgency: true,
-      };
-        const query = new URLSearchParams({
-          commandId: filing.commandId,
-          expectedVersion: filing.expectedVersion,
-          direction,
-          shareWithAgency: "true",
-          ...(policyId ? { policyId } : {}),
-        });
-        pending.current = {
-          path: `accounts/${account.id}/emails?${query}`,
-          init: {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/octet-stream",
-              "x-file-name": encodeURIComponent(file.name),
-            },
-            body: file,
+        shareWithAgency: "true",
+        ...(policyId ? { policyId } : {}),
+      });
+      pending.current = {
+        path: `accounts/${account.id}/emails?${query}`,
+        init: {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "x-file-name": encodeURIComponent(file.name),
           },
-        };
+          body: file,
+        },
+      };
     }
     flight.current = true;
     setBusy(true);
@@ -229,20 +222,20 @@ export function EmailFilingDialog({
             className="account-profile-form"
             disabled={busy || uncertain}
           >
-              <label>
-                Original email (.eml)
-                <input
-                  aria-label="Original email (.eml)"
-                  type="file"
-                  accept=".eml,message/rfc822"
-                  required
-                  onChange={(e) => setFile(e.target.files?.[0] || null)}
-                />
-                <span className="account-profile-help">
-                  Export the original message from your mailbox. Maximum 20 MB,
-                  with up to 30 attachments.
-                </span>
-              </label>
+            <label>
+              Original email (.eml)
+              <input
+                aria-label="Original email (.eml)"
+                type="file"
+                accept=".eml,message/rfc822"
+                required
+                onChange={(e) => setFile(e.target.files?.[0] || null)}
+              />
+              <span className="account-profile-help">
+                Export the original message from your mailbox. Maximum 20 MB,
+                with up to 30 attachments.
+              </span>
+            </label>
             <label>
               Policy term
               <select
@@ -267,18 +260,18 @@ export function EmailFilingDialog({
                   ))}
               </select>
             </label>
-              <label>
-                Direction
-                <select
-                  aria-label="Email direction"
-                  value={direction}
-                  onChange={(e) => setDirection(e.target.value)}
-                >
-                  <option value="unknown">Not specified</option>
-                  <option value="inbound">Received</option>
-                  <option value="outbound">Sent</option>
-                </select>
-              </label>
+            <label>
+              Direction
+              <select
+                aria-label="Email direction"
+                value={direction}
+                onChange={(e) => setDirection(e.target.value)}
+              >
+                <option value="unknown">Not specified</option>
+                <option value="inbound">Received</option>
+                <option value="outbound">Sent</option>
+              </select>
+            </label>
             <label className="agency-email-consent">
               <input
                 type="checkbox"
