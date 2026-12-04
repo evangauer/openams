@@ -325,8 +325,7 @@ export function BrandNav({
     </button>
   );
 
-  const buttons = primary.map(navButton);
-  if (chat) buttons.push(<button key="chat"
+  const chatButton = chat && (<button key="chat"
           type="button"
           className="team-chat-nav"
           title="Team chat"
@@ -343,7 +342,7 @@ export function BrandNav({
           <span>Team chat</span>
           {chat.unread() > 0 && <em aria-hidden="true">{chat.unread()}</em>}
         </button>);
-  for (const item of pinned) buttons.push(<div className="brand-nav-pin-row" key={item.view}>
+  const pinnedButton = (item: NavItem) => (<div className="brand-nav-pin-row" key={item.view}>
               {navButton(item)}
               <button
                 type="button"
@@ -354,7 +353,7 @@ export function BrandNav({
                 <PinOff size={14} />
               </button>
             </div>);
-  buttons.push(<div key="tools"
+  const toolsButtonGroup = (<div key="tools"
         className="brand-tools"
         ref={toolsArea}
         onMouseEnter={show}
@@ -380,6 +379,7 @@ export function BrandNav({
         </button>
         {open && !floating && toolsPanel}
       </div>);
+  const buttons = [...primary.map(navButton), ...(chatButton ? [chatButton] : []), ...pinned.map(pinnedButton), toolsButtonGroup];
   let previous = -1;
   for (const slot of [...slots].sort((a, b) => a.position - b.position)) {
     previous = Math.min(buttons.length, Math.max(previous + 1, slot.position - 1));
@@ -387,7 +387,15 @@ export function BrandNav({
   }
   return (
     <nav aria-label="Agency navigation" className="brand-nav">
-      {buttons}
+      {slots.length ? buttons : <>
+        {primary.map(navButton)}
+        {chatButton}
+        {pinned.length > 0 && <div className="brand-nav-pinned">
+          <span className="brand-nav-label">Pinned</span>
+          {pinned.map(pinnedButton)}
+        </div>}
+        {toolsButtonGroup}
+      </>}
       {open && floating && createPortal(toolsPanel, document.body)}
     </nav>
   );

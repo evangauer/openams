@@ -6,7 +6,7 @@ import type { ConnectedApp } from "../connected-apps";
 const rules = z.array(z.object({
   id: z.string(), position: z.number().int().min(1).max(128),
   roles: z.array(AmsRoleSchema),
-})).max(32);
+})).max(64);
 
 export async function navigationRules(agency: string) {
   const endpoint = process.env.AMS_NAVIGATION_POLICY_URL;
