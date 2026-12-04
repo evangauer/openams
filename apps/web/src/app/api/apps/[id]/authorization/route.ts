@@ -9,7 +9,7 @@ const bodySchema = z.strictObject({ grant: z.string().max(640) });
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const settings = connectedAppSettings();
+  const settings = await connectedAppSettings();
   const app = settings?.apps.find((entry) => entry.id === id && entry.authorization);
   const api = firebaseApiUrl();
   if (!settings || !app || !api) return refuse(404, "Connected app authorization unavailable.");

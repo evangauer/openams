@@ -1,12 +1,13 @@
-// Connected app registration (AMS_APPS) and per-agency rules, shared by the web and API
-// processes so both apply the same checks. docs/connected-apps.md
+// Connected app registration (AMS_APPS, or a list an outside system sets when
+// AMS_APPS_SOURCE=external) and per-agency rules, shared by the web and API processes
+// so both apply the same checks. docs/connected-apps.md
 import { AmsRoleSchema, type AmsRole, type ConnectedAppAccessRule } from "./index.js";
 import { z } from "zod";
 
 const appEntry = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/),
   label: z.string().trim().min(1).max(40),
-  url: z.string().url(),
+  url: z.string().max(1024).url(),
   position: z.number().int().min(1).max(128).optional(),
   roles: z.array(AmsRoleSchema).min(1).default(["admin", "manager", "member", "accountant"]),
   /** "listed": only agencies with their own rule for this app see it (external access control). */
@@ -21,9 +22,22 @@ export type ConnectedApp = {
   authorization?: true;
 };
 
+export const MAX_CONNECTED_APPS = 8;
+export const ConnectedAppEntriesSchema = z.array(appEntry).max(MAX_CONNECTED_APPS);
+export type ConnectedAppEntry = z.input<typeof appEntry>;
+
+/** Whether the app list comes from an outside system at run time rather than AMS_APPS alone. */
+export const connectedAppsExternal = (env: Record<string, string | undefined> = process.env) =>
+  env.AMS_APPS_SOURCE?.trim().toLowerCase() === "external";
+
 export function parseConnectedApps(raw: string | undefined, appUrl: string | undefined, development: boolean) {
   if (!raw?.trim()) return [];
-  const entries = z.array(appEntry).max(8).parse(JSON.parse(raw));
+  return checkConnectedApps(JSON.parse(raw), appUrl, development);
+}
+
+/** Validates a list of app entries, wherever it came from; throws on the first problem. */
+export function checkConnectedApps(value: unknown, appUrl: string | undefined, development: boolean) {
+  const entries = ConnectedAppEntriesSchema.parse(value);
   if (!entries.length) return [];
   if (!appUrl) throw new Error("AMS_APP_URL is required for connected apps.");
   const host = new URL(appUrl);
@@ -39,6 +53,11 @@ export function parseConnectedApps(raw: string | undefined, appUrl: string | und
     ids.add(entry.id);
     return { ...entry, url: url.href, origin: url.origin };
   });
+}
+
+/** An app as it was registered: without the origin derived from its URL. */
+export function connectedAppEntry({ origin: _origin, ...entry }: ConnectedApp) {
+  return entry;
 }
 
 /**

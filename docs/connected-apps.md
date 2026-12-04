@@ -52,7 +52,7 @@ apps without one follow the standard pages.
 With [external access control](external-access.md), the outside system can set rules
 for one agency with `PUT /api/internal/access/v1/agencies/{agencyId}/apps`. A rule can
 move an app or narrow the roles registered for it, never add an app or widen its roles.
-Rules must name apps registered in `AMS_APPS`; others are refused. An empty role list
+Rules must name registered apps; others are refused. An empty role list
 turns the app off for that agency, and apps without a rule keep the deployment's
 settings (or stay hidden, for `"listed"` apps).
 
@@ -66,6 +66,32 @@ external access control off ignores stored rules.
 
 Rules decide who can open an app, not who can see that it exists: every registered app's
 label and URL are part of the workspace page.
+
+## Setting the app list at run time
+
+By default the list is `AMS_APPS` and changes only when the deployment restarts. A
+deployment with [external access control](external-access.md) can instead let that same
+outside system replace the list while OpenAMS runs. Set `AMS_APPS_SOURCE=external`; it
+needs `AMS_ACCESS_CONTROL=external`, `AMS_APP_URL` and `AMS_APPS_SIGNING_KEY`, and
+startup fails without them.
+
+- `GET /api/internal/access/v1/apps` returns `{ apps, revision, managed }`. `managed` is
+  false when the list is `AMS_APPS` only.
+- `PUT /api/internal/access/v1/apps` with `{ "apps": [ ... ], "expectedRevision": 3 }`
+  replaces the whole list. Entries follow the same rules as `AMS_APPS`. With
+  `expectedRevision`, a list that changed since it was read is refused with 409
+  `apps_conflict`. Without `AMS_APPS_SOURCE=external` the answer is 409 `apps_not_managed`.
+
+The list is stored in this deployment's database. Until one is stored, `AMS_APPS`
+applies, so an existing deployment keeps its apps when it turns this on. An empty list
+is a list: it removes every app. A stored list that can't be read turns every connected
+app off until it is replaced. A change reaches the sidebar, the page's frame policy and
+new assertions within 30 seconds; assertions already issued expire normally.
+
+Whoever can set this list decides which outside origins receive signed assertions about
+your users, so turn it on only when you trust the access caller with that. The signing
+key never leaves the deployment's secret store, and `/.well-known/jwks.json` is served
+as soon as the key is configured, before any app is registered.
 
 ## Current authorization
 
@@ -87,8 +113,8 @@ see it. Anyone holding it can ask this one question for five minutes, and the an
 reveals only whether that person's access is active or read-only. Keep it with the app
 session on the server and out of URLs and logs.
 
-The API process answers these checks, so it needs the same `AMS_APP_URL`, `AMS_APPS`
-and `AMS_APPS_SIGNING_KEY` as the web process. Without them every check is denied.
+The API process answers these checks, so it needs the same `AMS_APP_URL`, `AMS_APPS`,
+`AMS_APPS_SOURCE` and `AMS_APPS_SIGNING_KEY` as the web process. Without them every check is denied.
 
 ## What an assertion shares
 

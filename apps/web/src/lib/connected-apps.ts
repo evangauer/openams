@@ -1,3 +1,3 @@
 export {
-  applyAppRules, effectiveApps, parseConnectedApps, type ConnectedApp,
+  applyAppRules, checkConnectedApps, connectedAppsExternal, effectiveApps, parseConnectedApps, type ConnectedApp,
 } from "@openams/contracts/connected-apps";
