@@ -72,20 +72,6 @@ One deployment serves one agency. In hosted mode the administrator named at inst
 sets the agency up on first sign-in and invites the team from the Team page; see
 [hosted identity](hosted-identity.md).
 
-## Relay extension points
-
-OpenAMS works without Relay. When an agency connects a Relay workspace, these hooks
-light up:
-
-- `relayWorkspaceEnabled` (router dependency): shows the Relay panel on accounts,
-  with linked quote work and an "Open Relay account" action.
-- `originalEmail` (router dependency): files an original email from the connected
-  Relay mailbox to an account. Without it, staff upload `.eml` files directly.
-- `relay_mailbox` (correspondence source): records that an email was captured in Relay.
-
-Planned: Relay AI quoting started from an account, with results returned to it, and
-the Relay assistant working on account records through the OpenAMS API.
-
 ## Not built yet
 
 - Outbound invitation email (invitations are recorded; the inviter tells the person)

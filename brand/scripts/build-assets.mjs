@@ -351,28 +351,6 @@ await png(
   191,
 );
 
-// Works with Relay badge ------------------------------------------------------------------
-
-function relayBadge(dark) {
-  const h = 40;
-  const size = 16;
-  const baseline = h / 2 + (CAP_HEIGHT * size) / 2;
-  const lead = textAt(sans400, "Works with", size, 46, baseline, dark ? c.ash : c.slate);
-  const relay = textAt(sans600, "Relay", size, lead.box.x2 + 5, baseline, dark ? c.clayLight : c.clay);
-  const w = Math.ceil(relay.box.x2 + 16);
-  return svgDoc(
-    w,
-    h,
-    `<rect x=".75" y=".75" width="${w - 1.5}" height="${h - 1.5}" rx="${(h - 1.5) / 2}" fill="${dark ? c.graphite : c.white}" stroke="${dark ? c.graphite600 : c.stone}" stroke-width="1.5"/>` +
-      placeMark(dark ? "mark-inverse" : "mark", 7, 7, 26) +
-      lead.svg +
-      relay.svg,
-    { title: "OpenAMS works with Relay" },
-  );
-}
-write("badges/works-with-relay.svg", relayBadge(false));
-write("badges/works-with-relay-inverse.svg", relayBadge(true));
-
 // Email -----------------------------------------------------------------------------------
 
 // Mail clients don't show SVG. Sign-in and invitation emails show this at 137×28.

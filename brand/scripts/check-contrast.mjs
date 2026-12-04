@@ -64,7 +64,7 @@ const pairs = [
   ["--color-link", "--color-bg", TEXT, "Links on the page"],
   ["--color-link", "--color-surface", TEXT, "Links on cards"],
   ["--color-info", "--color-info-soft", TEXT, "Info message"],
-  ["--color-clay", "--color-bg", TEXT, "Clay text (Works with Relay)"],
+  ["--color-clay", "--color-bg", TEXT, "Clay text"],
   ["--color-clay", "--color-clay-soft", TEXT, "Clay text on a clay tint"],
   ["--color-success", "--color-success-soft", TEXT, "Success message"],
   ["--color-warning", "--color-warning-soft", TEXT, "Warning message"],
