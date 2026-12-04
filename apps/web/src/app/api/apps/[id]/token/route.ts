@@ -1,4 +1,5 @@
-import { applyAppRules, navigationRules, verifiedIdentity } from "@/lib/server/navigation-policy";
+import { effectiveApps } from "@/lib/connected-apps";
+import { verifiedIdentity } from "@/lib/server/workspace-identity";
 import { NextResponse } from "next/server";
 import { amsContext } from "@/lib/server/ams-context";
 import { connectedAppSettings } from "@/lib/server/connected-apps";
@@ -30,12 +31,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!identity.success) return refuse(503, "Could not verify workspace access.");
   const { uid, email, membership } = identity.data;
   const access = identity.data.access?.state ?? "active";
-  if (!membership?.active || !app.roles.includes(membership.role) || access === "pending" || access === "suspended")
+  // The agency's own rules (external access control) can narrow the registered roles.
+  const [effective] = effectiveApps([app], identity.data.access);
+  if (!membership?.active || !effective.roles.includes(membership.role) || access === "pending" || access === "suspended")
     return refuse(403, "You do not have access to this app.");
-
-  const effective = await navigationRules(membership.tenantId).then(rules => applyAppRules([app], rules)).catch(() => null);
-  if (!effective) return refuse(503, "Could not verify app access.");
-  if (!effective[0].roles.includes(membership.role)) return refuse(403, "You do not have access to this app.");
 
   const currentMinute = Math.floor(Date.now() / 60_000);
   if (currentMinute !== minute) {

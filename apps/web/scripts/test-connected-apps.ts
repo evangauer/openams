@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
-import { applyAppRules, parseConnectedApps } from "../src/lib/connected-apps";
+import { applyAppRules, effectiveApps, parseConnectedApps } from "../src/lib/connected-apps";
 import { connectedAppSigner } from "../src/lib/server/connected-app-signing";
 
 const host = "https://workspace.example";
@@ -50,3 +50,20 @@ assert.deepEqual(applyAppRules(registered, [rule])[0].roles, ["admin"]);
 assert.equal(applyAppRules(registered, [rule])[0].position, 2);
 assert.deepEqual(applyAppRules(registered, [{ ...rule, roles: [] }])[0].roles, []);
 assert.deepEqual(applyAppRules(registered, [{ ...rule, id: "unregistered" }]), registered);
+// An app for listed agencies is off without a rule and follows the rule when there is one.
+const listed = parse([{ ...entry, roles: ["admin", "member"], agencies: "listed" }]);
+assert.deepEqual(applyAppRules(listed, [])[0].roles, []);
+assert.deepEqual(applyAppRules(listed, [{ id: "unregistered", roles: ["admin"] }])[0].roles, []);
+assert.deepEqual(applyAppRules(listed, [{ id: entry.id, roles: ["member", "viewer"] }])[0].roles, ["member"]);
+assert.equal(parse([entry])[0].agencies, "all");
+assert.throws(() => parse([{ ...entry, agencies: "some" }]));
+// A rule without a position keeps the registered one.
+const placed = parse([{ ...entry, position: 3, roles: ["admin", "member"] }]);
+assert.equal(applyAppRules(placed, [{ id: entry.id, roles: ["member"] }])[0].position, 3);
+assert.deepEqual(applyAppRules(placed, [{ id: entry.id, roles: ["member"] }])[0].roles, ["member"]);
+
+// Unreadable stored rules turn every app off; no access record keeps the registered apps.
+assert.deepEqual(effectiveApps(registered, { apps: null, appsUnavailable: true })[0].roles, []);
+assert.deepEqual(effectiveApps(registered, null)[0].roles, ["admin", "member"]);
+assert.deepEqual(effectiveApps(listed, null)[0].roles, []);
+assert.deepEqual(effectiveApps(registered, { apps: [{ id: entry.id, roles: ["member"] }] })[0].roles, ["member"]);

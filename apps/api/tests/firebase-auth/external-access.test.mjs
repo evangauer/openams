@@ -168,7 +168,7 @@ test("a new agency waits, pending, until it is activated", async () => {
   );
   people.avery.tenantId = membership.tenantId;
   const me = await json(await call("/identity/me", { cookie: people.avery.cookie }), 200);
-  assert.deepEqual(me.access, { state: "pending", message: null });
+  assert.deepEqual(me.access, { state: "pending", message: null, apps: null });
   assert.equal((await json(await call("/ams/session", { cookie: people.avery.cookie }), 402)).error, "access_pending");
 });
 
@@ -189,13 +189,13 @@ test("only the configured service account can read or set access", async () => {
   assert.equal((await setAccess(id, { state: "free_forever" })).status, 400);
   assert.equal((await setAccess(id, { state: "active", tenantId: "other" })).status, 400);
   assert.equal((await setAccess("agency_doesNotExist0000000000", { state: "active" })).status, 404);
-  assert.deepEqual(await json(await call(`/internal/access/v1/agencies/${id}`, { bearer: "controller" }), 200), { tenantId: id, state: "pending", message: null, invitationTtlHours: null });
+  assert.deepEqual(await json(await call(`/internal/access/v1/agencies/${id}`, { bearer: "controller" }), 200), { tenantId: id, state: "pending", message: null, invitationTtlHours: null, apps: null, appsRevision: 0 });
 });
 
 test("active, read-only and suspended are enforced on every request", async () => {
   const id = people.avery.tenantId;
   await json(await setAccess(id, { state: "active", message: "Trial ends in 14 days." }), 200);
-  assert.deepEqual((await json(await call("/identity/me", { cookie: people.avery.cookie }), 200)).access, { state: "active", message: "Trial ends in 14 days." });
+  assert.deepEqual((await json(await call("/identity/me", { cookie: people.avery.cookie }), 200)).access, { state: "active", message: "Trial ends in 14 days.", apps: null });
   await json(await call("/ams/commands", { cookie: people.avery.cookie, body: newAccount() }), 200);
   // The upload pre-check (the web proxy calls it before reading a file) passes when active...
   await json(await call("/ams/upload-check", { cookie: people.avery.cookie, body: {} }), 200);
@@ -309,6 +309,88 @@ test("the outside system can set an agency's invitation lifetime, within bounds"
     const entries = (await db().collection("tenants").doc(id).collection("identity_audit").where("action", "==", "invitation_lifetime.changed").get()).docs.map((d) => d.data());
     assert.ok(entries.some((e) => e.beforeInvitationTtlHours === null && e.afterInvitationTtlHours === 12));
     assert.ok(entries.some((e) => e.beforeInvitationTtlHours === 12 && e.afterInvitationTtlHours === null));
+  } finally {
+    await json(await setLifetime(null), 200);
+  }
+});
+
+test("the outside system can set an agency's connected-app rules, which only it can change", async () => {
+  const id = people.avery.tenantId;
+  const before = await json(await call(`/internal/access/v1/agencies/${id}`, { bearer: "controller" }), 200);
+  assert.equal(before.apps, null);
+  const setApps = (apps, bearer = "controller") => call(`/internal/access/v1/agencies/${id}/apps`, { method: "PUT", body: { apps }, bearer });
+  const bad = [
+    "quotes",
+    [{ id: "Quotes", roles: ["admin"] }],
+    [{ id: "quotes", roles: ["owner"] }],
+    [{ id: "quotes", roles: ["admin"], position: 0 }],
+    [{ id: "quotes", roles: ["admin"], extra: true }],
+    [{ id: "quotes", roles: ["admin"] }, { id: "quotes", roles: [] }],
+    [{ id: "quotes", roles: ["admin", "admin"] }],
+    Array.from({ length: 9 }, (_, i) => ({ id: `app-${i}`, roles: [] })),
+  ];
+  for (const apps of bad) assert.equal((await setApps(apps)).status, 400, JSON.stringify(apps));
+  // Only the configured service account can set them; anyone else sees nothing there.
+  assert.equal((await setApps([], "stranger")).status, 404);
+  assert.equal((await call(`/internal/access/v1/agencies/no-such-agency/apps`, { method: "PUT", body: { apps: [] }, bearer: "controller" })).status, 404);
+  const rules = [{ id: "quotes", position: 2, roles: ["admin", "manager"] }, { id: "sample-app", roles: [] }];
+  try {
+    assert.deepEqual((await json(await setApps(rules), 200)).apps, rules);
+    // The agency's own people see their rules, so the workspace can apply them.
+    assert.deepEqual((await json(await call("/identity/me", { cookie: people.avery.cookie }), 200)).access.apps, rules);
+    // Setting the state (as a billing system does) keeps them.
+    await json(await setAccess(id, { state: before.state, message: before.message }), 200);
+    assert.deepEqual((await json(await call(`/internal/access/v1/agencies/${id}`, { bearer: "controller" }), 200)).apps, rules);
+    assert.equal((await json(await setApps(null), 200)).apps, null);
+    const entries = (await db().collection("tenants").doc(id).collection("identity_audit").where("action", "==", "apps.changed").get()).docs.map((d) => d.data());
+    assert.ok(entries.some((e) => e.beforeApps === null && JSON.stringify(e.afterApps) === JSON.stringify(rules)));
+    assert.ok(entries.some((e) => JSON.stringify(e.beforeApps) === JSON.stringify(rules) && e.afterApps === null));
+  } finally {
+    await json(await setApps(null), 200);
+  }
+});
+
+test("a caller can refuse to overwrite connected-app rules that changed since it read them", async () => {
+  const id = people.avery.tenantId;
+  const put = (body) => call(`/internal/access/v1/agencies/${id}/apps`, { method: "PUT", body, bearer: "controller" });
+  const { appsRevision } = await json(await call(`/internal/access/v1/agencies/${id}`, { bearer: "controller" }), 200);
+  try {
+    const first = await json(await put({ apps: [{ id: "quotes", roles: ["admin"] }], expectedRevision: appsRevision }), 200);
+    assert.equal(first.revision, appsRevision + 1);
+    // A second writer that read the same revision is refused and told the current one.
+    const stale = await json(await put({ apps: null, expectedRevision: appsRevision }), 409);
+    assert.equal(stale.error, "apps_conflict");
+    assert.equal(stale.revision, appsRevision + 1);
+    assert.deepEqual((await json(await call(`/internal/access/v1/agencies/${id}`, { bearer: "controller" }), 200)).apps, [{ id: "quotes", roles: ["admin"] }]);
+    for (const expectedRevision of [-1, 1.5, "1"])
+      assert.equal((await put({ apps: null, expectedRevision })).status, 400, String(expectedRevision));
+  } finally {
+    await json(await put({ apps: null }), 200);
+  }
+});
+
+test("unreadable stored rules turn connected apps off without touching the agency's access", async () => {
+  const id = people.avery.tenantId;
+  const before = await json(await call(`/internal/access/v1/agencies/${id}`, { bearer: "controller" }), 200);
+  const setLifetime = (hours) => call(`/internal/access/v1/agencies/${id}/invitation-lifetime`, { method: "PUT", body: { hours }, bearer: "controller" });
+  try {
+    await json(await setLifetime(12), 200);
+    // As if a later release tightened the rule format.
+    await db().collection("agency_access").doc(id).update({ apps: [{ id: "quotes", roles: ["superuser"] }] });
+    const read = await json(await call(`/internal/access/v1/agencies/${id}`, { bearer: "controller" }), 200);
+    assert.equal(read.state, before.state);
+    assert.equal(read.invitationTtlHours, 12);
+    assert.equal(read.apps, null);
+    assert.equal(read.appsUnavailable, true);
+    // The agency keeps working; only its connected apps are off.
+    assert.equal((await call("/ams/session", { cookie: people.avery.cookie })).status, before.state === "active" ? 200 : 402);
+    // Setting the state keeps the invitation lifetime.
+    assert.equal((await json(await setAccess(id, { state: before.state, message: before.message }), 200)).invitationTtlHours, 12);
+    const me = await json(await call("/identity/me", { cookie: people.avery.cookie }), 200);
+    assert.equal(me.access.appsUnavailable, true);
+    // Setting the rules again repairs them.
+    await json(await call(`/internal/access/v1/agencies/${id}/apps`, { method: "PUT", body: { apps: null }, bearer: "controller" }), 200);
+    assert.equal((await json(await call(`/internal/access/v1/agencies/${id}`, { bearer: "controller" }), 200)).appsUnavailable, undefined);
   } finally {
     await json(await setLifetime(null), 200);
   }
