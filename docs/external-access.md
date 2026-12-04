@@ -47,6 +47,22 @@ same authorization and records each change in the agency audit trail. The access
 GET includes `invitationTtlHours`. Shortening the lifetime can close existing
 invitations sooner. Lengthening it never extends invitations already sent.
 
+## Connected-app rules
+
+If the deployment registers [connected apps](connected-apps.md), use
+`PUT /api/internal/access/v1/agencies/{id}/apps` to set this agency's rules:
+
+```json
+{ "apps": [{ "id": "sample-app", "position": 2, "roles": ["admin", "manager"] }] }
+```
+
+Each rule names a registered app and can set its sidebar position or narrow its roles.
+An empty `roles` list turns it off for the agency. Up to eight rules, one per app. Send
+`{ "apps": null }` to return to the deployment's settings. Setting the state leaves the
+rules unchanged. The access GET includes `apps`, the agency's people see them in
+`/identity/me`, and each change is recorded in the agency's audit trail (`apps.changed`).
+The same authorization applies.
+
 ## The link
 
 An agency administrator who chooses **Continue**, **Restore access** or **Manage account**

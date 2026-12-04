@@ -83,6 +83,23 @@ export const AmsRoleSchema = z.enum([
   "viewer",
 ]);
 export type AmsRole = z.infer<typeof AmsRoleSchema>;
+/**
+ * One agency's rule for a connected app (docs/connected-apps.md), set by an outside
+ * system through external access control. It can move the app or narrow the roles
+ * registered for it in AMS_APPS, never widen them; an empty role list turns it off.
+ */
+export const ConnectedAppAccessRuleSchema = z
+  .object({
+    id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/),
+    position: z.number().int().min(1).max(128).optional(),
+    roles: z.array(AmsRoleSchema).max(5),
+  })
+  .strict();
+export type ConnectedAppAccessRule = z.infer<typeof ConnectedAppAccessRuleSchema>;
+export const ConnectedAppAccessRulesSchema = z
+  .array(ConnectedAppAccessRuleSchema)
+  .max(8)
+  .refine((rules) => new Set(rules.map((rule) => rule.id)).size === rules.length, "App ids must be unique.");
 export const AmsMemberSchema = z.object({
   id: AmsId,
   name: AmsText,

@@ -37,18 +37,20 @@ assertion. Honor the agency's `read_only` state for application writes.
 An optional integer `position` from 1 to 128 places an app in the visible sidebar.
 Positions start at one and clamp to the end. Unpositioned apps follow navigation.
 
-For dynamic rules, configure an HTTPS `AMS_NAVIGATION_POLICY_URL` and a dedicated
-`AMS_NAVIGATION_POLICY_SECRET`. The server sends a GET with the verified agency ID
-in the `agency` query parameter and the secret as a bearer token. Return a JSON
-array of objects such as `{"id":"sample-app","position":2,"roles":["admin"]}`.
-An empty role list disables an app. Omitted apps retain deployment settings.
-Rules can only narrow registered roles. Failure to retrieve valid rules prevents
-new launches and token issuance. Open workspaces refresh navigation every 30
-seconds. Existing assertions expire normally. Applications that establish their
-own sessions must enforce their own session lifetime.
+## Per-agency rules
 
-A rule with the reserved ID prefix `tab:` controls visibility of a built-in
-navigation item for the listed roles (for example, `tab:reports`). Its position
-is ignored. Built-in route and data authorization continue to use workspace
-permissions. Team management and billing recovery remain available through
-the account menu and access screen.
+With [external access control](external-access.md), the outside system can set rules
+for one agency with `PUT /api/internal/access/v1/agencies/{agencyId}/apps`. A rule can
+move an app or narrow the roles registered for it, never add an app or widen its roles.
+An empty role list turns the app off for that agency, and apps without a rule keep the
+deployment's settings. OpenAMS never calls out to fetch rules: they are stored with the
+agency's access state, recorded in its audit trail, and checked again whenever an
+assertion is issued. A change applies to new assertions within 30 seconds and to the
+sidebar the next time the workspace loads. Existing assertions expire normally.
+Applications that establish their own sessions must enforce their own session lifetime.
+
+## What an assertion shares
+
+The assertion goes to the app's origin. It carries the agency ID and name, the person's
+user ID, email, name and role, the agency's access state, and the app ID. Register only
+apps you trust with that information.

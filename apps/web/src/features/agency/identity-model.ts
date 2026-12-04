@@ -1,4 +1,4 @@
-import type { AmsMember } from "@openams/contracts";
+import type { AmsMember, ConnectedAppAccessRule } from "@openams/contracts";
 import { AgencyRequestError, announceSessionEnded } from "./model";
 
 export type IdentityRole = AmsMember["role"];
@@ -31,6 +31,8 @@ export interface IdentityMe {
   access?: {
     state: "pending" | "active" | "read_only" | "suspended";
     message: string | null;
+    /** This agency's connected-app rules; null: the deployment's as registered. */
+    apps?: ConnectedAppAccessRule[] | null;
   } | null;
   membership: IdentityMembership | null;
   pendingInvitations: {

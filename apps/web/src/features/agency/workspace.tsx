@@ -244,10 +244,8 @@ export function AgencyWorkspace({
   local,
   hosted,
   publicDemo,
-  managedNavigation = false,
   connectedApps = [],
 }: {
-  managedNavigation?: boolean;
   connectedApps?: ConnectedApp[];
   local: boolean;
   /**
@@ -277,30 +275,10 @@ export function AgencyWorkspace({
     ? (path as View)
     : "home";
   const [session, setSession] = useState<AgencySession | null>(null);
-  const actorKey = session && JSON.stringify([session.actor.tenantId, session.actor.userId, session.actor.role]);
-  const [navigation, setNavigation] = useState<{ key: string; apps: ConnectedApp[]; hidden: string[] } | null>(null);
-
-  useEffect(() => {
-    if (!actorKey || !managedNavigation) return;
-    const controller = new AbortController();
-    async function refresh() {
-      try {
-        const response = await fetch("/api/apps/navigation", { cache: "no-store", signal: controller.signal });
-        const result = response.ok ? await response.json() : { apps: [], hidden: [] };
-        if (!controller.signal.aborted) setNavigation({ ...result, key: actorKey! });
-      } catch {
-        if (!controller.signal.aborted) setNavigation(null);
-      }
-    }
-    void refresh();
-    const timer = window.setInterval(refresh, 30000);
-    return () => { controller.abort(); window.clearInterval(timer); };
-  }, [actorKey, managedNavigation]);
-  const allowedApps = !managedNavigation ? connectedApps.filter(app => session && app.roles.includes(session.actor.role)) : navigation && navigation.key === actorKey ? navigation.apps : [];
-  const hidden = navigation?.key === actorKey ? navigation?.hidden : [];
+  // Hosted: already narrowed by the agency's own rules (external access control).
+  const allowedApps = connectedApps.filter(app => session && app.roles.includes(session.actor.role));
   const visibleNavigation = nav.filter(
                 (item) =>
-                  !hidden?.includes(item.view) &&
                   (item.view !== "financials" || session?.readableKinds.includes("invoices")) &&
                   (item.view !== "inbox" || Boolean(session?.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
                   (item.view !== "forms" || Boolean(session?.formsEnabled)),

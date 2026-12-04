@@ -50,3 +50,7 @@ assert.deepEqual(applyAppRules(registered, [rule])[0].roles, ["admin"]);
 assert.equal(applyAppRules(registered, [rule])[0].position, 2);
 assert.deepEqual(applyAppRules(registered, [{ ...rule, roles: [] }])[0].roles, []);
 assert.deepEqual(applyAppRules(registered, [{ ...rule, id: "unregistered" }]), registered);
+// A rule without a position keeps the registered one.
+const placed = parse([{ ...entry, position: 3, roles: ["admin", "member"] }]);
+assert.equal(applyAppRules(placed, [{ id: entry.id, roles: ["member"] }])[0].position, 3);
+assert.deepEqual(applyAppRules(placed, [{ id: entry.id, roles: ["member"] }])[0].roles, ["member"]);

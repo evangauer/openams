@@ -1,4 +1,4 @@
-import { AmsRoleSchema, type AmsRole } from "@openams/contracts";
+import { AmsRoleSchema, type AmsRole, type ConnectedAppAccessRule } from "@openams/contracts";
 import { z } from "zod";
 
 const appEntry = z.object({
@@ -31,9 +31,18 @@ export function parseConnectedApps(raw: string | undefined, appUrl: string | und
   });
 }
 
-export function applyAppRules(apps: ConnectedApp[], policy: { id: string; position: number; roles: AmsRole[] }[]) {
+/**
+ * Applies one agency's rules (external access control) to the registered apps. A rule
+ * can move an app or narrow its roles, never widen them; rules for unknown apps do nothing.
+ */
+export function applyAppRules(apps: ConnectedApp[], rules: ConnectedAppAccessRule[]) {
   return apps.map(app => {
-    const rule = policy.find(entry => entry.id === app.id);
-    return rule ? { ...app, position: rule.position, roles: app.roles.filter(role => rule.roles.includes(role)) } : app;
+    const rule = rules.find(entry => entry.id === app.id);
+    if (!rule) return app;
+    return {
+      ...app,
+      position: rule.position ?? app.position,
+      roles: app.roles.filter(role => rule.roles.includes(role)),
+    };
   });
 }
