@@ -244,8 +244,10 @@ export function AgencyWorkspace({
   local,
   hosted,
   publicDemo,
+  managedNavigation = false,
   connectedApps = [],
 }: {
+  managedNavigation?: boolean;
   connectedApps?: ConnectedApp[];
   local: boolean;
   /**
@@ -275,7 +277,42 @@ export function AgencyWorkspace({
     ? (path as View)
     : "home";
   const [session, setSession] = useState<AgencySession | null>(null);
-  const allowedApps = session ? connectedApps.filter(app => app.roles.includes(session.actor.role)) : [];
+  const actorKey = session && JSON.stringify([session.actor.tenantId, session.actor.userId, session.actor.role]);
+  const [navigation, setNavigation] = useState<{ key: string; apps: ConnectedApp[]; hidden: string[] } | null>(null);
+
+  useEffect(() => {
+    if (!actorKey || !managedNavigation) return;
+    const controller = new AbortController();
+    async function refresh() {
+      try {
+        const response = await fetch("/api/apps/navigation", { cache: "no-store", signal: controller.signal });
+        const result = response.ok ? await response.json() : { apps: [], hidden: [] };
+        if (!controller.signal.aborted) setNavigation({ ...result, key: actorKey! });
+      } catch {
+        if (!controller.signal.aborted) setNavigation(null);
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 30000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [actorKey, managedNavigation]);
+  const allowedApps = !managedNavigation ? connectedApps.filter(app => session && app.roles.includes(session.actor.role)) : navigation && navigation.key === actorKey ? navigation.apps : [];
+  const hidden = navigation?.key === actorKey ? navigation?.hidden : [];
+  const visibleNavigation = nav.filter(
+                (item) =>
+                  !hidden?.includes(item.view) &&
+                  (item.view !== "financials" || session?.readableKinds.includes("invoices")) &&
+                  (item.view !== "inbox" || Boolean(session?.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
+                  (item.view !== "forms" || Boolean(session?.formsEnabled)),
+              );
+  const placedApps = allowedApps.filter(app => app.position !== undefined);
+  const sidebarItems = visibleNavigation.map(({view, label, icon}) => ({view: String(view), label, icon}));
+  let lastIndex = -1;
+  for (const app of placedApps.sort((a, b) => a.position! - b.position!)) {
+    const index = Math.min(sidebarItems.length, Math.max(lastIndex + 1, app.position! - 1));
+    sidebarItems.splice(index, 0, {view: `app/${app.id}`, label: app.label, icon: Layers3});
+    lastIndex = index;
+  }
   const activeApp = path === "app" ? allowedApps.find(app => app.id === accountId) : undefined;
   const [navigationCollapsed, setNavigationCollapsed] = useState(false);
   useEffect(() => {
@@ -763,16 +800,10 @@ export function AgencyWorkspace({
           </div>
           {theme === "brand" ? (
             <BrandNav
-              items={nav.filter(
-                (item) =>
-                  (item.view !== "financials" || session.readableKinds.includes("invoices")) &&
-                  (item.view !== "inbox" || Boolean(session.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
-                  (item.view !== "forms" || Boolean(session.formsEnabled)),
-              )}
-              isCurrent={(target) =>
-                !activeApp && (view === target ||
-                  (target === "financials" && financeKinds.includes(view as AmsKind)))
-              }
+              slots={placedApps.map(app => ({ view: `app/${app.id}`, label: app.label, icon: Layers3, position: app.position! }))}
+              items={visibleNavigation}
+              isCurrent={(target) => activeApp ? target === `app/${activeApp.id}` :
+                view === target || (target === "financials" && financeKinds.includes(view as AmsKind))}
               navigate={navigate}
               taskCount={
                 (book.tasks || []).filter(
@@ -783,18 +814,11 @@ export function AgencyWorkspace({
             />
           ) : (
             <nav aria-label="Agency navigation">
-              {nav
-                .filter(
-                  (item) =>
-                    (item.view !== "financials" || session.readableKinds.includes("invoices")) &&
-                    (item.view !== "inbox" || Boolean(session.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
-                    (item.view !== "forms" || Boolean(session.formsEnabled)),
-                )
-                .map(({ view: target, label, icon: Icon }) => (
+              {sidebarItems.map(({ view: target, label, icon: Icon }) => (
                   <button
                     key={target}
                     aria-current={
-                      !activeApp && (view === target ||
+                      (activeApp ? target === `app/${activeApp.id}` : view === target ||
                         (target === "financials" && financeKinds.includes(view as AmsKind)))
                         ? "page"
                         : undefined
@@ -817,9 +841,9 @@ export function AgencyWorkspace({
                 ))}
             </nav>
           )}
-          {allowedApps.length > 0 && (
+          {allowedApps.some(app => app.position === undefined) && (
             <nav aria-label="Connected apps">
-              {allowedApps.map(app => (
+              {allowedApps.filter(app => app.position === undefined).map(app => (
                 <button key={app.id} aria-current={activeApp?.id === app.id ? "page" : undefined}
                   title={app.label} onClick={() => navigate(`app/${app.id}`)}>
                   <Layers3 size={17} />

@@ -33,3 +33,22 @@ application origin as the audience. Assertions expire after 60 seconds. Consume
 each `jti` exactly once at the application exchange. Keep assertions out of URLs
 and logs. Verify application permissions independently of the identity
 assertion. Honor the agency's `read_only` state for application writes.
+
+An optional integer `position` from 1 to 128 places an app in the visible sidebar.
+Positions start at one and clamp to the end. Unpositioned apps follow navigation.
+
+For dynamic rules, configure an HTTPS `AMS_NAVIGATION_POLICY_URL` and a dedicated
+`AMS_NAVIGATION_POLICY_SECRET`. The server sends a GET with the verified agency ID
+in the `agency` query parameter and the secret as a bearer token. Return a JSON
+array of objects such as `{"id":"sample-app","position":2,"roles":["admin"]}`.
+An empty role list disables an app. Omitted apps retain deployment settings.
+Rules can only narrow registered roles. Failure to retrieve valid rules prevents
+new launches and token issuance. Open workspaces refresh navigation every 30
+seconds. Existing assertions expire normally. Applications that establish their
+own sessions must enforce their own session lifetime.
+
+A rule with the reserved ID prefix `tab:` controls visibility of a built-in
+navigation item for the listed roles (for example, `tab:reports`). Its position
+is ignored. Built-in route and data authorization continue to use workspace
+permissions. Team management and billing recovery remain available through
+the account menu and access screen.

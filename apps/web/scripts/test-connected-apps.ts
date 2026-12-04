@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
-import { parseConnectedApps } from "../src/lib/connected-apps";
+import { applyAppRules, parseConnectedApps } from "../src/lib/connected-apps";
 import { connectedAppSigner } from "../src/lib/server/connected-app-signing";
 
 const host = "https://workspace.example";
@@ -39,3 +39,14 @@ assert(verify("sha256", Buffer.from(`${header}.${payload}`), {
   key: createPublicKey({ key: signer.jwk, format: "jwk" }),
   dsaEncoding: "ieee-p1363",
 }, Buffer.from(signature, "base64url")));
+
+assert.equal(parse([{ ...entry, position: 1 }])[0].position, 1);
+for (const position of [0, -1, 1.5, 129])
+  assert.throws(() => parse([{ ...entry, position }]));
+
+const registered = parse([{ ...entry, roles: ["admin", "member"] }]);
+const rule = { id: entry.id, position: 2, roles: ["admin", "viewer"] as ("admin" | "viewer")[] };
+assert.deepEqual(applyAppRules(registered, [rule])[0].roles, ["admin"]);
+assert.equal(applyAppRules(registered, [rule])[0].position, 2);
+assert.deepEqual(applyAppRules(registered, [{ ...rule, roles: [] }])[0].roles, []);
+assert.deepEqual(applyAppRules(registered, [{ ...rule, id: "unregistered" }]), registered);

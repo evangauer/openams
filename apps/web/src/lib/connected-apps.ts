@@ -5,10 +5,11 @@ const appEntry = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/),
   label: z.string().trim().min(1).max(40),
   url: z.string().url(),
+  position: z.number().int().min(1).max(128).optional(),
   roles: z.array(AmsRoleSchema).min(1).default(["admin", "manager", "member", "accountant"]),
 }).strict();
 
-export type ConnectedApp = { id: string; label: string; url: string; origin: string; roles: AmsRole[] };
+export type ConnectedApp = { id: string; label: string; url: string; origin: string; position?: number; roles: AmsRole[] };
 
 export function parseConnectedApps(raw: string | undefined, appUrl: string | undefined, development: boolean) {
   if (!raw?.trim()) return [];
@@ -27,5 +28,12 @@ export function parseConnectedApps(raw: string | undefined, appUrl: string | und
     if (ids.has(entry.id)) throw new Error("Connected app IDs must be unique.");
     ids.add(entry.id);
     return { ...entry, url: url.href, origin: url.origin };
+  });
+}
+
+export function applyAppRules(apps: ConnectedApp[], policy: { id: string; position: number; roles: AmsRole[] }[]) {
+  return apps.map(app => {
+    const rule = policy.find(entry => entry.id === app.id);
+    return rule ? { ...app, position: rule.position, roles: app.roles.filter(role => rule.roles.includes(role)) } : app;
   });
 }

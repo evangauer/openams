@@ -1075,7 +1075,7 @@ export function HostedJoin() {
 }
 
 /** Root of the hosted app: decides between sign-in, joining or setup, and the workspace. */
-export function HostedAgency({ connectedApps = [] }: { connectedApps?: import("@/lib/connected-apps").ConnectedApp[] } = {}) {
+export function HostedAgency({ connectedApps = [], managedNavigation = false }: { managedNavigation?: boolean; connectedApps?: import("@/lib/connected-apps").ConnectedApp[] } = {}) {
   const [state, setState] = useState<
     | { kind: "loading" }
     | { kind: "signed-out" }
@@ -1147,6 +1147,7 @@ export function HostedAgency({ connectedApps = [] }: { connectedApps?: import("@
       {showNotice && <AccessNotice access={access} admin={admin} ready={workspaceReady} />}
       <AgencyWorkspace
         local={false}
+        managedNavigation={managedNavigation}
         connectedApps={connectedApps}
         hosted={{
           signOut: signOutAndReload,
