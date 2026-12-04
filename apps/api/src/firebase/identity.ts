@@ -455,12 +455,13 @@ export class SessionCache {
   get enabled() {
     return this.seconds > 0;
   }
-  private key(token: string) {
-    return createHash("sha256").update(token).digest("hex");
+  /** One entry per session and selected agency (X-OpenAMS-Tenant), so a selection never borrows another's. */
+  private key(token: string, tenant?: string) {
+    return createHash("sha256").update(tenant === undefined ? token : `${token}\n${tenant}`).digest("hex");
   }
-  get(token: string) {
+  get(token: string, tenant?: string) {
     if (!this.enabled) return null;
-    const key = this.key(token);
+    const key = this.key(token, tenant);
     const entry = this.entries.get(key);
     if (!entry) return null;
     if (entry.until <= this.now()) {
@@ -469,12 +470,12 @@ export class SessionCache {
     }
     return { actor: entry.actor, expiresAt: entry.expiresAt };
   }
-  set(token: string, actor: AmsActor, expiresAt: number) {
+  set(token: string, actor: AmsActor, expiresAt: number, tenant?: string) {
     if (!this.enabled) return;
     const until = Math.min(this.now() + this.seconds * 1000, expiresAt * 1000);
     if (until <= this.now()) return;
     if (this.entries.size >= 50_000) this.entries.clear();
-    this.entries.set(this.key(token), { until, actor, expiresAt });
+    this.entries.set(this.key(token, tenant), { until, actor, expiresAt });
   }
   /** Drop every remembered session of one person (sign-out, deactivation, role change). */
   forgetUser(uid: string) {
@@ -591,8 +592,10 @@ export function createFirebaseAuthenticate(deps: {
   const allowSms = (deps.allowSms ?? smsSigninFromEnv()) && !requireMfa;
   return async (request, response, next) => {
     const override = request.header(TENANT_HEADER);
-    const remembered = override === undefined && deps.sessions?.enabled
-      ? deps.sessions.get(/^Bearer (.+)$/.exec(request.header("authorization") ?? "")?.[1] ?? "")
+    // An explicit selection is remembered apart from the stored one, and only after its
+    // membership was verified for this session.
+    const remembered = deps.sessions?.enabled
+      ? deps.sessions.get(/^Bearer (.+)$/.exec(request.header("authorization") ?? "")?.[1] ?? "", override)
       : null;
     if (remembered) {
       try {
@@ -655,7 +658,7 @@ export function createFirebaseAuthenticate(deps: {
     } satisfies AmsActor;
     response.locals.amsActor = actor;
     response.locals.amsSessionExpiresAt = identity.expiresAt;
-    if (override === undefined && deps.sessions?.enabled) deps.sessions.set(bearer(request), actor, identity.expiresAt);
+    if (deps.sessions?.enabled) deps.sessions.set(bearer(request), actor, identity.expiresAt, override);
     next();
   };
 }
@@ -1163,9 +1166,17 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       }));
       const activeAgency = agenciesForUser.find((entry) => entry?.tenantId === membership?.tenantId);
       const access = activeAgency?.access ?? null;
+      // Apps the member may open whatever the agency's core state (availableWithoutPlan).
+      // If the registry can't be read, none: the workspace then gates as it did before.
       const freeAppIds = membership?.member.active && activeAgency
-        ? (await registeredApps()).filter((app) => app.availableWithoutPlan && connectedAppAccess(app, membership.member.role, access))
-          .map((app) => app.id)
+        ? await registeredApps().then(
+          (apps) => apps.filter((app) => app.availableWithoutPlan && connectedAppAccess(app, membership.member.role, access))
+            .map((app) => app.id),
+          () => {
+            console.warn("The connected-app list couldn't be read; no app is offered without core access.");
+            return [];
+          },
+        )
         : [];
       const current = now();
       const invitations = await openInvitationsFor(email, current);

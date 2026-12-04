@@ -173,8 +173,9 @@ Firestore access to these collections; deny them in security rules.
   long instead. The trade: on instances that had already seen the session, a revocation,
   deactivation or role change can take up to that long to apply. The instance that
   handles the sign-out, deactivation or role change forgets that person at once, and a
-  remembered session never outlives the session's own expiry. Explicit tenant overrides
-  always recheck the requested agency's membership.
+  remembered session never outlives the session's own expiry. A session is remembered
+  separately for each selected agency, after that agency's membership was verified, so a
+  selection never reuses another agency's check.
 
 ## Links that prefill sign-in and setup
 
