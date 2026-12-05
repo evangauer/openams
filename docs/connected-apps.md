@@ -54,7 +54,11 @@ A deployment that hasn't registered an app with ID `listing` and `availableWitho
 removes those parameters from the address and otherwise ignores the link. If the link's
 `email` isn't the signed-in user's, the host says so and offers to sign out, and doesn't
 use the handoff.
-The host preserves the handoff in session storage during sign-in and setup. It binds
+The host preserves the handoff in session storage during sign-in and setup. Once the
+user asks for a sign-in link, a copy also waits in local storage, so a link that opens in
+another tab of the same browser (the usual case on a phone) still finds it; the copy is
+taken once, only by the email it was kept for, and removed when the handoff is used,
+dismissed or an hour old. It binds
 the handoff to the agency the user creates or selects. When the listing is already
 linked to an agency, add `tenant=<tenant ID>` (letters, digits, `_` or `-`, up to 128
 characters): if the signed-in user is an active member of that agency, the host binds

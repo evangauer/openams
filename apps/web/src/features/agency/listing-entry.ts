@@ -2,6 +2,11 @@ import { linkParams, parseSetupSuggestion, withoutLinkParams } from "./setup-sug
 
 const KEY = "openams.listingEntry";
 const SIGNED_IN_KEY = "openams.listingSignIn";
+// A sign-in link often finishes in a tab that can't reach the one that asked for it: the
+// first tab was closed, or a phone froze it in the background. While a sign-in is pending,
+// a copy of the entry waits here for the tab that finishes it (same browser only).
+const PENDING_KEY = "openams.listingEntry.pending";
+const TAKEN_KEY = "openams.listingEntry.taken";
 const CHANNEL = "openams.listingEntry";
 const MAX_AGE = 60 * 60_000;
 
@@ -16,6 +21,8 @@ export type ListingEntry = {
   landedTenantId?: string;
   /** A listing visit recorded before landings were tenant-scoped. */
   landed?: true;
+  /** This tab took the entry from the pending copy after finishing a sign-in. */
+  recovered?: true;
 };
 const validToken = (value: unknown): value is string =>
   typeof value === "string" && /^[\x21-\x7e]{1,8192}$/.test(value);
@@ -48,11 +55,32 @@ function validEntry(value: unknown): ListingEntry | null {
   return entry;
 }
 
+function setPending(entry: ListingEntry | null) {
+  try {
+    if (entry) localStorage.setItem(PENDING_KEY, JSON.stringify(entry));
+    else localStorage.removeItem(PENDING_KEY);
+  } catch {
+    // Without shared storage, only the tab-to-tab handover below can carry the entry.
+  }
+}
+
 function save(entry: ListingEntry | null) {
   try {
     if (entry) sessionStorage.setItem(KEY, JSON.stringify(entry));
-    else sessionStorage.removeItem(KEY);
+    else {
+      sessionStorage.removeItem(KEY);
+      setPending(null);
+    }
     return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether another tab finished the sign-in and took this entry from the pending copy. */
+function takenElsewhere(entry: ListingEntry) {
+  try {
+    return !entry.recovered && localStorage.getItem(TAKEN_KEY) === String(entry.savedAt);
   } catch {
     return false;
   }
@@ -62,10 +90,26 @@ function read(): ListingEntry | null {
   try {
     const stored = sessionStorage.getItem(KEY);
     const entry = validEntry(JSON.parse(stored ?? "null"));
-    if (stored && !entry) save(null);
+    if (stored && (!entry || takenElsewhere(entry))) {
+      sessionStorage.removeItem(KEY);
+      return null;
+    }
     return entry;
   } catch {
     return null;
+  }
+}
+
+/** Moves the pending copy into this tab, for the user it was kept for. */
+function takePending(email: string) {
+  try {
+    const entry = validEntry(JSON.parse(localStorage.getItem(PENDING_KEY) ?? "null"));
+    if (!entry) return setPending(null);
+    if (entry.email !== email || !save({ ...entry, recovered: true })) return;
+    localStorage.removeItem(PENDING_KEY);
+    localStorage.setItem(TAKEN_KEY, String(entry.savedAt));
+  } catch {
+    // Nothing to take.
   }
 }
 
@@ -109,7 +153,10 @@ export function clearListingHandoff(email: string, tenantId?: string) {
   if (!entry?.handoff) return;
   // A dismissal drops the whole entry. An acknowledgement keeps the landing state.
   if (tenantId === undefined) save(null);
-  else if (entry.targetTenantId === tenantId) save({ ...entry, handoff: undefined });
+  else if (entry.targetTenantId === tenantId) {
+    save({ ...entry, handoff: undefined });
+    setPending(null);
+  }
 }
 
 export function shouldEnterListing(email: string, tenantId: string) {
@@ -126,7 +173,10 @@ export function markListingLanded(email: string, tenantId: string) {
 
 export function rememberListingSignInEmail(email: string) {
   const entry = read();
-  if (entry && !entry.email) save({ ...entry, email });
+  if (!entry) return;
+  if (!entry.email) save({ ...entry, email });
+  // The sign-in link may open in another tab: leave a copy for it.
+  if (!entry.email || entry.email === email) setPending({ ...entry, email });
 }
 
 export function markSignInCompleted() {
@@ -163,8 +213,9 @@ export async function recoverListingEntry(email: string) {
   } catch {
     return;
   }
-  if (read() || typeof BroadcastChannel === "undefined") return;
-  await new Promise<void>((resolve) => {
+  // This tab asked for the link itself: nothing to recover, and no copy needs to wait.
+  if (read()) return setPending(null);
+  if (typeof BroadcastChannel !== "undefined") await new Promise<void>((resolve) => {
     const channel = new BroadcastChannel(CHANNEL);
     const requestId = crypto.randomUUID();
     const close = () => { channel.close(); resolve(); };
@@ -179,6 +230,8 @@ export async function recoverListingEntry(email: string) {
     };
     channel.postMessage({ type: "request", email, requestId });
   });
+  // The tab that asked is closed or frozen: use the copy it left.
+  if (!read()) takePending(email);
 }
 
 export function listingHandoffFor(

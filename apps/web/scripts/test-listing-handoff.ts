@@ -8,7 +8,8 @@ import { receiveConnectedAppMessage } from "../src/features/agency/connected-app
 import type { IdentityMe } from "../src/features/agency/identity-model";
 import {
   bindListingEntryTenant, captureListingEntry, clearListingHandoff, listingEntryFor,
-  listingEntryFromUrl, listingEntryOtherEmail, markListingLanded, sendListingContext, takesListingEntry,
+  listingEntryFromUrl, listingEntryOtherEmail, markListingLanded, markSignInCompleted, recoverListingEntry,
+  rememberListingSignInEmail, sendListingContext, takesListingEntry,
 } from "../src/features/agency/listing-entry";
 
 registerHooks({
@@ -341,4 +342,80 @@ test("a link sent to another email says so instead of being dropped silently", (
   // A link without a handoff (a plain visit) needs no notice.
   capture(`${origin}/?entry=listing#email=owner%40example.test`);
   assert.equal(listingEntryOtherEmail("different@example.test"), undefined);
+});
+
+// Two tabs of one browser: each has its own session storage; local storage is shared.
+function tabs() {
+  const shared = new Map<string, string>();
+  const storage = (store: Map<string, string>) => ({
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+    removeItem: (key: string) => { store.delete(key); },
+  });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage(shared) });
+  // The handover waits on a timer; the tab stub from capture() has none.
+  Object.assign(window, { setTimeout, clearTimeout });
+  const sessions = { asked: new Map<string, string>(), finished: new Map<string, string>() };
+  const use = (tab: keyof typeof sessions) =>
+    Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: storage(sessions[tab]) });
+  return { shared, use };
+}
+
+test("a sign-in finished in another tab picks up the link when the first tab can't answer", async () => {
+  capture(`${origin}/?entry=listing#handoff=${handoff}&agency=Second+Fixture+Agency`);
+  const { shared, use } = tabs();
+  // The tab that opened the link asks for a sign-in email, then is closed or frozen.
+  use("asked");
+  sessionStorage.setItem("openams.listingEntry", JSON.stringify({ savedAt: Date.now(), handoff, agencyName }));
+  assert.equal(shared.size, 0, "nothing is shared before a sign-in is asked for");
+  rememberListingSignInEmail(email);
+  assert.equal(JSON.parse(shared.get("openams.listingEntry.pending")!).handoff, handoff);
+
+  // Someone else finishing a sign-in in this browser doesn't get it.
+  use("finished");
+  markSignInCompleted();
+  await recoverListingEntry("different@example.test");
+  assert.equal(listingEntryFor("different@example.test"), null);
+  assert.ok(shared.has("openams.listingEntry.pending"));
+
+  // The link opens in a new tab. Nothing answers on the channel, so the copy is used, once.
+  markSignInCompleted();
+  await recoverListingEntry(email);
+  assert.equal(listingEntryFor(email)?.handoff, handoff);
+  assert.equal(listingEntryFor(email)?.agencyName, agencyName);
+  assert.equal(shared.has("openams.listingEntry.pending"), false);
+  assert.ok(needsListingChoice(me, listingEntryFor(email)));
+
+  // If the first tab comes back, it no longer holds the handoff: it is used from one place.
+  use("asked");
+  assert.equal(listingEntryFor(email), null);
+  use("finished");
+  assert.equal(listingEntryFor(email)?.handoff, handoff);
+});
+
+test("the pending copy goes when the link is used, dismissed, or too old", async ({ mock }) => {
+  const { shared, use } = tabs();
+  const start = () => {
+    use("asked");
+    sessionStorage.setItem("openams.listingEntry", JSON.stringify({ savedAt: Date.now(), handoff, agencyName }));
+    rememberListingSignInEmail(email);
+    assert.ok(shared.has("openams.listingEntry.pending"));
+  };
+  // Used in the same tab that asked: acknowledged by the listing.
+  start();
+  bindListingEntryTenant(email, second.tenantId);
+  clearListingHandoff(email, second.tenantId);
+  assert.equal(shared.has("openams.listingEntry.pending"), false);
+  // Dismissed.
+  start();
+  clearListingHandoff(email);
+  assert.equal(shared.has("openams.listingEntry.pending"), false);
+  // Left for more than an hour: not handed to anyone.
+  start();
+  mock.timers.enable({ apis: ["Date"], now: Date.now() + 61 * 60_000 });
+  use("finished");
+  markSignInCompleted();
+  await recoverListingEntry(email);
+  assert.equal(listingEntryFor(email), null);
+  assert.equal(shared.has("openams.listingEntry.pending"), false);
 });
