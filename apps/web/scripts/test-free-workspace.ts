@@ -53,6 +53,25 @@ assert.match(shell, /<iframe[^>]+src="https:\/\/listing.example\/start"/);
 assert.match(shell, /<option value="fixture-first" selected="">First Fixture Agency<\/option>/);
 const memberShell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, workspaceProps));
 assert.match(memberShell, /Ask your administrator to activate OpenAMS/);
+// A registered app this person can't open is listed, locked, only when it asked for a preview.
+const locked = {
+  ...otherApp, icon: "sparkles" as const,
+  preview: { description: "A sample app description.", demoUrl: "https://tour.example/sample" },
+};
+assert.equal(freeWorkspaceRoute("#preview/sample-app", [listing], ["preview/sample-app", ...previews]), "preview/sample-app");
+assert.equal(freeWorkspaceRoute("#preview/sample-app", [listing], previews), "app/listing");
+assert.doesNotMatch(shell, /App previews/);
+const lockedShell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, { ...workspaceProps, lockedApps: [locked] }));
+assert.match(lockedShell, /<h2>Apps \(Preview\)<\/h2><nav aria-label="App previews"><button[^>]*><svg[^>]*lucide-sparkles/);
+assert.match(lockedShell, /<nav aria-label="Available now"><button[^>]*><svg[^>]*lucide-blocks/);
+assert.doesNotMatch(lockedShell, /tool\.example|tour\.example/);
+const appPreview = renderToStaticMarkup(createElement(FeaturePreview, {
+  eyebrow: "APP PREVIEW", label: locked.label, description: locked.preview.description, icon: Home,
+  demoUrl: locked.preview.demoUrl, activate: action,
+}));
+assert.match(appPreview, /APP PREVIEW/);
+assert.match(appPreview, /A sample app description\./);
+assert.match(appPreview, /href="https:\/\/tour\.example\/sample"/);
 const preview = { label: "My day", description: "See what's due today.", icon: Home, demoUrl: "https://demo.example" };
 const adminPreview = renderToStaticMarkup(createElement(FeaturePreview, { ...preview, activate: action }));
 const memberPreview = renderToStaticMarkup(createElement(FeaturePreview, preview));
@@ -60,7 +79,7 @@ assert.match(adminPreview, /FEATURE PREVIEW/);
 assert.match(adminPreview, /Activate OpenAMS/);
 assert.match(adminPreview, /https:\/\/demo.example/);
 assert.match(memberPreview, /Ask your agency&#x27;s administrator to activate OpenAMS\./);
-for (const markup of [shell, memberShell, adminPreview, memberPreview])
+for (const markup of [shell, memberShell, lockedShell, adminPreview, memberPreview, appPreview])
   assert.doesNotMatch(markup.replace(/<[^>]*>/g, " "), /\b(?:trial|14-day|free|plan|upgrade)\b/i);
 
 console.log("Workspace routing, previews, agency switching, and activation copy verified.");

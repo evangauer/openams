@@ -173,6 +173,19 @@ html .agency-app.agency-free-workspace .agency-sidebar .agency-free-nav nav[aria
   margin: 14px 0 5px;
 }
 
+/* The twilight scheme's sidebar is dark purple: its light text applies here too. */
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar :is(.agency-free-nav h2, .agency-switcher label > span) {
+  color: #dccfee;
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar :is(.agency-unlock-card, .agency-switcher p, .agency-free-signout) {
+  color: #f1eaf9;
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-unlock-card {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
 .agency-preview-lock {
   flex: none;
   margin-inline-start: auto;

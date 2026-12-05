@@ -1411,6 +1411,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
   );
   if (access?.state === "pending" && freeApps.length)
     return <FreeAgencyWorkspace key={membership.tenantId} me={identity} membership={membership} apps={freeApps}
+      lockedApps={connectedApps.filter((app) => app.preview && !freeApps.some(({ id }) => id === app.id))}
       switcher={switcher} activate={admin ? openAccessLink : undefined} signOut={signOutAndReload}
       banner={banner} demoUrl={previewDemoUrl()} />;
   if (access?.state === "pending" || access?.state === "suspended")

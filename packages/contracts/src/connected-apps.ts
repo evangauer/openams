@@ -7,6 +7,18 @@ import { z } from "zod";
 export const ConnectedAppCoreAccessSchema = z.enum(["pending", "active", "read_only", "suspended"]);
 export type ConnectedAppCoreAccess = z.infer<typeof ConnectedAppCoreAccessSchema>;
 
+/** Sidebar icons an app can ask for; an app without one gets the first. */
+export const CONNECTED_APP_ICONS = [
+  "blocks", "store", "sparkles", "map-pin", "megaphone", "badge-check", "calculator", "chart-column", "mail", "phone",
+] as const;
+export type ConnectedAppIcon = (typeof CONNECTED_APP_ICONS)[number];
+
+const appPreview = z.object({
+  description: z.string().trim().min(1).max(240),
+  demoUrl: z.string().max(1024).url().optional(),
+}).strict();
+export type ConnectedAppPreview = z.infer<typeof appPreview>;
+
 const appEntry = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/),
   label: z.string().trim().min(1).max(40),
@@ -22,6 +34,12 @@ const appEntry = z.object({
    * (external access control); suspension still closes it. docs/connected-apps.md
    */
   availableWithoutPlan: z.boolean().default(false),
+  icon: z.enum(CONNECTED_APP_ICONS).optional(),
+  /**
+   * People in an agency that can't open the app see it listed, locked, with this
+   * description and optional demo link instead of not seeing it. docs/connected-apps.md
+   */
+  preview: appPreview.optional(),
 }).strict();
 
 export type ConnectedApp = {
@@ -29,6 +47,8 @@ export type ConnectedApp = {
   agencies: "all" | "listed";
   authorization?: true;
   availableWithoutPlan: boolean;
+  icon?: ConnectedAppIcon;
+  preview?: ConnectedAppPreview;
 };
 
 export const MAX_CONNECTED_APPS = 8;
@@ -59,6 +79,9 @@ export function checkConnectedApps(value: unknown, appUrl: string | undefined, d
         url.search || url.hash || url.origin === host.origin)
       throw new Error("Connected app URLs must use an allowed separate origin and contain no credentials, query, or fragment.");
     if (ids.has(entry.id)) throw new Error("Connected app IDs must be unique.");
+    const demo = entry.preview?.demoUrl ? new URL(entry.preview.demoUrl) : null;
+    if (demo && (demo.protocol !== "https:" || demo.username || demo.password))
+      throw new Error("A connected app's demo link must be an https URL without credentials.");
     ids.add(entry.id);
     return { ...entry, url: url.href, origin: url.origin };
   });

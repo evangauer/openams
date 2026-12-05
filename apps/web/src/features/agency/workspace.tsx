@@ -93,6 +93,7 @@ import {
   PortalStatusTabs,
   PortalTopActions,
 } from "./themes/portal-parts";
+import { appIcon } from "./app-icon";
 import { BrandNav, BrandSchemePicker, BrandSidebarSettings, type NavItem } from "./themes/brand-parts";
 import { actionLabels } from "./fields";
 import {
@@ -262,8 +263,9 @@ function ActivationButton({ open }: { open: () => Promise<void> }) {
 }
 
 export function FeaturePreview({
-  label, description, icon: Icon, activate, demoUrl,
+  label, description, icon: Icon, activate, demoUrl, eyebrow = "FEATURE PREVIEW",
 }: {
+  eyebrow?: string;
   label: string;
   description: string;
   icon: typeof Home;
@@ -273,7 +275,7 @@ export function FeaturePreview({
   return (
     <section className="agency-panel agency-feature-preview">
       <span className="agency-preview-icon"><Icon size={22} aria-hidden="true" /></span>
-      <PageHeader eyebrow="FEATURE PREVIEW" title={label} description={description} />
+      <PageHeader eyebrow={eyebrow} title={label} description={description} />
       <div className="agency-feature-preview-actions">
         {activate ? <ActivationButton open={activate} /> : <p>Ask your agency&apos;s administrator to activate OpenAMS.</p>}
         {demoUrl && <a className="agency-button" href={demoUrl} target="_blank" rel="noreferrer"><CirclePlay size={16} /> Explore the demo</a>}
@@ -283,11 +285,13 @@ export function FeaturePreview({
 }
 
 export function FreeAgencyWorkspace({
-  me, membership, apps, switcher, activate, signOut, banner, demoUrl,
+  me, membership, apps, lockedApps = [], switcher, activate, signOut, banner, demoUrl,
 }: {
   me: IdentityMe;
   membership: IdentityMembership;
   apps: ConnectedApp[];
+  /** Registered apps this person can't open that asked to be previewed. */
+  lockedApps?: ConnectedApp[];
   switcher: ReactNode;
   activate?: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -295,18 +299,20 @@ export function FreeAgencyWorkspace({
   demoUrl?: string;
 }) {
   const hash = useSyncExternalStore(subscribeHash, getHash, () => "");
-  const route = freeWorkspaceRoute(hash, apps, previewRoutes);
+  const routes = [...lockedApps.map(({ id }) => `preview/${id}`), ...previewRoutes];
+  const route = freeWorkspaceRoute(hash, apps, routes);
   const app = apps.find(({ id }) => route === `app/${id}`);
+  const lockedApp = lockedApps.find(({ id }) => route === `preview/${id}`);
   const preview = previewNav.find(({ view }) => view === route);
   const [notice, setNotice] = useState("");
   useEffect(() => {
     const current = getHash();
-    const destination = freeWorkspaceRoute(current, apps, previewRoutes);
+    const destination = freeWorkspaceRoute(current, apps, [...lockedApps.map(({ id }) => `preview/${id}`), ...previewRoutes]);
     if (current !== `#${destination}`) {
       window.history.replaceState(window.history.state, "", `#${destination}`);
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
-  }, [apps, hash]);
+  }, [apps, lockedApps, hash]);
 
   return (
     <div className="agency-app agency-free-workspace" data-connected-app={app ? "" : undefined}>
@@ -319,15 +325,31 @@ export function FreeAgencyWorkspace({
         <div className="agency-free-nav">
           <h2>Available now</h2>
           <nav aria-label="Available now">
-            {apps.map(({ id, label }) => (
-              <button key={id} aria-current={app?.id === id ? "page" : undefined} onClick={() => go(`app/${id}`)}>
-                <Layers3 size={17} /> {label}
-              </button>
-            ))}
+            {apps.map((entry) => {
+              const Icon = appIcon(entry);
+              return (
+                <button key={entry.id} aria-current={app?.id === entry.id ? "page" : undefined} onClick={() => go(`app/${entry.id}`)}>
+                  <Icon size={17} /> {entry.label}
+                </button>
+              );
+            })}
             <button aria-current={route === "team" ? "page" : undefined} onClick={() => go("team")}>
               <Users size={17} /> Team
             </button>
           </nav>
+          {lockedApps.length > 0 && <>
+            <h2>Apps (Preview)</h2>
+            <nav aria-label="App previews">
+              {lockedApps.map((entry) => {
+                const Icon = appIcon(entry);
+                return (
+                  <button key={entry.id} aria-current={lockedApp?.id === entry.id ? "page" : undefined} onClick={() => go(`preview/${entry.id}`)}>
+                    <Icon size={17} /> {entry.label} <LockKeyhole className="agency-preview-lock" size={13} aria-label="Preview" />
+                  </button>
+                );
+              })}
+            </nav>
+          </>}
           <h2>OpenAMS (Preview)</h2>
           <nav aria-label="OpenAMS previews">
             {previewNav.map(({ view, label, icon: Icon }) => (
@@ -359,6 +381,9 @@ export function FreeAgencyWorkspace({
                 workspaceName: membership.agencyName,
               }} />
             </section>
+          ) : lockedApp ? (
+            <FeaturePreview key={lockedApp.id} eyebrow="APP PREVIEW" label={lockedApp.label} icon={appIcon(lockedApp)}
+              description={lockedApp.preview!.description} activate={activate} demoUrl={lockedApp.preview!.demoUrl} />
           ) : preview ? (
             <FeaturePreview key={preview.view} label={preview.label} icon={preview.icon}
               description={previewDescriptions[preview.view]!} activate={activate} demoUrl={demoUrl} />
@@ -476,13 +501,13 @@ export function AgencyWorkspace({
   let lastIndex = -1;
   for (const app of placedApps.sort((a, b) => a.position! - b.position!)) {
     const index = Math.min(sidebarItems.length, Math.max(lastIndex + 1, app.position! - 1));
-    sidebarItems.splice(index, 0, {view: `app/${app.id}`, label: app.label, icon: Layers3});
+    sidebarItems.splice(index, 0, {view: `app/${app.id}`, label: app.label, icon: appIcon(app)});
     lastIndex = index;
   }
   // Everything this person can open, for the sidebar they arrange themselves (Settings).
   const sidebarChoices: NavItem[] = [
     ...visibleNavigation.map(({view, label, icon}) => ({view: String(view), label, icon})),
-    ...allowedApps.map(app => ({view: `app/${app.id}`, label: app.label, icon: Layers3, app: true, position: app.position})),
+    ...allowedApps.map(app => ({view: `app/${app.id}`, label: app.label, icon: appIcon(app), app: true, position: app.position})),
   ];
   const activeApp = path === "app" ? allowedApps.find(app => app.id === accountId) : undefined;
   const [navigationCollapsed, setNavigationCollapsed] = useState(false);
@@ -1005,13 +1030,16 @@ export function AgencyWorkspace({
           )}
           {theme !== "brand" && allowedApps.some(app => app.position === undefined) && (
             <nav aria-label="Connected apps">
-              {allowedApps.filter(app => app.position === undefined).map(app => (
-                <button key={app.id} aria-current={activeApp?.id === app.id ? "page" : undefined}
-                  title={app.label} onClick={() => navigate(`app/${app.id}`)}>
-                  <Layers3 size={17} />
-                  <span>{app.label}</span>
-                </button>
-              ))}
+              {allowedApps.filter(app => app.position === undefined).map(app => {
+                const Icon = appIcon(app);
+                return (
+                  <button key={app.id} aria-current={activeApp?.id === app.id ? "page" : undefined}
+                    title={app.label} onClick={() => navigate(`app/${app.id}`)}>
+                    <Icon size={17} />
+                    <span>{app.label}</span>
+                  </button>
+                );
+              })}
             </nav>
           )}
           <div className="agency-sidebar-bottom">

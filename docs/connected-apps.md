@@ -26,6 +26,19 @@ membership and role checks, and per-agency app rules still apply. A pending agen
 with a free app can open it and manage its team while the core modules are shown as
 previews. Set `NEXT_PUBLIC_DEMO_URL` at build time to link those previews to an HTTPS demo.
 
+An entry may set `icon`, the sidebar icon: one of `blocks` (the default), `store`,
+`sparkles`, `map-pin`, `megaphone`, `badge-check`, `calculator`, `chart-column`, `mail`
+or `phone`. It may also set `preview`:
+
+```json
+{ "preview": { "description": "What the app does, in up to 240 characters.", "demoUrl": "https://demo.example/tour" } }
+```
+
+In a pending agency's workspace, a registered app that the person can't open is then
+listed, locked, under "Apps (Preview)" with that description and the optional HTTPS demo
+link. Without `preview`, an app the person can't open isn't mentioned. The preview never
+loads the app's page or issues an assertion.
+
 Set `AMS_APP_URL` to the canonical workspace URL and supply a dedicated PKCS#8
 PEM P-256 key as `AMS_APPS_SIGNING_KEY`. The signing key belongs in your
 deployment's secret store. Leave `AMS_APPS` unset to disable the feature. Every
@@ -101,7 +114,8 @@ startup fails without them.
   false when the list is `AMS_APPS` only.
 - `PUT /api/internal/access/v1/apps` with `{ "apps": [ ... ], "expectedRevision": 3 }`
   replaces the whole list. Entries follow the same rules as `AMS_APPS`, including
-  `availableWithoutPlan`, which is stored and read back only when it is `true`. With
+  `availableWithoutPlan`, which is stored and read back only when it is `true`, and
+  `icon` and `preview`, which are stored and read back only when set. With
   `expectedRevision`, a list that changed since it was read is refused with 409
   `apps_conflict`. Without `AMS_APPS_SOURCE=external` the answer is 409 `apps_not_managed`.
 
