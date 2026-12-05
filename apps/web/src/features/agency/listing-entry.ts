@@ -69,11 +69,19 @@ function read(): ListingEntry | null {
   }
 }
 
-export function captureListingEntry() {
+/** Whether this deployment registered the app that listing links open. */
+export const takesListingEntry = (apps: { id: string; availableWithoutPlan: boolean }[]) =>
+  apps.some(({ id, availableWithoutPlan }) => id === "listing" && availableWithoutPlan);
+
+/**
+ * Keeps a listing link's entry for after sign-in. A deployment without the app
+ * (`enabled` false) only removes the link's parameters and keeps nothing.
+ */
+export function captureListingEntry(enabled: boolean) {
   const current = listingEntryFromUrl(window.location.href, Date.now());
-  if (!current) return;
-  window.history.replaceState(window.history.state, "", current.href);
-  if (current.entry.handoff || !read()?.handoff) save(current.entry);
+  if (current) window.history.replaceState(window.history.state, "", current.href);
+  if (!enabled) save(null);
+  else if (current && (current.entry.handoff || !read()?.handoff)) save(current.entry);
 }
 
 export function clearListingEntry() {
@@ -83,6 +91,12 @@ export function clearListingEntry() {
 export function listingEntryFor(email: string) {
   const entry = read();
   return entry && (!entry.email || entry.email === email) ? entry : null;
+}
+
+/** The email a waiting listing link was sent to, when a different user is signed in. */
+export function listingEntryOtherEmail(email: string) {
+  const entry = read();
+  return entry?.handoff && entry.email && entry.email !== email ? entry.email : undefined;
 }
 
 export function bindListingEntryTenant(email: string, tenantId: string) {

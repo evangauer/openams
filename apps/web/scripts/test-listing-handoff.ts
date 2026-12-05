@@ -8,7 +8,7 @@ import { receiveConnectedAppMessage } from "../src/features/agency/connected-app
 import type { IdentityMe } from "../src/features/agency/identity-model";
 import {
   bindListingEntryTenant, captureListingEntry, clearListingHandoff, listingEntryFor,
-  listingEntryFromUrl, markListingLanded, sendListingContext,
+  listingEntryFromUrl, listingEntryOtherEmail, markListingLanded, sendListingContext, takesListingEntry,
 } from "../src/features/agency/listing-entry";
 
 registerHooks({
@@ -19,7 +19,8 @@ registerHooks({
   },
 });
 const {
-  createAgency, enterListing, followListingHint, hintedListingTenant, ListingConnectionChoice, needsListingChoice,
+  createAgency, enterListing, followListingHint, hintedListingTenant, ListingConnectionChoice, ListingOtherEmail,
+  needsListingChoice,
 } = await import("../src/features/agency/hosted-identity");
 
 const origin = "https://workspace.example";
@@ -52,7 +53,7 @@ function capture(href = fragment) {
     dispatchEvent: () => true,
   } });
   Object.defineProperty(globalThis, "HashChangeEvent", { configurable: true, value: Event });
-  captureListingEntry();
+  captureListingEntry(true);
   return { location, store };
 }
 
@@ -69,7 +70,7 @@ test("listing entry captures the agency and email from fragment or legacy query 
   assert.equal(listingEntryFromUrl(location.href, 1), null);
   assert.equal(listingEntryFor("different@example.test"), null);
   location.href = `${origin}/?entry=listing`;
-  captureListingEntry();
+  captureListingEntry(true);
   assert.equal(listingEntryFor(email)?.handoff, handoff);
 });
 
@@ -307,4 +308,37 @@ test("a failed switch to the hinted agency leaves the choice", async ({ mock }) 
   assert.equal(await followListingHint(both, new AbortController().signal), both);
   assert.equal(listingEntryFor(email)?.targetTenantId, undefined);
   assert.ok(needsListingChoice(both, listingEntryFor(email)));
+});
+
+test("a deployment without the listing app ignores listing links and keeps nothing", () => {
+  assert.equal(takesListingEntry([listing]), true);
+  assert.equal(takesListingEntry([]), false);
+  assert.equal(takesListingEntry([{ ...listing, id: "sample-app" }]), false);
+  assert.equal(takesListingEntry([{ ...listing, availableWithoutPlan: false }]), false);
+  const { location, store } = capture();
+  assert.ok(listingEntryFor(email)?.handoff);
+  // A later visit to the same link without the app: its parameters go, and so does what was kept.
+  location.href = fragment;
+  captureListingEntry(false);
+  assert.equal(new URL(location.href).searchParams.has("entry"), false);
+  assert.doesNotMatch(location.href, /handoff/);
+  assert.equal(store.size, 0);
+  assert.equal(listingEntryFor(email), null);
+  assert.equal(needsListingChoice(me, listingEntryFor(email)), false);
+});
+
+test("a link sent to another email says so instead of being dropped silently", () => {
+  capture();
+  assert.equal(listingEntryOtherEmail(email), undefined);
+  assert.equal(listingEntryOtherEmail("different@example.test"), email);
+  assert.equal(listingEntryFor("different@example.test"), null);
+  const notice = renderToStaticMarkup(createElement(ListingOtherEmail, {
+    linkEmail: email, email: "different@example.test", onSignOut: async () => {}, onStay: () => {},
+  }));
+  assert.match(notice, /<h1>This link is for another email<\/h1>/);
+  assert.match(notice, /It was sent to owner@example\.test\. You(&#x27;|')re signed in as different@example\.test\./);
+  assert.match(notice, /Sign out and continue as (<!-- -->)?owner@example\.test/);
+  // A link without a handoff (a plain visit) needs no notice.
+  capture(`${origin}/?entry=listing#email=owner%40example.test`);
+  assert.equal(listingEntryOtherEmail("different@example.test"), undefined);
 });

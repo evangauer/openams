@@ -29,8 +29,8 @@ import { AgencySwitcher, AgencyWorkspace, FreeAgencyWorkspace } from "./workspac
 import { ACTIVATION_POLL_LIMIT, ACTIVATION_POLL_MS } from "./free-workspace-model";
 import {
   bindListingEntryTenant, captureListingEntry, clearListingEntry, clearListingHandoff,
-  listingEntryFor, markListingLanded, markSignInCompleted, recoverListingEntry,
-  rememberListingSignInEmail, shareListingEntry, shouldEnterListing,
+  listingEntryFor, listingEntryOtherEmail, markListingLanded, markSignInCompleted, recoverListingEntry,
+  rememberListingSignInEmail, shareListingEntry, shouldEnterListing, takesListingEntry,
   type ListingEntry,
 } from "./listing-entry";
 import { announceTenantChanged, setWorkspaceTenant, TENANT_CHANGED_KEY } from "./workspace-tenant";
@@ -1238,6 +1238,25 @@ export function ListingConnectionChoice({ me, agencyName, tenantHint, onCreate, 
   );
 }
 
+/** A listing link sent to one email, opened while signed in with another: it can't be used as this user. */
+export function ListingOtherEmail({ linkEmail, email, onSignOut, onStay }: {
+  linkEmail: string;
+  email: string;
+  onSignOut: () => Promise<void>;
+  onStay: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Card title="This link is for another email"
+      lead={`It was sent to ${linkEmail}. You're signed in as ${email}.`}>
+      <button className="agency-button primary" disabled={busy} onClick={() => { setBusy(true); void onSignOut(); }}>
+        <LogOut size={15} /> Sign out and continue as {linkEmail}
+      </button>
+      <button className="agency-button quiet" disabled={busy} onClick={onStay}>Stay signed in as {email}</button>
+    </Card>
+  );
+}
+
 async function loadIdentity(signal: AbortSignal) {
   try {
     return await identityRequest<IdentityMe>("me", undefined, signal);
@@ -1290,7 +1309,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
       });
   }, [connectedApps]);
   useEffect(() => {
-    captureListingEntry();
+    captureListingEntry(takesListingEntry(connectedApps));
     setSuggestion(takeSetupSuggestion());
     const stopSharing = shareListingEntry();
     load();
@@ -1306,7 +1325,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
       stopSharing?.();
       window.removeEventListener("storage", followSelection);
     };
-  }, [load]);
+  }, [load, connectedApps]);
   const markWorkspaceReady = useCallback(() => setWorkspaceReady(true), []);
   const me = state.kind === "me" ? state.me : null;
   const activeTenantId = me?.membership?.active ? me.membership.tenantId : undefined;
@@ -1371,6 +1390,21 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     );
   const identity = state.me;
   const membership = identity.membership;
+  const otherEmail = listingEntryOtherEmail(identity.email);
+  if (otherEmail)
+    return <ListingOtherEmail linkEmail={otherEmail} email={identity.email}
+      onSignOut={async () => {
+        // The link stays in this tab for the sign-in that follows.
+        clearJoinLink();
+        await hostedSignOut();
+        window.location.replace("/");
+      }}
+      onStay={() => {
+        clearListingEntry();
+        clearSetupSuggestion();
+        setSuggestion(null);
+        load();
+      }} />;
   const entry = listingEntryFor(identity.email);
   const connectingListing = needsListingChoice(identity, entry);
   if (connectingListing && !showSetup)

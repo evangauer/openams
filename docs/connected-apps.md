@@ -50,6 +50,10 @@ origin. Check that replies come from that origin and the parent window.
 `token.response` returns the request ID, token, and expiration, or an error.
 The workspace also sends a `context` message with its light or dark theme.
 A listing entry can use `/?entry=listing#handoff=<opaque-token>&agency=Fixture&email=owner@example.test`.
+A deployment that hasn't registered an app with ID `listing` and `availableWithoutPlan: true`
+removes those parameters from the address and otherwise ignores the link. If the link's
+`email` isn't the signed-in user's, the host says so and offers to sign out, and doesn't
+use the handoff.
 The host preserves the handoff in session storage during sign-in and setup. It binds
 the handoff to the agency the user creates or selects. When the listing is already
 linked to an agency, add `tenant=<tenant ID>` (letters, digits, `_` or `-`, up to 128
