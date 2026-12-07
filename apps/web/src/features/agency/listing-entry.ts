@@ -1,4 +1,4 @@
-import { linkParams, parseSetupSuggestion, withoutLinkParams } from "./setup-suggestion";
+import { cleanSuggestedName, linkParams, parseSetupSuggestion, withoutLinkParams } from "./setup-suggestion";
 
 const KEY = "openams.listingEntry";
 const SIGNED_IN_KEY = "openams.listingSignIn";
@@ -14,6 +14,8 @@ export type ListingEntry = {
   savedAt: number;
   email?: string;
   agencyName?: string;
+  /** The person's name the link suggested (`name`), for "Your name". */
+  displayName?: string;
   handoff?: string;
   /** The agency the listing says it is already linked to. A hint only: it binds only to one of the user's agencies. */
   tenantHint?: string;
@@ -51,8 +53,11 @@ function validEntry(value: unknown): ListingEntry | null {
   if (!entry || typeof entry.savedAt !== "number" || !Number.isFinite(entry.savedAt) ||
       entry.savedAt > Date.now() || Date.now() - entry.savedAt >= MAX_AGE) return null;
   if (entry.handoff !== undefined && !validToken(entry.handoff)) return null;
-  if (entry.tenantHint !== undefined && !validTenant(entry.tenantHint)) return { ...entry, tenantHint: undefined };
-  return entry;
+  // Stored copies come back through storage or another tab: a suggested name is cleaned again.
+  const displayName = entry.displayName === undefined ? undefined : cleanSuggestedName(entry.displayName) ?? undefined;
+  const checked = displayName === entry.displayName ? entry : { ...entry, displayName };
+  if (checked.tenantHint !== undefined && !validTenant(checked.tenantHint)) return { ...checked, tenantHint: undefined };
+  return checked;
 }
 
 function setPending(entry: ListingEntry | null) {

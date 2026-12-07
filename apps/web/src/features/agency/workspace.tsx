@@ -32,6 +32,7 @@ import {
   Loader2,
   LockKeyhole,
   LogOut,
+  Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -82,6 +83,7 @@ import { SessionGuard } from "./session-guard";
 import { TeamManagement, TeamPage } from "./team";
 import type { IdentityMe, IdentityMembership } from "./identity-model";
 import { freeWorkspaceRoute } from "./free-workspace-model";
+import { useWorkspaceMenu } from "./workspace-menu";
 import { PageHeader } from "./page-header";
 import { SuggestionBox } from "./suggestions";
 import { FormsView } from "./forms";
@@ -305,6 +307,7 @@ export function FreeAgencyWorkspace({
   const lockedApp = lockedApps.find(({ id }) => route === `preview/${id}`);
   const preview = previewNav.find(({ view }) => view === route);
   const [notice, setNotice] = useState("");
+  const menu = useWorkspaceMenu();
   useEffect(() => {
     const current = getHash();
     const destination = freeWorkspaceRoute(current, apps, [...lockedApps.map(({ id }) => `preview/${id}`), ...previewRoutes]);
@@ -316,7 +319,22 @@ export function FreeAgencyWorkspace({
 
   return (
     <div className="agency-app agency-free-workspace" data-connected-app={app ? "" : undefined}>
-      <aside className="agency-sidebar">
+      {/* Narrow screens only: the content comes first, the sidebar opens from here as a drawer. */}
+      <header className="agency-free-topbar" inert={menu.open}>
+        <span className="agency-mark" aria-hidden="true"><Layers3 size={17} /></span>
+        <strong className="agency-free-topbar-name">{membership.agencyName}</strong>
+        <button ref={menu.button} type="button" className="agency-menu-button" aria-label="Open menu"
+          aria-controls="agency-free-sidebar" aria-expanded={menu.open} onClick={menu.toggle}>
+          <Menu size={22} aria-hidden="true" />
+        </button>
+      </header>
+      {menu.open && <div className="agency-menu-scrim" aria-hidden="true" onClick={menu.close} />}
+      <aside id="agency-free-sidebar" ref={menu.drawer} className="agency-sidebar"
+        data-open={menu.open ? "" : undefined} role={menu.open ? "dialog" : undefined}
+        aria-modal={menu.open || undefined} aria-label={menu.open ? "Menu" : undefined}>
+        <button type="button" className="agency-menu-close" aria-label="Close menu" onClick={menu.close}>
+          <X size={20} aria-hidden="true" />
+        </button>
         <div className="agency-brand">
           <span className="agency-mark"><Layers3 size={21} /></span>
           <span>OpenAMS</span>
@@ -365,7 +383,7 @@ export function FreeAgencyWorkspace({
         </div>
         <button className="agency-button quiet agency-free-signout" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button>
       </aside>
-      <div className="agency-body">
+      <div className="agency-body" inert={menu.open}>
         {banner}
         {notice && <div className="agency-alert" role="status">{notice}<button onClick={() => setNotice("")}>Dismiss</button></div>}
         <main id="agency-main" className={app ? "agency-connected-app-main" : "agency-main"}>

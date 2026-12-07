@@ -182,22 +182,24 @@ Firestore access to these collections; deny them in security rules.
 A page that introduces OpenAMS (your own website, an onboarding email) can link into the
 app with values the visitor already gave, so they don't type them twice:
 
-`https://<your app>/?agency=Harbor%20Agency&email=sam%40harbor.example&scheme=dusk`
+`https://<your app>/?agency=Harbor%20Agency&email=sam%40harbor.example&name=Sam%20Lee&scheme=dusk`
 
 | Parameter | Prefills |
 | --- | --- |
 | `agency` | The agency name on the create-agency form (up to 120 characters) |
 | `email` | The address on the sign-in form |
+| `name` | "Your name" on the create-agency form, unless the person already has a name in OpenAMS (cut to 120 characters; the field takes 100) |
 | `scheme` | The color scheme (an id from Settings → Appearance) |
 
 These are suggestions only: the person still reviews and submits each form, and nothing
-is created from the link itself. `agency` and `email` are removed from the address bar at
+is created from the link itself. `agency`, `email` and `name` are removed from the address bar at
 once, kept in the browser's storage for up to a day (sign-in finishes from the emailed
 link, often in another tab), and cleared when the agency is created
 (`apps/web/src/features/agency/setup-suggestion.ts`). Malformed or oversized values are
-ignored. Don't put anything secret in such a link. The suggested agency name is shown only
-in the name field of the create-agency form, after sign-in; it is never echoed on the
-sign-in page, so a crafted link can't put its own words there.
+ignored, except that a long `name` is cut to 120 characters. Don't put anything secret in
+such a link. The suggested agency name and person's name are shown only as values of the
+create-agency form's fields, after sign-in; they are never echoed on the sign-in page, so a
+crafted link can't put its own words there. A name the person has typed is never replaced.
 
 ## Terms at agency creation (`AMS_TERMS_URL`, `AMS_TERMS_VERSION`)
 

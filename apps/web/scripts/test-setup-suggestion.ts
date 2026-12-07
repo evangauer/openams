@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import {
+  cleanSuggestedName,
   decodeSetupSuggestion,
   encodeSetupSuggestion,
   linkParams,
   parseSetupSuggestion,
+  SUGGESTED_NAME_MAX,
   withoutSetupSuggestion,
 } from "../src/features/agency/setup-suggestion";
 
@@ -61,5 +63,34 @@ assert.equal(
   "https://ams.example/?scheme=dusk",
 );
 assert.equal(withoutSetupSuggestion("https://ams.example/#app/listing"), "https://ams.example/#app/listing");
+
+// The person's own name (`name`) prefills "Your name". It is read like `agency` and `email`
+// (fragment first, then the query), cleaned, and cut to 120 characters rather than dropped.
+assert.deepEqual(parseSetupSuggestion("?name=%20Sam%20%20Lee%0A%E2%80%AE"), { displayName: "Sam Lee" });
+assert.deepEqual(
+  parseSetupSuggestion(linkParams("https://ams.example/?name=Query+Name#agency=Harbor&email=sam%40harbor.example&name=Sam+Lee").toString()),
+  { agencyName: "Harbor", email: "sam@harbor.example", displayName: "Sam Lee" },
+);
+assert.deepEqual(parseSetupSuggestion(linkParams("https://ams.example/?name=Sam+Lee").toString()), { displayName: "Sam Lee" });
+assert.equal(parseSetupSuggestion("?name=%20%0A%20"), null);
+const long = `${"Name ".repeat(30)}Tail`;
+assert.equal(parseSetupSuggestion(`?name=${encodeURIComponent(long)}`)?.displayName, "Name ".repeat(24).trimEnd());
+assert.equal(parseSetupSuggestion(`?name=${"n".repeat(500)}`)?.displayName, "n".repeat(SUGGESTED_NAME_MAX));
+// A cut never leaves half of a character behind.
+assert.equal(cleanSuggestedName(`${"n".repeat(119)}\u{1F600}`), "n".repeat(119));
+assert.equal(cleanSuggestedName(42), null);
+// Markup is just text: it is kept as typed and only ever rendered as a field value.
+assert.equal(cleanSuggestedName("<b>Sam</b>"), "<b>Sam</b>");
+// Kept and re-checked with the rest of the suggestion; it leaves the address bar too.
+const named = encodeSetupSuggestion({ email: "sam@harbor.example", displayName: "Sam Lee" }, now);
+assert.deepEqual(decodeSetupSuggestion(named, now), { email: "sam@harbor.example", displayName: "Sam Lee" });
+assert.equal(
+  decodeSetupSuggestion(JSON.stringify({ displayName: ` ${"x".repeat(300)} `, savedAt: now }), now)?.displayName,
+  "x".repeat(SUGGESTED_NAME_MAX),
+);
+assert.equal(
+  withoutSetupSuggestion("https://ams.example/?name=Sam&scheme=dusk#agency=Harbor&name=Sam+Lee"),
+  "https://ams.example/?scheme=dusk",
+);
 
 console.log("Setup suggestion checks passed.");

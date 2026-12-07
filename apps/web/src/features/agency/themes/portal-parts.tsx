@@ -119,6 +119,7 @@ export function PortalMenuButton() {
       ref={button}
       type="button"
       className="portal-menu-button"
+      aria-controls="agency-sidebar"
       aria-expanded={open}
       aria-label={open ? "Close menu" : "Open menu"}
       onClick={() => setOpen((value) => !value)}

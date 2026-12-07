@@ -20,8 +20,8 @@ registerHooks({
   },
 });
 const {
-  createAgency, enterListing, followListingHint, hintedListingTenant, ListingConnectionChoice, ListingOtherEmail,
-  needsListingChoice,
+  createAgency, enterListing, followListingHint, hintedListingTenant, JoinOrSetUp, ListingConnectionChoice, ListingOtherEmail,
+  needsListingChoice, suggestedDisplayName, yourNameValue,
 } = await import("../src/features/agency/hosted-identity");
 
 const origin = "https://workspace.example";
@@ -418,4 +418,83 @@ test("the pending copy goes when the link is used, dismissed, or too old", async
   await recoverListingEntry(email);
   assert.equal(listingEntryFor(email), null);
   assert.equal(shared.has("openams.listingEntry.pending"), false);
+});
+
+const named = `${origin}/?entry=listing#handoff=${handoff}&email=owner%40example.test&agency=Second+Fixture+Agency&name=%20Riley%20%20Fixture%20`;
+
+test("a listing link's name is read from the fragment or the query, cleaned and capped", () => {
+  const entry = { savedAt: 1, email, handoff, agencyName, displayName: "Riley Fixture" };
+  // The fragment is read first; the name stays in the address for takeSetupSuggestion, like agency and email.
+  assert.deepEqual(listingEntryFromUrl(`${named.replace("?entry=listing", "?entry=listing&name=Query+Name")}`, 1), {
+    entry, href: `${origin}/?name=Query+Name#email=owner%40example.test&agency=Second+Fixture+Agency&name=+Riley++Fixture+`,
+  });
+  const query = `${origin}/?entry=listing&handoff=${handoff}&name=Riley+Fixture`;
+  assert.deepEqual(listingEntryFromUrl(query, 1)?.entry, { savedAt: 1, handoff, displayName: "Riley Fixture" });
+  const long = listingEntryFromUrl(`${origin}/?entry=listing#handoff=${handoff}&name=${"r".repeat(400)}`, 1)?.entry;
+  assert.equal(long?.displayName, "r".repeat(120));
+  assert.equal(listingEntryFromUrl(`${origin}/?entry=listing#handoff=${handoff}&name=%0A%20`, 1)?.entry.displayName, undefined);
+  capture(named);
+  assert.equal(listingEntryFor(email)?.displayName, "Riley Fixture");
+});
+
+test("the name travels with the copy kept for a sign-in finished in another tab, and is checked again", async () => {
+  const { shared, use } = tabs();
+  use("asked");
+  sessionStorage.setItem("openams.listingEntry", JSON.stringify({ savedAt: Date.now(), handoff, agencyName, displayName: "Riley Fixture" }));
+  rememberListingSignInEmail(email);
+  assert.equal(JSON.parse(shared.get("openams.listingEntry.pending")!).displayName, "Riley Fixture");
+  use("finished");
+  markSignInCompleted();
+  await recoverListingEntry(email);
+  assert.equal(listingEntryFor(email)?.displayName, "Riley Fixture");
+
+  // Whatever storage hands back is cleaned and capped again; a name that isn't text is dropped, the entry kept.
+  sessionStorage.setItem("openams.listingEntry", JSON.stringify({ savedAt: Date.now(), handoff, displayName: `\u0007Riley\u202e ${"x".repeat(300)}` }));
+  assert.equal(listingEntryFor(email)?.displayName, `Riley ${"x".repeat(114)}`);
+  sessionStorage.setItem("openams.listingEntry", JSON.stringify({ savedAt: Date.now(), handoff, displayName: { text: "Riley" } }));
+  assert.equal(listingEntryFor(email)?.handoff, handoff);
+  assert.equal(listingEntryFor(email)?.displayName, undefined);
+});
+
+/** The value of the setup form's "Your name" field. */
+const yourName = (markup: string) => markup.match(/<span>Your name<\/span><input [^>]*\bvalue="([^"]*)"/)?.[1];
+const terms = { url: "https://terms.example/fixture", version: "fixture-1" };
+const newcomer: IdentityMe = { ...me, membership: null, memberships: [], terms };
+const render = (identity: IdentityMe, suggestion: { displayName?: string; agencyName?: string } | null) =>
+  renderToStaticMarkup(createElement(JoinOrSetUp, { me: identity, reload: () => {}, suggestion }));
+
+test("Your name starts with the listing's name after a handoff, before the terms are accepted", () => {
+  capture(named);
+  const form = render(newcomer, listingEntryFor(email));
+  assert.match(form, /<h1>Create your agency<\/h1>/);
+  assert.equal(yourName(form), "Riley Fixture");
+  assert.match(form, /value="Second Fixture Agency"/);
+  assert.match(form, /<input type="checkbox" required=""\/>/, "the terms are still unchecked");
+  // Rendered as a field value only: markup in the name stays text.
+  const marked = render(newcomer, { displayName: "<b>Riley</b>" });
+  assert.equal(yourName(marked), "&lt;b&gt;Riley&lt;/b&gt;");
+  assert.doesNotMatch(marked, /<b>/);
+  // The field (and the API) take 100 characters: a longer suggestion is cut to fit.
+  assert.equal(yourName(render(newcomer, { displayName: "r".repeat(120) })), "r".repeat(100));
+  assert.equal(yourName(render(newcomer, null)), "");
+});
+
+test("Add another agency starts with the name the person already has, and never replaces what they type", () => {
+  const owner: IdentityMe = { ...me, terms };
+  // No listing: the name they use in OpenAMS, even before the terms box is checked (Dec 4 report).
+  const plain = render(owner, null);
+  assert.match(plain, /<h1>Add another agency<\/h1>/);
+  assert.equal(yourName(plain), "Fixture owner");
+  // With a listing's name too, their OpenAMS name wins.
+  assert.equal(yourName(render(owner, { displayName: "Riley Fixture" })), "Fixture owner");
+  assert.equal(suggestedDisplayName(owner, { displayName: "Riley Fixture" }), "Fixture owner");
+  // A name the server made from the email address (none was given) isn't theirs: the listing's is used.
+  const unnamed = { ...owner, membership: { ...first, name: "owner" } };
+  assert.equal(yourName(render(unnamed, { displayName: "Riley Fixture" })), "Riley Fixture");
+  assert.equal(suggestedDisplayName(unnamed, null), "");
+  // Once the person types, their text stays, including an empty field.
+  assert.equal(yourNameValue(null, "Fixture owner"), "Fixture owner");
+  assert.equal(yourNameValue("Sam Typed", "Fixture owner"), "Sam Typed");
+  assert.equal(yourNameValue("Sam Typed", suggestedDisplayName(unnamed, { displayName: "Riley Fixture" })), "Sam Typed");
+  assert.equal(yourNameValue("", "Fixture owner"), "");
 });

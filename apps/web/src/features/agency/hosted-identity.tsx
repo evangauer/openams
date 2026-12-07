@@ -55,6 +55,7 @@ import {
 import { clearJoinLink, hasJoinLink, takeJoinLink, type JoinLink } from "./join-link";
 import {
   CONTINUE_ACCESS_KEY,
+  capText,
   clearSetupSuggestion,
   takeSetupSuggestion,
   type SetupSuggestion,
@@ -641,8 +642,29 @@ export async function createAgency(email: string, setup: {
   return membership;
 }
 
+/** "Your name" holds what the API accepts as a display name. */
+const YOUR_NAME_MAX = 100;
+
+/**
+ * What "Your name" starts with: the name this person already has in OpenAMS, else the one a
+ * link suggested. A name the server made up from the email address (no name was given)
+ * doesn't count as theirs.
+ */
+export function suggestedDisplayName(
+  me: Pick<IdentityMe, "email" | "membership">,
+  suggestion: Pick<SetupSuggestion, "displayName"> | null,
+) {
+  const current = me.membership?.name.trim() ?? "";
+  const fromEmail = me.email.split("@")[0]?.slice(0, YOUR_NAME_MAX) || "Agency member";
+  const name = current && current !== fromEmail ? current : suggestion?.displayName ?? "";
+  return capText(name, YOUR_NAME_MAX);
+}
+
+/** "Your name" shows what the person typed, once they type; until then, the suggestion. */
+export const yourNameValue = (typed: string | null, suggested: string) => typed ?? suggested;
+
 /** Accept an invitation or set up an agency. */
-function JoinOrSetUp({
+export function JoinOrSetUp({
   me,
   reload,
   suggestion,
@@ -660,7 +682,9 @@ function JoinOrSetUp({
 }) {
   const zones = useMemo(timeZones, []);
   const [name, setName] = useState(suggestion?.agencyName ?? "");
-  const [displayName, setDisplayName] = useState("");
+  // Null until the person edits "Your name"; their text is never replaced.
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const displayName = yourNameValue(typedName, suggestedDisplayName(me, suggestion));
   const [agreed, setAgreed] = useState(false);
   const [timeZone, setTimeZone] = useState(
     () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
@@ -717,7 +741,7 @@ function JoinOrSetUp({
                 maxLength={100}
                 value={displayName}
                 placeholder={me.email.split("@")[0]}
-                onChange={(event) => setDisplayName(event.target.value)}
+                onChange={(event) => setTypedName(event.target.value)}
               />
             </label>
           )}
@@ -809,7 +833,7 @@ function JoinOrSetUp({
             maxLength={100}
             value={displayName}
             placeholder={me.email.split("@")[0]}
-            onChange={(event) => setDisplayName(event.target.value)}
+            onChange={(event) => setTypedName(event.target.value)}
           />
         </label>
         <label className="agency-field">

@@ -1,8 +1,8 @@
 /**
  * Suggested values for signing in and creating an agency, carried on a link into the app:
- * `/?agency=Harbor%20Agency&email=sam%40example.com` (and `&scheme=`, see theme.ts). A site
- * that introduces OpenAMS can use them so a visitor doesn't type the same thing twice.
- * They only prefill the forms; the person still reviews and submits them.
+ * `/?agency=Harbor%20Agency&email=sam%40example.com&name=Sam%20Lee` (and `&scheme=`, see
+ * theme.ts). A site that introduces OpenAMS can use them so a visitor doesn't type the same
+ * thing twice. They only prefill the forms; the person still reviews and submits them.
  *
  * Sign-in finishes from an emailed link, often in another tab, so the values are kept in
  * this browser's storage for a day and cleared once an agency exists.
@@ -10,6 +10,8 @@
 export interface SetupSuggestion {
   agencyName?: string;
   email?: string;
+  /** The person's own name (`name`), for "Your name". */
+  displayName?: string;
 }
 
 export const SETUP_SUGGESTION_KEY = "openams.setupSuggestion";
@@ -17,14 +19,33 @@ export const SETUP_SUGGESTION_KEY = "openams.setupSuggestion";
 export const CONTINUE_ACCESS_KEY = "openams.continueAccess";
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const EMAIL = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/;
+/** A suggested name is cut to this length rather than dropped. */
+export const SUGGESTED_NAME_MAX = 120;
 
-/** Printable text only, trimmed and collapsed; null when nothing usable is left. */
-function clean(value: string | null, max: number) {
-  const text = (value ?? "")
+/** Printable text, trimmed and collapsed. */
+function printable(value: string | null) {
+  return (value ?? "")
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Printable text only, trimmed and collapsed; null when nothing usable is left or it is too long. */
+function clean(value: string | null, max: number) {
+  const text = printable(value);
   return text && text.length <= max ? text : null;
+}
+
+/** The first `max` characters, without half of a character or trailing space at the cut. */
+export function capText(text: string, max: number) {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  return (/[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut).trimEnd();
+}
+
+/** A person's name from a link or storage: printable, trimmed, collapsed and capped; null when empty. */
+export function cleanSuggestedName(value: unknown) {
+  return typeof value === "string" ? capText(printable(value), SUGGESTED_NAME_MAX) || null : null;
 }
 
 /** Reads the suggestion from a URL's query string. Anything malformed is ignored. */
@@ -33,8 +54,13 @@ export function parseSetupSuggestion(search: string): SetupSuggestion | null {
   const agencyName = clean(params.get("agency"), 120);
   const address = clean(params.get("email"), 254)?.toLowerCase();
   const email = address && EMAIL.test(address) ? address : null;
-  if (!agencyName && !email) return null;
-  return { ...(agencyName ? { agencyName } : {}), ...(email ? { email } : {}) };
+  const displayName = cleanSuggestedName(params.get("name"));
+  if (!agencyName && !email && !displayName) return null;
+  return {
+    ...(agencyName ? { agencyName } : {}),
+    ...(email ? { email } : {}),
+    ...(displayName ? { displayName } : {}),
+  };
 }
 
 /** What to store, and what was stored: a suggestion older than a day is dropped. */
@@ -50,6 +76,7 @@ export function decodeSetupSuggestion(stored: string | null, now: number): Setup
     const params = new URLSearchParams();
     if (typeof value.agencyName === "string") params.set("agency", value.agencyName);
     if (typeof value.email === "string") params.set("email", value.email);
+    if (typeof value.displayName === "string") params.set("name", value.displayName);
     return parseSetupSuggestion(params.toString());
   } catch {
     return null;
@@ -84,7 +111,7 @@ export function withoutLinkParams(href: string, keys: readonly string[]) {
 
 /** The same URL without the suggestion, so it isn't bookmarked, shared or sent as a referrer. */
 export function withoutSetupSuggestion(href: string) {
-  return withoutLinkParams(href, ["agency", "email"]);
+  return withoutLinkParams(href, ["agency", "email", "name"]);
 }
 
 /**
