@@ -48,23 +48,45 @@ The frame appears at `#app/<id>`. It requests an assertion by posting
 `{ openams: 1, type: "token.request", requestId }` to the configured workspace
 origin. Check that replies come from that origin and the parent window.
 `token.response` returns the request ID, token, and expiration, or an error.
-The workspace also sends a `context` message with its light or dark theme.
-A listing entry can use `/?entry=listing#handoff=<opaque-token>&agency=Fixture&email=owner@example.test&name=Sam%20Lee`
-(`agency`, `email` and `name` prefill setup as described in docs/hosted-identity.md).
+The workspace sends `{ openams: 1, type: "context", theme, appearance? }` when the frame
+loads and again when the workspace theme or color scheme changes. `theme` is `"light"`
+or `"dark"`. Apps may ignore the optional `appearance.colors` palette. Its values are
+CSS colors from the current workspace, and any unavailable colors are omitted.
+
+| Color | Workspace role |
+| --- | --- |
+| `ink` | Primary text |
+| `muted` | Secondary text |
+| `canvas` | Page background |
+| `surface` | Card and panel background |
+| `line` | Borders and dividers |
+| `accent` | Accent fills |
+| `onAccent` | Text and icons on an accent fill |
+| `accentSoft` | Subtle accent background |
+| `link` | Link text |
+| `positive` | Success and positive status |
+| `danger` | Errors and destructive actions |
+
+A listing entry can use `/?entry=listing#agency=Fixture&email=owner@example.test&name=Sam%20Lee&tz=America/New_York`.
+`agency`, `email`, `name` and the IANA time zone `tz` prefill sign-in and setup as
+described in [Hosted identity](hosted-identity.md#links-that-prefill-sign-in-and-setup).
+Links from another site can omit `handoff` and let the app link the person by the
+[verified email in the assertion](#what-an-assertion-shares). When the listing already
+has an agency, `tenant=<tenant ID>` (letters, digits, `_` or `-`, up to 128 characters)
+opens the listing in that agency if the person is an active member. With a plain link
+and a hint for any other agency, the workspace ignores the hint.
+
 A deployment that hasn't registered an app with ID `listing` and `availableWithoutPlan: true`
-removes those parameters from the address and otherwise ignores the link. If the link's
-`email` isn't the signed-in user's, the host says so and offers to sign out, and doesn't
-use the handoff.
-The host preserves the handoff in session storage during sign-in and setup. Once the
+removes the entry parameters from the address and otherwise ignores the listing entry.
+
+To send a signed handoff, add `handoff=<opaque-token>` in the fragment. If the link's
+`email` differs from the signed-in user's, the host offers to sign out and leaves the
+handoff unused. The host preserves the handoff in session storage during sign-in and setup. Once the
 user asks for a sign-in link, a copy also waits in local storage, so a link that opens in
 another tab of the same browser (the usual case on a phone) still finds it; the copy is
 taken once, only by the email it was kept for, and removed when the handoff is used,
-dismissed or an hour old. It binds
-the handoff to the agency the user creates or selects. When the listing is already
-linked to an agency, add `tenant=<tenant ID>` (letters, digits, `_` or `-`, up to 128
-characters): if the signed-in user is an active member of that agency, the host binds
-the handoff there and opens the listing without asking. Otherwise the user chooses
-among their agencies or creates one. The host sends the handoff as the optional
+dismissed or an hour old. The host binds the handoff to a hinted agency where the user
+is an active member, or to the agency the user chooses or creates. The host sends the handoff as the optional
 `handoff` field in both the successful `token.response` and the `context` message
 for that agency's registered app with ID `listing` and `availableWithoutPlan: true`.
 After verifying and redeeming the handoff, the iframe sends
@@ -170,3 +192,8 @@ as the web process. Without them every check is denied.
 The assertion goes to the app's origin. It carries the agency ID and name, the person's
 user ID, email, name and role, the agency's access state, and the app ID. Register only
 apps you trust with that information.
+
+The `email` claim is the person's verified sign-in email. OpenAMS requires a verified
+email when issuing a session cookie and when validating a session. See the
+[session exchange](../apps/api/src/firebase/identity.ts#L981-L1000) and
+[session verification](../apps/api/src/firebase/identity.ts#L501-L522).

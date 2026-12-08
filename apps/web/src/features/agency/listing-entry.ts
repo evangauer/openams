@@ -1,4 +1,7 @@
-import { cleanSuggestedName, linkParams, parseSetupSuggestion, withoutLinkParams } from "./setup-suggestion";
+import {
+  cleanSuggestedName, cleanSuggestedTimeZone, linkParams, parseSetupSuggestion, withoutLinkParams,
+  type SetupSuggestion,
+} from "./setup-suggestion";
 
 const KEY = "openams.listingEntry";
 const SIGNED_IN_KEY = "openams.listingSignIn";
@@ -10,12 +13,8 @@ const TAKEN_KEY = "openams.listingEntry.taken";
 const CHANNEL = "openams.listingEntry";
 const MAX_AGE = 60 * 60_000;
 
-export type ListingEntry = {
+export type ListingEntry = SetupSuggestion & {
   savedAt: number;
-  email?: string;
-  agencyName?: string;
-  /** The person's name the link suggested (`name`), for "Your name". */
-  displayName?: string;
   handoff?: string;
   /** The agency the listing says it is already linked to. A hint only: it binds only to one of the user's agencies. */
   tenantHint?: string;
@@ -53,11 +52,12 @@ function validEntry(value: unknown): ListingEntry | null {
   if (!entry || typeof entry.savedAt !== "number" || !Number.isFinite(entry.savedAt) ||
       entry.savedAt > Date.now() || Date.now() - entry.savedAt >= MAX_AGE) return null;
   if (entry.handoff !== undefined && !validToken(entry.handoff)) return null;
-  // Stored copies come back through storage or another tab: a suggested name is cleaned again.
-  const displayName = entry.displayName === undefined ? undefined : cleanSuggestedName(entry.displayName) ?? undefined;
-  const checked = displayName === entry.displayName ? entry : { ...entry, displayName };
-  if (checked.tenantHint !== undefined && !validTenant(checked.tenantHint)) return { ...checked, tenantHint: undefined };
-  return checked;
+  // Recheck suggestions and routing hints that arrive from storage or another tab.
+  const displayName = cleanSuggestedName(entry.displayName) ?? undefined;
+  const timeZone = cleanSuggestedTimeZone(entry.timeZone);
+  const tenantHint = validTenant(entry.tenantHint) ? entry.tenantHint : undefined;
+  if (displayName === entry.displayName && timeZone === entry.timeZone && tenantHint === entry.tenantHint) return entry;
+  return { ...entry, displayName, timeZone, tenantHint };
 }
 
 function setPending(entry: ListingEntry | null) {
@@ -118,9 +118,19 @@ function takePending(email: string) {
   }
 }
 
+function listingEntryApp<T extends { id: string; availableWithoutPlan: boolean }>(apps: readonly T[]) {
+  return apps.find(({ id, availableWithoutPlan }) => id === "listing" && availableWithoutPlan);
+}
+
 /** Whether this deployment registered the app that listing links open. */
-export const takesListingEntry = (apps: { id: string; availableWithoutPlan: boolean }[]) =>
-  apps.some(({ id, availableWithoutPlan }) => id === "listing" && availableWithoutPlan);
+export const takesListingEntry = (apps: readonly { id: string; availableWithoutPlan: boolean }[]) =>
+  Boolean(listingEntryApp(apps));
+
+/** The registered app to name on the sign-in card while a listing entry is waiting. */
+export function waitingListingApp<T extends { id: string; availableWithoutPlan: boolean }>(apps: readonly T[]) {
+  const entry = read();
+  if (entry && !entry.landedTenantId && !entry.landed) return listingEntryApp(apps);
+}
 
 /**
  * Keeps a listing link's entry for after sign-in. A deployment without the app
@@ -249,6 +259,35 @@ export function listingHandoffFor(
   if (entry?.targetTenantId === tenantId) return entry.handoff;
 }
 
+const appearanceTokens = {
+  ink: ["--color-ink"],
+  muted: ["--color-ink-muted"],
+  canvas: ["--color-bg"],
+  surface: ["--color-surface"],
+  line: ["--color-border"],
+  accent: ["--color-accent"],
+  onAccent: ["--s-on-accent", "--color-ink-inverse"],
+  accentSoft: ["--color-accent-soft"],
+  link: ["--portal-teal-ink", "--color-accent-ink"],
+  positive: ["--color-success"],
+  danger: ["--color-danger"],
+};
+
+function workspaceAppearance() {
+  if (typeof document === "undefined" || typeof CSS === "undefined") return;
+  const style = getComputedStyle(document.documentElement);
+  const colors: Partial<Record<keyof typeof appearanceTokens, string>> = {};
+  for (const name of Object.keys(appearanceTokens) as (keyof typeof appearanceTokens)[]) {
+    for (const token of appearanceTokens[name]) {
+      const value = style.getPropertyValue(token).trim();
+      if (!value || value.toLowerCase() === "currentcolor" || !CSS.supports("color", value)) continue;
+      colors[name] = value;
+      break;
+    }
+  }
+  if (Object.keys(colors).length) return { colors };
+}
+
 export function sendListingContext(
   target: Pick<Window, "postMessage">,
   app: { id: string; origin: string; availableWithoutPlan: boolean },
@@ -257,5 +296,10 @@ export function sendListingContext(
   tenantId?: string,
 ) {
   const handoff = listingHandoffFor(app, email, tenantId);
-  target.postMessage({ openams: 1, type: "context", theme, ...(handoff ? { handoff } : {}) }, app.origin);
+  const appearance = workspaceAppearance();
+  target.postMessage({
+    openams: 1, type: "context", theme,
+    ...(appearance ? { appearance } : {}),
+    ...(handoff ? { handoff } : {}),
+  }, app.origin);
 }

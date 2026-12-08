@@ -9,8 +9,9 @@ import type { IdentityMe } from "../src/features/agency/identity-model";
 import {
   bindListingEntryTenant, captureListingEntry, clearListingHandoff, listingEntryFor,
   listingEntryFromUrl, listingEntryOtherEmail, markListingLanded, markSignInCompleted, recoverListingEntry,
-  rememberListingSignInEmail, sendListingContext, takesListingEntry,
+  rememberListingSignInEmail, sendListingContext, takesListingEntry, waitingListingApp,
 } from "../src/features/agency/listing-entry";
+import { parseSetupSuggestion, type SetupSuggestion } from "../src/features/agency/setup-suggestion";
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -21,7 +22,7 @@ registerHooks({
 });
 const {
   createAgency, enterListing, followListingHint, hintedListingTenant, JoinOrSetUp, ListingConnectionChoice, ListingOtherEmail,
-  needsListingChoice, suggestedDisplayName, yourNameValue,
+  needsListingChoice, SignInForm, suggestedDisplayName, yourNameValue,
 } = await import("../src/features/agency/hosted-identity");
 
 const origin = "https://workspace.example";
@@ -30,7 +31,7 @@ const agencyName = "Second Fixture Agency";
 const handoff = "opaque-fixture";
 const fragment = `${origin}/?entry=listing#handoff=${handoff}&email=owner%40example.test&agency=Second+Fixture+Agency`;
 const listing = parseConnectedApps(JSON.stringify([{
-  id: "listing", label: "Sample Listing", url: "https://listing.example/start", availableWithoutPlan: true,
+  id: "listing", label: "Sample Listing", icon: "store", url: "https://listing.example/start", availableWithoutPlan: true,
 }]), origin, false)[0]!;
 const first = { tenantId: "fixture-first", agencyName: "First Fixture Agency", role: "admin" as const, name: "Fixture owner", active: true };
 const second = { ...first, tenantId: "fixture-second", agencyName };
@@ -171,6 +172,57 @@ test("the first agency can bind the handoff directly through setup", async ({ mo
   assert.equal(new URL(location.href).hash, "#app/listing");
 });
 
+test("connected app context reads workspace colors afresh and omits invalid values", (t) => {
+  capture();
+  bindListingEntryTenant(email, second.tenantId);
+  const root = {};
+  const tokens = new Map([
+    ["--color-ink", "  #16181d "], ["--color-ink-muted", "#3f434c"], ["--color-bg", "#f3f1ec"],
+    ["--color-surface", "#ffffff"], ["--color-border", "#e6e3dc"], ["--color-accent", "#f7cc2e"],
+    ["--s-on-accent", "#16181d"], ["--color-ink-inverse", "#ffffff"],
+    ["--color-accent-soft", "#fdf4d2"], ["--portal-teal-ink", "#2e5a88"], ["--color-accent-ink", "#6b5000"],
+    ["--color-success", "#186e42"], ["--color-danger", "#b42318"],
+  ]);
+  const browser = {
+    document: { documentElement: root },
+    getComputedStyle: (element: unknown) => {
+      assert.equal(element, root);
+      return { getPropertyValue: (name: string) => tokens.get(name) ?? "" };
+    },
+    CSS: { supports: (property: string, value: string) => property === "color" && /^#[0-9a-f]{6}$/i.test(value) },
+  };
+  for (const [name, value] of Object.entries(browser)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, name, previous);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  const messages: unknown[][] = [];
+  const frame = { postMessage: (...args: unknown[]) => { messages.push(args); } };
+  sendListingContext(frame, listing, "light", email, second.tenantId);
+  const colors = {
+    ink: "#16181d", muted: "#3f434c", canvas: "#f3f1ec", surface: "#ffffff", line: "#e6e3dc",
+    accent: "#f7cc2e", onAccent: "#16181d", accentSoft: "#fdf4d2", link: "#2e5a88",
+    positive: "#186e42",
+  };
+  assert.deepEqual(messages.at(-1), [{
+    openams: 1, type: "context", theme: "light", appearance: { colors: { ...colors, danger: "#b42318" } }, handoff,
+  }, listing.origin]);
+
+  tokens.delete("--s-on-accent");
+  tokens.delete("--portal-teal-ink");
+  tokens.set("--color-ink", "#f6f5f1");
+  tokens.set("--color-danger", "invalid");
+  const app = { ...listing, id: "sample-app" };
+  sendListingContext(frame, app, "dark", email, second.tenantId);
+  assert.deepEqual(messages.at(-1), [{
+    openams: 1, type: "context", theme: "dark",
+    appearance: { colors: { ...colors, ink: "#f6f5f1", onAccent: "#ffffff", link: "#6b5000" } },
+  }, app.origin]);
+});
+
 test("an existing agency choice binds once, and dismissal drops the pending entry", () => {
   const { location } = capture();
   bindListingEntryTenant(email, first.tenantId);
@@ -266,6 +318,53 @@ test("a hint naming the active agency binds without switching, even for a non-ad
   assert.equal(new URL(location.href).hash, "#app/listing");
 });
 
+const plainHint = hinted.replace(`handoff=${handoff}&`, "");
+
+test("a plain listing link switches to a hinted agency where the person is active", async ({ mock }) => {
+  const { location } = capture(plainHint);
+  assert.equal(needsListingChoice(both, listingEntryFor(email)), false);
+  const switched: IdentityMe = { ...both, membership: second };
+  const request = mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/auth/active-tenant") {
+      assert.deepEqual(JSON.parse(String(init.body)), { tenantId: second.tenantId });
+      return Response.json({});
+    }
+    assert.equal(url, "/api/identity/me");
+    return Response.json(switched);
+  });
+  const result = await followListingHint(both, new AbortController().signal);
+  assert.equal(result.membership?.tenantId, second.tenantId);
+  assert.equal(listingEntryFor(email)?.targetTenantId, undefined);
+  enterListing(result, [listing]);
+  assert.equal(new URL(location.href).hash, "#app/listing");
+  assert.equal(listingEntryFor(email)?.landedTenantId, second.tenantId);
+  assert.equal(await followListingHint(both, new AbortController().signal), both);
+  assert.equal(request.mock.callCount(), 2);
+});
+
+test("a plain listing link ignores a tenant hint outside the person's active agencies", async ({ mock }) => {
+  const { location } = capture(plainHint);
+  assert.equal(hintedListingTenant(me, listingEntryFor(email)), undefined);
+  const request = mock.method(globalThis, "fetch", async () => Response.json({}));
+  const result = await followListingHint(me, new AbortController().signal);
+  assert.equal(result, me);
+  assert.equal(request.mock.callCount(), 0);
+  enterListing(result, [listing]);
+  assert.equal(new URL(location.href).hash, "#app/listing");
+  assert.equal(listingEntryFor(email)?.landedTenantId, first.tenantId);
+  assert.equal(listingEntryFor(email)?.targetTenantId, undefined);
+});
+
+test("a plain listing link waits if the switch to the hinted agency fails", async ({ mock }) => {
+  const { location } = capture(plainHint);
+  mock.method(globalThis, "fetch", async () => Response.json({ error: "unavailable" }, { status: 503 }));
+  const result = await followListingHint(both, new AbortController().signal);
+  assert.equal(result, both);
+  enterListing(result, [listing]);
+  assert.notEqual(new URL(location.href).hash, "#app/listing");
+  assert.equal(listingEntryFor(email)?.landedTenantId, undefined);
+});
+
 test("a hint for an agency the user isn't in still asks, existing agencies first", async ({ mock }) => {
   capture(hinted.replace(second.tenantId, "fixture-elsewhere"));
   const viewer = { ...second, role: "viewer" as const };
@@ -326,6 +425,24 @@ test("a deployment without the listing app ignores listing links and keeps nothi
   assert.equal(store.size, 0);
   assert.equal(listingEntryFor(email), null);
   assert.equal(needsListingChoice(me, listingEntryFor(email)), false);
+});
+
+test("the sign-in card shows the waiting registered app's label and icon", () => {
+  capture(plainHint);
+  const renderSignIn = (apps: typeof listing[]) => renderToStaticMarkup(createElement(SignInForm, {
+    suggestion: listingEntryFor(email), listingApp: waitingListingApp(apps),
+  }));
+  const card = renderSignIn([listing]);
+  assert.match(card, /<h1>Sign in to continue to Sample Listing<\/h1>/);
+  assert.match(card, /lucide-store/);
+  assert.match(card, /value="owner@example.test"/);
+  for (const apps of [[], [{ ...listing, availableWithoutPlan: false }], [{ ...listing, id: "sample-app" }]]) {
+    const ordinary = renderSignIn(apps);
+    assert.match(ordinary, /<h1>Sign in to your agency<\/h1>/);
+    assert.doesNotMatch(ordinary, /Sample Listing|lucide-store/);
+  }
+  markListingLanded(email, first.tenantId);
+  assert.match(renderSignIn([listing]), /<h1>Sign in to your agency<\/h1>/);
 });
 
 test("a link sent to another email says so instead of being dropped silently", () => {
@@ -460,7 +577,7 @@ test("the name travels with the copy kept for a sign-in finished in another tab,
 const yourName = (markup: string) => markup.match(/<span>Your name<\/span><input [^>]*\bvalue="([^"]*)"/)?.[1];
 const terms = { url: "https://terms.example/fixture", version: "fixture-1" };
 const newcomer: IdentityMe = { ...me, membership: null, memberships: [], terms };
-const render = (identity: IdentityMe, suggestion: { displayName?: string; agencyName?: string } | null) =>
+const render = (identity: IdentityMe, suggestion: SetupSuggestion | null) =>
   renderToStaticMarkup(createElement(JoinOrSetUp, { me: identity, reload: () => {}, suggestion }));
 
 test("Your name starts with the listing's name after a handoff, before the terms are accepted", () => {
@@ -497,4 +614,28 @@ test("Add another agency starts with the name the person already has, and never 
   assert.equal(yourNameValue("Sam Typed", "Fixture owner"), "Sam Typed");
   assert.equal(yourNameValue("Sam Typed", suggestedDisplayName(unnamed, { displayName: "Riley Fixture" })), "Sam Typed");
   assert.equal(yourNameValue("", "Fixture owner"), "");
+});
+
+test("the suggested zone survives sign-in in another tab and prefills both agency forms", async () => {
+  const zone = "America/New_York";
+  const { store } = capture(`${plainHint}&tz=${zone}`);
+  const entry = store.get("openams.listingEntry")!;
+  const { shared, use } = tabs();
+  use("asked");
+  sessionStorage.setItem("openams.listingEntry", entry);
+  rememberListingSignInEmail(email);
+  assert.equal(JSON.parse(shared.get("openams.listingEntry.pending")!).timeZone, zone);
+  use("finished");
+  markSignInCompleted();
+  await recoverListingEntry(email);
+  const suggestion = listingEntryFor(email);
+  assert.equal(suggestion?.timeZone, zone);
+  for (const identity of [newcomer, me]) {
+    assert.equal(render(identity, suggestion).match(/<option value="([^"]+)" selected=""/)?.[1], zone);
+    const invalid = parseSetupSuggestion("?tz=Not/A_Zone");
+    const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    assert.equal(render(identity, invalid).match(/<option value="([^"]+)" selected=""/)?.[1], browserZone);
+  }
+  sessionStorage.setItem("openams.listingEntry", JSON.stringify({ ...suggestion, timeZone: "Not/A_Zone" }));
+  assert.equal(listingEntryFor(email)?.timeZone, undefined);
 });

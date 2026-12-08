@@ -182,17 +182,18 @@ Firestore access to these collections; deny them in security rules.
 A page that introduces OpenAMS (your own website, an onboarding email) can link into the
 app with values the visitor already gave, so they don't type them twice:
 
-`https://<your app>/?agency=Harbor%20Agency&email=sam%40harbor.example&name=Sam%20Lee&scheme=dusk`
+`https://<your app>/?agency=Harbor%20Agency&email=sam%40harbor.example&name=Sam%20Lee&tz=America/New_York&scheme=dusk`
 
 | Parameter | Prefills |
 | --- | --- |
 | `agency` | The agency name on the create-agency form (up to 120 characters) |
 | `email` | The address on the sign-in form |
 | `name` | "Your name" on the create-agency form, unless the person already has a name in OpenAMS (cut to 120 characters; the field takes 100) |
+| `tz` | "Agency time zone" when creating or adding an agency (a recognized IANA name up to 100 characters). The browser's time zone is the default. |
 | `scheme` | The color scheme (an id from Settings → Appearance) |
 
 These are suggestions only: the person still reviews and submits each form, and nothing
-is created from the link itself. `agency`, `email` and `name` are removed from the address bar at
+is created from the link itself. `agency`, `email`, `name` and `tz` are removed from the address bar at
 once, kept in the browser's storage for up to a day (sign-in finishes from the emailed
 link, often in another tab), and cleared when the agency is created
 (`apps/web/src/features/agency/setup-suggestion.ts`). Malformed or oversized values are

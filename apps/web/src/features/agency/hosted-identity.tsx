@@ -26,11 +26,12 @@ import {
   usingAuthEmulator,
 } from "@/lib/firebase-client";
 import { AgencySwitcher, AgencyWorkspace, FreeAgencyWorkspace } from "./workspace";
+import { appIcon } from "./app-icon";
 import { ACTIVATION_POLL_LIMIT, ACTIVATION_POLL_MS } from "./free-workspace-model";
 import {
   bindListingEntryTenant, captureListingEntry, clearListingEntry, clearListingHandoff,
   listingEntryFor, listingEntryOtherEmail, markListingLanded, markSignInCompleted, recoverListingEntry,
-  rememberListingSignInEmail, shareListingEntry, shouldEnterListing, takesListingEntry,
+  rememberListingSignInEmail, shareListingEntry, shouldEnterListing, takesListingEntry, waitingListingApp,
   type ListingEntry,
 } from "./listing-entry";
 import { announceTenantChanged, setWorkspaceTenant, TENANT_CHANGED_KEY } from "./workspace-tenant";
@@ -313,13 +314,15 @@ function TextCodeForm({ start, onDone }: {
   </>;
 }
 
-function SignInForm({
+export function SignInForm({
   suggestion,
   invited = false,
+  listingApp,
 }: {
   suggestion: SetupSuggestion | null;
   /** Opened from an invitation link: say so, and name nothing until sign-in. */
   invited?: boolean;
+  listingApp?: Pick<ConnectedApp, "label" | "icon">;
 }) {
   const [email, setEmail] = useState(suggestion?.email ?? "");
   const [smsEnabled, setSmsEnabled] = useState(false);
@@ -346,9 +349,12 @@ function SignInForm({
         }}
       />
     );
+  const AppIcon = listingApp ? appIcon(listingApp) : undefined;
   return (
     <Card
-      title={method === "add-phone" ? "Set up text sign-in" : invited ? "You've been invited to OpenAMS" : "Sign in to your agency"}
+      title={method === "add-phone" ? "Set up text sign-in" : invited ? "You've been invited to OpenAMS"
+        : listingApp ? `Sign in to continue to ${listingApp.label}` : "Sign in to your agency"}
+      icon={AppIcon && <AppIcon size={24} />}
       lead={method === "add-phone" ? "First, verify your email with a fresh link. Then add, change or remove the mobile number on that same account." : invited ? "Sign in with the email address your invitation was sent to. We'll email you a link that signs you in, then show the invitation." : "Enter your work email. We'll email you a link that signs you in, so there's no password to remember."}
     >
       <form
@@ -687,7 +693,7 @@ export function JoinOrSetUp({
   const displayName = yourNameValue(typedName, suggestedDisplayName(me, suggestion));
   const [agreed, setAgreed] = useState(false);
   const [timeZone, setTimeZone] = useState(
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    () => suggestion?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1161,6 +1167,8 @@ export function enterListing(me: IdentityMe, apps: ConnectedApp[]) {
   const tenantId = me.membership?.tenantId;
   if (!tenantId || !shouldEnterListing(me.email, tenantId) || !me.freeAppIds?.includes("listing") ||
       !resolvedApps(me, apps).some(({ id }) => id === "listing")) return;
+  const hintedTenantId = hintedListingTenant(me, listingEntryFor(me.email));
+  if (hintedTenantId && hintedTenantId !== tenantId) return;
   window.history.replaceState(window.history.state, "", "#app/listing");
   window.dispatchEvent(new HashChangeEvent("hashchange"));
   markListingLanded(me.email, tenantId);
@@ -1176,8 +1184,9 @@ function listingMemberships(me: IdentityMe) {
 
 /** The agency a listing link names as already linked, when it is one of this user's agencies. */
 export function hintedListingTenant(me: IdentityMe, entry: ListingEntry | null) {
-  const tenantId = entry?.tenantHint;
-  if (!tenantId || !needsListingChoice(me, entry)) return;
+  if (!entry?.tenantHint || entry.targetTenantId) return;
+  if (!entry.handoff && (entry.landedTenantId || entry.landed)) return;
+  const tenantId = entry.tenantHint;
   return listingMemberships(me).some((membership) => membership.tenantId === tenantId) ? tenantId : undefined;
 }
 
@@ -1405,7 +1414,8 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
         lead="This deployment is missing its Firebase web configuration. See .env.example." />
     );
   if (state.kind === "loading") return <Opening />;
-  if (state.kind === "signed-out") return <SignInForm suggestion={suggestion} />;
+  if (state.kind === "signed-out")
+    return <SignInForm suggestion={suggestion} listingApp={waitingListingApp(connectedApps)} />;
   if (state.kind === "error")
     return (
       <Card title="Agency management" lead={state.message}>

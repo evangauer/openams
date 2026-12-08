@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { clearListingHandoff, listingHandoffFor, sendListingContext } from "./listing-entry";
 import type { ConnectedApp } from "@/lib/connected-apps";
 
@@ -65,6 +65,20 @@ export function ConnectedAppPage({
   const { id, origin, availableWithoutPlan } = app;
   useEffect(() => { actions.current = { onOpenAccount, onToast }; }, [onOpenAccount, onToast]);
 
+  const sendContext = useCallback(() => {
+    const target = frame.current?.contentWindow;
+    const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    if (target) sendListingContext(target, { id, origin, availableWithoutPlan }, theme, handoffEmail, tenantId);
+  }, [id, origin, availableWithoutPlan, handoffEmail, tenantId]);
+
+  useEffect(() => {
+    const observer = new MutationObserver(sendContext);
+    observer.observe(document.documentElement, {
+      attributeFilter: ["data-scheme", "data-theme"],
+    });
+    return () => observer.disconnect();
+  }, [sendContext]);
+
   // Listen as soon as the frame mounts, before it can request its first token.
   useLayoutEffect(() => {
     const controller = new AbortController();
@@ -89,10 +103,6 @@ export function ConnectedAppPage({
     sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
     referrerPolicy="no-referrer"
     allow="clipboard-write"
-    onLoad={() => {
-      const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-      const target = frame.current?.contentWindow;
-      if (target) sendListingContext(target, app, theme, handoffEmail, tenantId);
-    }}
+    onLoad={sendContext}
   />;
 }

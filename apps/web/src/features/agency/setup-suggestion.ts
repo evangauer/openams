@@ -1,8 +1,10 @@
+import { AmsTimeZone } from "@openams/contracts";
+
 /**
  * Suggested values for signing in and creating an agency, carried on a link into the app:
- * `/?agency=Harbor%20Agency&email=sam%40example.com&name=Sam%20Lee` (and `&scheme=`, see
- * theme.ts). A site that introduces OpenAMS can use them so a visitor doesn't type the same
- * thing twice. They only prefill the forms; the person still reviews and submits them.
+ * `/?agency=Harbor%20Agency&email=sam%40example.com&name=Sam%20Lee&tz=America/New_York`
+ * (and `&scheme=`, see theme.ts). The optional `tz` is an IANA time zone the runtime
+ * recognizes. The values only prefill the forms; the person still reviews and submits them.
  *
  * Sign-in finishes from an emailed link, often in another tab, so the values are kept in
  * this browser's storage for a day and cleared once an agency exists.
@@ -12,6 +14,8 @@ export interface SetupSuggestion {
   email?: string;
   /** The person's own name (`name`), for "Your name". */
   displayName?: string;
+  /** The time zone (`tz`), for "Agency time zone". */
+  timeZone?: string;
 }
 
 export const SETUP_SUGGESTION_KEY = "openams.setupSuggestion";
@@ -48,6 +52,14 @@ export function cleanSuggestedName(value: unknown) {
   return typeof value === "string" ? capText(printable(value), SUGGESTED_NAME_MAX) || null : null;
 }
 
+export function cleanSuggestedTimeZone(value: unknown) {
+  const zone = typeof value === "string" ? value.trim() : "";
+  // Intl also accepts numeric UTC offsets, which aren't IANA time-zone names.
+  if (!zone || /^[+-]/.test(zone)) return;
+  const parsed = AmsTimeZone.safeParse(zone);
+  return parsed.success ? parsed.data : undefined;
+}
+
 /** Reads the suggestion from a URL's query string. Anything malformed is ignored. */
 export function parseSetupSuggestion(search: string): SetupSuggestion | null {
   const params = new URLSearchParams(search);
@@ -55,11 +67,13 @@ export function parseSetupSuggestion(search: string): SetupSuggestion | null {
   const address = clean(params.get("email"), 254)?.toLowerCase();
   const email = address && EMAIL.test(address) ? address : null;
   const displayName = cleanSuggestedName(params.get("name"));
-  if (!agencyName && !email && !displayName) return null;
+  const timeZone = cleanSuggestedTimeZone(params.get("tz"));
+  if (!agencyName && !email && !displayName && !timeZone) return null;
   return {
     ...(agencyName ? { agencyName } : {}),
     ...(email ? { email } : {}),
     ...(displayName ? { displayName } : {}),
+    ...(timeZone ? { timeZone } : {}),
   };
 }
 
@@ -77,6 +91,7 @@ export function decodeSetupSuggestion(stored: string | null, now: number): Setup
     if (typeof value.agencyName === "string") params.set("agency", value.agencyName);
     if (typeof value.email === "string") params.set("email", value.email);
     if (typeof value.displayName === "string") params.set("name", value.displayName);
+    if (typeof value.timeZone === "string") params.set("tz", value.timeZone);
     return parseSetupSuggestion(params.toString());
   } catch {
     return null;
@@ -111,7 +126,7 @@ export function withoutLinkParams(href: string, keys: readonly string[]) {
 
 /** The same URL without the suggestion, so it isn't bookmarked, shared or sent as a referrer. */
 export function withoutSetupSuggestion(href: string) {
-  return withoutLinkParams(href, ["agency", "email", "name"]);
+  return withoutLinkParams(href, ["agency", "email", "name", "tz"]);
 }
 
 /**

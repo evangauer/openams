@@ -93,4 +93,20 @@ assert.equal(
   "https://ams.example/?scheme=dusk",
 );
 
+const zone = "America/New_York";
+assert.deepEqual(parseSetupSuggestion(`?tz=${zone}`), { timeZone: zone });
+assert.deepEqual(parseSetupSuggestion("?tz=UTC"), { timeZone: "UTC" });
+for (const invalid of ["Not/A_Zone", "%2B05:30", "a".repeat(101), ""]) {
+  assert.equal(parseSetupSuggestion(`?tz=${invalid}`), null);
+}
+const withZone = "https://ams.example/?tz=UTC&scheme=dusk#tz=America%2FNew_York&name=Sam+Lee";
+assert.deepEqual(parseSetupSuggestion(linkParams(withZone).toString()), {
+  displayName: "Sam Lee", timeZone: zone,
+});
+assert.equal(withoutSetupSuggestion(withZone), "https://ams.example/?scheme=dusk");
+assert.deepEqual(decodeSetupSuggestion(encodeSetupSuggestion({ timeZone: zone }, now), now), { timeZone: zone });
+assert.deepEqual(decodeSetupSuggestion(JSON.stringify({ agencyName: "Harbor", timeZone: 42, savedAt: now }), now), {
+  agencyName: "Harbor",
+});
+
 console.log("Setup suggestion checks passed.");
