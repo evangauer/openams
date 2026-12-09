@@ -29,11 +29,10 @@ import { AgencySwitcher, AgencyWorkspace, FreeAgencyWorkspace } from "./workspac
 import { appIcon } from "./app-icon";
 import { ACTIVATION_POLL_LIMIT, ACTIVATION_POLL_MS } from "./free-workspace-model";
 import {
-  bindListingEntryTenant, captureListingEntry, clearListingEntry, clearListingHandoff,
-  listingEntryFor, listingEntryOtherEmail, markListingLanded, markSignInCompleted, recoverListingEntry,
-  rememberListingSignInEmail, shareListingEntry, shouldEnterListing, takesListingEntry, waitingListingApp,
-  type ListingEntry,
-} from "./listing-entry";
+  appEntryFor, appEntryOtherEmail, bindAppEntryTenant, captureAppEntry, clearAppEntry, clearAppHandoff, entryApp,
+  markAppLanded, markSignInCompleted, recoverAppEntry, rememberEntrySignInEmail, shareAppEntry, shouldEnterApp,
+  waitingEntryApp, type AppEntry,
+} from "./app-entry";
 import { announceTenantChanged, setWorkspaceTenant, TENANT_CHANGED_KEY } from "./workspace-tenant";
 import { effectiveApps, type ConnectedApp } from "@/lib/connected-apps";
 import { documentSmsSignin, phoneSetupRequested } from "@/lib/auth-methods";
@@ -265,7 +264,7 @@ function NewLink({ email: initial, reason }: { email: string; reason: string }) 
 }
 async function signOutAndReload() {
   clearJoinLink();
-  clearListingEntry();
+  clearAppEntry();
   await hostedSignOut();
   window.location.replace("/");
 }
@@ -317,12 +316,13 @@ function TextCodeForm({ start, onDone }: {
 export function SignInForm({
   suggestion,
   invited = false,
-  listingApp,
+  entryApp: waitingApp,
 }: {
   suggestion: SetupSuggestion | null;
   /** Opened from an invitation link: say so, and name nothing until sign-in. */
   invited?: boolean;
-  listingApp?: Pick<ConnectedApp, "label" | "icon">;
+  /** The app an entry link will open after sign-in. */
+  entryApp?: Pick<ConnectedApp, "label" | "icon">;
 }) {
   const [email, setEmail] = useState(suggestion?.email ?? "");
   const [smsEnabled, setSmsEnabled] = useState(false);
@@ -349,11 +349,11 @@ export function SignInForm({
         }}
       />
     );
-  const AppIcon = listingApp ? appIcon(listingApp) : undefined;
+  const AppIcon = waitingApp ? appIcon(waitingApp) : undefined;
   return (
     <Card
       title={method === "add-phone" ? "Set up text sign-in" : invited ? "You've been invited to OpenAMS"
-        : listingApp ? `Sign in to continue to ${listingApp.label}` : "Sign in to your agency"}
+        : waitingApp ? `Sign in to continue to ${waitingApp.label}` : "Sign in to your agency"}
       icon={AppIcon && <AppIcon size={24} />}
       lead={method === "add-phone" ? "First, verify your email with a fresh link. Then add, change or remove the mobile number on that same account." : invited ? "Sign in with the email address your invitation was sent to. We'll email you a link that signs you in, then show the invitation." : "Enter your work email. We'll email you a link that signs you in, so there's no password to remember."}
     >
@@ -366,7 +366,7 @@ export function SignInForm({
           const address = email.trim().toLowerCase();
           try {
             await sendSignInLink(address, method === "add-phone");
-            rememberListingSignInEmail(address);
+            rememberEntrySignInEmail(address);
             setSent(address);
           } catch (failure) {
             setError(signInErrorMessage(failure));
@@ -644,7 +644,7 @@ export async function createAgency(email: string, setup: {
   name: string; timeZone: string; displayName?: string; acceptTerms?: string;
 }) {
   const { membership } = await identityRequest<{ membership: { tenantId: string } }>("agencies", setup);
-  bindListingEntryTenant(email, membership.tenantId);
+  bindAppEntryTenant(email, membership.tenantId);
   return membership;
 }
 
@@ -676,12 +676,13 @@ export function JoinOrSetUp({
   suggestion,
   back,
   switcher,
-  connectingListing,
+  connectingApp,
 }: {
   me: IdentityMe;
   back?: () => void;
   switcher?: ReactNode;
-  connectingListing?: boolean;
+  /** Opened from the choice of agency for an entry link: "Back" returns to that choice. */
+  connectingApp?: boolean;
   reload: () => void;
   /** Values a link into the app suggested (setup-suggestion.ts). */
   suggestion: SetupSuggestion | null;
@@ -824,7 +825,7 @@ export function JoinOrSetUp({
             announceTenantChanged();
             resetWorkspaceHash();
             try {
-              if (listingEntryFor(me.email)) window.sessionStorage.removeItem(CONTINUE_ACCESS_KEY);
+              if (appEntryFor(me.email)) window.sessionStorage.removeItem(CONTINUE_ACCESS_KEY);
               else window.sessionStorage.setItem(CONTINUE_ACCESS_KEY, membership.tenantId);
             } catch {
               // The Continue button is still there.
@@ -891,7 +892,7 @@ export function JoinOrSetUp({
       )}
       {!me.setupAvailable && !me.pendingInvitations.length && error && <p role="alert">{error}</p>}
       {back && <button className="agency-button quiet" disabled={busy} onClick={back}>
-        {connectingListing ? "Back" : "Back to workspace"}
+        {connectingApp ? "Back" : "Back to workspace"}
       </button>}
       <button
         className="agency-button quiet"
@@ -1163,51 +1164,64 @@ function resolvedApps(me: IdentityMe, apps: ConnectedApp[]) {
   return effectiveApps(apps, me.access).filter((app) => me.membership?.active && app.roles.includes(me.membership.role));
 }
 
-export function enterListing(me: IdentityMe, apps: ConnectedApp[]) {
-  const tenantId = me.membership?.tenantId;
-  if (!tenantId || !shouldEnterListing(me.email, tenantId) || !me.freeAppIds?.includes("listing") ||
-      !resolvedApps(me, apps).some(({ id }) => id === "listing")) return;
-  const hintedTenantId = hintedListingTenant(me, listingEntryFor(me.email));
-  if (hintedTenantId && hintedTenantId !== tenantId) return;
-  window.history.replaceState(window.history.state, "", "#app/listing");
-  window.dispatchEvent(new HashChangeEvent("hashchange"));
-  markListingLanded(me.email, tenantId);
+/** The apps the member can open in the active agency right now, as the workspace shows them. */
+function openableApps(me: IdentityMe, apps: ConnectedApp[]) {
+  const state = me.access?.state;
+  if (state === "suspended") return [];
+  const resolved = resolvedApps(me, apps);
+  return state === "pending"
+    ? resolved.filter(({ id, openWhilePending }) => openWhilePending && me.freeAppIds?.includes(id))
+    : resolved;
 }
 
-export function needsListingChoice(me: IdentityMe, entry: ListingEntry | null) {
+/** Opens the app a waiting entry link names, once, in the agency it belongs to. */
+export function enterApp(me: IdentityMe, apps: ConnectedApp[]) {
+  const tenantId = me.membership?.tenantId;
+  const entry = appEntryFor(me.email);
+  if (!tenantId || !entry || !shouldEnterApp(me.email, tenantId)) return;
+  const app = entryApp(openableApps(me, apps), entry.appId);
+  if (!app) return;
+  const hintedTenantId = hintedEntryTenant(me, entry);
+  if (hintedTenantId && hintedTenantId !== tenantId) return;
+  window.history.replaceState(window.history.state, "", `#app/${app.id}`);
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+  markAppLanded(me.email, tenantId);
+}
+
+export function needsAgencyChoice(me: IdentityMe, entry: AppEntry | null) {
   return Boolean(entry?.handoff && !entry.targetTenantId && (me.membership || me.memberships?.length));
 }
 
-function listingMemberships(me: IdentityMe) {
+function entryMemberships(me: IdentityMe) {
   return me.memberships ?? (me.membership?.active ? [me.membership] : []);
 }
 
-/** The agency a listing link names as already linked, when it is one of this user's agencies. */
-export function hintedListingTenant(me: IdentityMe, entry: ListingEntry | null) {
+/** The agency an entry link names as already linked, when it is one of this user's agencies. */
+export function hintedEntryTenant(me: IdentityMe, entry: AppEntry | null) {
   if (!entry?.tenantHint || entry.targetTenantId) return;
-  if (!entry.handoff && (entry.landedTenantId || entry.landed)) return;
+  if (!entry.handoff && entry.landedTenantId) return;
   const tenantId = entry.tenantHint;
-  return listingMemberships(me).some((membership) => membership.tenantId === tenantId) ? tenantId : undefined;
+  return entryMemberships(me).some((membership) => membership.tenantId === tenantId) ? tenantId : undefined;
 }
 
-/** Makes the agency active (when it isn't) and, for a listing entry, binds its handoff there. */
-async function activateTenant(tenantId: string, activeTenantId: string | undefined, listingEmail?: string, signal?: AbortSignal) {
+/** Makes the agency active (when it isn't) and, for an entry link, binds its handoff there. */
+async function activateTenant(tenantId: string, activeTenantId: string | undefined, entryEmail?: string, signal?: AbortSignal) {
   const changed = tenantId !== activeTenantId;
   if (changed) {
     await identityRequest("active-tenant", { tenantId }, signal);
     announceTenantChanged();
     resetWorkspaceHash();
   }
-  if (listingEmail) bindListingEntryTenant(listingEmail, tenantId);
+  if (entryEmail) bindAppEntryTenant(entryEmail, tenantId);
   return changed;
 }
 
 /**
- * A listing link that names one of the user's agencies goes there without asking, as choosing
+ * An entry link that names one of the user's agencies goes there without asking, as choosing
  * that agency would. Returns the identity to continue with; on failure, the choice remains.
  */
-export async function followListingHint(me: IdentityMe, signal: AbortSignal) {
-  const tenantId = hintedListingTenant(me, listingEntryFor(me.email));
+export async function followEntryHint(me: IdentityMe, signal: AbortSignal) {
+  const tenantId = hintedEntryTenant(me, appEntryFor(me.email));
   if (!tenantId) return me;
   let changed: boolean;
   try {
@@ -1219,10 +1233,13 @@ export async function followListingHint(me: IdentityMe, signal: AbortSignal) {
   return changed ? loadIdentity(signal) : me;
 }
 
-export function ListingConnectionChoice({ me, agencyName, tenantHint, onCreate, onLink, onDismiss }: {
+/** An entry link with a handoff: choose (or create) the agency the app's record belongs to. */
+export function AgencyChoice({ me, appLabel, agencyName, tenantHint, onCreate, onLink, onDismiss }: {
   me: IdentityMe;
+  /** The app the link opens (its registered label). */
+  appLabel: string;
   agencyName?: string;
-  /** The agency the listing says it is already linked to. */
+  /** The agency the app says it is already linked to. */
   tenantHint?: string;
   onCreate: () => void;
   onLink: (tenantId: string) => Promise<void>;
@@ -1230,35 +1247,35 @@ export function ListingConnectionChoice({ me, agencyName, tenantHint, onCreate, 
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const memberships = listingMemberships(me);
+  const memberships = entryMemberships(me);
   return (
-    <Card title={`Connect ${agencyName || "this listing"}`}
-      lead={memberships.length ? "Choose the agency this listing belongs to." : undefined}>
+    <Card title={`Connect ${agencyName || appLabel}`}
+      lead={memberships.length ? `Choose the agency to use with ${appLabel}.` : undefined}>
       {memberships.length > 0 && <div className="agency-hosted-form">
         <h2>Your agencies</h2>
         {memberships.map(({ tenantId, agencyName: name, role }) => {
           const linked = tenantId === tenantHint;
-          // Linking a listing to an agency takes an administrator; one already linked can be opened by anyone in it.
+          // Linking an agency takes an administrator; one already linked can be opened by anyone in it.
           const unavailable = role !== "admin" && !linked;
-          const note = linked ? "Already linked to this listing." :
+          const note = linked ? `Already linked to ${appLabel}.` :
             unavailable ? "Only an administrator of this agency can link it." : "";
           return <Fragment key={tenantId}>
             <button
               className="agency-button"
               disabled={busy || unavailable}
-              aria-describedby={note ? `listing-agency-${tenantId}` : undefined}
+              aria-describedby={note ? `entry-agency-${tenantId}` : undefined}
               onClick={async () => {
                 setBusy(true);
                 setError("");
                 try {
                   await onLink(tenantId);
                 } catch (failure) {
-                  setError(failure instanceof Error ? failure.message : "Could not link the listing.");
+                  setError(failure instanceof Error ? failure.message : `Could not connect ${appLabel}.`);
                   setBusy(false);
                 }
               }}
             >{name}</button>
-            {note && <small className="agency-hosted-choice-note" id={`listing-agency-${tenantId}`}>{note}</small>}
+            {note && <small className="agency-hosted-choice-note" id={`entry-agency-${tenantId}`}>{note}</small>}
           </Fragment>;
         })}
       </div>}
@@ -1271,8 +1288,8 @@ export function ListingConnectionChoice({ me, agencyName, tenantHint, onCreate, 
   );
 }
 
-/** A listing link sent to one email, opened while signed in with another: it can't be used as this user. */
-export function ListingOtherEmail({ linkEmail, email, onSignOut, onStay }: {
+/** An entry link sent to one email, opened while signed in with another: it can't be used as this user. */
+export function EntryOtherEmail({ linkEmail, email, onSignOut, onStay }: {
   linkEmail: string;
   email: string;
   onSignOut: () => Promise<void>;
@@ -1325,12 +1342,12 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     setWorkspaceTenant(null);
     void loadIdentity(controller.signal)
       .then(async (loaded) => {
-        await recoverListingEntry(loaded.email);
+        await recoverAppEntry(loaded.email);
         if (controller.signal.aborted) return;
-        const me = await followListingHint(loaded, controller.signal);
+        const me = await followEntryHint(loaded, controller.signal);
         if (controller.signal.aborted) return;
         if (me !== loaded) setActivating(null);
-        enterListing(me, connectedApps);
+        enterApp(me, connectedApps);
         setWorkspaceTenant(me.membership?.tenantId ?? null);
         setState({ kind: "me", me });
       })
@@ -1342,9 +1359,9 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
       });
   }, [connectedApps]);
   useEffect(() => {
-    captureListingEntry(takesListingEntry(connectedApps));
+    captureAppEntry(connectedApps);
     setSuggestion(takeSetupSuggestion());
-    const stopSharing = shareListingEntry();
+    const stopSharing = shareAppEntry();
     load();
     const followSelection = (event: StorageEvent) => {
       if (event.key !== TENANT_CHANGED_KEY) return;
@@ -1403,8 +1420,8 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [accessState, activeTenantId, hasExternalAccess, load]);
 
-  async function switchTenant(tenantId: string, listingEmail?: string) {
-    if (await activateTenant(tenantId, activeTenantId, listingEmail)) setActivating(null);
+  async function switchTenant(tenantId: string, entryEmail?: string) {
+    if (await activateTenant(tenantId, activeTenantId, entryEmail)) setActivating(null);
     load();
   }
 
@@ -1415,7 +1432,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     );
   if (state.kind === "loading") return <Opening />;
   if (state.kind === "signed-out")
-    return <SignInForm suggestion={suggestion} listingApp={waitingListingApp(connectedApps)} />;
+    return <SignInForm suggestion={suggestion} entryApp={waitingEntryApp(connectedApps)} />;
   if (state.kind === "error")
     return (
       <Card title="Agency management" lead={state.message}>
@@ -1424,9 +1441,9 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     );
   const identity = state.me;
   const membership = identity.membership;
-  const otherEmail = listingEntryOtherEmail(identity.email);
+  const otherEmail = appEntryOtherEmail(identity.email);
   if (otherEmail)
-    return <ListingOtherEmail linkEmail={otherEmail} email={identity.email}
+    return <EntryOtherEmail linkEmail={otherEmail} email={identity.email}
       onSignOut={async () => {
         // The link stays in this tab for the sign-in that follows.
         clearJoinLink();
@@ -1434,19 +1451,20 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
         window.location.replace("/");
       }}
       onStay={() => {
-        clearListingEntry();
+        clearAppEntry();
         clearSetupSuggestion();
         setSuggestion(null);
         load();
       }} />;
-  const entry = listingEntryFor(identity.email);
-  const connectingListing = needsListingChoice(identity, entry);
-  if (connectingListing && !showSetup)
-    return <ListingConnectionChoice me={identity} agencyName={entry?.agencyName} tenantHint={entry?.tenantHint}
+  const entry = appEntryFor(identity.email);
+  const connectingLabel = entryApp(connectedApps, entry?.appId)?.label;
+  const connectingApp = Boolean(connectingLabel) && needsAgencyChoice(identity, entry);
+  if (connectingApp && connectingLabel && !showSetup)
+    return <AgencyChoice me={identity} appLabel={connectingLabel} agencyName={entry?.agencyName} tenantHint={entry?.tenantHint}
       onCreate={() => setShowSetup(true)}
       onLink={(tenantId) => switchTenant(tenantId, identity.email)}
       onDismiss={() => {
-        clearListingHandoff(identity.email);
+        clearAppHandoff(identity.email);
         clearSetupSuggestion();
         setSuggestion(null);
         load();
@@ -1456,8 +1474,8 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     showInvitations={identity.pendingInvitations.length ? () => setShowSetup(true) : undefined} />;
   if (showSetup || !membership)
     return <JoinOrSetUp me={identity} reload={() => { setSuggestion(takeSetupSuggestion()); load(); }}
-      suggestion={entry?.handoff ? entry : suggestion} connectingListing={connectingListing}
-      back={membership || connectingListing ? () => setShowSetup(false) : undefined}
+      suggestion={entry?.handoff ? entry : suggestion} connectingApp={connectingApp}
+      back={membership || connectingApp ? () => setShowSetup(false) : undefined}
       switcher={!membership && identity.memberships?.length ? switcher : undefined} />;
   if (!membership.active)
     return (
@@ -1470,7 +1488,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
   const access = identity.access ?? null;
   const admin = membership.role === "admin";
   const apps = resolvedApps(identity, connectedApps);
-  const freeApps = apps.filter(({ id, availableWithoutPlan }) => availableWithoutPlan && identity.freeAppIds?.includes(id));
+  const freeApps = apps.filter(({ id, openWhilePending }) => openWhilePending && identity.freeAppIds?.includes(id));
   const banner = activating && (
     <div className="agency-access-banner" role="status">
       {activating === "waiting" ? "Activating OpenAMS…" : "Activation is still pending. Refresh to check again."}

@@ -20,7 +20,7 @@ const { AgencySwitcher, FreeAgencyWorkspace } = await import("../src/features/ag
 const { PortalMenuButton } = await import("../src/features/agency/themes/portal-parts");
 
 const listing = parseConnectedApps(JSON.stringify([{
-  id: "listing", label: "Sample Listing", url: "https://listing.example/start", availableWithoutPlan: true,
+  id: "listing", label: "Sample Listing", url: "https://listing.example/start", openWhilePending: true,
 }]), "https://workspace.example", false)[0]!;
 const membership = {
   tenantId: "fixture-first", role: "admin" as const, active: true, name: "Fixture owner", agencyName: "First Fixture Agency",

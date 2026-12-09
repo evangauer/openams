@@ -19,11 +19,13 @@ const { AgencySwitcher, FeaturePreview, FreeAgencyWorkspace } = await import("..
 
 const origin = "https://workspace.example";
 const listing = parseConnectedApps(JSON.stringify([{
-  id: "listing", label: "Sample Listing", url: "https://listing.example/start", availableWithoutPlan: true,
+  id: "listing", label: "Sample Listing", url: "https://listing.example/start", openWhilePending: true,
 }]), origin, false)[0]!;
 const otherApp = { ...listing, id: "sample-app", label: "Sample app" };
 const previews = ["home", "accounts", "renewals", "reports"];
-assert.equal(freeWorkspaceRoute("", [otherApp, listing], previews), "app/listing");
+// With no route, the first app (in sidebar order) opens.
+assert.equal(freeWorkspaceRoute("", [otherApp, listing], previews), "app/sample-app");
+assert.equal(freeWorkspaceRoute("", [listing, otherApp], previews), "app/listing");
 assert.equal(freeWorkspaceRoute("#accounts/account-fixture", [listing], previews), "app/listing");
 assert.equal(freeWorkspaceRoute("#app/unavailable", [listing], previews), "app/listing");
 assert.equal(freeWorkspaceRoute("#reports", [listing], previews), "reports");

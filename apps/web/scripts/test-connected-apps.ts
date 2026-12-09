@@ -83,10 +83,19 @@ assert.deepEqual(effectiveApps(listed, null)[0].roles, []);
 assert.deepEqual(effectiveApps(registered, { apps: [{ id: entry.id, roles: ["member"] }] })[0].roles, ["member"]);
 
 
-assert.equal(parse([entry])[0].availableWithoutPlan, false);
-assert.throws(() => parse([{ ...entry, availableWithoutPlan: "true" }]));
-const [free] = parse([{ ...entry, agencies: "listed", position: 3, authorization: true, availableWithoutPlan: true }]);
-assert.equal(free.availableWithoutPlan, true);
+assert.equal(parse([entry])[0].openWhilePending, false);
+assert.throws(() => parse([{ ...entry, openWhilePending: "true" }]));
+// The flag's earlier name is still read; both names may not disagree.
+assert.equal(parse([{ ...entry, availableWithoutPlan: true }])[0].openWhilePending, true);
+assert.equal(parse([{ ...entry, availableWithoutPlan: true, openWhilePending: true }])[0].openWhilePending, true);
+assert.throws(() => parse([{ ...entry, availableWithoutPlan: false, openWhilePending: true }]));
+assert.equal("availableWithoutPlan" in parse([{ ...entry, availableWithoutPlan: true }])[0], false);
+// Entry links are opt-in: absent unless set to true.
+assert.equal(parse([entry])[0].entryLinks, undefined);
+assert.equal(parse([{ ...entry, entryLinks: true }])[0].entryLinks, true);
+assert.throws(() => parse([{ ...entry, entryLinks: false }]));
+const [free] = parse([{ ...entry, agencies: "listed", position: 3, authorization: true, openWhilePending: true }]);
+assert.equal(free.openWhilePending, true);
 assert.equal(free.agencies, "listed");
 assert.equal(free.position, 3);
 assert.equal(free.authorization, true);

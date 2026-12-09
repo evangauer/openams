@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { clearListingHandoff, listingHandoffFor, sendListingContext } from "./listing-entry";
+import { appHandoffFor, clearAppHandoff, sendAppContext } from "./app-entry";
 import type { ConnectedApp } from "@/lib/connected-apps";
 
 type AppActions = {
@@ -13,7 +13,7 @@ export async function receiveConnectedAppMessage(event: MessageEvent, {
   source, app, actions, signal, handoffEmail, tenantId,
 }: {
   source: Window | null | undefined;
-  app: Pick<ConnectedApp, "id" | "origin" | "availableWithoutPlan">;
+  app: Pick<ConnectedApp, "id" | "origin" | "entryLinks">;
   actions: AppActions;
   signal: AbortSignal;
   handoffEmail?: string;
@@ -22,8 +22,8 @@ export async function receiveConnectedAppMessage(event: MessageEvent, {
   if (signal.aborted || !source || event.source !== source || event.origin !== app.origin) return;
   const data = event.data;
   if (!data || typeof data !== "object" || data.openams !== 1) return;
-  if (data.type === "handoff.done" && handoffEmail && tenantId && listingHandoffFor(app, handoffEmail, tenantId)) {
-    clearListingHandoff(handoffEmail, tenantId);
+  if (data.type === "handoff.done" && handoffEmail && tenantId && appHandoffFor(app, handoffEmail, tenantId)) {
+    clearAppHandoff(handoffEmail, tenantId);
     return;
   }
   if (data.type === "open" && data.target?.kind === "account" &&
@@ -44,7 +44,7 @@ export async function receiveConnectedAppMessage(event: MessageEvent, {
     });
     if (!response.ok) throw new Error("App launch denied");
     const { token, expiresAt } = await response.json() as { token: string; expiresAt: string };
-    const handoff = listingHandoffFor(app, handoffEmail, tenantId);
+    const handoff = appHandoffFor(app, handoffEmail, tenantId);
     result = { token, expiresAt, ...(handoff ? { handoff } : {}) };
   } catch {
     result = { error: "Unable to open this app." };
@@ -62,14 +62,14 @@ export function ConnectedAppPage({
 } & AppActions) {
   const frame = useRef<HTMLIFrameElement>(null);
   const actions = useRef({ onOpenAccount, onToast });
-  const { id, origin, availableWithoutPlan } = app;
+  const { id, origin, entryLinks } = app;
   useEffect(() => { actions.current = { onOpenAccount, onToast }; }, [onOpenAccount, onToast]);
 
   const sendContext = useCallback(() => {
     const target = frame.current?.contentWindow;
     const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-    if (target) sendListingContext(target, { id, origin, availableWithoutPlan }, theme, handoffEmail, tenantId);
-  }, [id, origin, availableWithoutPlan, handoffEmail, tenantId]);
+    if (target) sendAppContext(target, { id, origin, entryLinks }, theme, handoffEmail, tenantId);
+  }, [id, origin, entryLinks, handoffEmail, tenantId]);
 
   useEffect(() => {
     const observer = new MutationObserver(sendContext);
@@ -84,7 +84,7 @@ export function ConnectedAppPage({
     const controller = new AbortController();
     function receive(event: MessageEvent) {
       void receiveConnectedAppMessage(event, {
-        source: frame.current?.contentWindow, app: { id, origin, availableWithoutPlan }, actions: actions.current,
+        source: frame.current?.contentWindow, app: { id, origin, entryLinks }, actions: actions.current,
         signal: controller.signal, handoffEmail, tenantId,
       });
     }
@@ -93,7 +93,7 @@ export function ConnectedAppPage({
       controller.abort();
       window.removeEventListener("message", receive);
     };
-  }, [id, origin, availableWithoutPlan, handoffEmail, tenantId]);
+  }, [id, origin, entryLinks, handoffEmail, tenantId]);
 
   return <iframe
     ref={frame}

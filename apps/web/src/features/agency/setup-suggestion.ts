@@ -100,7 +100,7 @@ export function decodeSetupSuggestion(stored: string | null, now: number): Setup
 
 /**
  * A link's parameters. Newer links carry them in the fragment, which never reaches HTTP
- * logs or a Referer; the fragment wins over the query. A route fragment ("#app/listing")
+ * logs or a Referer; the fragment wins over the query. A route fragment ("#app/<id>")
  * has no parameters.
  */
 export function linkParams(href: string) {

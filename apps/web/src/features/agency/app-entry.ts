@@ -3,43 +3,51 @@ import {
   type SetupSuggestion,
 } from "./setup-suggestion";
 
-const KEY = "openams.listingEntry";
-const SIGNED_IN_KEY = "openams.listingSignIn";
+// Entry links (docs/connected-apps.md): a link to the workspace with `?entry=<app id>` opens
+// that connected app after sign-in, and hands it the link's `handoff` value, when the app is
+// registered with `entryLinks`. The entry waits in this browser until then.
+const KEY = "openams.appEntry";
+const SIGNED_IN_KEY = "openams.appEntrySignIn";
 // A sign-in link often finishes in a tab that can't reach the one that asked for it: the
 // first tab was closed, or a phone froze it in the background. While a sign-in is pending,
 // a copy of the entry waits here for the tab that finishes it (same browser only).
-const PENDING_KEY = "openams.listingEntry.pending";
-const TAKEN_KEY = "openams.listingEntry.taken";
-const CHANNEL = "openams.listingEntry";
+const PENDING_KEY = "openams.appEntry.pending";
+const TAKEN_KEY = "openams.appEntry.taken";
+const CHANNEL = "openams.appEntry";
 const MAX_AGE = 60 * 60_000;
 
-export type ListingEntry = SetupSuggestion & {
+export type AppEntry = SetupSuggestion & {
+  /** The connected app the link opens. */
+  appId: string;
   savedAt: number;
   handoff?: string;
-  /** The agency the listing says it is already linked to. A hint only: it binds only to one of the user's agencies. */
+  /** The agency the app says it is already linked to. A hint only: it binds only to one of the user's agencies. */
   tenantHint?: string;
   targetTenantId?: string;
   landedTenantId?: string;
-  /** A listing visit recorded before landings were tenant-scoped. */
-  landed?: true;
   /** This tab took the entry from the pending copy after finishing a sign-in. */
   recovered?: true;
 };
+type EntryApp = { id: string; entryLinks?: true };
+
 const validToken = (value: unknown): value is string =>
   typeof value === "string" && /^[\x21-\x7e]{1,8192}$/.test(value);
 const validTenant = (value: unknown): value is string => typeof value === "string" && /^[\w-]{1,128}$/.test(value);
+/** The connected app id format (packages/contracts/src/connected-apps.ts). */
+const validAppId = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]{1,31}$/.test(value);
 
-export function listingEntryFromUrl(href: string, now: number) {
+export function appEntryFromUrl(href: string, now: number) {
   const url = new URL(href);
-  if (url.searchParams.get("entry") !== "listing") return null;
+  const appId = url.searchParams.get("entry");
+  if (!validAppId(appId)) return null;
   // Prefer a fragment for new links, so the token (and the suggested email and agency) stay
   // out of the initial HTTP request.
   const params = linkParams(href);
   const token = params.get("handoff");
   const tenant = params.get("tenant");
   const suggestion = parseSetupSuggestion(params.toString());
-  const entry: ListingEntry = {
-    savedAt: now, ...suggestion,
+  const entry: AppEntry = {
+    appId, savedAt: now, ...suggestion,
     ...(validToken(token) ? { handoff: token } : {}),
     ...(validTenant(tenant) ? { tenantHint: tenant } : {}),
   };
@@ -47,9 +55,9 @@ export function listingEntryFromUrl(href: string, now: number) {
   return { entry, href: withoutLinkParams(href, ["handoff", "tenant", "entry"]) };
 }
 
-function validEntry(value: unknown): ListingEntry | null {
-  const entry = value as ListingEntry | null;
-  if (!entry || typeof entry.savedAt !== "number" || !Number.isFinite(entry.savedAt) ||
+function validEntry(value: unknown): AppEntry | null {
+  const entry = value as AppEntry | null;
+  if (!entry || !validAppId(entry.appId) || typeof entry.savedAt !== "number" || !Number.isFinite(entry.savedAt) ||
       entry.savedAt > Date.now() || Date.now() - entry.savedAt >= MAX_AGE) return null;
   if (entry.handoff !== undefined && !validToken(entry.handoff)) return null;
   // Recheck suggestions and routing hints that arrive from storage or another tab.
@@ -60,7 +68,7 @@ function validEntry(value: unknown): ListingEntry | null {
   return { ...entry, displayName, timeZone, tenantHint };
 }
 
-function setPending(entry: ListingEntry | null) {
+function setPending(entry: AppEntry | null) {
   try {
     if (entry) localStorage.setItem(PENDING_KEY, JSON.stringify(entry));
     else localStorage.removeItem(PENDING_KEY);
@@ -69,7 +77,7 @@ function setPending(entry: ListingEntry | null) {
   }
 }
 
-function save(entry: ListingEntry | null) {
+function save(entry: AppEntry | null) {
   try {
     if (entry) sessionStorage.setItem(KEY, JSON.stringify(entry));
     else {
@@ -83,7 +91,7 @@ function save(entry: ListingEntry | null) {
 }
 
 /** Whether another tab finished the sign-in and took this entry from the pending copy. */
-function takenElsewhere(entry: ListingEntry) {
+function takenElsewhere(entry: AppEntry) {
   try {
     return !entry.recovered && localStorage.getItem(TAKEN_KEY) === String(entry.savedAt);
   } catch {
@@ -91,7 +99,7 @@ function takenElsewhere(entry: ListingEntry) {
   }
 }
 
-function read(): ListingEntry | null {
+function read(): AppEntry | null {
   try {
     const stored = sessionStorage.getItem(KEY);
     const entry = validEntry(JSON.parse(stored ?? "null"));
@@ -118,53 +126,52 @@ function takePending(email: string) {
   }
 }
 
-function listingEntryApp<T extends { id: string; availableWithoutPlan: boolean }>(apps: readonly T[]) {
-  return apps.find(({ id, availableWithoutPlan }) => id === "listing" && availableWithoutPlan);
+/** The registered app that takes entry links with this id, if any. */
+export function entryApp<T extends EntryApp>(apps: readonly T[], appId: string | undefined) {
+  return apps.find(({ id, entryLinks }) => entryLinks && id === appId);
 }
 
-/** Whether this deployment registered the app that listing links open. */
-export const takesListingEntry = (apps: readonly { id: string; availableWithoutPlan: boolean }[]) =>
-  Boolean(listingEntryApp(apps));
-
-/** The registered app to name on the sign-in card while a listing entry is waiting. */
-export function waitingListingApp<T extends { id: string; availableWithoutPlan: boolean }>(apps: readonly T[]) {
+/** The registered app to name on the sign-in card while an entry is waiting. */
+export function waitingEntryApp<T extends EntryApp>(apps: readonly T[]) {
   const entry = read();
-  if (entry && !entry.landedTenantId && !entry.landed) return listingEntryApp(apps);
+  if (entry && !entry.landedTenantId) return entryApp(apps, entry.appId);
 }
 
 /**
- * Keeps a listing link's entry for after sign-in. A deployment without the app
- * (`enabled` false) only removes the link's parameters and keeps nothing.
+ * Keeps an entry link for after sign-in. A link for an app that isn't registered with
+ * `entryLinks` only loses its parameters, and an entry kept for an app that no longer
+ * takes them is dropped.
  */
-export function captureListingEntry(enabled: boolean) {
-  const current = listingEntryFromUrl(window.location.href, Date.now());
+export function captureAppEntry(apps: readonly EntryApp[]) {
+  const current = appEntryFromUrl(window.location.href, Date.now());
   if (current) window.history.replaceState(window.history.state, "", current.href);
-  if (!enabled) save(null);
-  else if (current && (current.entry.handoff || !read()?.handoff)) save(current.entry);
+  const kept = read();
+  if (kept && !entryApp(apps, kept.appId)) save(null);
+  if (current && entryApp(apps, current.entry.appId) && (current.entry.handoff || !read()?.handoff)) save(current.entry);
 }
 
-export function clearListingEntry() {
+export function clearAppEntry() {
   save(null);
 }
 
-export function listingEntryFor(email: string) {
+export function appEntryFor(email: string) {
   const entry = read();
   return entry && (!entry.email || entry.email === email) ? entry : null;
 }
 
-/** The email a waiting listing link was sent to, when a different user is signed in. */
-export function listingEntryOtherEmail(email: string) {
+/** The email a waiting entry link was sent to, when a different user is signed in. */
+export function appEntryOtherEmail(email: string) {
   const entry = read();
   return entry?.handoff && entry.email && entry.email !== email ? entry.email : undefined;
 }
 
-export function bindListingEntryTenant(email: string, tenantId: string) {
-  const entry = listingEntryFor(email);
+export function bindAppEntryTenant(email: string, tenantId: string) {
+  const entry = appEntryFor(email);
   if (entry?.handoff && !entry.targetTenantId) save({ ...entry, email, targetTenantId: tenantId });
 }
 
-export function clearListingHandoff(email: string, tenantId?: string) {
-  const entry = listingEntryFor(email);
+export function clearAppHandoff(email: string, tenantId?: string) {
+  const entry = appEntryFor(email);
   if (!entry?.handoff) return;
   // A dismissal drops the whole entry. An acknowledgement keeps the landing state.
   if (tenantId === undefined) save(null);
@@ -174,19 +181,19 @@ export function clearListingHandoff(email: string, tenantId?: string) {
   }
 }
 
-export function shouldEnterListing(email: string, tenantId: string) {
-  const entry = listingEntryFor(email);
+export function shouldEnterApp(email: string, tenantId: string) {
+  const entry = appEntryFor(email);
   if (!entry) return false;
   if (entry.targetTenantId) return entry.targetTenantId === tenantId && entry.landedTenantId !== tenantId;
-  return !entry.handoff && !entry.landedTenantId && !entry.landed;
+  return !entry.handoff && !entry.landedTenantId;
 }
 
-export function markListingLanded(email: string, tenantId: string) {
-  const entry = listingEntryFor(email);
+export function markAppLanded(email: string, tenantId: string) {
+  const entry = appEntryFor(email);
   if (entry) save({ ...entry, landedTenantId: tenantId });
 }
 
-export function rememberListingSignInEmail(email: string) {
+export function rememberEntrySignInEmail(email: string) {
   const entry = read();
   if (!entry) return;
   if (!entry.email) save({ ...entry, email });
@@ -203,10 +210,10 @@ export function markSignInCompleted() {
 }
 
 /** A sign-in link can finish in a second tab. The original tab keeps the secret in session storage. */
-export function shareListingEntry() {
+export function shareAppEntry() {
   if (!read()?.email || typeof BroadcastChannel === "undefined") return;
   const channel = new BroadcastChannel(CHANNEL);
-  let offered: { requestId: string; entry: ListingEntry } | undefined;
+  let offered: { requestId: string; entry: AppEntry } | undefined;
   channel.onmessage = ({ data }) => {
     const entry = read();
     if (!entry?.email || data?.email !== entry.email || typeof data.requestId !== "string") return;
@@ -216,12 +223,12 @@ export function shareListingEntry() {
     }
     if (data.type === "received" && offered && offered.requestId === data.requestId &&
         offered.entry.savedAt === entry.savedAt && offered.entry.handoff === entry.handoff &&
-        offered.entry.targetTenantId === entry.targetTenantId) clearListingEntry();
+        offered.entry.targetTenantId === entry.targetTenantId) clearAppEntry();
   };
   return () => channel.close();
 }
 
-export async function recoverListingEntry(email: string) {
+export async function recoverAppEntry(email: string) {
   try {
     if (!sessionStorage.getItem(SIGNED_IN_KEY)) return;
     sessionStorage.removeItem(SIGNED_IN_KEY);
@@ -249,14 +256,11 @@ export async function recoverListingEntry(email: string) {
   if (!read()) takePending(email);
 }
 
-export function listingHandoffFor(
-  app: { id: string; availableWithoutPlan: boolean },
-  email?: string,
-  tenantId?: string,
-) {
-  if (app.id !== "listing" || !app.availableWithoutPlan || !email || !tenantId) return;
-  const entry = listingEntryFor(email);
-  if (entry?.targetTenantId === tenantId) return entry.handoff;
+/** The handoff for this app in this agency: only the app the link named, once the agency is chosen. */
+export function appHandoffFor(app: EntryApp, email?: string, tenantId?: string) {
+  if (!app.entryLinks || !email || !tenantId) return;
+  const entry = appEntryFor(email);
+  if (entry?.appId === app.id && entry.targetTenantId === tenantId) return entry.handoff;
 }
 
 const appearanceTokens = {
@@ -288,14 +292,14 @@ function workspaceAppearance() {
   if (Object.keys(colors).length) return { colors };
 }
 
-export function sendListingContext(
+export function sendAppContext(
   target: Pick<Window, "postMessage">,
-  app: { id: string; origin: string; availableWithoutPlan: boolean },
+  app: EntryApp & { origin: string },
   theme: "dark" | "light",
   email?: string,
   tenantId?: string,
 ) {
-  const handoff = listingHandoffFor(app, email, tenantId);
+  const handoff = appHandoffFor(app, email, tenantId);
   const appearance = workspaceAppearance();
   target.postMessage({
     openams: 1, type: "context", theme,

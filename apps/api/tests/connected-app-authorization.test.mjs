@@ -106,7 +106,7 @@ test("a connected app grant tracks current membership and agency access", async 
   const request = (path, method = "GET") => fetch(host + path, {
     method, headers: { Authorization: `Bearer ${"x".repeat(40)}` },
   });
-  process.env.AMS_APPS = JSON.stringify([{ ...entry, availableWithoutPlan: true, agencies: "listed" }]);
+  process.env.AMS_APPS = JSON.stringify([{ ...entry, openWhilePending: true, agencies: "listed" }]);
   access.apps = [{ id: entry.id, roles: ["member"] }];
   for (const state of ["pending", "read_only", "active", "suspended"]) {
     access.state = state;
