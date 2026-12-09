@@ -22,6 +22,7 @@
     "typecheck": "npm run build --workspace @openams/contracts && npm run typecheck --workspace @openams/api && npm run typecheck --workspace @openams/web",
     "verify:oss-release": "node scripts/verify-oss-release.mjs",
     "verify:deployment": "node scripts/verify-deployment.mjs",
+    "check:apps": "npm run build --silent --workspace @openams/contracts && node scripts/check-connected-apps.mjs",
     "check": "npm run verify:oss-release && npm run typecheck && npm test && npm run build --workspace @openams/web",
     "backup": "node scripts/backup.mjs"
   },

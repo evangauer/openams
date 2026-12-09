@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
-import { connectedAppAccess } from "@openams/contracts/connected-apps";
+import { connectedAppAccess, connectedAppEntry } from "@openams/contracts/connected-apps";
 import { issueConnectedAppGrant, readConnectedAppGrant } from "@openams/contracts/connected-app-grant";
 import { applyAppRules, effectiveApps, parseConnectedApps } from "../src/lib/connected-apps";
 import { connectedAppSigner } from "../src/lib/server/connected-app-signing";
@@ -83,10 +83,19 @@ assert.deepEqual(effectiveApps(listed, null)[0].roles, []);
 assert.deepEqual(effectiveApps(registered, { apps: [{ id: entry.id, roles: ["member"] }] })[0].roles, ["member"]);
 
 
-assert.equal(parse([entry])[0].availableWithoutPlan, false);
-assert.throws(() => parse([{ ...entry, availableWithoutPlan: "true" }]));
-const [free] = parse([{ ...entry, agencies: "listed", position: 3, authorization: true, availableWithoutPlan: true }]);
-assert.equal(free.availableWithoutPlan, true);
+assert.equal(parse([entry])[0].openWhilePending, false);
+assert.throws(() => parse([{ ...entry, openWhilePending: "true" }]));
+// The flag's earlier name is still read; both names may not disagree.
+assert.equal(parse([{ ...entry, availableWithoutPlan: true }])[0].openWhilePending, true);
+assert.equal(parse([{ ...entry, availableWithoutPlan: true, openWhilePending: true }])[0].openWhilePending, true);
+assert.throws(() => parse([{ ...entry, availableWithoutPlan: false, openWhilePending: true }]));
+assert.equal("availableWithoutPlan" in parse([{ ...entry, availableWithoutPlan: true }])[0], false);
+// Entry links are opt-in: absent unless set to true.
+assert.equal(parse([entry])[0].entryLinks, undefined);
+assert.equal(parse([{ ...entry, entryLinks: true }])[0].entryLinks, true);
+assert.throws(() => parse([{ ...entry, entryLinks: false }]));
+const [free] = parse([{ ...entry, agencies: "listed", position: 3, authorization: true, openWhilePending: true }]);
+assert.equal(free.openWhilePending, true);
 assert.equal(free.agencies, "listed");
 assert.equal(free.position, 3);
 assert.equal(free.authorization, true);
@@ -95,6 +104,23 @@ for (const state of ["active", "pending", "read_only"] as const) {
   assert.deepEqual(connectedAppAccess(free, "member", { state, apps: rules }), { access: "active", coreAccess: state });
 }
 assert.equal(connectedAppAccess(free, "member", { state: "suspended", apps: rules }), null);
+
+// An icon and a preview are optional, checked, and stored only when set.
+assert.equal(parse([entry])[0].icon, undefined);
+assert.deepEqual(connectedAppEntry(parse([entry])[0]), { ...entry, roles: parse([entry])[0].roles, agencies: "all" });
+const preview = { description: "A sample description.", demoUrl: "https://demo.example/tour" };
+const [shown] = parse([{ ...entry, icon: "store", preview }]);
+assert.equal(shown.icon, "store");
+assert.deepEqual(shown.preview, preview);
+assert.deepEqual(connectedAppEntry(shown).preview, preview);
+assert.equal(connectedAppEntry(shown).icon, "store");
+assert.equal(parse([{ ...entry, preview: { description: "  Trimmed.  " } }])[0].preview?.description, "Trimmed.");
+for (const bad of [
+  { icon: "rocket" }, { preview: {} }, { preview: { description: " " } }, { preview: { description: "x".repeat(241) } },
+  { preview: { description: "Sample.", demoUrl: "http://demo.example" } },
+  { preview: { description: "Sample.", demoUrl: "https://me:secret@demo.example" } },
+  { preview: { description: "Sample.", link: "https://demo.example" } },
+]) assert.throws(() => parse([{ ...entry, ...bad }]), JSON.stringify(bad));
 assert.equal(connectedAppAccess(free, "viewer", { state: "pending", apps: rules }), null);
 assert.equal(connectedAppAccess(free, "member", { state: "pending", apps: [] }), null);
 assert.equal(connectedAppAccess(free, "member", { state: "pending", apps: rules, appsUnavailable: true }), null);

@@ -60,13 +60,13 @@ assert.match(await policy(), /frame-src[^;]* https:\/\/tool\.example/);
 // An app open without core access keeps that flag on the way from the stored list, so
 // launches (token route) and the free workspace see the same entitlement as the API.
 registered = [{
-  id: "listing", label: "Sample listing", url: "https://listing.example/", roles: ["admin", "manager", "member"],
-  agencies: "listed", authorization: true, availableWithoutPlan: true,
+  id: "directory", label: "Sample directory", url: "https://directory.example/", roles: ["admin", "manager", "member"],
+  agencies: "listed", authorization: true, openWhilePending: true, entryLinks: true,
 }];
 const free = (await connectedAppSettings({ fresh: true }))?.apps[0];
-assert.deepEqual([free?.id, free?.availableWithoutPlan, free?.origin], ["listing", true, "https://listing.example"]);
+assert.deepEqual([free?.id, free?.openWhilePending, free?.entryLinks, free?.origin], ["directory", true, true, "https://directory.example"]);
 registered = [{ id: "sample-app", label: "Sample", url: "https://tool.example/work" }];
-assert.equal((await connectedAppSettings({ fresh: true }))?.apps[0].availableWithoutPlan, false);
+assert.equal((await connectedAppSettings({ fresh: true }))?.apps[0].openWhilePending, false);
 
 // A list this process can't accept (the workspace's own origin) shows no app.
 forgetConnectedApps();

@@ -7,6 +7,18 @@ import { z } from "zod";
 export const ConnectedAppCoreAccessSchema = z.enum(["pending", "active", "read_only", "suspended"]);
 export type ConnectedAppCoreAccess = z.infer<typeof ConnectedAppCoreAccessSchema>;
 
+/** Sidebar icons an app can ask for; an app without one gets the first. */
+export const CONNECTED_APP_ICONS = [
+  "blocks", "store", "sparkles", "map-pin", "megaphone", "badge-check", "calculator", "chart-column", "mail", "phone",
+] as const;
+export type ConnectedAppIcon = (typeof CONNECTED_APP_ICONS)[number];
+
+const appPreview = z.object({
+  description: z.string().trim().min(1).max(240),
+  demoUrl: z.string().max(1024).url().optional(),
+}).strict();
+export type ConnectedAppPreview = z.infer<typeof appPreview>;
+
 const appEntry = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/),
   label: z.string().trim().min(1).max(40),
@@ -21,14 +33,36 @@ const appEntry = z.object({
    * The app stays open while the agency's core access is pending, active or read_only
    * (external access control); suspension still closes it. docs/connected-apps.md
    */
-  availableWithoutPlan: z.boolean().default(false),
-}).strict();
+  openWhilePending: z.boolean().optional(),
+  /** The earlier name of `openWhilePending`, still accepted; it may not disagree with it. */
+  availableWithoutPlan: z.boolean().optional(),
+  /**
+   * A link to the workspace with `?entry=<id>` opens this app after sign-in and hands it
+   * the link's `handoff` value. docs/connected-apps.md
+   */
+  entryLinks: z.literal(true).optional(),
+  icon: z.enum(CONNECTED_APP_ICONS).optional(),
+  /**
+   * People in an agency that can't open the app see it listed, locked, with this
+   * description and optional demo link instead of not seeing it. docs/connected-apps.md
+   */
+  preview: appPreview.optional(),
+}).strict().transform(({ availableWithoutPlan, openWhilePending, ...entry }, context) => {
+  if (availableWithoutPlan !== undefined && openWhilePending !== undefined && availableWithoutPlan !== openWhilePending) {
+    context.addIssue({ code: "custom", path: ["openWhilePending"], message: "openWhilePending and its earlier name availableWithoutPlan disagree." });
+    return z.NEVER;
+  }
+  return { ...entry, openWhilePending: openWhilePending ?? availableWithoutPlan ?? false };
+});
 
 export type ConnectedApp = {
   id: string; label: string; url: string; origin: string; position?: number; roles: AmsRole[];
   agencies: "all" | "listed";
   authorization?: true;
-  availableWithoutPlan: boolean;
+  openWhilePending: boolean;
+  entryLinks?: true;
+  icon?: ConnectedAppIcon;
+  preview?: ConnectedAppPreview;
 };
 
 export const MAX_CONNECTED_APPS = 8;
@@ -59,6 +93,9 @@ export function checkConnectedApps(value: unknown, appUrl: string | undefined, d
         url.search || url.hash || url.origin === host.origin)
       throw new Error("Connected app URLs must use an allowed separate origin and contain no credentials, query, or fragment.");
     if (ids.has(entry.id)) throw new Error("Connected app IDs must be unique.");
+    const demo = entry.preview?.demoUrl ? new URL(entry.preview.demoUrl) : null;
+    if (demo && (demo.protocol !== "https:" || demo.username || demo.password))
+      throw new Error("A connected app's demo link must be an https URL without credentials.");
     ids.add(entry.id);
     return { ...entry, url: url.href, origin: url.origin };
   });
@@ -66,11 +103,11 @@ export function checkConnectedApps(value: unknown, appUrl: string | undefined, d
 
 /**
  * An app as it was registered: without the origin derived from its URL, and with
- * `availableWithoutPlan` only when it is set, so a list without free apps reads and
+ * `openWhilePending` only when it is set, so a list without such apps reads and
  * stores exactly as before the option existed.
  */
-export function connectedAppEntry({ origin: _origin, availableWithoutPlan, ...entry }: ConnectedApp): ConnectedAppEntry {
-  return availableWithoutPlan ? { ...entry, availableWithoutPlan } : entry;
+export function connectedAppEntry({ origin: _origin, openWhilePending, ...entry }: ConnectedApp): ConnectedAppEntry {
+  return openWhilePending ? { ...entry, openWhilePending } : entry;
 }
 
 /**
@@ -110,6 +147,6 @@ export function connectedAppAccess(
 ): { access: "active" | "read_only"; coreAccess?: ConnectedAppCoreAccess } | null {
   const state = view?.state ?? "active";
   if (state === "suspended" || !effectiveApps([app], view)[0]!.roles.includes(role)) return null;
-  if (app.availableWithoutPlan) return { access: "active", coreAccess: state };
+  if (app.openWhilePending) return { access: "active", coreAccess: state };
   return state === "pending" ? null : { access: state };
 }
