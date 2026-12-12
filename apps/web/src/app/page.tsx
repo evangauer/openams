@@ -3,8 +3,10 @@ import {
   firebaseApiUrl,
   firebaseAuthMode,
   localAmsEnabled,
+  signupMode,
 } from "@/lib/server/ams-context";
 import { connectedAppSettings } from "@/lib/server/connected-apps";
+import { overviewTour } from "@/lib/server/overview-tour";
 import { demoLink } from "@/lib/demo-link";
 import { AgencyWorkspace } from "@/features/agency/workspace";
 import { HostedAgency } from "@/features/agency/hosted-identity";
@@ -15,7 +17,7 @@ export const metadata = { title: "Agency workspace · OpenAMS" };
 export default async function AgencyPage() {
   if (firebaseAuthMode())
     return firebaseApiUrl() ? (
-      <HostedAgency connectedApps={(await connectedAppSettings())?.apps ?? []} />
+      <HostedAgency connectedApps={(await connectedAppSettings())?.apps ?? []} signup={signupMode()} tourUrl={overviewTour()?.href} />
     ) : (
       <main className="setup-notice">
         <h1>OpenAMS sign-in isn&apos;t configured</h1>

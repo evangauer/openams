@@ -31,6 +31,13 @@ function loopbackApiUrl(value: string | undefined): string | null {
     return null;
   }
 }
+/**
+ * Who may create an agency (AMS_SIGNUP), read as the API reads it: "open" lets anyone,
+ * anything else is "admin". The sign-in card says who it is for before anyone signs in.
+ */
+export function signupMode(): "open" | "admin" {
+  return process.env.AMS_SIGNUP?.trim().toLowerCase() === "open" ? "open" : "admin";
+}
 /** AMS_API_URL in firebase mode, validated like the local evaluation URL. */
 export function firebaseApiUrl(): string | null {
   if (!firebaseAuthMode()) return null;

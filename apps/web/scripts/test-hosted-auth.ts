@@ -240,12 +240,12 @@ const launch = () => tokenRoute.POST(authenticate("/api/apps/listing/token", {},
 }), listingParams);
 
 let grant: string | undefined;
-for (const availableWithoutPlan of [false, true]) {
-  env.AMS_APPS = JSON.stringify([{ ...listing, availableWithoutPlan }]);
+for (const openWhilePending of [false, true]) {
+  env.AMS_APPS = JSON.stringify([{ ...listing, openWhilePending }]);
   for (const state of ["pending", "active", "read_only", "suspended"]) {
     reply = { status: 200, body: { ...profile, access: { state, apps: rules } } };
     const response = await launch();
-    if (state === "suspended" || (state === "pending" && !availableWithoutPlan)) {
+    if (state === "suspended" || (state === "pending" && !openWhilePending)) {
       assert.equal(response.status, 403);
       continue;
     }
@@ -253,8 +253,8 @@ for (const availableWithoutPlan of [false, true]) {
     const jwt = (await response.json()).token;
     const payload = JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString());
     assert.equal(payload.agency, tenant);
-    assert.equal(payload.access, availableWithoutPlan ? "active" : state);
-    assert.equal(payload.core_access, availableWithoutPlan ? state : undefined);
+    assert.equal(payload.access, openWhilePending ? "active" : state);
+    assert.equal(payload.core_access, openWhilePending ? state : undefined);
     assert.equal(seen.at(-1)?.headers["x-openams-tenant"], tenant);
     assert.equal(seen.at(-1)?.headers["x-openams-workspace"], tenant);
     grant = payload.authorization_grant;

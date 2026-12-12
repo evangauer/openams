@@ -4,8 +4,7 @@ export function freeWorkspaceRoute(hash: string, apps: Pick<ConnectedApp, "id">[
   const route = hash.replace(/^#\/?/, "").split("?")[0];
   if (route === "team" || previews.includes(route) || apps.some(({ id }) => route === `app/${id}`))
     return route;
-  const fallback = apps.find(({ id }) => id === "listing") ?? apps[0];
-  return fallback ? `app/${fallback.id}` : "team";
+  return apps[0] ? `app/${apps[0].id}` : "team";
 }
 
 export const ACTIVATION_POLL_MS = 3_000;

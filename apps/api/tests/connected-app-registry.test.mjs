@@ -131,10 +131,35 @@ test("an outside system replaces the list at run time", async (t) => {
   for (const body of bad) assert.equal((await put(body)).status, 400, JSON.stringify(body));
   assert.equal((await registry.read(true)).revision, 2);
 
+  // A preview with a tagline, highlights, a framed page and its own button is stored and
+  // read back exactly as sent; a preview OpenAMS would refuse changes nothing.
+  const preview = {
+    description: "A sample description.", tagline: "Sample tagline", highlights: ["One sample point.", "Another sample point."],
+    embedUrl: "https://media.example/walkthrough", action: { label: "Turn on Sample app", url: "https://tool.example/start" },
+    demoUrl: "https://demo.example/tour",
+  };
+  const withPreview = await put({ apps: [{ ...entry, preview }] });
+  assert.equal(withPreview.status, 200);
+  assert.deepEqual((await withPreview.json()).apps[0].preview, preview);
+  assert.deepEqual((await (await call("/internal/access/v1/apps")).json()).apps[0].preview, preview);
+  assert.deepEqual((await registry.read(true)).apps[0].preview, preview);
+  const revision = (await registry.read(true)).revision;
+  for (const refused of [
+    { tagline: "x".repeat(41) }, { highlights: [] }, { highlights: ["x".repeat(81)] }, { highlights: ["1", "2", "3", "4", "5"] },
+    { embedUrl: "http://media.example/walkthrough" }, { embedUrl: "https://media.example/walkthrough#t=1" },
+    { embedUrl: "https://workspace.example/demo" }, { action: { label: "Go", url: "http://tool.example/" } },
+    { action: { label: "Go", url: "https://tool.example/", extra: 1 } }, { unknown: true },
+  ]) {
+    const response = await put({ apps: [{ ...entry, preview: { ...preview, ...refused } }] });
+    assert.equal(response.status, 400, JSON.stringify(refused));
+  }
+  assert.equal((await registry.read(true)).revision, revision);
+  assert.equal((await put({ apps: [], expectedRevision: revision })).status, 200);
+
   // A stored list that no longer reads turns every app off until it is replaced.
-  db.documents.set("deployment_settings/connected_apps", { apps: [{ id: "sample-app" }], revision: 3 });
-  assert.deepEqual(await registry.read(true), { apps: [], revision: 3, unavailable: true });
+  db.documents.set("deployment_settings/connected_apps", { apps: [{ id: "sample-app" }], revision: 5 });
+  assert.deepEqual(await registry.read(true), { apps: [], revision: 5, unavailable: true });
   assert.equal((await (await call("/internal/access/v1/apps")).json()).unavailable, true);
-  assert.equal((await put({ apps: [entry], expectedRevision: 3 })).status, 200);
+  assert.equal((await put({ apps: [entry], expectedRevision: 5 })).status, 200);
   assert.equal((await registry.read()).unavailable, undefined);
 });

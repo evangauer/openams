@@ -1,4 +1,4 @@
-// A connected app open without core access (availableWithoutPlan) when the deployment's
+// A connected app open without core access (openWhilePending) when the deployment's
 // app list is set at run time (AMS_APPS_SOURCE=external) rather than read from AMS_APPS:
 // the flag is accepted, stored, read back, and honored by every entitlement check.
 // Fictional origins and agencies only.
@@ -40,7 +40,7 @@ function memoryDb(documents) {
   };
 }
 
-test("availableWithoutPlan round-trips through the run-time app list and gates access from it", async (t) => {
+test("openWhilePending round-trips through the run-time app list and gates access from it", async (t) => {
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const key = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   // The starting list (AMS_APPS) registers the same app without the flag: the stored list must win.
@@ -108,7 +108,7 @@ test("availableWithoutPlan round-trips through the run-time app list and gates a
   // The shape an outside console sends: no position, the flag set.
   const sent = {
     id: "listing", label: "Sample listing", url: "https://listing.example/",
-    roles: ["admin", "manager", "member"], agencies: "listed", authorization: true, availableWithoutPlan: true,
+    roles: ["admin", "manager", "member"], agencies: "listed", authorization: true, openWhilePending: true, entryLinks: true,
   };
   const put = await apps("PUT", { apps: [sent], expectedRevision: 0 });
   assert.equal(put.status, 200);
@@ -140,9 +140,20 @@ test("availableWithoutPlan round-trips through the run-time app list and gates a
   controls.forget("fictional-agency");
   assert.deepEqual(await freeAppIds(), ["listing"]);
 
+  // The flag's earlier name is still accepted, and is read back under the current one.
+  const { openWhilePending: _current, ...unflagged } = sent;
+  const legacy = await apps("PUT", { apps: [{ ...unflagged, availableWithoutPlan: true }] });
+  assert.equal(legacy.status, 200);
+  assert.deepEqual((await legacy.json()).apps, [sent]);
+  assert.deepEqual(documents.get("deployment_settings/connected_apps").apps, [sent]);
+  assert.deepEqual(await freeAppIds(), ["listing"]);
+  // Both names, disagreeing, are refused and change nothing.
+  assert.equal((await apps("PUT", { apps: [{ ...sent, availableWithoutPlan: false }] })).status, 400);
+  assert.deepEqual(documents.get("deployment_settings/connected_apps").apps, [sent]);
+
   // Clearing the flag at run time applies at once; a list without it reads as before.
-  const { availableWithoutPlan: _flag, ...withoutFlag } = sent;
-  const cleared = await apps("PUT", { apps: [{ ...withoutFlag, availableWithoutPlan: false }] });
+  const { openWhilePending: _flag, ...withoutFlag } = sent;
+  const cleared = await apps("PUT", { apps: [{ ...withoutFlag, openWhilePending: false }] });
   assert.equal(cleared.status, 200);
   assert.deepEqual((await cleared.json()).apps, [withoutFlag]);
   assert.deepEqual(documents.get("deployment_settings/connected_apps").apps, [withoutFlag]);
@@ -150,6 +161,7 @@ test("availableWithoutPlan round-trips through the run-time app list and gates a
   assert.deepEqual(await freeAppIds(), []);
 
   // A flag that isn't a boolean is refused and changes nothing.
-  assert.equal((await apps("PUT", { apps: [{ ...sent, availableWithoutPlan: "true" }] })).status, 400);
+  assert.equal((await apps("PUT", { apps: [{ ...sent, openWhilePending: "true" }] })).status, 400);
+  assert.equal((await apps("PUT", { apps: [{ ...sent, entryLinks: false }] })).status, 400);
   assert.deepEqual(documents.get("deployment_settings/connected_apps").apps, [withoutFlag]);
 });

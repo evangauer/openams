@@ -104,12 +104,13 @@
   }
 }
 
+/* The agency switcher (agency-switcher.tsx): the agency in use, and a menu of the others. */
 .agency-switcher {
+  position: relative;
   display: grid;
   gap: 6px;
-  margin-block: 18px;
   min-width: 0;
-  font-size: 12px;
+  margin-block: 16px 6px;
 }
 
 .agency-sidebar > .agency-switcher {
@@ -117,37 +118,195 @@
   margin-inline: 16px;
 }
 
-.agency-switcher label {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.agency-switcher label > span,
-.agency-app .agency-free-nav h2 {
-  font-size: 11px;
-  font-weight: 650;
-  color: var(--agency-muted, #536259);
-}
-
-.agency-switcher select,
-.agency-switcher button {
-  width: 100%;
-  min-width: 0;
-  min-height: 34px;
-  padding: 6px 9px;
-  border: 1px solid var(--agency-line);
-  border-radius: 8px;
-  background: var(--agency-surface, white);
-  color: inherit;
-  font: inherit;
-}
-
-.agency-switcher button {
+.agency-switcher-trigger {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 8px 10px 8px 8px;
+  border: 1px solid var(--s-line, var(--agency-line));
+  border-radius: 12px;
+  background: #ffffff;
+  color: var(--s-ink, inherit);
+  font: inherit;
   text-align: start;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.agency-switcher-trigger:hover:not(:disabled),
+.agency-switcher-trigger[aria-expanded="true"] {
+  border-color: var(--s-line-strong, var(--agency-line));
+  background: var(--portal-tint-1, #fafafa);
+}
+
+.agency-switcher-trigger:disabled {
+  cursor: default;
+}
+
+.agency-switcher-trigger[aria-busy] {
+  cursor: progress;
+}
+
+.agency-switcher-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agency-switcher-chevron {
+  flex: none;
+  color: var(--s-subtle, var(--agency-muted, #536259));
+  transition: transform 0.15s ease;
+}
+
+.agency-switcher-trigger[aria-expanded="true"] .agency-switcher-chevron:not(.agency-spin) {
+  transform: rotate(180deg);
+}
+
+/* Initials on one of six colors from the scheme; each pairing keeps its text above 4.5:1. */
+.agency-switcher-avatar,
+.agency-switcher-action-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+.agency-switcher-avatar {
+  background: var(--s-ink, #16181d);
+  color: var(--s-on-dark, #ffffff);
+}
+
+.agency-switcher-avatar[data-tone="0"] {
+  background: var(--s-accent, #f7cc2e);
+  color: var(--s-on-accent, #16181d);
+}
+
+.agency-switcher-avatar[data-tone="2"] {
+  background: var(--s-link, #2e5a88);
+  color: #ffffff;
+}
+
+.agency-switcher-avatar[data-tone="3"] {
+  background: var(--s-success, #186e42);
+  color: #ffffff;
+}
+
+.agency-switcher-avatar[data-tone="4"] {
+  background: var(--s-soft-hover, #fbe9a8);
+  color: var(--s-accent-ink, #6b5000);
+}
+
+.agency-switcher-avatar[data-tone="5"] {
+  background: color-mix(in srgb, var(--s-link, #2e5a88) 14%, #ffffff);
+  color: var(--s-link, #2e5a88);
+}
+
+.agency-switcher-action-icon {
+  border: 1px dashed var(--s-line-strong, var(--agency-line));
+  color: var(--s-muted, inherit);
+}
+
+.agency-switcher-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  z-index: 50;
+  display: grid;
+  gap: 2px;
+  max-height: min(60vh, 380px);
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--s-line, var(--agency-line));
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: var(--portal-shadow-hover, 0 12px 28px -10px rgba(0, 0, 0, 0.2));
+  color: var(--s-ink, #16181d);
+}
+
+.agency-switcher-menu[hidden] {
+  display: none;
+}
+
+.agency-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.agency-switcher-item:hover,
+.agency-switcher-item:focus {
+  background: var(--portal-hover, #f2f2f2);
+  outline: none;
+}
+
+.agency-switcher-item:focus-visible {
+  outline: 2px solid var(--s-link, #2e5a88);
+  outline-offset: -2px;
+}
+
+.agency-switcher-item[aria-checked="true"] {
+  font-weight: 650;
+}
+
+.agency-switcher-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.agency-switcher-check {
+  flex: none;
+  color: var(--s-link, #2e5a88);
+}
+
+.agency-switcher-separator {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--s-line, var(--agency-line));
+}
+
+.agency-switcher-action {
+  color: var(--s-muted, inherit);
+}
+
+.agency-switcher-error {
+  margin: 0;
+  color: var(--s-danger, #b42318);
+  font-size: 12px;
 }
 
 .agency-free-workspace .agency-sidebar {
@@ -168,26 +327,179 @@ html .agency-app.agency-free-workspace .agency-sidebar .agency-free-nav nav[aria
   overflow-y: visible;
 }
 
-.agency-app .agency-free-nav h2 {
+/* A quiet label over the list, whatever size the theme gives other headings. */
+html .agency-app .agency-sidebar .agency-free-nav h2 {
+  color: var(--s-subtle, var(--agency-muted, #536259));
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
   padding: 0 12px;
   margin: 14px 0 5px;
 }
 
-.agency-preview-lock {
-  flex: none;
-  margin-inline-start: auto;
-  opacity: .65;
+/* The twilight scheme's sidebar is dark purple: its light text applies here too. */
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-free-nav h2 {
+  color: #dccfee;
 }
 
-.agency-unlock-card {
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar :is(.agency-switcher-error, .agency-free-signout) {
+  color: #f1eaf9;
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-switcher-trigger {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-switcher-trigger:hover:not(:disabled),
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-switcher-trigger[aria-expanded="true"] {
+  border-color: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-switcher-trigger .agency-switcher-chevron {
+  color: #dccfee;
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-switcher-trigger .agency-switcher-avatar {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+/*
+ * A pending agency's preview cards (workspace.tsx PreviewCard): each locked app, then OpenAMS
+ * itself, with its icon on a colored tile. An app's card takes the app's accent, or without one
+ * the sidebar's ink; OpenAMS's tile is the theme's mark and its card the theme's accent.
+ */
+.agency-preview-cards {
   display: grid;
-  flex-shrink: 0;
   gap: 8px;
-  margin: 12px 16px 0;
-  padding: 12px;
-  border: 1px solid var(--agency-line);
+  margin: 14px 16px 6px;
+}
+
+.agency-preview-card {
+  --preview-card-accent: var(--s-ink, #285b4b);
+  --preview-card-ink: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-width: 0;
+  min-height: 60px;
+  padding: 11px 13px;
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--preview-card-accent) 9%, transparent);
+  color: var(--s-ink, #16181d);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.agency-preview-card[data-mark] {
+  --preview-card-accent: var(--s-accent, #285b4b);
+}
+
+/* No border: the tint is the card, a little deeper on hover and deeper still when open. */
+.agency-preview-card:hover {
+  background: color-mix(in srgb, var(--preview-card-accent) 14%, transparent);
+}
+
+.agency-preview-card[aria-current] {
+  background: color-mix(in srgb, var(--preview-card-accent) 19%, transparent);
+}
+
+.agency-preview-card:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--preview-card-accent) 70%, var(--s-ink, #16181d));
+  outline-offset: 2px;
+}
+
+.agency-app .agency-preview-card-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
   border-radius: 10px;
-  font-size: 13px;
+  background: var(--preview-card-accent);
+  color: var(--preview-card-ink);
+}
+
+/* A registered logo fills its tile. */
+.agency-app .agency-preview-card-logo {
+  display: block;
+  object-fit: cover;
+  background: none;
+}
+
+.agency-preview-card-text {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+}
+
+.agency-preview-card-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 7px;
+  min-width: 0;
+}
+
+.agency-preview-card-text :is(strong, small) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.agency-preview-card-text strong {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.agency-preview-card-text small {
+  color: var(--s-muted, var(--agency-muted, #536259));
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+
+.agency-preview-card-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--preview-card-accent) 16%, transparent);
+  color: color-mix(in srgb, var(--preview-card-accent) 45%, var(--s-ink, #16181d));
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+/* The twilight scheme's sidebar is dark purple: light cards, light text. */
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-preview-card {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-preview-card:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-preview-card[aria-current] {
+  background: rgba(255, 255, 255, 0.19);
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar :is(.agency-preview-card-text small, .agency-preview-card-tag) {
+  color: #e6dcf3;
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-preview-card-tag {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .agency-free-signout {
@@ -196,92 +508,892 @@ html .agency-app.agency-free-workspace .agency-sidebar .agency-free-nav nav[aria
   margin: 8px 16px 0;
 }
 
-.agency-feature-preview {
-  max-width: 630px;
-  padding: clamp(22px, 5vw, 48px);
+/*
+ * A locked page's preview (feature-preview.tsx): the copy and a large visual. A screenshot of
+ * an OpenAMS tool sits beside the copy. A connected app's public page (often an animated tour
+ * that scales itself to fit) spans the width under the copy and gets a taller frame when
+ * narrow, so it isn't shrunk past reading. Narrow, everything stacks with the visual right
+ * under the title.
+ */
+.agency-preview {
+  container-type: inline-size;
+  width: 100%;
+  max-width: 1240px;
+  margin-inline: auto;
+}
+
+.agency-preview-layout {
+  display: grid;
+  grid-template-areas: "head" "visual" "body" "actions";
+  gap: 20px;
+}
+
+.agency-preview:not([data-visual]) .agency-preview-layout {
+  grid-template-areas: "head" "body" "actions";
+  max-width: 640px;
+}
+
+.agency-preview-head {
+  grid-area: head;
+  min-width: 0;
+}
+
+.agency-preview-visual {
+  grid-area: visual;
+  min-width: 0;
+}
+
+.agency-preview-body {
+  display: grid;
+  grid-area: body;
+  gap: 18px;
+  align-content: start;
+  min-width: 0;
+}
+
+.agency-preview-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  color: var(--s-accent-ink, var(--agency-green));
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .agency-preview-icon {
   display: inline-grid;
+  flex: none;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  margin-bottom: 20px;
-  border-radius: 12px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--s-soft, var(--agency-soft));
+  color: var(--s-accent-ink, var(--agency-green));
+}
+
+.agency-app .agency-preview-logo {
+  display: block;
+  object-fit: cover;
+  background: none;
+}
+
+/* An app's logo where its icon would be (app-icon.ts): the icon's size, softly rounded. */
+.agency-app-logo {
+  flex: none;
+  border-radius: 24%;
+  object-fit: cover;
+}
+
+.agency-app .agency-preview h1 {
+  margin: 0;
+  color: var(--s-ink, inherit);
+  font-size: clamp(30px, 3.4vw, 42px);
+  font-weight: 750;
+  letter-spacing: -0.035em;
+  line-height: 1.08;
+  overflow-wrap: anywhere;
+}
+
+.agency-preview-description {
+  max-width: 52ch;
+  margin: 0;
+  color: var(--s-muted, var(--agency-muted, #536259));
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.agency-preview-highlights {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--s-ink2, inherit);
+  font-size: 14.5px;
+  line-height: 1.45;
+}
+
+.agency-preview-highlights li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.agency-preview-highlights li > span {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 999px;
   background: var(--s-soft, var(--agency-soft));
   color: var(--s-accent-ink, var(--agency-green));
 }
 
 .agency-feature-preview-actions {
   display: flex;
+  grid-area: actions;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
+}
+
+.agency-feature-preview-actions > [role="alert"] {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* A tool's preview: back to the OpenAMS overview, above the title. */
+.agency-app .agency-preview-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 18px;
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--s-link, var(--agency-green));
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.agency-app .agency-preview-back:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/*
+ * OpenAMS's tools come in four families, each with one color, the same in every theme so
+ * two families never share one. Dark enough to read as text on white and on its own tint.
+ */
+.agency-preview [data-group] {
+  --tool-ink: var(--s-accent-ink, var(--agency-green));
+  --tool-tint: color-mix(in srgb, var(--tool-ink) 11%, #ffffff);
+}
+
+.agency-preview [data-group="daily"] { --tool-ink: #8a5300; }
+.agency-preview [data-group="clients"] { --tool-ink: #24598f; }
+.agency-preview [data-group="policies"] { --tool-ink: #1c6a50; }
+.agency-preview [data-group="books"] { --tool-ink: #6d3f94; }
+
+.agency-preview-eyebrow[data-group] .agency-preview-icon {
+  background: var(--tool-tint);
+  color: var(--tool-ink);
+}
+
+/* Under the overview's screenshot: the leading tools, and a line on the one shown. */
+.agency-preview-peek {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.agency-preview-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+html .agency-app .agency-preview-pills button {
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 1px solid var(--s-line, var(--agency-line));
+  border-radius: 999px;
+  background: var(--s-surface, #ffffff);
+  color: var(--s-ink2, inherit);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+html .agency-app .agency-preview-pills button:hover {
+  border-color: color-mix(in srgb, var(--tool-ink) 45%, #ffffff);
+}
+
+html .agency-app .agency-preview-pills button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--tool-ink) 50%, #ffffff);
+  background: var(--tool-tint);
+  color: var(--tool-ink);
+}
+
+.agency-preview-peek-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 2.9em;
+  margin: 0;
+  color: var(--s-muted, var(--agency-muted, #536259));
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.agency-preview-peek-line strong {
+  margin-right: 4px;
+  color: var(--tool-ink);
+  font-weight: 700;
+}
+
+html .agency-app .agency-preview-peek-line button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--s-link, var(--agency-green));
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+html .agency-app .agency-preview-peek-line button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The OpenAMS overview: a few tools leading, then the rest, each opening its own preview. */
+.agency-preview-tools {
+  margin-top: 36px;
+}
+
+.agency-preview-tools-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin: 0 0 14px;
+}
+
+html .agency-app .agency-preview-tools h2 {
+  margin: 0;
+  color: var(--s-ink, inherit);
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+html .agency-app .agency-preview-tools h3 {
+  margin: 26px 0 10px;
+  color: var(--s-subtle, var(--agency-muted, #536259));
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.agency-preview-tools ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agency-preview-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--s-muted, var(--agency-muted, #536259));
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.agency-preview-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agency-preview-legend li > span {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--tool-ink);
+}
+
+.agency-preview-featured,
+.agency-preview-more {
+  display: grid;
+  gap: 10px;
+}
+
+.agency-preview-featured {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+
+.agency-preview-more {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+}
+
+html .agency-app .agency-preview-tools li > button {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: 12px 12px 12px 14px;
+  border: 1px solid var(--s-line, var(--agency-line));
+  border-radius: 12px;
+  background: var(--s-surface, #ffffff);
+  color: var(--s-ink, inherit);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+html .agency-app .agency-preview-tools li > button:hover,
+html .agency-app .agency-preview-tools li > button[data-shown] {
+  border-color: color-mix(in srgb, var(--tool-ink) 50%, #ffffff);
+}
+
+html .agency-app .agency-preview-tools li > button:hover {
+  box-shadow: 0 10px 24px -16px rgba(var(--s-ink-rgb, 22, 24, 29), 0.35);
+}
+
+/* The leading tools: taller, tinted with their family's color, the icon over the words. */
+html .agency-app .agency-preview-featured li > button {
+  position: relative;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-color: color-mix(in srgb, var(--tool-ink) 20%, #ffffff);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--tool-ink) 5%, #ffffff);
+}
+
+html .agency-app .agency-preview-featured li > button:hover,
+html .agency-app .agency-preview-featured li > button[data-shown] {
+  border-color: color-mix(in srgb, var(--tool-ink) 55%, #ffffff);
+  background: color-mix(in srgb, var(--tool-ink) 8%, #ffffff);
+}
+
+.agency-preview-tool-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--tool-tint);
+  color: var(--tool-ink);
+}
+
+.agency-preview-featured .agency-preview-tool-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--tool-ink);
+  color: #ffffff;
+}
+
+.agency-preview-tool-text {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+
+.agency-preview-tool-text strong {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.agency-preview-featured .agency-preview-tool-text strong {
+  font-size: 16.5px;
+  letter-spacing: -0.01em;
+}
+
+html .agency-app .agency-preview-tool-text small {
+  color: var(--s-muted, var(--agency-muted, #536259));
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.agency-preview-tool-arrow {
+  flex: none;
+  align-self: center;
+  color: var(--s-subtle, var(--agency-muted, #536259));
+}
+
+.agency-preview-featured .agency-preview-tool-arrow {
+  position: absolute;
+  top: 18px;
+  right: 14px;
+  color: var(--tool-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html .agency-app .agency-preview-pills button,
+  html .agency-app .agency-preview-tools li > button {
+    transition: none;
+  }
+}
+
+.agency-preview-note {
+  margin: 0;
+  color: var(--s-subtle, var(--agency-muted, #536259));
+  font-size: 14px;
+}
+
+/* The visual: one rounded, raised frame, 16:10, that holds its size while it loads. */
+.agency-preview-frame {
+  position: relative;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--s-line-strong, var(--agency-line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--s-ink, #16181d) 4%, #ffffff);
+  box-shadow: 0 1px 2px rgba(var(--s-ink-rgb, 22, 24, 29), 0.05),
+    0 18px 44px -18px rgba(var(--s-ink-rgb, 22, 24, 29), 0.28);
+}
+
+.agency-preview-frame iframe,
+.agency-preview-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  border: 0;
+}
+
+.agency-preview-frame iframe {
+  background: #ffffff;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.agency-preview-frame[data-loaded] iframe {
+  opacity: 1;
+}
+
+.agency-preview[data-visual="tour"] .agency-preview-frame iframe {
+  aspect-ratio: 16 / 9;
+}
+
+@container (max-width: 520px) {
+  .agency-preview[data-visual="tour"] .agency-preview-frame {
+    max-width: min(100%, 38svh);
+    margin-inline: auto;
+  }
+
+  .agency-preview[data-visual="tour"] .agency-preview-frame iframe {
+    aspect-ratio: 9 / 16;
+  }
+}
+
+/* Stacked at a middle width: a little taller than 16:10, so a tour that fits itself to the
+   frame stays readable. */
+.agency-preview[data-visual="embed"] .agency-preview-frame iframe {
+  aspect-ratio: 4 / 3;
+}
+
+.agency-preview-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: color-mix(in srgb, var(--s-ink, #16181d) 30%, #ffffff);
+  animation: agency-preview-breathe 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes agency-preview-breathe {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agency-preview-placeholder {
+    animation: none;
+  }
+
+  .agency-preview-frame iframe {
+    transition: none;
+  }
+}
+
+.agency-preview-browser-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--s-line, var(--agency-line));
+  background: #ffffff;
+}
+
+.agency-preview-browser-bar > span:not(.agency-preview-browser-title) {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--s-ink, #16181d) 16%, #ffffff);
+}
+
+.agency-preview-browser-title {
+  flex: 1;
+  min-width: 0;
+  margin-right: 33px;
+  overflow: hidden;
+  color: var(--s-subtle, #5b6170);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Wide enough for both: the copy on the left, the screenshot filling the rest. */
+@container (min-width: 860px) {
+  .agency-preview:is([data-visual="screenshot"], [data-visual="tour"]) .agency-preview-layout {
+    grid-template-areas: "head visual" "body visual" "actions visual";
+    grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    column-gap: clamp(32px, 5cqi, 64px);
+    row-gap: 20px;
+    align-items: start;
+  }
+
+  .agency-preview:is([data-visual="screenshot"], [data-visual="tour"]) .agency-preview-head {
+    padding-top: 8px;
+  }
+
+  /* An app's own page: the title and button on the left, the description and points on the
+     right, and the page across the full width under them. */
+  .agency-preview[data-visual="embed"] .agency-preview-layout {
+    grid-template-areas: "head body" "actions body" "visual visual";
+    grid-template-columns: minmax(260px, 0.8fr) minmax(0, 1.2fr);
+    grid-template-rows: auto 1fr auto;
+    column-gap: clamp(32px, 5cqi, 64px);
+    row-gap: 20px;
+    align-items: start;
+  }
+
+  .agency-preview[data-visual="embed"] .agency-preview-visual {
+    margin-top: 8px;
+  }
+
+  .agency-preview[data-visual="embed"] .agency-preview-frame iframe {
+    aspect-ratio: 16 / 10;
+    max-height: 620px;
+  }
+}
+
+/* Stacked: the visual reads as part of the page, not a box at its edge. */
+@container (max-width: 520px) {
+  .agency-preview-frame {
+    border-radius: 12px;
+  }
+
+  /* A phone gives an app's page most of the screen's height, so a tour that fits itself to
+     the frame is shown near full size. */
+  .agency-preview[data-visual="embed"] .agency-preview-frame iframe {
+    aspect-ratio: auto;
+    height: clamp(440px, 70svh, 640px);
+  }
+
+  .agency-preview-browser-bar {
+    height: 24px;
+    padding: 0 9px;
+  }
+
+  .agency-preview-browser-bar > span:not(.agency-preview-browser-title) {
+    width: 7px;
+    height: 7px;
+  }
+
+  .agency-preview-browser-title {
+    margin-right: 25px;
+    font-size: 11px;
+  }
+
+  .agency-feature-preview-actions > :is(a, button) {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  /* An app's own button comes before its page, which fills most of the screen. */
+  .agency-preview[data-visual="embed"] .agency-preview-layout {
+    grid-template-areas: "head" "actions" "visual" "body";
+  }
+
+  .agency-preview-peek-line {
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+  }
+
+  /* The leading tools keep their color and size, with the icon beside the words. */
+  html .agency-app .agency-preview-featured li > button {
+    flex-direction: row;
+    padding: 14px;
+  }
+
+  .agency-preview-featured .agency-preview-tool-arrow {
+    position: static;
+  }
 }
 
 .agency-app[data-navigation-collapsed] .agency-switcher {
   display: none;
 }
 
+/* The full workspace's narrow bar (PortalMenuButton) keeps the agency switcher in its drawer. */
 @media (max-width: 780px) {
-  html .agency-app.agency-free-workspace .agency-sidebar {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+  html:is([data-theme="portal"], [data-theme="brand"]):not([data-portal-nav="open"]) .agency-app:not(.agency-free-workspace) .agency-sidebar > .agency-switcher {
+    display: none;
+  }
+}
+
+/*
+ * Narrow screens (NARROW_WORKSPACE_QUERY in workspace-menu.ts): the content comes first. A
+ * compact top bar names the agency, and its menu button opens the whole sidebar as a drawer
+ * over the page. Wider screens keep the sidebar in place and never show these parts.
+ */
+.agency-free-topbar,
+.agency-menu-close,
+.agency-menu-scrim {
+  display: none;
+}
+
+@media (max-width: 780px) {
+  html .agency-app.agency-free-workspace .agency-free-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    flex: none;
     align-items: center;
-    gap: 6px 14px;
-    width: 100%;
-    height: auto;
-    max-height: 52dvh;
-    padding: 10px 14px;
-    overflow-y: auto;
+    gap: 10px;
+    height: 52px;
+    padding: 0 4px 0 14px;
+    border-bottom: 1px solid var(--portal-tint-5, var(--agency-line));
+    background: #ffffff;
+    color: var(--portal-navy, inherit);
   }
 
-  html .agency-app.agency-free-workspace .agency-brand {
-    width: auto;
-    height: auto;
-    padding: 0;
-    border: 0;
+  html .agency-app.agency-free-workspace .agency-free-topbar .agency-mark {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--portal-navy, #285b4b);
+    color: var(--portal-cta, #ffffff);
   }
 
-  .agency-free-workspace .agency-sidebar > .agency-switcher {
-    margin: 0;
-  }
-
-  .agency-free-nav {
-    grid-column: 1 / -1;
-    overflow: visible;
-  }
-
-  html .agency-app.agency-free-workspace .agency-sidebar .agency-free-nav nav[aria-label] {
-    flex-direction: row;
-    margin-top: 0;
-    padding: 2px;
-    overflow-x: auto;
-  }
-
-  html .agency-app.agency-free-workspace .agency-sidebar .agency-free-nav nav button {
-    min-height: 34px;
-    padding-inline: 8px;
-    font-size: 12px;
+  .agency-free-topbar-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .agency-app .agency-free-nav h2 {
-    margin: 6px 0 2px;
-    padding-inline: 2px;
+  html .agency-app.agency-free-workspace :is(.agency-menu-button, .agency-menu-close) {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: inherit;
   }
 
-  .agency-unlock-card {
-    grid-template-columns: 1fr auto;
-    grid-column: 1 / -1;
-    align-items: center;
-    margin: 4px 0;
-    padding: 7px 10px;
+  html .agency-app.agency-free-workspace :is(.agency-menu-button, .agency-menu-close):hover {
+    background: var(--portal-hover, var(--agency-soft));
   }
 
-  .agency-free-signout {
-    grid-column: 1 / -1;
-    justify-self: start;
-    margin: 0;
+  html .agency-app.agency-free-workspace .agency-sidebar {
+    display: none;
+  }
+
+  html .agency-app.agency-free-workspace .agency-sidebar[data-open] {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 70;
+    display: flex;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    width: min(320px, 88vw);
+    height: 100dvh;
+    padding: 0 0 18px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-right: 1px solid var(--portal-tint-5, var(--agency-line));
+    border-bottom: 0;
+    scrollbar-width: thin;
+  }
+
+  .agency-menu-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: block;
+    background: rgba(var(--portal-overlay-rgb, 2, 35, 49), 0.42);
+  }
+
+  html:has(.agency-free-workspace .agency-sidebar[data-open]) {
+    overflow: hidden;
+  }
+
+  html .agency-app.agency-free-workspace .agency-sidebar[data-open] .agency-menu-close {
+    position: absolute;
+    top: 9px;
+    right: 8px;
+    z-index: 1;
+  }
+
+  html .agency-app.agency-free-workspace .agency-sidebar[data-open] .agency-brand {
+    flex: none;
+    width: 100%;
+    height: 62px;
+    padding: 0 60px 0 16px;
+    border-bottom: 1px solid var(--portal-hover, var(--agency-line));
+    font-size: 23px !important;
+  }
+
+  html .agency-app.agency-free-workspace .agency-sidebar[data-open] .agency-brand .agency-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+
+  /* The drawer scrolls as a whole, so nothing in it is a scroll area of its own. */
+  html .agency-app.agency-free-workspace .agency-sidebar[data-open] .agency-free-nav {
+    flex: none;
+    overflow: visible;
+  }
+
+  html .agency-app.agency-free-workspace .agency-sidebar[data-open] .agency-free-nav nav[aria-label] {
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 0;
+    overflow: visible;
+  }
+
+  html .agency-app.agency-free-workspace .agency-sidebar[data-open] .agency-free-nav nav button {
+    min-height: 46px;
+  }
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-free-workspace .agency-free-topbar {
+  border-bottom-color: transparent;
+  background: #432673;
+  color: #ffffff;
+}
+
+html[data-theme="brand"][data-scheme="twilight"] .agency-free-workspace .agency-sidebar .agency-menu-close {
+  color: #f1eaf9;
+}
+
+/* An app's interest button says what it shares, on its own line under the buttons. */
+.agency-feature-preview-actions > .agency-interest-note {
+  flex-basis: 100%;
+  font-size: 13px;
+}
+
+/* An app's interest page in a pop-up over its preview (app-interest.tsx). */
+.agency-interest {
+  width: min(560px, calc(100vw - 32px));
+  max-width: none;
+  height: min(720px, calc(100dvh - 48px));
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--s-line-strong, var(--agency-line));
+  border-radius: 16px;
+  background: var(--s-surface, #fff);
+  color: var(--s-ink, inherit);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.24);
+  overflow: hidden;
+}
+
+.agency-interest[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.agency-interest::backdrop {
+  background: rgb(15 20 18 / 0.48);
+}
+
+.agency-interest-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 14px 12px 18px;
+  border-bottom: 1px solid var(--s-line, var(--agency-line));
+}
+
+.agency-interest-head > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.agency-interest-head h2 {
+  margin: 2px 0 2px;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.agency-interest-head p {
+  margin: 0;
+  color: var(--s-subtle, var(--agency-muted, #536259));
+  font-size: 13px;
+}
+
+.agency-interest-logo {
+  flex: none;
+  margin-top: 2px;
+  border-radius: 8px;
+}
+
+.agency-interest-close {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.agency-interest-close:hover {
+  background: var(--s-soft, var(--agency-soft));
+}
+
+.agency-interest-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #fff;
+}
+
+@media (max-width: 600px) {
+  .agency-interest {
+    width: 100vw;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
   }
 }
