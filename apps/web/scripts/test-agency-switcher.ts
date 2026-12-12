@@ -89,12 +89,16 @@ assert.doesNotMatch(markup, /<label|<select|<small/);
 const menuId = trigger.match(/aria-controls="([^"]+)"/)![1];
 assert.match(markup, new RegExp(`<div id="${menuId}" class="agency-switcher-menu" role="menu" aria-label="Agencies" hidden="">`));
 const items = [...markup.matchAll(/<button type="button" role="(menuitem(?:radio)?)"(?: aria-checked="(true|false)")? tabindex="-1"[^>]*>(.*?)<\/button>/g)]
-  .map(([, role, checked, body]) => [role, checked ?? null, body.replace(/<[^>]+>/g, "")]);
+  // Compare the individual text nodes rendered for these fixed fixtures.
+  .map(([, role, checked, body]) => {
+    const nodes = Array.from(`>${body}<`.matchAll(/>([^<>]+)</g), (match) => match[1]);
+    return [role, checked ?? null, nodes];
+  });
 assert.deepEqual(items, [
-  ["menuitemradio", "true", "HAHarbor Agency"],
-  ["menuitemradio", "false", "SFSecond Fixture Agency"],
-  ["menuitem", null, "Add another agency"],
-  ["menuitem", null, "Agency invitations"],
+  ["menuitemradio", "true", ["HA", "Harbor Agency"]],
+  ["menuitemradio", "false", ["SF", "Second Fixture Agency"]],
+  ["menuitem", null, ["Add another agency"]],
+  ["menuitem", null, ["Agency invitations"]],
 ]);
 assert.equal((markup.match(/role="separator"/g) ?? []).length, 1);
 assert.match(markup, /aria-checked="true"[^>]*>(?:(?!<\/button>).)*lucide-check/);
