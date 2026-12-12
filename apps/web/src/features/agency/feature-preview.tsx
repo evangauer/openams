@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, CirclePlay, Layers3, type LucideIcon } from "lucide-react";
 import type { ConnectedApp } from "@/lib/connected-apps";
 import { appIcon } from "./app-icon";
@@ -86,11 +86,20 @@ type PreviewActionsProps = {
   demo?: PreviewLink;
 };
 
+function PreviewDemo({ label, url }: PreviewLink) {
+  return (
+    <a className="agency-button" href={url} target="_blank" rel="noopener noreferrer">
+      <CirclePlay size={16} aria-hidden="true" /> {label}
+    </a>
+  );
+}
+
 function PreviewActions({ activate, action, interest, demo }: PreviewActionsProps) {
+  const noteId = useId();
   return (
     <div className="agency-feature-preview-actions">
       {interest ? (
-        <button type="button" className="agency-button primary" onClick={interest.onOpen}>{interest.label}</button>
+        <button type="button" className="agency-button primary" aria-describedby={noteId} onClick={interest.onOpen}>{interest.label}</button>
       ) : action ? (
         <a className="agency-button primary" href={action.url} target="_blank" rel="noopener noreferrer">
           {action.label} <ArrowUpRight size={16} aria-hidden="true" />
@@ -100,13 +109,61 @@ function PreviewActions({ activate, action, interest, demo }: PreviewActionsProp
       ) : (
         <p className="agency-preview-note">Ask your agency&apos;s administrator to activate OpenAMS.</p>
       )}
-      {demo && (
-        <a className="agency-button" href={demo.url} target="_blank" rel="noopener noreferrer">
-          <CirclePlay size={16} aria-hidden="true" /> {demo.label}
-        </a>
-      )}
-      {interest && <p className="agency-preview-note agency-interest-note">{interest.note}</p>}
+      {demo && <PreviewDemo {...demo} />}
+      {interest && <p id={noteId} className="agency-preview-note agency-interest-note">{interest.note}</p>}
     </div>
+  );
+}
+
+function PreviewBody({ description, highlights }: { description: string; highlights?: readonly string[] }) {
+  return (
+    <div className="agency-preview-body">
+      <p className="agency-preview-description">{description}</p>
+      {highlights && highlights.length > 0 && (
+        <ul className="agency-preview-highlights">
+          {highlights.map((highlight) => (
+            <li key={highlight}>
+              <span aria-hidden="true"><Check size={13} strokeWidth={2.5} /></span>
+              {highlight}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Keep the player mounted while the person reads more or opens an interest dialog. */
+function PreviewOverview({ label, icon: Icon, logo, player, interest, children }: {
+  label: string;
+  icon: LucideIcon;
+  logo?: string;
+  player: ReactNode;
+  interest?: PreviewActionsProps["interest"];
+  children: ReactNode;
+}) {
+  return (
+    <section className="agency-preview agency-overview" aria-labelledby="agency-preview-title" data-visual="tour">
+      <h1 id="agency-preview-title" className="agency-visually-hidden">{label}</h1>
+      <div className="agency-overview-inner" data-interest={interest ? "" : undefined}>
+        {player}
+        {interest && <PreviewActions interest={interest} />}
+        <details className="agency-overview-details" onToggle={({ currentTarget }) => {
+          // A phone may have room for the summary alone below the film.
+          if (currentTarget.open && currentTarget.getBoundingClientRect().top > window.innerHeight / 2) {
+            currentTarget.scrollIntoView({ block: "start" });
+          }
+        }}>
+          <summary>
+            {logo ? <img className="agency-preview-icon agency-preview-logo" src={logo} alt="" width={28} height={28} />
+              : <Icon size={18} aria-hidden="true" />}
+            Explore {label}
+            <ChevronDown size={18} aria-hidden="true" />
+          </summary>
+          <div className="agency-overview-content">{children}</div>
+        </details>
+      </div>
+    </section>
   );
 }
 
@@ -114,7 +171,7 @@ function PreviewActions({ activate, action, interest, demo }: PreviewActionsProp
  * A locked page in a pending agency's workspace: what it is, a few points, the way to unlock
  * it and what it looks like. A screenshot sits beside the copy; an app's own page (an embed,
  * often an animated tour) spans the width under it, so the tour is shown near full size. On a
- * phone the visual comes right after the title, or after an app's own button.
+ * phone the visual comes after the title. An embed with an interest action leads with the player.
  */
 export function FeaturePreview({
   eyebrow = "Feature preview", label, description, highlights, icon: Icon, logo, group, activate, action, interest, demo, visual,
@@ -137,6 +194,16 @@ export function FeaturePreview({
   /** More of the page, under the preview. */
   children?: ReactNode;
 }) {
+  if (visual?.kind === "embed" && interest && !back && !visualFooter) {
+    return (
+      <PreviewOverview label={label} icon={Icon} logo={logo} interest={interest}
+        player={<PreviewEmbed key={visual.url} url={visual.url} title={visual.title} icon={Icon} />}>
+        <PreviewBody description={description} highlights={highlights} />
+        {demo && <PreviewDemo {...demo} />}
+        {children}
+      </PreviewOverview>
+    );
+  }
   return (
     <section className="agency-preview" aria-labelledby="agency-preview-title" data-visual={visual?.kind}>
       {back && (
@@ -162,19 +229,7 @@ export function FeaturePreview({
             {visualFooter}
           </div>
         )}
-        <div className="agency-preview-body">
-          <p className="agency-preview-description">{description}</p>
-          {highlights && highlights.length > 0 && (
-            <ul className="agency-preview-highlights">
-              {highlights.map((highlight) => (
-                <li key={highlight}>
-                  <span aria-hidden="true"><Check size={13} strokeWidth={2.5} /></span>
-                  {highlight}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <PreviewBody description={description} highlights={highlights} />
         <PreviewActions activate={activate} action={action} interest={interest} demo={demo} />
       </div>
       {children}
@@ -261,38 +316,22 @@ export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: 
   const demo = demoUrl ? { label: "Try the live demo", url: demoUrl } : undefined;
   if (tourUrl) {
     return (
-      <section className="agency-preview agency-overview" aria-labelledby="agency-preview-title" data-visual="tour">
-        <h1 id="agency-preview-title" className="agency-visually-hidden">OpenAMS</h1>
-        <div className="agency-overview-inner">
-          <PreviewEmbed url={tourUrl} title="OpenAMS overview" icon={Layers3} tour />
-          <details className="agency-overview-details" onToggle={({ currentTarget }) => {
-            // A phone may have room for the summary alone below the film.
-            if (currentTarget.open && currentTarget.getBoundingClientRect().top > window.innerHeight / 2) {
-              currentTarget.scrollIntoView({ block: "start" });
-            }
-          }}>
-            <summary>
-              <Layers3 size={18} aria-hidden="true" /> Explore OpenAMS
-              <ChevronDown size={18} aria-hidden="true" />
-            </summary>
-            <div className="agency-overview-content">
-              <p className="agency-preview-description">Keep client records, policies and renewals together for your whole team.</p>
-              <PreviewActions activate={activate} demo={demo} />
-              {tools.length > 0 && (
-                <div className="agency-preview-tools">
-                  <ul className="agency-preview-more" aria-label="Agency tools">
-                    {featured.map(tile)}
-                    {more.map(tile)}
-                  </ul>
-                </div>
-              )}
-              <a href={tourUrl} target="_blank" rel="noopener noreferrer">
-                Open video in a new tab <ArrowUpRight size={15} aria-hidden="true" />
-              </a>
-            </div>
-          </details>
-        </div>
-      </section>
+      <PreviewOverview label="OpenAMS" icon={Layers3}
+        player={<PreviewEmbed url={tourUrl} title="OpenAMS overview" icon={Layers3} tour />}>
+        <p className="agency-preview-description">Keep client records, policies and renewals together for your whole team.</p>
+        <PreviewActions activate={activate} demo={demo} />
+        {tools.length > 0 && (
+          <div className="agency-preview-tools">
+            <ul className="agency-preview-more" aria-label="Agency tools">
+              {featured.map(tile)}
+              {more.map(tile)}
+            </ul>
+          </div>
+        )}
+        <a href={tourUrl} target="_blank" rel="noopener noreferrer">
+          Open video in a new tab <ArrowUpRight size={15} aria-hidden="true" />
+        </a>
+      </PreviewOverview>
     );
   }
 

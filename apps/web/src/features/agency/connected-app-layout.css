@@ -1013,7 +1013,7 @@ html .agency-app .agency-preview-tool-text small {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
-  max-width: clamp(280px, calc((100svh - 158px) * 16 / 9), 960px);
+  max-width: clamp(280px, calc((100svh - 158px - var(--overview-action-space, 0px)) * 16 / 9), 960px);
   margin-inline: auto;
 }
 
@@ -1070,6 +1070,29 @@ html .agency-app .agency-preview-tool-text small {
   padding: 2px 16px 16px;
 }
 
+.agency-overview-inner[data-interest] {
+  --overview-action-space: 72px;
+}
+
+.agency-overview-inner > .agency-feature-preview-actions {
+  grid-area: auto;
+  justify-content: center;
+  gap: 6px 16px;
+  text-align: center;
+}
+
+.agency-overview-inner > .agency-feature-preview-actions .agency-button {
+  min-height: 46px;
+  justify-content: center;
+  overflow-wrap: anywhere;
+}
+
+.agency-overview-inner > .agency-feature-preview-actions .agency-interest-note {
+  flex-basis: auto;
+  line-height: 1.4;
+}
+
+.agency-overview-content .agency-preview-body,
 .agency-overview-content .agency-feature-preview-actions {
   grid-area: auto;
 }
@@ -1089,7 +1112,7 @@ html .agency-app .agency-overview-content .agency-preview-tools li > button {
   padding: 9px;
 }
 
-.agency-overview-content > a {
+.agency-overview-content > a:not(.agency-button) {
   display: inline-flex;
   align-items: center;
   justify-self: start;
@@ -1099,11 +1122,29 @@ html .agency-app .agency-overview-content .agency-preview-tools li > button {
   color: var(--s-link, var(--agency-green));
 }
 
+@media (max-height: 480px) {
+  .agency-overview-inner[data-interest] {
+    gap: 6px;
+  }
+
+  .agency-overview-inner > .agency-feature-preview-actions {
+    row-gap: 2px;
+  }
+}
+
 @media (min-height: 481px) {
   @container (max-width: 520px) {
     .agency-overview-inner {
-      max-width: clamp(220px, calc((100svh - 154px) * 9 / 16), 100%);
+      max-width: clamp(220px, calc((100svh - 154px - var(--overview-action-space, 0px)) * 9 / 16), 100%);
       gap: 14px;
+    }
+
+    .agency-overview-inner[data-interest] {
+      --overview-action-space: 98px;
+    }
+
+    .agency-overview-inner > .agency-feature-preview-actions .agency-button {
+      width: 100%;
     }
 
     .agency-overview-details summary {

@@ -38,8 +38,9 @@ Optionally set `AMS_OVERVIEW_URL` at runtime to the public HTTPS address of a wa
 on a separate origin from `AMS_APP_URL`. Leave out credentials, query parameters and fragments.
 The overview then opens with this page in a sandboxed frame. It receives no sign-in message
 or referrer. The frame uses 16:9 on wide screens and 9:16 on phones. The walkthrough must
-allow the workspace origin to frame it. Select a tool under the frame for screenshots,
-then Overview to return. Without a valid setting, screenshots work as before.
+allow the workspace origin to frame it. Expand **Explore OpenAMS** for the tool previews,
+the optional demo and any activation options available to you. Opening and closing this
+section keeps the player in place. Without a valid setting, the overview uses screenshots.
 
 For public preview servers that sleep between visits, the optional server setting
 `AMS_PREVIEW_WARMUP_URLS` accepts a JSON array of up to three exact HTTPS URLs, for
@@ -260,6 +261,12 @@ email, agency and role with <app>." under it. Pressing it opens `url` in a pop-u
 preview, framed with `sandbox="allow-scripts allow-same-origin allow-forms allow-popups
 allow-popups-to-escape-sandbox"` and no referrer. The page's origin joins the workspace's
 `frame-src` policy while the app is registered.
+
+With both `embedUrl` and `interest`, the walkthrough comes first (16:9 on wide screens,
+9:16 on portrait phones). The interest button and sharing notice sit directly below it.
+Expand **Explore [app name]** for the description, highlights and optional demo link.
+Watching the walkthrough or reading these details does not load the interest form or
+share your identity with it.
 
 The URL follows the `embedUrl` rules, and its origin may be neither the workspace's nor the
 app's own `url` origin, so an assertion for the page can never pass for one that launches the

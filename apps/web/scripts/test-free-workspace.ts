@@ -144,6 +144,35 @@ assert.match(richPreview, /<a class="agency-button primary" href="https:\/\/tool
 assert.ok(richPreview.indexOf("agency-preview-visual") < richPreview.indexOf("agency-preview-description"));
 assert.ok(richPreview.indexOf("</h1>") < richPreview.indexOf("agency-preview-visual"));
 
+// When an app offers a walkthrough and an interest form, only load the walkthrough on entry.
+// The interest action and its sharing notice remain visible with the features folded away.
+const interestApp = {
+  ...richApp, logo,
+  preview: {
+    description: "A sample app description.", highlights: ["One sample point."],
+    embedUrl: "https://media.example/walkthrough", demoUrl: "https://demo.example/example",
+    interest: { label: "I'm interested", url: "https://interest.example/connect" },
+  },
+};
+const interestPreview = renderToStaticMarkup(createElement(AppPreview, { app: interestApp, activate: action }));
+const [intro, details] = interestPreview.split("<details");
+assert.ok(intro && details);
+assert.ok(intro.includes(frame));
+assert.equal(interestPreview.match(/<iframe/g)?.length, 1);
+const notice = intro.match(/aria-describedby="([^"]+)">I&#x27;m interested<\/button>/)?.[1];
+assert.ok(notice);
+assert.ok(intro.indexOf("</iframe>") < intro.indexOf("I&#x27;m interested"));
+assert.ok(intro.indexOf("I&#x27;m interested") < intro.indexOf('id="' + notice + '"'));
+assert.match(intro, /Shares your name, email, agency and role with Sample app\./);
+assert.doesNotMatch(intro, /One sample point|Explore the demo|A sample app description/);
+assert.doesNotMatch(interestPreview, /Activate OpenAMS|Turn on Sample app|interest\.example/);
+assert.doesNotMatch(details.split(">")[0]!, /\bopen\b/);
+assert.match(details, /<summary>.*agency-preview-logo.*Explore Sample app.*<\/summary>.*A sample app description.*One sample point.*Explore the demo.*<\/details>/);
+const noVideo = { ...interestApp, preview: { ...interestApp.preview, embedUrl: undefined } };
+const noVideoPreview = renderToStaticMarkup(createElement(AppPreview, { app: noVideo, activate: action }));
+assert.match(noVideoPreview, /I&#x27;m interested.*Shares your name, email, agency and role with Sample app\./);
+assert.doesNotMatch(noVideoPreview, /<iframe|<details|Activate OpenAMS/);
+
 // OpenAMS's own tools: a screenshot, a few points, activation, and "Try it live" in the demo.
 assert.deepEqual(Object.keys(TOOL_PREVIEWS).sort(), ["accounts", "audit", "certificates", "claims", "documents", "financials",
   "forms", "home", "inbox", "policies", "policychanges", "renewals", "reports", "services", "tasks"]);
