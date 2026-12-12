@@ -175,11 +175,13 @@ function Opening() {
 /** After a link is requested: what to do next, and a way to ask again. */
 function CheckEmail({
   entry,
+  welcomeApps,
   address,
   addPhone,
   onDifferentEmail,
 }: {
   entry?: EntryBrand;
+  welcomeApps?: SignInApp[];
   address: string;
   addPhone: boolean;
   onDifferentEmail: () => void;
@@ -197,11 +199,12 @@ function CheckEmail({
   return (
     <Card
       entry={entry}
+      welcomeApps={welcomeApps}
       icon={!entry && <Mail size={22} />}
       title="Check your email"
       lead={
         <>
-          Check <span className="auth-chip">{address}</span> for your sign-in link.
+          We sent a sign-in link to <span className="auth-chip">{address}</span>.
         </>
       }
     >
@@ -386,11 +389,14 @@ export function SignInForm({
       <button className="agency-button" onClick={() => setMethod("add-phone")}>Add or change text sign-in</button>
     </div>
   </Card>;
+  const ordinary = method === "email" && !invited;
+  const entry = ordinary ? waitingApp : undefined;
   if (sent)
     return (
       <CheckEmail
         address={sent}
-        entry={method === "email" && !invited ? waitingApp : undefined}
+        entry={entry}
+        welcomeApps={ordinary ? welcomeApps : undefined}
         addPhone={method === "add-phone"}
         onDifferentEmail={() => {
           setSent(null);
@@ -398,8 +404,6 @@ export function SignInForm({
         }}
       />
     );
-  const ordinary = method === "email" && !invited;
-  const entry = ordinary ? waitingApp : undefined;
   const welcome = welcomeApps.find(app => app.id === entry?.id);
   return (
     <Card
