@@ -329,6 +329,10 @@ html[data-theme] .auth-form .agency-login-roles {
 
 /* Phone and narrow windows: the night side becomes a band across the top. */
 @media (max-width: 860px) {
+  /* Keep Safari at the user's zoom level during confirmation and setup. */
+  html[data-theme] .auth-form .agency-field :is(input:not([type="checkbox"]), select, textarea) {
+    font-size: 16px;
+  }
   .auth-shell {
     display: block;
   }
