@@ -72,6 +72,23 @@ for (const file of tracked) {
   } catch {
     continue;
   }
+  checkText(file, content);
+}
+
+// Check the commits that would become visible on the first push, including
+// metadata and removed lines. Never print the matching text or commit subject.
+if (process.env.OSS_RELEASE_BASE) {
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const base = git("rev-parse", "--verify", "--end-of-options", process.env.OSS_RELEASE_BASE + "^{commit}").trim();
+  const commits = git("rev-list", base + "..HEAD").trim().split("\n").filter(Boolean);
+  for (const id of commits) {
+    const patch = git("show", "--format=%an %ae %cn %ce%n%B", "--no-ext-diff", "--no-textconv", "--no-color", "--diff-merges=first-parent", "--unified=0", id);
+    checkText("commit " + id.slice(0, 12), patch);
+  }
+  console.log("Reviewed " + commits.length + " outgoing commits.");
+}
+
+function checkText(file, content) {
   for (const rule of sensitiveContentRules) {
     const matched = rule.test ? rule.test(content) : rule.pattern.test(content);
     if (matched) findings.push({ file, rule: rule.name });

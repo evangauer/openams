@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { connectedAppSettings, connectedAppsChange, environmentAppSettings } from "./lib/server/connected-apps";
+import { overviewTour } from "./lib/server/overview-tour";
 import { mailboxCallbackPolicy } from "./lib/mailbox-security";
+import { previewFrameOrigins, type ConnectedApp } from "./lib/connected-apps";
 
 // Firebase Auth and App Check (reCAPTCHA Enterprise) endpoints, allowed ahead of the
 // sign-in work so the policy doesn't need to change when it lands.
@@ -66,10 +68,15 @@ export async function proxy(request: NextRequest) {
   if (request.nextUrl.pathname !== "/") return respond(request, []);
   // Only a list that can change at run time has to be awaited.
   const settings = connectedAppsChange() ? await connectedAppSettings() : environmentAppSettings();
-  return respond(request, appOrigins(settings?.apps));
+  const origins = appOrigins(settings?.apps);
+  const tour = overviewTour();
+  if (tour && !origins.includes(tour.origin)) origins.push(tour.origin);
+  return respond(request, origins);
 }
 
-const appOrigins = (apps: { origin: string }[] = []) => [...new Set(apps.map(app => app.origin))];
+/** The origins the page may frame: each app, and the public page a locked app's preview shows. */
+export const appOrigins = (apps: Pick<ConnectedApp, "origin" | "preview">[] = []) =>
+  [...new Set([...apps.map(app => app.origin), ...previewFrameOrigins(apps)])];
 
 function respond(request: NextRequest, appOrigins: string[]) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");

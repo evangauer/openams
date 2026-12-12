@@ -11,7 +11,8 @@ carriers, mailboxes or payment providers, and forgets everything when it restart
 ## What a visitor gets
 
 - Opening the address goes straight into the demo agency as its administrator. There is
-  no form and no role to choose.
+  no form and no role to choose. A link that names a page (`/#accounts`, `/#renewals`)
+  opens on that page; **Fresh demo** always starts on My day.
 - A banner says the records are fictional, asks visitors not to enter real client
   information, and offers **Fresh demo** (delete this copy, start another).
 - Optionally, one link onward in the banner, for example to the page where a visitor can

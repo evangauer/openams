@@ -1,5 +1,6 @@
 // Runtime per-deployment settings: the public origin (AMS_APP_URL over the build-time
 // NEXT_PUBLIC_APP_URL) and the Identity Platform tenant handed to the browser.
+import { overviewTour } from "../src/lib/server/overview-tour";
 import assert from "node:assert/strict";
 import { configuredAppUrl, mutationOriginAllowed } from "../src/lib/request-origin";
 import {
@@ -7,6 +8,14 @@ import {
   documentAuthTenantId,
   runtimeAuthTenantId,
 } from "../src/lib/auth-tenant";
+
+// Tours are public pages on an isolated origin, never a session-specific URL.
+const app = "https://workspace.example";
+assert.equal(overviewTour("https://video.example/tour", app)?.href, "https://video.example/tour");
+for (const bad of ["", "invalid", app, app + "/tour", "https://workspace.example:443/tour", "http://video.example",
+  "https://*.example", "https://name@video.example", "https://video.example/?session=x", "https://video.example/#token"]) {
+  assert.equal(overviewTour(bad, app), undefined);
+}
 
 // Origin resolution prefers the runtime value and falls back to the build-time one.
 assert.equal(configuredAppUrl({}), undefined);

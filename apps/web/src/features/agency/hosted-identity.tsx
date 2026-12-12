@@ -2,6 +2,7 @@
 // Hosted sign-in (AMS_AUTH_MODE=firebase): email link → server session cookie, then
 // create an agency or accept an invitation, then the existing workspace.
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -9,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ArrowRight, KeyRound, Link2Off, Loader2, LogOut, Mail, MailCheck, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ArrowRight, KeyRound, Link2Off, Loader2, LogOut, Mail, MailCheck, ShieldCheck } from "lucide-react";
 import qrcode from "qrcode-generator";
 import {
   completeSignIn,
@@ -25,11 +26,14 @@ import {
   usingAuthEmulator,
 } from "@/lib/firebase-client";
 import { AgencySwitcher, AgencyWorkspace, FreeAgencyWorkspace } from "./workspace";
+import { appIcon } from "./app-icon";
 import { ACTIVATION_POLL_LIMIT, ACTIVATION_POLL_MS } from "./free-workspace-model";
+import { signInHelp, suggestedAgencyName, timeZoneOptions } from "./agency-setup-model";
 import {
-  captureListingEntry, clearListingEntry, listingEntryFor, markListingLanded,
-  markSignInCompleted, recoverListingEntry, rememberListingSignInEmail, shareListingEntry,
-} from "./listing-entry";
+  appEntryFor, appEntryOtherEmail, bindAppEntryTenant, captureAppEntry, clearAppEntry, entryApp,
+  markAppLanded, markSignInCompleted, recoverAppEntry, rememberEntrySignInEmail, shareAppEntry, shouldEnterApp,
+  waitingEntryApp, type AppEntry,
+} from "./app-entry";
 import { announceTenantChanged, setWorkspaceTenant, TENANT_CHANGED_KEY } from "./workspace-tenant";
 import { effectiveApps, type ConnectedApp } from "@/lib/connected-apps";
 import { documentSmsSignin, phoneSetupRequested } from "@/lib/auth-methods";
@@ -52,6 +56,7 @@ import {
 import { clearJoinLink, hasJoinLink, takeJoinLink, type JoinLink } from "./join-link";
 import {
   CONTINUE_ACCESS_KEY,
+  capText,
   clearSetupSuggestion,
   takeSetupSuggestion,
   type SetupSuggestion,
@@ -260,7 +265,7 @@ function NewLink({ email: initial, reason }: { email: string; reason: string }) 
 }
 async function signOutAndReload() {
   clearJoinLink();
-  clearListingEntry();
+  clearAppEntry();
   await hostedSignOut();
   window.location.replace("/");
 }
@@ -309,13 +314,19 @@ function TextCodeForm({ start, onDone }: {
   </>;
 }
 
-function SignInForm({
+export function SignInForm({
   suggestion,
   invited = false,
+  entryApp: waitingApp,
+  signup,
 }: {
   suggestion: SetupSuggestion | null;
+  /** This deployment's sign-up mode (AMS_SIGNUP), for the line under the button. */
+  signup?: IdentityMe["signup"];
   /** Opened from an invitation link: say so, and name nothing until sign-in. */
   invited?: boolean;
+  /** The app an entry link will open after sign-in. */
+  entryApp?: Pick<ConnectedApp, "label" | "icon">;
 }) {
   const [email, setEmail] = useState(suggestion?.email ?? "");
   const [smsEnabled, setSmsEnabled] = useState(false);
@@ -342,10 +353,13 @@ function SignInForm({
         }}
       />
     );
+  const AppIcon = waitingApp ? appIcon(waitingApp) : undefined;
   return (
     <Card
-      title={method === "add-phone" ? "Set up text sign-in" : invited ? "You've been invited to OpenAMS" : "Sign in to your agency"}
-      lead={method === "add-phone" ? "First, verify your email with a fresh link. Then add, change or remove the mobile number on that same account." : invited ? "Sign in with the email address your invitation was sent to. We'll email you a link that signs you in, then show the invitation." : "Enter your work email. We'll email you a link that signs you in, so there's no password to remember."}
+      title={method === "add-phone" ? "Set up text sign-in" : invited ? "You've been invited to OpenAMS"
+        : waitingApp ? `Sign in to continue to ${waitingApp.label}` : "Sign in to your agency"}
+      icon={AppIcon && <AppIcon size={24} />}
+      lead={method === "add-phone" ? "First, verify your email with a fresh link. Then add, change or remove the mobile number on that same account." : invited ? "Sign in with the email address your invitation was sent to. We'll email you a link that signs you in, then show the invitation." : waitingApp ? `Use your OpenAMS account or create one with the email you use for ${waitingApp.label}. We’ll send you a sign-in link.` : "Enter your work email. We'll email you a link that signs you in, so there's no password to remember."}
     >
       <form
         className="agency-hosted-form"
@@ -356,7 +370,7 @@ function SignInForm({
           const address = email.trim().toLowerCase();
           try {
             await sendSignInLink(address, method === "add-phone");
-            rememberListingSignInEmail(address);
+            rememberEntrySignInEmail(address);
             setSent(address);
           } catch (failure) {
             setError(signInErrorMessage(failure));
@@ -387,7 +401,7 @@ function SignInForm({
         <button className="agency-button" onClick={() => { setMethod("text"); setError(""); }}>Use a text message</button>
         <button className="agency-button" onClick={() => { setMethod(method === "add-phone" ? "email" : "add-phone"); setError(""); }}>{method === "add-phone" ? "Use email sign-in" : "Add or change text sign-in"}</button>
       </div>}
-      {!invited && <small>Sign in to accept an invitation or check whether agency setup is available.</small>}
+      {!invited && <small>{signInHelp(signup)}</small>}
     </Card>
   );
 }
@@ -630,31 +644,63 @@ function timeZones(): string[] {
     return ["UTC"];
   }
 }
+export async function createAgency(email: string, setup: {
+  name: string; timeZone: string; displayName?: string; acceptTerms?: string;
+}) {
+  const { membership } = await identityRequest<{ membership: { tenantId: string } }>("agencies", setup);
+  bindAppEntryTenant(email, membership.tenantId, true);
+  return membership;
+}
+
+/** "Your name" holds what the API accepts as a display name. */
+const YOUR_NAME_MAX = 100;
+
 /**
- * A signed-in person without a membership: join by invitation, or, for the
- * administrator named at install, set up this instance's one agency.
+ * What "Your name" starts with: the name this person already has in OpenAMS, else the one a
+ * link suggested. A name the server made up from the email address (no name was given)
+ * doesn't count as theirs.
  */
-function JoinOrSetUp({
+export function suggestedDisplayName(
+  me: Pick<IdentityMe, "email" | "membership">,
+  suggestion: Pick<SetupSuggestion, "displayName"> | null,
+) {
+  const current = me.membership?.name.trim() ?? "";
+  const fromEmail = me.email.split("@")[0]?.slice(0, YOUR_NAME_MAX) || "Agency member";
+  const name = current && current !== fromEmail ? current : suggestion?.displayName ?? "";
+  return capText(name, YOUR_NAME_MAX);
+}
+
+/** "Your name" shows what the person typed, once they type; until then, the suggestion. */
+export const yourNameValue = (typed: string | null, suggested: string) => typed ?? suggested;
+
+/** Accept an invitation or set up an agency. */
+export function JoinOrSetUp({
   me,
   reload,
   suggestion,
   back,
   switcher,
+  connectingApp,
 }: {
   me: IdentityMe;
   back?: () => void;
   switcher?: ReactNode;
+  /** Opened from the choice of agency for an entry link: "Back" returns to that choice. */
+  connectingApp?: boolean;
   reload: () => void;
   /** Values a link into the app suggested (setup-suggestion.ts). */
   suggestion: SetupSuggestion | null;
 }) {
   const zones = useMemo(timeZones, []);
-  const [name, setName] = useState(suggestion?.agencyName ?? "");
-  const [displayName, setDisplayName] = useState("");
+  const [name, setName] = useState(() => suggestedAgencyName(me, suggestion));
+  // Null until the person edits "Your name"; their text is never replaced.
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const displayName = yourNameValue(typedName, suggestedDisplayName(me, suggestion));
   const [agreed, setAgreed] = useState(false);
   const [timeZone, setTimeZone] = useState(
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    () => suggestion?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   );
+  const zoneOptions = useMemo(() => timeZoneOptions(zones, timeZone), [zones, timeZone]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function run(action: () => Promise<unknown>) {
@@ -677,13 +723,13 @@ function JoinOrSetUp({
           ? "You have an invitation"
           : me.setupAvailable
             ? me.signup === "open"
-              ? me.membership ? "Add another agency" : "Create your agency"
+              ? me.membership ? "Add another agency" : appEntryFor(me.email) ? "Set up your agency workspace" : "Create your agency"
               : "Set up your agency"
             : "Waiting for an invitation"
       }
       lead={
         me.pendingInvitations.length || me.setupAvailable ? (
-          <>Signed in as {me.email}.</>
+          <>Signed in to OpenAMS as {me.email}.{!me.pendingInvitations.length && appEntryFor(me.email) && " Use your existing agency name to create its workspace."}</>
         ) : (
           <>
             Signed in as {me.email}. Ask your agency&apos;s administrator to
@@ -707,7 +753,7 @@ function JoinOrSetUp({
                 maxLength={100}
                 value={displayName}
                 placeholder={me.email.split("@")[0]}
-                onChange={(event) => setDisplayName(event.target.value)}
+                onChange={(event) => setTypedName(event.target.value)}
               />
             </label>
           )}
@@ -774,7 +820,7 @@ function JoinOrSetUp({
         onSubmit={(event) => {
           event.preventDefault();
           void run(async () => {
-            const { membership } = await identityRequest<{ membership: { tenantId: string } }>("agencies", {
+            const membership = await createAgency(me.email, {
               name: name.trim(),
               timeZone,
               ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
@@ -784,7 +830,7 @@ function JoinOrSetUp({
             announceTenantChanged();
             resetWorkspaceHash();
             try {
-              if (listingEntryFor(me.email)) window.sessionStorage.removeItem(CONTINUE_ACCESS_KEY);
+              if (appEntryFor(me.email) || me.membership) window.sessionStorage.removeItem(CONTINUE_ACCESS_KEY);
               else window.sessionStorage.setItem(CONTINUE_ACCESS_KEY, membership.tenantId);
             } catch {
               // The Continue button is still there.
@@ -799,7 +845,7 @@ function JoinOrSetUp({
             maxLength={100}
             value={displayName}
             placeholder={me.email.split("@")[0]}
-            onChange={(event) => setDisplayName(event.target.value)}
+            onChange={(event) => setTypedName(event.target.value)}
           />
         </label>
         <label className="agency-field">
@@ -817,13 +863,12 @@ function JoinOrSetUp({
             value={timeZone}
             onChange={(event) => setTimeZone(event.target.value)}
           >
-            {(zones.includes(timeZone) ? zones : [timeZone, ...zones]).map(
-              (zone) => (
-                <option key={zone} value={zone}>
-                  {zone.replaceAll("_", " ")}
-                </option>
-              ),
-            )}
+            <optgroup label="United States">
+              {zoneOptions.us.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </optgroup>
+            <optgroup label="Other time zones">
+              {zoneOptions.others.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </optgroup>
           </select>
           <small>Policy status and due dates follow this calendar.</small>
         </label>
@@ -850,14 +895,19 @@ function JoinOrSetUp({
       </form>
       )}
       {!me.setupAvailable && !me.pendingInvitations.length && error && <p role="alert">{error}</p>}
-      {back && <button className="agency-button quiet" disabled={busy} onClick={back}>Back to workspace</button>}
-      <button
-        className="agency-button quiet"
-        onClick={() => void signOutAndReload()}
-      >
-        <LogOut size={15} />
-        Sign out
-      </button>
+      <div className="auth-secondary-actions">
+        {back && <button className="agency-button quiet" disabled={busy} onClick={back}>
+          <ArrowLeft size={15} aria-hidden="true" />
+          {connectingApp ? "Back" : "Back to workspace"}
+        </button>}
+        <button
+          className="agency-button quiet"
+          onClick={() => void signOutAndReload()}
+        >
+          <LogOut size={15} aria-hidden="true" />
+          Sign out
+        </button>
+      </div>
     </Card>
   );
 }
@@ -1097,10 +1147,13 @@ export function HostedJoin() {
   );
 }
 
+const ACCESS_RETURN_PARAMS = ["access", "billing"];
+
 function resetWorkspaceHash() {
   const url = new URL(window.location.href);
   url.hash = "";
-  url.searchParams.delete("billing");
+  // A return from the access page (started, canceled, …) belongs to the agency that left.
+  for (const param of ACCESS_RETURN_PARAMS) url.searchParams.delete(param);
   window.history.replaceState(window.history.state, "", url);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
@@ -1118,13 +1171,150 @@ function resolvedApps(me: IdentityMe, apps: ConnectedApp[]) {
   return effectiveApps(apps, me.access).filter((app) => me.membership?.active && app.roles.includes(me.membership.role));
 }
 
-function enterListing(me: IdentityMe, apps: ConnectedApp[]) {
-  const entry = listingEntryFor(me.email);
-  if (!entry || entry.landed || !me.freeAppIds?.includes("listing") ||
-      !resolvedApps(me, apps).some(({ id }) => id === "listing")) return;
-  window.history.replaceState(window.history.state, "", "#app/listing");
+/** The apps the member can open in the active agency right now, as the workspace shows them. */
+function openableApps(me: IdentityMe, apps: ConnectedApp[]) {
+  const state = me.access?.state;
+  if (state === "suspended") return [];
+  const resolved = resolvedApps(me, apps);
+  return state === "pending"
+    ? resolved.filter(({ id, openWhilePending }) => openWhilePending && me.freeAppIds?.includes(id))
+    : resolved;
+}
+
+/** Opens the app a waiting entry link names, once, in the agency it belongs to. */
+export function enterApp(me: IdentityMe, apps: ConnectedApp[]) {
+  const tenantId = me.membership?.tenantId;
+  const entry = appEntryFor(me.email);
+  if (!tenantId || !entry || !shouldEnterApp(me.email, tenantId) || needsAgencyChoice(me, entry)) return;
+  const app = entryApp(openableApps(me, apps), entry.appId);
+  if (!app) return;
+  const hintedTenantId = hintedEntryTenant(me, entry);
+  if (hintedTenantId && hintedTenantId !== tenantId) return;
+  window.history.replaceState(window.history.state, "", `#app/${app.id}`);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
-  markListingLanded(me.email);
+  markAppLanded(me.email, tenantId);
+}
+
+export function needsAgencyChoice(me: IdentityMe, entry: AppEntry | null) {
+  if (!entry || entry.targetTenantId || (!entry.handoff && entry.landedTenantId) || !(me.membership || me.memberships?.length)) return false;
+  if (entry.handoff) return true;
+  if (hintedEntryTenant(me, entry)) return false;
+  return Boolean(entry.agencyName && entry.agencyName.trim().toLowerCase() !== me.membership?.agencyName.trim().toLowerCase());
+}
+
+function entryMemberships(me: IdentityMe) {
+  return me.memberships ?? (me.membership?.active ? [me.membership] : []);
+}
+
+/** The agency an entry link names as already linked, when it is one of this user's agencies. */
+export function hintedEntryTenant(me: IdentityMe, entry: AppEntry | null) {
+  if (!entry?.tenantHint || entry.targetTenantId) return;
+  if (!entry.handoff && entry.landedTenantId) return;
+  const tenantId = entry.tenantHint;
+  return entryMemberships(me).some((membership) => membership.tenantId === tenantId) ? tenantId : undefined;
+}
+
+/** Makes the agency active (when it isn't) and, for an entry link, binds its handoff there. */
+async function activateTenant(tenantId: string, activeTenantId: string | undefined, entryEmail?: string, signal?: AbortSignal) {
+  const changed = tenantId !== activeTenantId;
+  if (changed) {
+    await identityRequest("active-tenant", { tenantId }, signal);
+    announceTenantChanged();
+    resetWorkspaceHash();
+  }
+  if (entryEmail) bindAppEntryTenant(entryEmail, tenantId, true);
+  return changed;
+}
+
+/**
+ * An entry link that names one of the user's agencies goes there without asking, as choosing
+ * that agency would. Returns the identity to continue with; on failure, the choice remains.
+ */
+export async function followEntryHint(me: IdentityMe, signal: AbortSignal) {
+  const tenantId = hintedEntryTenant(me, appEntryFor(me.email));
+  if (!tenantId) return me;
+  let changed: boolean;
+  try {
+    changed = await activateTenant(tenantId, me.membership?.active ? me.membership.tenantId : undefined, appEntryFor(me.email)?.handoff ? me.email : undefined, signal);
+  } catch (failure) {
+    if (signal.aborted) throw failure;
+    return me;
+  }
+  return changed ? loadIdentity(signal) : me;
+}
+
+/** An entry link with a handoff: choose (or create) the agency the app's record belongs to. */
+export function AgencyChoice({ me, appLabel, agencyName, tenantHint, onCreate, onLink, onDismiss }: {
+  me: IdentityMe;
+  /** The app the link opens (its registered label). */
+  appLabel: string;
+  agencyName?: string;
+  /** The agency the app says it is already linked to. */
+  tenantHint?: string;
+  onCreate: () => void;
+  onLink: (tenantId: string) => Promise<void>;
+  onDismiss: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const memberships = entryMemberships(me);
+  return (
+    <Card title={`Connect ${agencyName || appLabel}`}
+      lead={memberships.length ? `Choose the agency to use with ${appLabel}.` : undefined}>
+      {memberships.length > 0 && <div className="agency-hosted-form">
+        <h2>Your agencies</h2>
+        {memberships.map(({ tenantId, agencyName: name, role }) => {
+          const linked = tenantId === tenantHint;
+          // Linking an agency takes an administrator; one already linked can be opened by anyone in it.
+          const unavailable = role !== "admin" && !linked;
+          const note = linked ? `Already linked to ${appLabel}.` :
+            unavailable ? "Only an administrator of this agency can link it." : "";
+          return <Fragment key={tenantId}>
+            <button
+              className="agency-button"
+              disabled={busy || unavailable}
+              aria-describedby={note ? `entry-agency-${tenantId}` : undefined}
+              onClick={async () => {
+                setBusy(true);
+                setError("");
+                try {
+                  await onLink(tenantId);
+                } catch (failure) {
+                  setError(failure instanceof Error ? failure.message : `Could not connect ${appLabel}.`);
+                  setBusy(false);
+                }
+              }}
+            >{name}</button>
+            {note && <small className="agency-hosted-choice-note" id={`entry-agency-${tenantId}`}>{note}</small>}
+          </Fragment>;
+        })}
+      </div>}
+      {me.setupAvailable && <button className="agency-button" disabled={busy} onClick={onCreate}>
+        {`${memberships.length ? "Or create" : "Create"} "${agencyName || "new agency"}"`} <ArrowRight size={15} />
+      </button>}
+      {error && <p role="alert">{error}</p>}
+      <button className="agency-button quiet" disabled={busy} onClick={onDismiss}>Cancel</button>
+    </Card>
+  );
+}
+
+/** An entry link sent to one email, opened while signed in with another: it can't be used as this user. */
+export function EntryOtherEmail({ linkEmail, email, onSignOut, onStay }: {
+  linkEmail: string;
+  email: string;
+  onSignOut: () => Promise<void>;
+  onStay: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Card title="This link is for another email"
+      lead={`It was sent to ${linkEmail}. You're signed in as ${email}.`}>
+      <button className="agency-button primary" disabled={busy} onClick={() => { setBusy(true); void onSignOut(); }}>
+        <LogOut size={15} /> Sign out and continue as {linkEmail}
+      </button>
+      <button className="agency-button quiet" disabled={busy} onClick={onStay}>Stay signed in as {email}</button>
+    </Card>
+  );
 }
 
 async function loadIdentity(signal: AbortSignal) {
@@ -1140,7 +1330,12 @@ async function loadIdentity(signal: AbortSignal) {
 /** Root of the hosted app: decides between sign-in, joining or setup, and the workspace. */
 const NO_CONNECTED_APPS: ConnectedApp[] = [];
 
-export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedApps?: ConnectedApp[] } = {}) {
+export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, signup, tourUrl }: {
+  tourUrl?: string;
+  connectedApps?: ConnectedApp[];
+  /** This deployment's sign-up mode (AMS_SIGNUP), known before anyone signs in. */
+  signup?: IdentityMe["signup"];
+} = {}) {
   const [state, setState] = useState<
     | { kind: "loading" }
     | { kind: "signed-out" }
@@ -1161,10 +1356,13 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     setWorkspaceReady(false);
     setWorkspaceTenant(null);
     void loadIdentity(controller.signal)
-      .then(async (me) => {
-        await recoverListingEntry(me.email);
+      .then(async (loaded) => {
+        await recoverAppEntry(loaded.email);
         if (controller.signal.aborted) return;
-        enterListing(me, connectedApps);
+        const me = await followEntryHint(loaded, controller.signal);
+        if (controller.signal.aborted) return;
+        if (me !== loaded) setActivating(null);
+        enterApp(me, connectedApps);
         setWorkspaceTenant(me.membership?.tenantId ?? null);
         setState({ kind: "me", me });
       })
@@ -1176,9 +1374,9 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
       });
   }, [connectedApps]);
   useEffect(() => {
-    captureListingEntry();
+    captureAppEntry(connectedApps);
     setSuggestion(takeSetupSuggestion());
-    const stopSharing = shareListingEntry();
+    const stopSharing = shareAppEntry();
     load();
     const followSelection = (event: StorageEvent) => {
       if (event.key !== TENANT_CHANGED_KEY) return;
@@ -1192,7 +1390,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
       stopSharing?.();
       window.removeEventListener("storage", followSelection);
     };
-  }, [load]);
+  }, [load, connectedApps]);
   const markWorkspaceReady = useCallback(() => setWorkspaceReady(true), []);
   const me = state.kind === "me" ? state.me : null;
   const activeTenantId = me?.membership?.active ? me.membership.tenantId : undefined;
@@ -1201,9 +1399,10 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
   useEffect(() => {
     if (!activeTenantId || !hasExternalAccess) return;
     const url = new URL(window.location.href);
-    if (url.searchParams.get("billing") !== "started") return;
+    const started = ACCESS_RETURN_PARAMS.filter((param) => url.searchParams.get(param) === "started");
+    if (!started.length) return;
     if (accessState === "active") {
-      url.searchParams.delete("billing");
+      for (const param of started) url.searchParams.delete(param);
       window.history.replaceState(window.history.state, "", url);
       setActivating(null);
       return;
@@ -1236,12 +1435,8 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [accessState, activeTenantId, hasExternalAccess, load]);
 
-  async function switchTenant(tenantId: string) {
-    await identityRequest("active-tenant", { tenantId });
-    announceTenantChanged();
-    resetWorkspaceHash();
-    clearListingEntry();
-    setActivating(null);
+  async function switchTenant(tenantId: string, entryEmail?: string) {
+    if (await activateTenant(tenantId, activeTenantId, entryEmail)) setActivating(null);
     load();
   }
 
@@ -1251,7 +1446,8 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
         lead="This deployment is missing its Firebase web configuration. See .env.example." />
     );
   if (state.kind === "loading") return <Opening />;
-  if (state.kind === "signed-out") return <SignInForm suggestion={suggestion} />;
+  if (state.kind === "signed-out")
+    return <SignInForm suggestion={suggestion} entryApp={waitingEntryApp(connectedApps)} signup={signup} />;
   if (state.kind === "error")
     return (
       <Card title="Agency management" lead={state.message}>
@@ -1260,12 +1456,41 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
     );
   const identity = state.me;
   const membership = identity.membership;
+  const otherEmail = appEntryOtherEmail(identity.email);
+  if (otherEmail)
+    return <EntryOtherEmail linkEmail={otherEmail} email={identity.email}
+      onSignOut={async () => {
+        // The link stays in this tab for the sign-in that follows.
+        clearJoinLink();
+        await hostedSignOut();
+        window.location.replace("/");
+      }}
+      onStay={() => {
+        clearAppEntry();
+        clearSetupSuggestion();
+        setSuggestion(null);
+        load();
+      }} />;
+  const entry = appEntryFor(identity.email);
+  const connectingLabel = entryApp(connectedApps, entry?.appId)?.label;
+  const connectingApp = Boolean(connectingLabel) && needsAgencyChoice(identity, entry);
+  if (connectingApp && connectingLabel && !showSetup)
+    return <AgencyChoice me={identity} appLabel={connectingLabel} agencyName={entry?.agencyName} tenantHint={entry?.tenantHint}
+      onCreate={() => setShowSetup(true)}
+      onLink={(tenantId) => switchTenant(tenantId, identity.email)}
+      onDismiss={() => {
+        clearAppEntry();
+        clearSetupSuggestion();
+        setSuggestion(null);
+        load();
+      }} />;
   const switcher = <AgencySwitcher key={membership?.tenantId} me={identity} switchTenant={switchTenant}
     addAgency={identity.signup === "open" && identity.setupAvailable ? () => setShowSetup(true) : undefined}
     showInvitations={identity.pendingInvitations.length ? () => setShowSetup(true) : undefined} />;
   if (showSetup || !membership)
     return <JoinOrSetUp me={identity} reload={() => { setSuggestion(takeSetupSuggestion()); load(); }}
-      suggestion={suggestion} back={membership ? () => setShowSetup(false) : undefined}
+      suggestion={connectingApp || entry?.handoff ? entry : suggestion} connectingApp={connectingApp}
+      back={membership || connectingApp ? () => setShowSetup(false) : undefined}
       switcher={!membership && identity.memberships?.length ? switcher : undefined} />;
   if (!membership.active)
     return (
@@ -1278,20 +1503,25 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
   const access = identity.access ?? null;
   const admin = membership.role === "admin";
   const apps = resolvedApps(identity, connectedApps);
-  const freeApps = apps.filter(({ id, availableWithoutPlan }) => availableWithoutPlan && identity.freeAppIds?.includes(id));
+  const freeApps = apps.filter(({ id, openWhilePending }) => openWhilePending && identity.freeAppIds?.includes(id));
   const banner = activating && (
     <div className="agency-access-banner" role="status">
       {activating === "waiting" ? "Activating OpenAMS…" : "Activation is still pending. Refresh to check again."}
       {activating === "timed_out" && <button className="agency-access-link" onClick={() => window.location.reload()}>Refresh</button>}
     </div>
   );
+  // Only a first, direct signup continues immediately to the external access page.
+  if (access?.state === "pending" && admin && !entry && !activating && continueAccessFor(membership.tenantId))
+    return <AccessGate tenantId={membership.tenantId} agencyName={membership.agencyName} access={access}
+      admin switcher={switcher} banner={banner} autoContinue />;
   if (access?.state === "pending" && freeApps.length)
     return <FreeAgencyWorkspace key={membership.tenantId} me={identity} membership={membership} apps={freeApps}
-      switcher={switcher} upgrade={admin ? openAccessLink : undefined} signOut={signOutAndReload}
-      banner={banner} demoUrl={previewDemoUrl()} />;
+      lockedApps={connectedApps.filter((app) => app.preview && !freeApps.some(({ id }) => id === app.id))}
+      switcher={switcher} activate={admin ? () => openAccessLink(true) : undefined} signOut={signOutAndReload}
+      banner={banner} demoUrl={previewDemoUrl()} tourUrl={tourUrl} />;
   if (access?.state === "pending" || access?.state === "suspended")
     return <AccessGate tenantId={membership.tenantId} agencyName={membership.agencyName} access={access} admin={admin} switcher={switcher}
-      banner={banner} autoContinue={!listingEntryFor(identity.email) && !activating} />;
+      banner={banner} autoContinue={!entry && !activating} />;
   const showNotice = !activating && access && (access.state === "read_only" || access.message);
   return (
     <>
@@ -1301,6 +1531,8 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
         key={membership.tenantId}
         local={false}
         connectedApps={apps}
+        previewApps={connectedApps.filter(app => app.preview && (app.preview.action || app.preview.interest)
+          && app.roles.includes(membership.role) && !apps.some(allowed => allowed.id === app.id))}
         hosted={{
           signOut: signOutAndReload,
           onReady: markWorkspaceReady,
@@ -1314,10 +1546,20 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS }: { connectedA
 }
 
 /** Follows the signed link to the outside system's page (external access control). */
-async function openAccessLink() {
+async function openAccessLink(fromPreview = false) {
   const { url } = await identityRequest<{ url: string }>("access-link", {});
   if (!/^https:\/\//.test(url)) throw new Error("The account page isn't configured.");
-  window.location.assign(url);
+  const destination = new URL(url);
+  if (fromPreview) destination.searchParams.set("review", "1");
+  window.location.assign(destination.href);
+}
+
+export function continueAccessFor(tenantId: string) {
+  try {
+    return typeof window !== "undefined" && window.sessionStorage.getItem(CONTINUE_ACCESS_KEY) === tenantId;
+  } catch {
+    return false;
+  }
 }
 
 function AccessButton({ label, continueOnce }: { label: string; continueOnce?: string }) {

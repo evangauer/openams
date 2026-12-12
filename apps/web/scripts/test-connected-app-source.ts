@@ -50,23 +50,41 @@ assert.equal((await jwks.GET()).status, 200);
 const policy = async () => (await proxy(new NextRequest("https://workspace.example/"))).headers.get("Content-Security-Policy")!;
 assert.doesNotMatch(await policy(), /tool\.example/);
 
+process.env.AMS_OVERVIEW_URL = "https://video.example/tour";
+assert.match(await policy(), /frame-src[^;]* https:\/\/video\.example/);
+assert.doesNotMatch(await policy(), /connect-src[^;]*video\.example/);
+const form = await proxy(new NextRequest("https://workspace.example/f/sample"));
+assert.doesNotMatch(form.headers.get("Content-Security-Policy")!, /video\.example/);
+delete process.env.AMS_OVERVIEW_URL;
+
 // A list set at run time applies once this process reads it again (within 30 seconds).
 registered = [{ id: "sample-app", label: "Sample", url: "https://tool.example/work", roles: ["admin"], agencies: "all" }];
 assert.deepEqual((await connectedAppSettings())?.apps, []);
 const fresh = await connectedAppSettings({ fresh: true });
 assert.equal(fresh?.apps[0].origin, "https://tool.example");
 assert.match(await policy(), /frame-src[^;]* https:\/\/tool\.example/);
+// A locked app's preview frames its public page: that origin joins the frame policy too.
+registered = [{
+  id: "sample-app", label: "Sample", url: "https://tool.example/work",
+  preview: { description: "Sample.", embedUrl: "https://media.example/walkthrough", action: { label: "Go", url: "https://elsewhere.example/" } },
+}];
+await connectedAppSettings({ fresh: true });
+const framed = (await policy()).split("; ").find((directive) => directive.startsWith("frame-src"))!;
+assert.match(framed, / https:\/\/tool\.example(?: |$)/);
+assert.match(framed, / https:\/\/media\.example(?: |$)/);
+// A link the preview only opens is never framed.
+assert.doesNotMatch(framed, /elsewhere\.example|demo\.example/);
 
 // An app open without core access keeps that flag on the way from the stored list, so
 // launches (token route) and the free workspace see the same entitlement as the API.
 registered = [{
-  id: "listing", label: "Sample listing", url: "https://listing.example/", roles: ["admin", "manager", "member"],
-  agencies: "listed", authorization: true, availableWithoutPlan: true,
+  id: "directory", label: "Sample directory", url: "https://directory.example/", roles: ["admin", "manager", "member"],
+  agencies: "listed", authorization: true, openWhilePending: true, entryLinks: true,
 }];
 const free = (await connectedAppSettings({ fresh: true }))?.apps[0];
-assert.deepEqual([free?.id, free?.availableWithoutPlan, free?.origin], ["listing", true, "https://listing.example"]);
+assert.deepEqual([free?.id, free?.openWhilePending, free?.entryLinks, free?.origin], ["directory", true, true, "https://directory.example"]);
 registered = [{ id: "sample-app", label: "Sample", url: "https://tool.example/work" }];
-assert.equal((await connectedAppSettings({ fresh: true }))?.apps[0].availableWithoutPlan, false);
+assert.equal((await connectedAppSettings({ fresh: true }))?.apps[0].openWhilePending, false);
 
 // A list this process can't accept (the workspace's own origin) shows no app.
 forgetConnectedApps();

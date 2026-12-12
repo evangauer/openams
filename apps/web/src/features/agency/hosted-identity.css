@@ -11,6 +11,11 @@
 .agency-hosted-form .agency-button {
   min-height: 44px;
 }
+.agency-hosted-form .agency-hosted-choice-note {
+  margin-top: -6px;
+  color: var(--color-ink-subtle, #697563);
+  font-size: 13px;
+}
 .agency-hosted-form [role="alert"] {
   color: #9b3b2e;
   font-size: 13px;
@@ -227,6 +232,34 @@ html[data-theme] .auth-form > .agency-button.quiet {
   color: var(--s-link, #2e5a88);
 }
 html[data-theme] .auth-form > .agency-button.quiet:hover {
+  background: none;
+  text-decoration: underline;
+}
+/* Going back and signing out: quiet links on one line, apart from each other. */
+.auth-secondary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border-hairline, var(--color-border));
+}
+.auth-secondary-actions:has(> :only-child) {
+  justify-content: flex-start;
+}
+html[data-theme] .auth-secondary-actions > .agency-button.quiet {
+  display: inline-flex;
+  gap: 6px;
+  width: auto;
+  min-height: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--s-link, #2e5a88);
+}
+html[data-theme] .auth-secondary-actions > .agency-button.quiet:hover {
   background: none;
   text-decoration: underline;
 }

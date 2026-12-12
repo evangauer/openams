@@ -77,9 +77,11 @@ app list at `/api/internal/access/v1/apps`
 ## The link
 
 An agency administrator who chooses **Continue**, **Restore access** or **Manage account**
-is sent to `AMS_ACCESS_URL?token=<token>`. The person who has just created an agency is
-sent there once without choosing **Continue**, so setup leads straight into the outside
-system's step; if they come back without finishing, the button is waiting. The token is a JWT signed with HS256 using
+is sent to `AMS_ACCESS_URL?token=<token>`. A direct first signup continues there once. An
+administrator entering through a connected app can use that app first. Choosing
+**Activate OpenAMS** from a preview appends the optional query parameter `review=1`
+so the outside system can explain its next step. This unsigned hint affects presentation
+only. Always verify the signed link before showing any account information. The token is a JWT signed with HS256 using
 `AMS_ACCESS_LINK_SECRET`, valid for 10 minutes:
 
 | Claim | Value |

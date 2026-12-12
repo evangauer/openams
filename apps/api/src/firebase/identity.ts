@@ -1166,11 +1166,11 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       }));
       const activeAgency = agenciesForUser.find((entry) => entry?.tenantId === membership?.tenantId);
       const access = activeAgency?.access ?? null;
-      // Apps the member may open whatever the agency's core state (availableWithoutPlan).
+      // Apps the member may open whatever the agency's core state (openWhilePending).
       // If the registry can't be read, none: the workspace then gates as it did before.
       const freeAppIds = membership?.member.active && activeAgency
         ? await registeredApps().then(
-          (apps) => apps.filter((app) => app.availableWithoutPlan && connectedAppAccess(app, membership.member.role, access))
+          (apps) => apps.filter((app) => app.openWhilePending && connectedAppAccess(app, membership.member.role, access))
             .map((app) => app.id),
           () => {
             console.warn("The connected-app list couldn't be read; no app is offered without core access.");

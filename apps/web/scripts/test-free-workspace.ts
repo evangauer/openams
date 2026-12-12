@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -6,10 +7,6 @@ import { Home } from "lucide-react";
 import { parseConnectedApps } from "@openams/contracts/connected-apps";
 import { freeWorkspaceRoute } from "../src/features/agency/free-workspace-model";
 import type { IdentityMe } from "../src/features/agency/identity-model";
-import {
-  captureListingEntry, clearListingEntry, listingEntryFor, listingEntryFromUrl,
-  markListingLanded, sendListingContext,
-} from "../src/features/agency/listing-entry";
 
 // This test renders the React shell in Node. The browser's CSS imports have no effect here.
 registerHooks({
@@ -19,19 +16,24 @@ registerHooks({
       : next(specifier, context);
   },
 });
-const { AgencySwitcher, FeaturePreview, FreeAgencyWorkspace } = await import("../src/features/agency/workspace");
+const { AgencySwitcher, FeaturePreview, FreeAgencyWorkspace, isPageLink } = await import("../src/features/agency/workspace");
+const { AppPreview, OpenAmsPreview, ToolPreview } = await import("../src/features/agency/feature-preview");
+const { FEATURED_TOOLS, OPENAMS_PREVIEW, TOOL_GROUPS, TOOL_PREVIEWS, toolDemoUrl } = await import("../src/features/agency/tool-previews");
 
 const origin = "https://workspace.example";
 const listing = parseConnectedApps(JSON.stringify([{
-  id: "listing", label: "Sample Listing", url: "https://listing.example/start", availableWithoutPlan: true,
+  id: "listing", label: "Sample Listing", url: "https://listing.example/start", openWhilePending: true,
 }]), origin, false)[0]!;
 const otherApp = { ...listing, id: "sample-app", label: "Sample app" };
 const previews = ["home", "accounts", "renewals", "reports"];
-assert.equal(freeWorkspaceRoute("", [otherApp, listing], previews), "app/listing");
+// With no route, the first app (in sidebar order) opens.
+assert.equal(freeWorkspaceRoute("", [otherApp, listing], previews), "app/sample-app");
+assert.equal(freeWorkspaceRoute("", [listing, otherApp], previews), "app/listing");
 assert.equal(freeWorkspaceRoute("#accounts/account-fixture", [listing], previews), "app/listing");
 assert.equal(freeWorkspaceRoute("#app/unavailable", [listing], previews), "app/listing");
 assert.equal(freeWorkspaceRoute("#reports", [listing], previews), "reports");
 assert.equal(freeWorkspaceRoute("#team", [listing], previews), "team");
+assert.equal(freeWorkspaceRoute("#openams", [listing], ["openams", ...previews]), "openams");
 assert.equal(freeWorkspaceRoute("", [otherApp], previews), "app/sample-app");
 
 const membership = {
@@ -47,60 +49,173 @@ const me: IdentityMe = {
 };
 const action = async () => {};
 const switcher = createElement(AgencySwitcher, { me, switchTenant: action, addAgency: () => {} });
-const shell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, { me, membership, apps: [listing], switcher, upgrade: action, signOut: action }));
-for (const label of ["Included Free", "Sample Listing", "Team", "OpenAMS (Preview)", "My day", "Accounts", "Renewals",
-  "Certificates", "Reports", "Unlock OpenAMS", "Start free trial", "Add another agency", "Second Fixture Agency"])
+const workspaceProps = { me, membership, apps: [listing], switcher, signOut: action };
+const shell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, { ...workspaceProps, activate: action }));
+for (const label of ["Available now", "Sample Listing", "Team", "Add another agency", "Second Fixture Agency"])
   assert.ok(shell.includes(label), label);
+assert.match(shell, /<h2>Available now<\/h2><nav aria-label="Available now">/);
+// Locked things are cards, not headed lists: here only OpenAMS's, which opens its overview.
+const cards = (markup: string) => markup.match(/<div class="agency-preview-cards" role="group" aria-label="Previews">.*?<\/div>/)?.[0] ?? "";
+const card = (markup: string) => [...cards(markup).matchAll(/<button type="button" class="agency-preview-card"[^>]*>(.*?)<\/button>/g)];
+assert.deepEqual(card(shell).map(([, inner]) => inner.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")),
+  ["|OpenAMS|Preview|Agency management|"]);
+assert.match(cards(shell), /<button type="button" class="agency-preview-card" data-mark=""><span class="agency-mark agency-preview-card-icon" aria-hidden="true"><svg/);
+assert.doesNotMatch(shell, /\(Preview\)|Unlock OpenAMS|Activate OpenAMS|agency-unlock-card/);
+for (const view of ["My day", "Accounts", "Audit history"]) assert.doesNotMatch(shell.slice(0, shell.indexOf("<main")), new RegExp(`>${view}<`), view);
 assert.match(shell, /<iframe[^>]+src="https:\/\/listing.example\/start"/);
-assert.match(shell, /<option value="fixture-first" selected="">First Fixture Agency<\/option>/);
-const preview = { label: "My day", description: "See what's due today.", icon: Home, demoUrl: "https://demo.example" };
-const adminPreview = renderToStaticMarkup(createElement(FeaturePreview, { ...preview, upgrade: action }));
-assert.match(adminPreview, /FEATURE PREVIEW/);
-assert.match(adminPreview, /Start 14-day free trial/);
-assert.match(adminPreview, /https:\/\/demo.example/);
-assert.match(renderToStaticMarkup(createElement(FeaturePreview, preview)), /Ask your admin to upgrade/);
+// The switcher: one button naming the agency in use, and a menu (closed) of every agency.
+assert.match(shell, /<button type="button" class="agency-switcher-trigger" aria-label="Switch agency: First Fixture Agency" aria-haspopup="menu" aria-expanded="false" aria-controls="[^"]+">/);
+assert.match(shell, /<div id="[^"]+" class="agency-switcher-menu" role="menu" aria-label="Agencies" hidden="">/);
+assert.match(shell, /role="menuitemradio" aria-checked="true"[^>]*>(?:(?!<\/button>).)*First Fixture Agency/);
+assert.match(shell, /role="menuitemradio" aria-checked="false"[^>]*>(?:(?!<\/button>).)*Second Fixture Agency/);
+assert.match(shell, /role="separator"[^>]*><\/div><button type="button" role="menuitem"[^>]*>(?:(?!<\/button>).)*Add another agency/);
+assert.doesNotMatch(shell, /<select|<label>\s*<span>Agency<\/span>/);
+const memberShell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, workspaceProps));
+assert.equal(card(memberShell).length, 1);
+// A registered app this person can't open is listed, locked, only when it asked for a preview.
+const locked = {
+  ...otherApp, icon: "sparkles" as const,
+  preview: { description: "A sample app description.", demoUrl: "https://tour.example/sample" },
+};
+assert.equal(freeWorkspaceRoute("#preview/sample-app", [listing], ["preview/sample-app", ...previews]), "preview/sample-app");
+assert.equal(freeWorkspaceRoute("#preview/sample-app", [listing], previews), "app/listing");
+const lockedShell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, { ...workspaceProps, lockedApps: [locked] }));
+// Each locked app gets a card before OpenAMS's: its icon, name and "App preview" (or its tagline).
+const [appCard, openAmsCard] = card(lockedShell);
+assert.match(appCard[0], /^<button type="button" class="agency-preview-card">/);
+assert.match(appCard[1], /^<span class="agency-preview-card-icon" aria-hidden="true"><svg[^>]*lucide-sparkles/);
+assert.match(appCard[1], /<strong>Sample app<\/strong><span class="agency-preview-card-tag">Preview<\/span><\/span><small>App preview<\/small>/);
+assert.match(openAmsCard[1], /<strong>OpenAMS<\/strong>/);
+// An app's accent colors its card, with black or white on its tile, whichever reads better.
+const accentShell = (accent: string) => card(renderToStaticMarkup(createElement(FreeAgencyWorkspace, {
+  ...workspaceProps, lockedApps: [{ ...locked, preview: { ...locked.preview, tagline: "AI assistant", accent } }],
+})))[0];
+const darkCard = accentShell("#b4482c");
+assert.match(darkCard[0], /style="--preview-card-accent:#b4482c;--preview-card-ink:#ffffff" data-accent=""/);
+assert.match(darkCard[1], /<\/span><small>AI assistant<\/small>/);
+assert.match(accentShell("#f6c56b")[0], /--preview-card-ink:#14171c/);
+// A registered logo fills the card's tile in place of the icon, and stands in for the icon on its preview.
+const logo = "data:image/jpeg;base64,/9j/4AAQ";
+const logoShell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, { ...workspaceProps, lockedApps: [{ ...locked, logo }] }));
+assert.match(card(logoShell)[0][1], /^<img class="agency-preview-card-icon agency-preview-card-logo" src="data:image\/jpeg;base64,\/9j\/4AAQ" alt="" aria-hidden="true" width="36" height="36"\/>/);
+assert.doesNotMatch(card(logoShell)[0][1], /lucide-sparkles/);
+const logoPreview = renderToStaticMarkup(createElement(AppPreview, { app: { ...locked, logo }, activate: action }));
+assert.match(logoPreview, /<p class="agency-preview-eyebrow"><img class="agency-preview-icon agency-preview-logo" src="data:image\/jpeg;base64,\/9j\/4AAQ" alt="" aria-hidden="true" width="28" height="28"\/>App preview<\/p>/);
+// Where the app is open, its logo takes the icon's place in the sidebar.
+const openShell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, { ...workspaceProps, apps: [{ ...listing, logo }] }));
+assert.match(openShell, /<nav aria-label="Available now"><button[^>]*><img src="data:image\/jpeg;base64,\/9j\/4AAQ" alt="" aria-hidden="true" width="17" height="17" decoding="async" class="agency-app-logo"\/>/);
+assert.match(lockedShell, /<nav aria-label="Available now"><button[^>]*><svg[^>]*lucide-blocks/);
+assert.doesNotMatch(lockedShell, /tool\.example|tour\.example/);
+// An app preview with only a description: "App preview", the activation button, the demo link.
+const appPreview = renderToStaticMarkup(createElement(AppPreview, { app: locked, activate: action }));
+assert.match(appPreview, /<p class="agency-preview-eyebrow">.*App preview<\/p>/);
+assert.match(appPreview, /A sample app description\./);
+assert.match(appPreview, /<a class="agency-button" href="https:\/\/tour\.example\/sample" target="_blank" rel="noopener noreferrer">.*Explore the demo<\/a>/);
+assert.match(appPreview, /Activate OpenAMS/);
+assert.doesNotMatch(appPreview, /<iframe|agency-preview-highlights/);
+assert.doesNotMatch(appPreview, /data-visual/);
+// A richer one: its tagline, highlights, a sandboxed frame that is sent nothing, and its own
+// button in place of activating OpenAMS.
+const richApp = parseConnectedApps(JSON.stringify([{
+  id: "sample-app", label: "Sample app", url: "https://tool.example/work", icon: "sparkles",
+  preview: {
+    description: "A sample app description.", tagline: "Sample tagline", highlights: ["One sample point.", "Another sample point."],
+    embedUrl: "https://media.example/walkthrough", action: { label: "Turn on Sample app", url: "https://tool.example/start" },
+  },
+}]), origin, false)[0]!;
+const richPreview = renderToStaticMarkup(createElement(AppPreview, { app: richApp, activate: action }));
+assert.match(richPreview, /<section class="agency-preview" aria-labelledby="agency-preview-title" data-visual="embed">/);
+assert.match(richPreview, /<p class="agency-preview-eyebrow">.*Sample tagline<\/p><h1 id="agency-preview-title">Sample app<\/h1>/);
+assert.doesNotMatch(richPreview, /App preview|Activate OpenAMS/);
+assert.match(richPreview, /<ul class="agency-preview-highlights"><li>.*One sample point\.<\/li><li>.*Another sample point\.<\/li><\/ul>/);
+const frame = richPreview.match(/<iframe[^>]*>/)?.[0] ?? "";
+assert.match(frame, /src="https:\/\/media\.example\/walkthrough"/);
+assert.match(frame, /title="Sample app preview"/);
+assert.match(frame, /loading="lazy"/);
+assert.match(frame, /referrerPolicy="no-referrer"/i);
+assert.match(frame, /sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"/);
+assert.match(richPreview, /class="agency-preview-placeholder" aria-hidden="true"/);
+assert.match(richPreview, /<a class="agency-button primary" href="https:\/\/tool\.example\/start" target="_blank" rel="noopener noreferrer">Turn on Sample app/);
+// The visual comes right after the title, so a phone shows it first; wide screens set an embed under the copy, a screenshot beside it.
+assert.ok(richPreview.indexOf("agency-preview-visual") < richPreview.indexOf("agency-preview-description"));
+assert.ok(richPreview.indexOf("</h1>") < richPreview.indexOf("agency-preview-visual"));
 
-const query = `${origin}/?agency=Fixture&email=owner%40example.test&entry=listing&handoff=opaque-fixture`;
-const fragment = `${origin}/?entry=listing#handoff=opaque-fixture`;
-assert.equal(listingEntryFromUrl(query, 1)?.href, `${origin}/?agency=Fixture&email=owner%40example.test`);
-assert.equal(listingEntryFromUrl(fragment, 1)?.entry.handoff, "opaque-fixture");
-// Newer links carry the suggestion in the fragment too; only the token and flag are taken here.
-const fragmentWithSuggestion = `${origin}/?entry=listing#handoff=opaque-fixture&email=owner%40example.test&agency=Fixture`;
-assert.deepEqual(listingEntryFromUrl(fragmentWithSuggestion, 1), {
-  entry: { savedAt: 1, email: "owner@example.test", handoff: "opaque-fixture" },
-  href: `${origin}/#email=owner%40example.test&agency=Fixture`,
-});
-const store = new Map<string, string>();
-const location = { href: query };
-Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
-  getItem: (key: string) => store.get(key) ?? null,
-  setItem: (key: string, value: string) => store.set(key, value),
-  removeItem: (key: string) => store.delete(key),
-} });
-Object.defineProperty(globalThis, "window", { configurable: true, value: {
-  location, history: { replaceState: (_state: unknown, _title: string, href: string) => { location.href = href; } },
-} });
-captureListingEntry();
-assert.equal(listingEntryFor(me.email)?.handoff, "opaque-fixture");
-assert.equal(listingEntryFor("different@example.test"), null);
-assert.equal(listingEntryFromUrl(location.href, 1), null);
-markListingLanded(me.email);
-assert.equal(listingEntryFor(me.email)?.landed, true);
+// OpenAMS's own tools: a screenshot, a few points, activation, and "Try it live" in the demo.
+assert.deepEqual(Object.keys(TOOL_PREVIEWS).sort(), ["accounts", "audit", "certificates", "claims", "documents", "financials",
+  "forms", "home", "inbox", "policies", "policychanges", "renewals", "reports", "services", "tasks"]);
+for (const [view, { description, highlights }] of Object.entries(TOOL_PREVIEWS)) {
+  assert.ok(description.length <= 240, view);
+  assert.ok(highlights.length >= 2 && highlights.length <= 3, view);
+  for (const highlight of highlights) assert.ok(highlight.length <= 80, `${view}: ${highlight}`);
+  assert.ok(existsSync(new URL(`../public/previews/${view}.webp`, import.meta.url)), `${view} screenshot`);
+}
+assert.equal(toolDemoUrl("https://demo.example/", "accounts"), "https://demo.example/#accounts");
+assert.equal(toolDemoUrl("https://demo.example/tour", "home"), "https://demo.example/tour#home");
+// The public demo opens a visitor's first sandbox on the page such a link names.
+for (const hash of ["#accounts", "#policychanges", "#home"]) assert.ok(isPageLink(hash), hash);
+for (const hash of ["", "#", "#preview/x", "#app/sample", "#Accounts", "#accounts?x"]) assert.ok(!isPageLink(hash), hash);
+const tool = { view: "home" as const, label: "My day", icon: Home };
+const adminPreview = renderToStaticMarkup(createElement(ToolPreview, { ...tool, activate: action, demoUrl: "https://demo.example/" }));
+const memberPreview = renderToStaticMarkup(createElement(ToolPreview, tool));
+assert.match(adminPreview, /Feature preview/);
+assert.match(adminPreview, /Activate OpenAMS/);
+assert.match(adminPreview, /<a class="agency-button" href="https:\/\/demo\.example\/#home" target="_blank" rel="noopener noreferrer">.*Try it live<\/a>/);
+assert.match(adminPreview, /<figure class="agency-preview-frame agency-preview-browser">/);
+assert.match(adminPreview, /<img src="\/previews\/home\.webp" alt="My day in OpenAMS, showing a fictional demo agency&#x27;s records\." width="1280" height="800" loading="lazy" decoding="async"\/>/);
+for (const highlight of TOOL_PREVIEWS.home.highlights) assert.ok(adminPreview.includes(highlight), highlight);
+assert.doesNotMatch(memberPreview, /Try it live|Activate OpenAMS/);
+assert.match(memberPreview, /Ask your agency&#x27;s administrator to activate OpenAMS\./);
+// The OpenAMS overview its card opens: what it is, a screenshot, activation, the demo, and every
+// tool: a few leading, the rest by family, each colored by its family.
+const tools = [
+  { view: "audit" as const, label: "Audit history", icon: Home }, { view: "home" as const, label: "My day", icon: Home },
+  { view: "tasks" as const, label: "Tasks", icon: Home }, { view: "accounts" as const, label: "Accounts", icon: Home },
+];
+const overview = renderToStaticMarkup(createElement(OpenAmsPreview, { tools, openTool: () => {}, activate: action, demoUrl: "https://demo.example/" }));
+assert.match(overview, /<p class="agency-preview-eyebrow">.*Agency management system<\/p><h1 id="agency-preview-title">OpenAMS<\/h1>/);
+assert.ok(overview.includes(OPENAMS_PREVIEW.description.replace(/'/g, "&#x27;")));
+for (const highlight of OPENAMS_PREVIEW.highlights) assert.ok(overview.includes(highlight), highlight);
+assert.match(overview, /<span class="agency-preview-browser-title">OpenAMS · My day<\/span><\/div><img src="\/previews\/home\.webp"/);
+assert.match(overview, /Activate OpenAMS/);
+assert.match(overview, /<a class="agency-button" href="https:\/\/demo\.example\/" target="_blank" rel="noopener noreferrer">.*Try the live demo<\/a>/);
+// Under the screenshot: a button per leading tool, the one shown pressed, and a line about it.
+assert.match(overview, /<\/figure><div class="agency-preview-peek"><div class="agency-preview-pills" role="group" aria-label="Show a tool"><button type="button" data-group="daily" aria-pressed="true">My day<\/button><button type="button" data-group="clients" aria-pressed="false">Accounts<\/button><\/div>/);
+assert.match(overview, /<p class="agency-preview-peek-line" data-group="daily"><span><strong>My day<\/strong> See what&#x27;s due today.*?<\/span><button type="button">See more/);
+const withTour = renderToStaticMarkup(createElement(OpenAmsPreview, {
+  tools, openTool: () => {}, tourUrl: "https://video.example/tour",
+}));
+assert.match(withTour, /<iframe src="https:\/\/video.example\/tour" title="OpenAMS overview"/);
+assert.match(withTour, /referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin"/i);
+assert.match(withTour, /aria-pressed="true">Overview/);
+assert.match(withTour, /aria-pressed="false">My day/);
+assert.doesNotMatch(withTour, /Activate OpenAMS/);
+assert.doesNotMatch(overview, /<iframe/);
+const tiles = (list: string) => [...(overview.match(new RegExp(`<ul class="${list}">(.*?)</ul>`))?.[1] ?? "")
+  .matchAll(/<li><button type="button" data-group="(\w+)"( data-shown="")?>.*?<strong>(.*?)<\/strong><small>(.*?)<\/small>.*?<\/button><\/li>/g)]
+  .map(([, group, shown, label, description]) => ({ group, shown: Boolean(shown), label, description }));
+assert.deepEqual(tiles("agency-preview-featured").map(({ label, group, shown }) => [label, group, shown]),
+  [["My day", "daily", true], ["Accounts", "clients", false]], "the leading tools, in their own order");
+assert.deepEqual(tiles("agency-preview-more").map(({ label, group, shown }) => [label, group, shown]),
+  [["Tasks", "daily", false], ["Audit history", "books", false]], "the rest, by family");
+assert.match(tiles("agency-preview-featured")[1].description, /^Keep each client/);
+assert.match(overview, /<h3>More tools<\/h3><ul class="agency-preview-more">/);
+assert.match(overview, /<ul class="agency-preview-legend" aria-label="Tool families"><li data-group="daily"><span aria-hidden="true"><\/span>Daily work<\/li><li data-group="clients">.*?Clients<\/li><li data-group="books">.*?Money and records<\/li><\/ul>/);
+assert.ok(overview.indexOf("agency-feature-preview-actions") < overview.indexOf("agency-preview-tools"), "tools after the actions");
+assert.deepEqual([...FEATURED_TOOLS], ["home", "accounts", "renewals", "forms"]);
+for (const [view, { group }] of Object.entries(TOOL_PREVIEWS)) assert.ok(group in TOOL_GROUPS, `${view} has a family`);
+// A tool's own preview carries its family's color.
+assert.match(adminPreview, /<p class="agency-preview-eyebrow" data-group="daily">/);
+const memberOverview = renderToStaticMarkup(createElement(OpenAmsPreview, { tools, openTool: () => {} }));
+assert.doesNotMatch(memberOverview, /Activate OpenAMS|Try the live demo/);
+assert.match(memberOverview, /Ask your agency&#x27;s administrator to activate OpenAMS\./);
+assert.ok(OPENAMS_PREVIEW.description.length <= 240 && OPENAMS_PREVIEW.highlights.every((line) => line.length <= 80));
+// A tool's preview leads back to the overview, above its title.
+const backPreview = renderToStaticMarkup(createElement(ToolPreview, { ...tool, back: () => {} }));
+assert.match(backPreview, /^<section[^>]*><button type="button" class="agency-preview-back"><svg[^>]*lucide-arrow-left.*?<\/svg> All of OpenAMS<\/button><div class="agency-preview-layout">/);
+assert.doesNotMatch(adminPreview, /agency-preview-back/);
+// The plain shape still renders for anything else that shows a locked page.
+assert.match(renderToStaticMarkup(createElement(FeaturePreview, { label: "Sample", description: "Sample.", icon: Home })), /Feature preview/);
+for (const markup of [shell, memberShell, lockedShell, adminPreview, memberPreview, appPreview, richPreview, overview, memberOverview])
+  assert.doesNotMatch(markup.replace(/<[^>]*>/g, " "), /\b(?:trial|14-day|free|plan|upgrade)\b/i);
 
-const messages: unknown[] = [];
-const frame = { postMessage: (...args: unknown[]) => { messages.push(args); } };
-const context = { openams: 1, type: "context", theme: "light" };
-sendListingContext(frame, otherApp, "light", me.email);
-sendListingContext(frame, listing, "light", "different@example.test");
-sendListingContext(frame, listing, "light", me.email);
-sendListingContext(frame, listing, "light", me.email);
-assert.deepEqual(messages, [
-  [context, listing.origin],
-  [context, listing.origin],
-  [{ ...context, handoff: "opaque-fixture" }, listing.origin],
-  [context, listing.origin],
-]);
-assert.equal(listingEntryFor(me.email)?.handoff, undefined);
-clearListingEntry();
-assert.equal(listingEntryFor(me.email), null);
-console.log("Free workspace default route, locked previews, agency switcher, and one-time listing context verified.");
+console.log("Workspace routing, previews, agency switching, and activation copy verified.");

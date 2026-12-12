@@ -2,12 +2,17 @@
 
 import type { ConnectedApp } from "@/lib/connected-apps";
 import { ConnectedAppPage } from "./connected-app-page";
+import { AppPreview, FeaturePreview, OpenAmsPreview, ToolPreview } from "./feature-preview";
+import { OPENAMS_PREVIEW } from "./tool-previews";
+import { inkOn } from "@/features/forms/form-color";
+import { TOOL_PREVIEWS, type PreviewTool } from "./tool-previews";
 import {
   useCallback,
   useEffect,
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import {
@@ -30,8 +35,8 @@ import {
   Landmark,
   Layers3,
   Loader2,
-  LockKeyhole,
   LogOut,
+  Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -82,6 +87,7 @@ import { SessionGuard } from "./session-guard";
 import { TeamManagement, TeamPage } from "./team";
 import type { IdentityMe, IdentityMembership } from "./identity-model";
 import { freeWorkspaceRoute } from "./free-workspace-model";
+import { useWorkspaceMenu } from "./workspace-menu";
 import { PageHeader } from "./page-header";
 import { SuggestionBox } from "./suggestions";
 import { FormsView } from "./forms";
@@ -93,6 +99,7 @@ import {
   PortalStatusTabs,
   PortalTopActions,
 } from "./themes/portal-parts";
+import { appIcon } from "./app-icon";
 import { BrandNav, BrandSchemePicker, BrandSidebarSettings, type NavItem } from "./themes/brand-parts";
 import { actionLabels } from "./fields";
 import {
@@ -168,7 +175,7 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "tasks", label: "Tasks", icon: CheckCheck },
   { view: "services", label: "Service requests", icon: ClipboardList },
   { view: "policies", label: "Policy terms", icon: Layers3 },
-  { view: "policychanges", label: "Scheduled changes", icon: ClipboardList },
+  { view: "policychanges", label: "Scheduled endorsements", icon: ClipboardList },
   { view: "certificates", label: "Certificates", icon: FileCheck2 },
   { view: "claims", label: "Claims", icon: ShieldCheck },
   { view: "documents", label: "Documents", icon: FolderOpen },
@@ -178,172 +185,134 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "team", label: "Team", icon: Users },
   { view: "suggestions", label: "Suggestion box", icon: Lightbulb },
 ];
-const previewDescriptions: Partial<Record<View, string>> = {
-  home: "See what's due today, who owns it, and which client follow-ups need your attention.",
-  accounts: "Keep each client's contacts, policies, documents, and service history together.",
-  inbox: "Review incoming messages and file correspondence with the right client account.",
-  forms: "Collect client information through shareable forms and review submissions in one place.",
-  renewals: "Track upcoming renewals, assign owners, and follow each policy through renewal.",
-  tasks: "Assign work, set due dates, and track follow-ups across the agency.",
-  services: "Track client service requests from intake through completion.",
-  policies: "See coverage, carriers, effective dates, and policy history in one record.",
-  policychanges: "Schedule endorsements and other changes by effective date.",
-  certificates: "Prepare certificates, track holders, and keep an issuance history.",
-  claims: "Record claims and keep follow-ups and client updates with the account.",
-  documents: "Keep policy documents and client files with the accounts they belong to.",
-  financials: "Review commissions, statements, invoices, and payments against your book.",
-  reports: "Review your book, upcoming renewals, and servicing activity by agency or producer.",
-  audit: "See who changed a record and when.",
-};
-const previewNav = nav.filter(({ view }) => previewDescriptions[view]);
-const previewRoutes = previewNav.map(({ view }) => view);
+const isPreviewTool = (view: View): view is PreviewTool => view in TOOL_PREVIEWS;
+const previewNav = nav.flatMap(({ view, ...item }) => isPreviewTool(view) ? [{ ...item, view }] : []);
+/** The OpenAMS overview a pending agency's OpenAMS card opens; each tool's preview opens from it. */
+const OPENAMS_ROUTE = "openams";
+const previewRoutes = [OPENAMS_ROUTE, ...previewNav.map(({ view }) => view)];
 
-export function AgencySwitcher({
-  me, switchTenant, addAgency, showInvitations,
-}: {
-  me: IdentityMe;
-  switchTenant: (tenantId: string) => Promise<void>;
-  addAgency?: () => void;
-  showInvitations?: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const entries = me.memberships ?? (me.membership ? [me.membership] : []);
-  const selected = me.membership?.tenantId ?? "";
-  return (
-    <div className="agency-switcher">
-      <label>
-        <span>Agency</span>
-        <select
-          aria-label="Switch agency"
-          value={selected}
-          disabled={busy || entries.length === 0}
-          onChange={async (event) => {
-            setError("");
-            setBusy(true);
-            try {
-              await switchTenant(event.target.value);
-            } catch (failure) {
-              setError(failure instanceof Error ? failure.message : "Could not switch agencies.");
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {!entries.some(({ tenantId }) => tenantId === selected) && <option value={selected} disabled>
-            {me.membership?.agencyName || "Select an agency"}
-          </option>}
-          {entries.map(({ tenantId, agencyName }) => <option key={tenantId} value={tenantId}>{agencyName}</option>)}
-        </select>
-      </label>
-      {addAgency && <button type="button" onClick={addAgency} disabled={busy}><Plus size={14} /> Add another agency</button>}
-      {showInvitations && <button type="button" onClick={showInvitations} disabled={busy}>Agency invitations</button>}
-      {error && <p role="alert">{error}</p>}
-    </div>
-  );
-}
-
-function UpgradeButton({ label, open }: { label: string; open: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  return <>
-    <button type="button" className="agency-button primary" disabled={busy} onClick={async () => {
-      setError("");
-      setBusy(true);
-      try {
-        await open();
-      } catch (failure) {
-        setError(failure instanceof Error ? failure.message : "Could not open the trial page.");
-        setBusy(false);
-      }
-    }}>{busy ? "Opening…" : label}</button>
-    {error && <p role="alert">{error}</p>}
-  </>;
-}
-
-export function FeaturePreview({
-  label, description, icon: Icon, upgrade, demoUrl,
-}: {
+/**
+ * A locked app's card in a pending agency's sidebar: its icon on its own color, its name with
+ * "Preview", and a short line. Opens the app's preview page.
+ */
+function PreviewCard({ label, line, icon: Icon, logo, mark, accent, current, onClick }: {
   label: string;
-  description: string;
+  line: string;
   icon: typeof Home;
-  upgrade?: () => Promise<void>;
-  demoUrl?: string;
+  /** The app's registered logo, filling the tile in place of the icon. */
+  logo?: string;
+  /** Show the OpenAMS mark (the theme's logo) in place of the icon tile. */
+  mark?: boolean;
+  /** The card's color (#rrggbb); without one it takes the sidebar's own. */
+  accent?: string;
+  current: boolean;
+  onClick: () => void;
 }) {
+  const style = accent ? { "--preview-card-accent": accent, "--preview-card-ink": inkOn(accent) } as CSSProperties : undefined;
   return (
-    <section className="agency-panel agency-feature-preview">
-      <span className="agency-preview-icon"><Icon size={22} aria-hidden="true" /></span>
-      <PageHeader eyebrow="FEATURE PREVIEW" title={label} description={description} />
-      <div className="agency-feature-preview-actions">
-        {upgrade ? <UpgradeButton label="Start 14-day free trial" open={upgrade} /> : <p>Ask your admin to upgrade.</p>}
-        {demoUrl && <a className="agency-button" href={demoUrl} target="_blank" rel="noreferrer"><CirclePlay size={16} /> Explore the demo</a>}
-      </div>
-    </section>
+    <button type="button" className="agency-preview-card" style={style} data-accent={accent ? "" : undefined}
+      data-mark={mark ? "" : undefined} aria-current={current ? "page" : undefined} onClick={onClick}>
+      {mark
+        ? <span className="agency-mark agency-preview-card-icon" aria-hidden="true"><Layers3 size={17} /></span>
+        : logo
+          ? <img className="agency-preview-card-icon agency-preview-card-logo" src={logo} alt="" aria-hidden="true" width={36} height={36} />
+          : <span className="agency-preview-card-icon" aria-hidden="true"><Icon size={17} /></span>}
+      <span className="agency-preview-card-text">
+        <span className="agency-preview-card-name"><strong>{label}</strong><span className="agency-preview-card-tag">Preview</span></span>
+        <small>{line}</small>
+      </span>
+    </button>
   );
 }
+
+export { AgencySwitcher } from "./agency-switcher";
+
+export { FeaturePreview };
 
 export function FreeAgencyWorkspace({
-  me, membership, apps, switcher, upgrade, signOut, banner, demoUrl,
+  me, membership, apps, lockedApps = [], switcher, activate, signOut, banner, demoUrl, tourUrl,
 }: {
   me: IdentityMe;
   membership: IdentityMembership;
   apps: ConnectedApp[];
+  /** Registered apps this person can't open that asked to be previewed. */
+  lockedApps?: ConnectedApp[];
   switcher: ReactNode;
-  upgrade?: () => Promise<void>;
+  activate?: () => Promise<void>;
   signOut: () => Promise<void>;
   banner?: ReactNode;
   demoUrl?: string;
+  tourUrl?: string;
 }) {
   const hash = useSyncExternalStore(subscribeHash, getHash, () => "");
-  const route = freeWorkspaceRoute(hash, apps, previewRoutes);
+  const routes = [...lockedApps.map(({ id }) => `preview/${id}`), ...previewRoutes];
+  const route = freeWorkspaceRoute(hash, apps, routes);
   const app = apps.find(({ id }) => route === `app/${id}`);
+  const lockedApp = lockedApps.find(({ id }) => route === `preview/${id}`);
   const preview = previewNav.find(({ view }) => view === route);
   const [notice, setNotice] = useState("");
+  const menu = useWorkspaceMenu();
   useEffect(() => {
     const current = getHash();
-    const destination = freeWorkspaceRoute(current, apps, previewRoutes);
+    const destination = freeWorkspaceRoute(current, apps, [...lockedApps.map(({ id }) => `preview/${id}`), ...previewRoutes]);
     if (current !== `#${destination}`) {
       window.history.replaceState(window.history.state, "", `#${destination}`);
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
-  }, [apps, hash]);
+  }, [apps, lockedApps, hash]);
 
   return (
     <div className="agency-app agency-free-workspace" data-connected-app={app ? "" : undefined}>
-      <aside className="agency-sidebar">
+      {/* Narrow screens only: the content comes first, the sidebar opens from here as a drawer. */}
+      <header className="agency-free-topbar" inert={menu.open}>
+        <span className="agency-mark" aria-hidden="true"><Layers3 size={17} /></span>
+        <strong className="agency-free-topbar-name">{membership.agencyName}</strong>
+        <button ref={menu.button} type="button" className="agency-menu-button" aria-label="Open menu"
+          aria-controls="agency-free-sidebar" aria-expanded={menu.open} onClick={menu.toggle}>
+          <Menu size={22} aria-hidden="true" />
+        </button>
+      </header>
+      {menu.open && <div className="agency-menu-scrim" aria-hidden="true" onClick={menu.close} />}
+      <aside id="agency-free-sidebar" ref={menu.drawer} className="agency-sidebar"
+        data-open={menu.open ? "" : undefined} role={menu.open ? "dialog" : undefined}
+        aria-modal={menu.open || undefined} aria-label={menu.open ? "Menu" : undefined}>
+        <button type="button" className="agency-menu-close" aria-label="Close menu" onClick={menu.close}>
+          <X size={20} aria-hidden="true" />
+        </button>
         <div className="agency-brand">
           <span className="agency-mark"><Layers3 size={21} /></span>
           <span>OpenAMS</span>
         </div>
         {switcher}
         <div className="agency-free-nav">
-          <h2>Included Free</h2>
-          <nav aria-label="Included Free">
-            {apps.map(({ id, label }) => (
-              <button key={id} aria-current={app?.id === id ? "page" : undefined} onClick={() => go(`app/${id}`)}>
-                <Layers3 size={17} /> {label}
-              </button>
-            ))}
+          <h2>Available now</h2>
+          <nav aria-label="Available now">
+            {apps.map((entry) => {
+              const Icon = appIcon(entry);
+              return (
+                <button key={entry.id} aria-current={app?.id === entry.id ? "page" : undefined} onClick={() => go(`app/${entry.id}`)}>
+                  <Icon size={17} /> {entry.label}
+                </button>
+              );
+            })}
             <button aria-current={route === "team" ? "page" : undefined} onClick={() => go("team")}>
               <Users size={17} /> Team
             </button>
           </nav>
-          <h2>OpenAMS (Preview)</h2>
-          <nav aria-label="OpenAMS previews">
-            {previewNav.map(({ view, label, icon: Icon }) => (
-              <button key={view} aria-current={route === view ? "page" : undefined} onClick={() => go(view)}>
-                <Icon size={17} /> {label} <LockKeyhole className="agency-preview-lock" size={13} aria-label="Preview" />
-              </button>
+          {/* Locked apps and OpenAMS itself: one card each, opening its preview. */}
+          <div className="agency-preview-cards" role="group" aria-label="Previews">
+            {lockedApps.map((entry) => (
+              <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "App preview"}
+                icon={appIcon(entry)} logo={entry.logo} accent={entry.preview?.accent} current={lockedApp?.id === entry.id}
+                onClick={() => go(`preview/${entry.id}`)} />
             ))}
-          </nav>
-        </div>
-        <div className="agency-unlock-card">
-          <strong>Unlock OpenAMS</strong>
-          {upgrade ? <UpgradeButton label="Start free trial" open={upgrade} /> : <small>Ask your admin to upgrade</small>}
+            <PreviewCard label="OpenAMS" line={OPENAMS_PREVIEW.cardLine} icon={Layers3} mark
+              current={route === OPENAMS_ROUTE || Boolean(preview)} onClick={() => go(OPENAMS_ROUTE)} />
+          </div>
         </div>
         <button className="agency-button quiet agency-free-signout" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button>
       </aside>
-      <div className="agency-body">
+      <div className="agency-body" inert={menu.open}>
         {banner}
         {notice && <div className="agency-alert" role="status">{notice}<button onClick={() => setNotice("")}>Dismiss</button></div>}
         <main id="agency-main" className={app ? "agency-connected-app-main" : "agency-main"}>
@@ -359,9 +328,13 @@ export function FreeAgencyWorkspace({
                 workspaceName: membership.agencyName,
               }} />
             </section>
+          ) : lockedApp ? (
+            <AppPreview key={lockedApp.id} app={lockedApp} activate={activate} />
           ) : preview ? (
-            <FeaturePreview key={preview.view} label={preview.label} icon={preview.icon}
-              description={previewDescriptions[preview.view]!} upgrade={upgrade} demoUrl={demoUrl} />
+            <ToolPreview key={preview.view} view={preview.view} label={preview.label} icon={preview.icon}
+              activate={activate} demoUrl={demoUrl} back={() => go(OPENAMS_ROUTE)} />
+          ) : route === OPENAMS_ROUTE ? (
+            <OpenAmsPreview tourUrl={tourUrl} tools={previewNav} openTool={go} activate={activate} demoUrl={demoUrl} />
           ) : null}
         </main>
       </div>
@@ -400,6 +373,8 @@ const subscribeHash = (callback: () => void) => {
   return () => window.removeEventListener("hashchange", callback);
 };
 const getHash = () => window.location.hash;
+/** A link to one page of the workspace (`#accounts`), not to a record in it. */
+export const isPageLink = (hash: string) => /^#[a-z]+$/.test(hash);
 const go = (view: string) => {
   // Use Next's integrated native-history path. Direct hash assignment can leave
   // its canonical URL behind and restore an older view on refresh.
@@ -431,8 +406,10 @@ export function AgencyWorkspace({
   hosted,
   publicDemo,
   connectedApps = [],
+  previewApps = [],
 }: {
   connectedApps?: ConnectedApp[];
+  previewApps?: ConnectedApp[];
   local: boolean;
   /**
    * The public demo (AMS_PREVIEW=public): no roles to choose; each browser gets a private
@@ -476,15 +453,17 @@ export function AgencyWorkspace({
   let lastIndex = -1;
   for (const app of placedApps.sort((a, b) => a.position! - b.position!)) {
     const index = Math.min(sidebarItems.length, Math.max(lastIndex + 1, app.position! - 1));
-    sidebarItems.splice(index, 0, {view: `app/${app.id}`, label: app.label, icon: Layers3});
+    sidebarItems.splice(index, 0, {view: `app/${app.id}`, label: app.label, icon: appIcon(app)});
     lastIndex = index;
   }
   // Everything this person can open, for the sidebar they arrange themselves (Settings).
   const sidebarChoices: NavItem[] = [
     ...visibleNavigation.map(({view, label, icon}) => ({view: String(view), label, icon})),
-    ...allowedApps.map(app => ({view: `app/${app.id}`, label: app.label, icon: Layers3, app: true, position: app.position})),
+    ...allowedApps.map(app => ({view: `app/${app.id}`, label: app.label, icon: appIcon(app), app: true, position: app.position})),
   ];
   const activeApp = path === "app" ? allowedApps.find(app => app.id === accountId) : undefined;
+  const previews = previewApps.filter(app => session && app.roles.includes(session.actor.role) && app.preview);
+  const activePreview = path === "preview" ? previews.find(app => app.id === accountId) : undefined;
   const [navigationCollapsed, setNavigationCollapsed] = useState(false);
   useEffect(() => {
     try {
@@ -725,9 +704,13 @@ export function AgencyWorkspace({
       setError(failure instanceof Error ? failure.message : "Sign-in failed.");
     }
   }
-  /** Public demo: opens a private sandbox for this browser, or a fresh one in its place. */
+  /**
+   * Public demo: opens a private sandbox for this browser, or a fresh one in its place. A
+   * fresh one starts on My day; the first one opens the page its link names (a preview's
+   * "Try it live" link, `#accounts`).
+   */
   const sandboxFlight = useRef(false);
-  async function openSandbox() {
+  async function openSandbox(keepView = false) {
     if (sandboxFlight.current) return;
     sandboxFlight.current = true;
     setDemoBusy(true);
@@ -744,7 +727,7 @@ export function AgencyWorkspace({
       setIntent(null);
       setResetDemo(false);
       setLoading(true);
-      go("home");
+      if (!keepView || !isPageLink(window.location.hash)) go("home");
       await refresh();
     } catch (failure) {
       setDemoError(
@@ -760,7 +743,7 @@ export function AgencyWorkspace({
   useEffect(() => {
     if (!publicDemo || !login || session || sandboxOpened.current) return;
     sandboxOpened.current = true;
-    void openSandbox();
+    void openSandbox(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [publicDemo, login, session]);
   async function startDemo(restart = false) {
@@ -964,7 +947,7 @@ export function AgencyWorkspace({
           {theme === "brand" ? (
             <BrandNav
               items={sidebarChoices}
-              isCurrent={(target) => activeApp ? target === `app/${activeApp.id}` :
+              isCurrent={(target) => activePreview ? false : activeApp ? target === `app/${activeApp.id}` :
                 view === target || (target === "financials" && financeKinds.includes(view as AmsKind))}
               navigate={navigate}
               taskCount={
@@ -980,7 +963,7 @@ export function AgencyWorkspace({
                   <button
                     key={target}
                     aria-current={
-                      (activeApp ? target === `app/${activeApp.id}` : view === target ||
+                      (activePreview ? false : activeApp ? target === `app/${activeApp.id}` : view === target ||
                         (target === "financials" && financeKinds.includes(view as AmsKind)))
                         ? "page"
                         : undefined
@@ -1005,15 +988,23 @@ export function AgencyWorkspace({
           )}
           {theme !== "brand" && allowedApps.some(app => app.position === undefined) && (
             <nav aria-label="Connected apps">
-              {allowedApps.filter(app => app.position === undefined).map(app => (
-                <button key={app.id} aria-current={activeApp?.id === app.id ? "page" : undefined}
-                  title={app.label} onClick={() => navigate(`app/${app.id}`)}>
-                  <Layers3 size={17} />
-                  <span>{app.label}</span>
-                </button>
-              ))}
+              {allowedApps.filter(app => app.position === undefined).map(app => {
+                const Icon = appIcon(app);
+                return (
+                  <button key={app.id} aria-current={activeApp?.id === app.id ? "page" : undefined}
+                    title={app.label} onClick={() => navigate(`app/${app.id}`)}>
+                    <Icon size={17} />
+                    <span>{app.label}</span>
+                  </button>
+                );
+              })}
             </nav>
           )}
+          {previews.length > 0 && <div className="agency-preview-cards" role="group" aria-label="Previews">
+            {previews.map(entry => <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "App preview"}
+              icon={appIcon(entry)} logo={entry.logo} accent={entry.preview?.accent} current={activePreview?.id === entry.id}
+              onClick={() => navigate(`preview/${entry.id}`)} />)}
+          </div>}
           <div className="agency-sidebar-bottom">
             <button
               className="agency-person"
@@ -1141,7 +1132,9 @@ export function AgencyWorkspace({
                 </button>
               </div>
             )}
-            {activeApp ? (
+            {activePreview ? (
+              <AppPreview key={activePreview.id} app={activePreview} />
+            ) : activeApp ? (
               <ConnectedAppPage
                 key={activeApp.id}
                 app={activeApp}
