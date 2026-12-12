@@ -293,8 +293,7 @@ html[data-theme="brand"] .agency-mark {
   color: transparent;
   box-shadow: none !important;
 }
-html[data-theme="brand"] .agency-sidebar .agency-brand .agency-mark,
-html[data-theme="brand"] .agency-free-topbar .agency-mark {
+html[data-theme="brand"] .agency-sidebar .agency-brand .agency-mark {
   border-radius: 0;
   background-size: contain !important;
 }

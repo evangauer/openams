@@ -51,11 +51,13 @@ const action = async () => {};
 const switcher = createElement(AgencySwitcher, { me, switchTenant: action, addAgency: () => {} });
 const workspaceProps = { me, membership, apps: [listing], switcher, signOut: action };
 const shell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, { ...workspaceProps, activate: action }));
-for (const label of ["Available now", "Sample Listing", "Team", "Add another agency", "Second Fixture Agency"])
+for (const label of ["Available", "Our Other Tools", "Sample Listing", "Team", "Add another agency", "Second Fixture Agency"])
   assert.ok(shell.includes(label), label);
-assert.match(shell, /<h2>Available now<\/h2><nav aria-label="Available now">/);
-// Locked things are cards, not headed lists: here only OpenAMS's, which opens its overview.
-const cards = (markup: string) => markup.match(/<div class="agency-preview-cards" role="group" aria-label="Explore tools">.*?<\/div>/)?.[0] ?? "";
+assert.match(shell, /<h2 id="agency-available">Available<\/h2><nav aria-labelledby="agency-available">/);
+assert.match(shell, /<\/nav><h2 id="agency-other-tools">Our Other Tools<\/h2><div class="agency-preview-cards" role="group" aria-labelledby="agency-other-tools">/);
+assert.doesNotMatch(shell, /Available now|agency-brand-name|openams-wordmark/);
+// The OpenAMS card is still available when there are no other registered tools.
+const cards = (markup: string) => markup.match(/<div class="agency-preview-cards" role="group" aria-labelledby="agency-other-tools">.*?<\/div>/)?.[0] ?? "";
 const card = (markup: string) => [...cards(markup).matchAll(/<button type="button" class="agency-preview-card"[^>]*>(.*?)<\/button>/g)];
 assert.deepEqual(card(shell).map(([, inner]) => inner.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")),
   ["|OpenAMS|Agency Tools|"]);
@@ -105,8 +107,8 @@ const logoPreview = renderToStaticMarkup(createElement(AppPreview, { app: { ...l
 assert.match(logoPreview, /<p class="agency-preview-eyebrow"><img class="agency-preview-icon agency-preview-logo" src="data:image\/jpeg;base64,\/9j\/4AAQ" alt="" aria-hidden="true" width="28" height="28"\/>App preview<\/p>/);
 // Where the app is open, its logo takes the icon's place in the sidebar.
 const openShell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, { ...workspaceProps, apps: [{ ...listing, logo }] }));
-assert.match(openShell, /<nav aria-label="Available now"><button[^>]*><img src="data:image\/jpeg;base64,\/9j\/4AAQ" alt="" aria-hidden="true" width="17" height="17" decoding="async" class="agency-app-logo"\/>/);
-assert.match(lockedShell, /<nav aria-label="Available now"><button[^>]*><svg[^>]*lucide-blocks/);
+assert.match(openShell, /<nav aria-labelledby="agency-available"><button[^>]*><img src="data:image\/jpeg;base64,\/9j\/4AAQ" alt="" aria-hidden="true" width="17" height="17" decoding="async" class="agency-app-logo"\/>/);
+assert.match(lockedShell, /<nav aria-labelledby="agency-available"><button[^>]*><svg[^>]*lucide-blocks/);
 assert.doesNotMatch(lockedShell, /tool\.example|tour\.example/);
 // An app preview with only a description: "App preview", the activation button, the demo link.
 const appPreview = renderToStaticMarkup(createElement(AppPreview, { app: locked, activate: action }));
@@ -174,7 +176,6 @@ const tools = [
   { view: "tasks" as const, label: "Tasks", icon: Home }, { view: "accounts" as const, label: "Accounts", icon: Home },
 ];
 const overview = renderToStaticMarkup(createElement(OpenAmsPreview, { tools, openTool: () => {}, activate: action, demoUrl: "https://demo.example/" }));
-assert.match(shell, /src="\/brand\/openams-wordmark.svg"/);
 assert.match(overview, /src="\/brand\/openams-mark.svg"/);
 assert.match(overview, /<p class="agency-preview-eyebrow">.*Agency Tools<\/p><h1 id="agency-preview-title">OpenAMS<\/h1>/);
 assert.ok(overview.includes(OPENAMS_PREVIEW.description.replace(/'/g, "&#x27;")));

@@ -49,10 +49,15 @@ assert.ok(at(/<aside id="agency-free-sidebar"/) < at(/<main /), "the sidebar (dr
 // Closed: a plain sidebar, nothing inert, no scrim. Open, it is a modal "Menu" dialog (workspace-menu.ts).
 assert.match(shell, /<aside id="agency-free-sidebar" class="agency-sidebar">/);
 assert.doesNotMatch(shell, /inert|agency-menu-scrim|aria-modal|role="dialog"/);
-// The drawer holds a close button and everything the sidebar holds: the switcher and every item.
+// The agency leads in both layouts. OpenAMS appears as a tool, not a separate banner.
+assert.match(topBar, /class="agency-switcher-avatar"[^>]*>FF<\/span>/);
+assert.doesNotMatch(topBar, /agency-mark/);
 const drawer = shell.slice(at(/<aside /), at(/<\/aside>/));
+assert.match(drawer, /<div class="agency-free-identity"><div class="agency-switcher">/);
+assert.ok(drawer.indexOf("First Fixture Agency") < drawer.indexOf("Close menu"));
+assert.doesNotMatch(drawer, /agency-brand/);
 assert.match(drawer, /<button type="button" class="agency-menu-close" aria-label="Close menu">/);
-for (const label of ["Switch agency", "Add another agency", "Sample Listing", "Team", "OpenAMS", "Agency Tools", "Sign out"])
+for (const label of ["Switch agency", "Add another agency", "Available", "Sample Listing", "Team", "Our Other Tools", "OpenAMS", "Agency Tools", "Sign out"])
   assert.ok(drawer.includes(label), label);
 
 // The full workspace's menu button names the sidebar it opens.

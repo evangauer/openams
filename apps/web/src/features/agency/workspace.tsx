@@ -1,6 +1,7 @@
 "use client";
 
 import type { ConnectedApp } from "@/lib/connected-apps";
+import { AgencyAvatar } from "./agency-switcher";
 import { ConnectedAppPage } from "./connected-app-page";
 import { AppPreview, FeaturePreview, OpenAmsPreview, ToolPreview } from "./feature-preview";
 import { OPENAMS_PREVIEW } from "./tool-previews";
@@ -264,7 +265,7 @@ export function FreeAgencyWorkspace({
     <div className="agency-app agency-free-workspace" data-connected-app={app ? "" : undefined}>
       {/* Narrow screens only: the content comes first, the sidebar opens from here as a drawer. */}
       <header className="agency-free-topbar" inert={menu.open}>
-        <span className="agency-mark" aria-hidden="true"><Layers3 size={17} /></span>
+        <AgencyAvatar agency={membership} />
         <strong className="agency-free-topbar-name">{membership.agencyName}</strong>
         <button ref={menu.button} type="button" className="agency-menu-button" aria-label="Open menu"
           aria-controls="agency-free-sidebar" aria-expanded={menu.open} onClick={menu.toggle}>
@@ -275,17 +276,15 @@ export function FreeAgencyWorkspace({
       <aside id="agency-free-sidebar" ref={menu.drawer} className="agency-sidebar"
         data-open={menu.open ? "" : undefined} role={menu.open ? "dialog" : undefined}
         aria-modal={menu.open || undefined} aria-label={menu.open ? "Menu" : undefined}>
-        <button type="button" className="agency-menu-close" aria-label="Close menu" onClick={menu.close}>
-          <X size={20} aria-hidden="true" />
-        </button>
-        <div className="agency-brand">
-          <span className="agency-mark"><Layers3 size={21} /></span>
-          <span><img className="agency-brand-name" src="/brand/openams-wordmark.svg" width={128} height={26} alt="OpenAMS" /></span>
+        <div className="agency-free-identity">
+          {switcher}
+          <button type="button" className="agency-menu-close" aria-label="Close menu" onClick={menu.close}>
+            <X size={20} aria-hidden="true" />
+          </button>
         </div>
-        {switcher}
         <div className="agency-free-nav">
-          <h2>Available now</h2>
-          <nav aria-label="Available now">
+          <h2 id="agency-available">Available</h2>
+          <nav aria-labelledby="agency-available">
             {apps.map((entry) => {
               const Icon = appIcon(entry);
               return (
@@ -299,7 +298,8 @@ export function FreeAgencyWorkspace({
             </button>
           </nav>
           {/* Locked apps and OpenAMS itself: one card each, opening its preview. */}
-          <div className="agency-preview-cards" role="group" aria-label="Explore tools">
+          <h2 id="agency-other-tools">Our Other Tools</h2>
+          <div className="agency-preview-cards" role="group" aria-labelledby="agency-other-tools">
             {lockedApps.map((entry) => (
               <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "Explore this app"}
                 icon={appIcon({ icon: entry.icon })} logo={entry.logo} accent={entry.preview?.accent} current={lockedApp?.id === entry.id}
