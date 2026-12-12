@@ -311,8 +311,10 @@ and session verification in [identity.ts](../apps/api/src/firebase/identity.ts))
 A deployment can set `AMS_SIGN_IN_APPS` to a JSON array of up to two public descriptions.
 Each entry has the registered `id`, a `summary` of at most 48 characters and, optionally,
 a sign-in `title` (60 characters) and `lead` (160 characters). Only registered apps with
-entry links or a preview can appear. Their labels and marks come from the current app
-list. The title and lead apply only when following an enabled entry link to that app.
+entry links or a preview can appear. Marks come from the current app
+list. Set an optional `brandName` (up to 48 characters) when the product name differs
+from its workspace label. `lettering` can be `dm-sans` or `dm-serif-display` to match
+a typographic wordmark. The light version can use the registered preview accent. The title and lead apply only when following an enabled entry link to that app.
 An absent or invalid setting leaves the standard welcome in place. This setting is
 public display text and has no effect on access.
 

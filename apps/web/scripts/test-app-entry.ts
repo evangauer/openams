@@ -465,6 +465,14 @@ test("a welcome message follows only a registered entry and never grants access"
   assert.match(render(sampleApp), /Use your directory email/);
   assert.doesNotMatch(render(), /Open your directory|Use your directory email/);
   assert.match(render(), /Profiles and contacts/);
+  const branded = { ...copy, brandName: "Sample Directory Network", lettering: "dm-serif-display" };
+  const welcomeApps = signInApps([sampleApp], JSON.stringify([branded]));
+  const page = renderToStaticMarkup(createElement(SignInForm, { suggestion: null, signup: "open", welcomeApps, entryApp: sampleApp }));
+  assert.match(page, /class="auth-path".*data-lettering="dm-serif-display".*Sample Directory Network/);
+  assert.match(page, /src="\/brand\/openams-lockup-horizontal\.svg"/);
+  assert.match(page, /src="\/brand\/openams-lockup-horizontal-inverse\.svg"/);
+  assert.deepEqual(signInApps([sampleApp], JSON.stringify([{ ...copy, lettering: "url(font)" }])), []);
+  assert.deepEqual(signInApps([sampleApp], JSON.stringify([{ ...copy, brandName: "x".repeat(49) }])), []);
   assert.deepEqual(signInApps([], JSON.stringify([copy])), []);
   assert.deepEqual(signInApps([{ ...sampleApp, entryLinks: undefined }], JSON.stringify([copy])), []);
   assert.deepEqual(signInApps([sampleApp], JSON.stringify([copy, copy])), []);

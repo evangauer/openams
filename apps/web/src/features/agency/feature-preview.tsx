@@ -252,7 +252,7 @@ export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: 
   );
 
   return (
-    <FeaturePreview eyebrow={OPENAMS_PREVIEW.tagline} label="OpenAMS" icon={Layers3}
+    <FeaturePreview eyebrow={OPENAMS_PREVIEW.tagline} label="OpenAMS" icon={Layers3} logo="/brand/openams-mark.svg"
       description={OPENAMS_PREVIEW.description} highlights={OPENAMS_PREVIEW.highlights} activate={activate}
       demo={demoUrl ? { label: "Try the live demo", url: demoUrl } : undefined}
       visual={showTour && tourUrl ? { kind: "tour", url: tourUrl, title: "OpenAMS overview" } : {

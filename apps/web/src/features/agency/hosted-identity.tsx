@@ -69,26 +69,40 @@ import "./hosted-identity.css";
 
 type EntryBrand = Pick<ConnectedApp, "label" | "icon" | "logo"> & { id?: string };
 
-function ProductMark({ app }: { app?: EntryBrand }) {
-  const Icon = app && appIcon(app);
-  return <span className="auth-mark" aria-hidden="true">
-    {Icon ? <Icon size={36} /> : <img src="/brand/openams-mark.svg" width={36} height={36} alt="" />}
-  </span>;
+function ProductName({ app, dark = false }: { app: EntryBrand & Partial<SignInApp>; dark?: boolean }) {
+  const Icon = appIcon(app);
+  return <strong className="auth-product-name" data-lettering={app.lettering}>
+    <span className="auth-mark" aria-hidden="true"><Icon size={36} /></span>
+    <span style={app.lettering && !dark && app.accent ? { color: app.accent } : undefined}>
+      {app.brandName ?? app.label}
+    </span>
+  </strong>;
 }
 
-function SignInProducts({ apps }: { apps: SignInApp[] }) {
+function OpenAmsLogo({ dark = false }: { dark?: boolean }) {
+  return <img className="auth-brand-lockup" alt="OpenAMS" width={146} height={30}
+    src={dark ? "/brand/openams-lockup-horizontal-inverse.svg" : "/brand/openams-lockup-horizontal.svg"} />;
+}
+
+function SignInProducts({ apps, dark = false }: { apps: SignInApp[]; dark?: boolean }) {
+  const product = (app: SignInApp) => (
+    <li key={app.id}>
+      <ProductName app={app} dark={dark} />
+      <span>{app.summary}</span>
+    </li>
+  );
   return <ul className="auth-products">
-    {apps.slice(0, 1).map(app => <li key={app.id}><ProductMark app={app} /><span><strong>{app.label}</strong>{app.summary}</span></li>)}
-    <li><ProductMark /><span><strong>OpenAMS</strong>Clients and policies</span></li>
-    {apps.slice(1).map(app => <li key={app.id}><ProductMark app={app} /><span><strong>{app.label}</strong>{app.summary}</span></li>)}
+    {apps[0] && product(apps[0])}
+    <li><OpenAmsLogo dark={dark} /><span>Clients and policies</span></li>
+    {apps[1] && product(apps[1])}
   </ul>;
 }
 
-function SignInPath({ app }: { app: EntryBrand }) {
+function SignInPath({ app }: { app: EntryBrand & Partial<SignInApp> }) {
   return <div className="auth-path">
-    <span><ProductMark app={app} />{app.label}</span>
+    <ProductName app={app} />
     <ArrowRight size={20} aria-hidden="true" />
-    <span><ProductMark />OpenAMS</span>
+    <OpenAmsLogo />
   </div>;
 }
 
@@ -124,7 +138,7 @@ function Card({
           {welcomeApps ? (
             <>
               <p className="auth-pitch-title">One workspace<br />for <em>your agency.</em></p>
-              {welcomeApps.length ? <SignInProducts apps={welcomeApps} /> :
+              {welcomeApps.length ? <SignInProducts apps={welcomeApps} dark /> :
                 <p>Keep clients, policies and renewals together in your open-source agency management system.</p>}
             </>
           ) : scene === "lost" ? (
@@ -143,7 +157,7 @@ function Card({
       </aside>
       <main className="auth-panel">
         <div className="auth-form">
-          {entry && <SignInPath app={entry} />}
+          {entry && <SignInPath app={welcomeApps?.find(app => app.id === entry.id) ?? entry} />}
           {icon && (
             <div className="auth-icon" aria-hidden="true">
               {icon}

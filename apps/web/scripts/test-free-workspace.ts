@@ -172,6 +172,8 @@ const tools = [
   { view: "tasks" as const, label: "Tasks", icon: Home }, { view: "accounts" as const, label: "Accounts", icon: Home },
 ];
 const overview = renderToStaticMarkup(createElement(OpenAmsPreview, { tools, openTool: () => {}, activate: action, demoUrl: "https://demo.example/" }));
+assert.match(shell, /src="\/brand\/openams-wordmark.svg"/);
+assert.match(overview, /src="\/brand\/openams-mark.svg"/);
 assert.match(overview, /<p class="agency-preview-eyebrow">.*Agency management system<\/p><h1 id="agency-preview-title">OpenAMS<\/h1>/);
 assert.ok(overview.includes(OPENAMS_PREVIEW.description.replace(/'/g, "&#x27;")));
 for (const highlight of OPENAMS_PREVIEW.highlights) assert.ok(overview.includes(highlight), highlight);

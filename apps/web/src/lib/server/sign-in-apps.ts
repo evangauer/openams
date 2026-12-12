@@ -6,12 +6,17 @@ import type { ConnectedApp } from "../connected-apps";
 const copy = z.array(z.object({
   id: z.string().min(1).max(64),
   summary: z.string().trim().min(1).max(48),
+  brandName: z.string().trim().min(1).max(48).optional(),
+  lettering: z.enum(["dm-sans", "dm-serif-display"]).optional(),
   title: z.string().trim().min(1).max(60).optional(),
   lead: z.string().trim().min(1).max(160).optional(),
 }).strict()).max(2);
 
 export type SignInApp = Pick<ConnectedApp, "id" | "label" | "icon" | "logo"> & {
   summary: string;
+  brandName?: string;
+  lettering?: "dm-sans" | "dm-serif-display";
+  accent?: string;
   title?: string;
   lead?: string;
 };
@@ -26,6 +31,7 @@ export function signInApps(apps: ConnectedApp[], value = process.env.AMS_SIGN_IN
       if (!app) return [];
       const { id, label, icon, logo } = app;
       return [{ id, label, icon, logo, summary: row.summary,
+        brandName: row.brandName, lettering: row.lettering, accent: app.preview?.accent,
         ...(app.entryLinks ? { title: row.title, lead: row.lead } : {}) }];
     });
   } catch {

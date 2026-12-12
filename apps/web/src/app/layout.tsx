@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { DM_Sans, Instrument_Sans, Plus_Jakarta_Sans } from "next/font/google";
+import { DM_Sans, DM_Serif_Display, Instrument_Sans, Plus_Jakarta_Sans } from "next/font/google";
 import { themeBootData, themeBootScript } from "@/features/agency/appearance-bootstrap";
 import { AUTH_TENANT_META, runtimeAuthTenantId } from "@/lib/auth-tenant";
 import { SMS_SIGNIN_META, runtimeSmsSignin } from "@/lib/auth-methods";
@@ -17,6 +17,14 @@ const dmSans = DM_Sans({
   subsets: ["latin"],
   variable: "--font-dm-sans",
   display: "swap",
+});
+// Optional connected-app wordmarks. Do not preload on ordinary workspace pages.
+const serifDisplay = DM_Serif_Display({
+  weight: "400",
+  subsets: ["latin"],
+  variable: "--font-serif-display",
+  display: "swap",
+  preload: false,
 });
 const instrument = Instrument_Sans({
   subsets: ["latin"],
@@ -42,7 +50,7 @@ export default async function RootLayout({
   return (
     <html
       lang="en"
-      className={`${jakarta.variable} ${dmSans.variable} ${instrument.variable}`}
+      className={`${jakarta.variable} ${dmSans.variable} ${serifDisplay.variable} ${instrument.variable}`}
       data-theme="brand"
       suppressHydrationWarning
     >
