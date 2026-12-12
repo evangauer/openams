@@ -231,10 +231,16 @@ export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: 
   const view = current?.view ?? FEATURED_TOOLS[0];
   const label = current?.label ?? "My day";
 
+  // A tool opened far down the list must start with its heading and back control in view.
+  function chooseTool(tool: PreviewTool) {
+    openTool(tool);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
   const tile = ({ view: tool, label: name, icon: Icon }: OpenAmsTool) => (
     <li key={tool}>
       <button type="button" data-group={TOOL_PREVIEWS[tool].group} data-shown={!tourUrl && tool === view ? "" : undefined}
-        onClick={() => openTool(tool)} onFocus={() => { if (!tourUrl) setShown(tool); }}
+        onClick={() => chooseTool(tool)} onFocus={() => { if (!tourUrl) setShown(tool); }}
         onPointerEnter={(event: PointerEvent) => {
           if (tourUrl || event.pointerType !== "mouse") return;
           window.clearTimeout(dwell.current);
@@ -256,11 +262,8 @@ export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: 
   if (tourUrl) {
     return (
       <section className="agency-preview agency-overview" aria-labelledby="agency-preview-title" data-visual="tour">
+        <h1 id="agency-preview-title" className="agency-visually-hidden">OpenAMS</h1>
         <div className="agency-overview-inner">
-          <h1 id="agency-preview-title">
-            <img src="/brand/openams-mark.svg" alt="" width={32} height={32} />
-            OpenAMS
-          </h1>
           <PreviewEmbed url={tourUrl} title="OpenAMS overview" icon={Layers3} tour />
           <details className="agency-overview-details" onToggle={({ currentTarget }) => {
             // A phone may have room for the summary alone below the film.
@@ -311,7 +314,7 @@ export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: 
           </div>
           <p className="agency-preview-peek-line" data-group={TOOL_PREVIEWS[view].group}>
             <span><strong>{label}</strong> {TOOL_PREVIEWS[view].description}</span>
-            <button type="button" onClick={() => openTool(view)}>
+            <button type="button" onClick={() => chooseTool(view)}>
               See more <ArrowRight size={14} aria-hidden="true" />
             </button>
           </p>

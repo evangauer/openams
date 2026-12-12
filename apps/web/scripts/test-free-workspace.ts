@@ -194,6 +194,7 @@ assert.match(withTour, /referrerPolicy="no-referrer" sandbox="allow-scripts allo
 // The tour is always visible. Expanding the details is optional and never replaces the player.
 const checkTour = (html: string) => {
   assert.equal(html.match(/<iframe /g)?.length, 1);
+  assert.match(html, /<h1 id="agency-preview-title" class="agency-visually-hidden">OpenAMS<\/h1>/);
   assert.doesNotMatch(html, /agency-preview-pills|agency-preview-highlights|<figure|\/previews\/|aria-pressed=|interest-note/);
   assert.ok(html.indexOf("</iframe>") < html.indexOf("<details"));
   assert.match(html, /<details class="agency-overview-details"><summary>.*Explore OpenAMS.*<\/summary>/);
