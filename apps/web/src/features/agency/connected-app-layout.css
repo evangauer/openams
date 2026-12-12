@@ -386,8 +386,8 @@ html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-switche
   gap: 11px;
   width: 100%;
   min-width: 0;
-  min-height: 60px;
-  padding: 11px 13px;
+  min-height: 68px;
+  padding: 12px;
   border: 0;
   border-radius: 12px;
   background: color-mix(in srgb, var(--preview-card-accent) 9%, transparent);
@@ -441,14 +441,6 @@ html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-switche
   min-width: 0;
 }
 
-.agency-preview-card-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px 7px;
-  min-width: 0;
-}
-
 .agency-preview-card-text :is(strong, small) {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -468,16 +460,20 @@ html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-switche
   line-height: 1.3;
 }
 
-.agency-preview-card-tag {
+.agency-preview-card-glyph {
   flex: none;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--preview-card-accent) 16%, transparent);
-  color: color-mix(in srgb, var(--preview-card-accent) 45%, var(--s-ink, #16181d));
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--preview-card-accent) 18%, transparent);
+  color: color-mix(in srgb, var(--preview-card-accent) 58%, var(--s-ink, #16181d));
+}
+
+.agency-preview-card[data-mark] .agency-preview-card-glyph {
+  background: color-mix(in srgb, var(--preview-card-accent) 38%, transparent);
+  color: var(--s-ink, #16181d);
 }
 
 /* The twilight scheme's sidebar is dark purple: light cards, light text. */
@@ -494,11 +490,11 @@ html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-preview
   background: rgba(255, 255, 255, 0.19);
 }
 
-html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar :is(.agency-preview-card-text small, .agency-preview-card-tag) {
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar :is(.agency-preview-card-text small, .agency-preview-card-glyph) {
   color: #e6dcf3;
 }
 
-html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-preview-card-tag {
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-preview-card-glyph {
   background: rgba(255, 255, 255, 0.12);
 }
 

@@ -55,10 +55,10 @@ for (const label of ["Available now", "Sample Listing", "Team", "Add another age
   assert.ok(shell.includes(label), label);
 assert.match(shell, /<h2>Available now<\/h2><nav aria-label="Available now">/);
 // Locked things are cards, not headed lists: here only OpenAMS's, which opens its overview.
-const cards = (markup: string) => markup.match(/<div class="agency-preview-cards" role="group" aria-label="Previews">.*?<\/div>/)?.[0] ?? "";
+const cards = (markup: string) => markup.match(/<div class="agency-preview-cards" role="group" aria-label="Explore tools">.*?<\/div>/)?.[0] ?? "";
 const card = (markup: string) => [...cards(markup).matchAll(/<button type="button" class="agency-preview-card"[^>]*>(.*?)<\/button>/g)];
 assert.deepEqual(card(shell).map(([, inner]) => inner.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|")),
-  ["|OpenAMS|Preview|Agency management|"]);
+  ["|OpenAMS|Agency Tools|"]);
 assert.match(cards(shell), /<button type="button" class="agency-preview-card" data-mark=""><span class="agency-mark agency-preview-card-icon" aria-hidden="true"><svg/);
 assert.doesNotMatch(shell, /\(Preview\)|Unlock OpenAMS|Activate OpenAMS|agency-unlock-card/);
 for (const view of ["My day", "Accounts", "Audit history"]) assert.doesNotMatch(shell.slice(0, shell.indexOf("<main")), new RegExp(`>${view}<`), view);
@@ -80,11 +80,13 @@ const locked = {
 assert.equal(freeWorkspaceRoute("#preview/sample-app", [listing], ["preview/sample-app", ...previews]), "preview/sample-app");
 assert.equal(freeWorkspaceRoute("#preview/sample-app", [listing], previews), "app/listing");
 const lockedShell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, { ...workspaceProps, lockedApps: [locked] }));
-// Each locked app gets a card before OpenAMS's: its icon, name and "App preview" (or its tagline).
+// Each locked app gets a card before OpenAMS's: its icon, name and "Explore this app" (or its tagline).
 const [appCard, openAmsCard] = card(lockedShell);
 assert.match(appCard[0], /^<button type="button" class="agency-preview-card">/);
 assert.match(appCard[1], /^<span class="agency-preview-card-icon" aria-hidden="true"><svg[^>]*lucide-sparkles/);
-assert.match(appCard[1], /<strong>Sample app<\/strong><span class="agency-preview-card-tag">Preview<\/span><\/span><small>App preview<\/small>/);
+assert.match(appCard[1], /<strong>Sample app<\/strong><small>Explore this app<\/small>/);
+assert.doesNotMatch(cards(lockedShell), /agency-preview-card-tag|>Preview</);
+assert.match(openAmsCard[1], /agency-preview-card-glyph.*lucide-layers/);
 assert.match(openAmsCard[1], /<strong>OpenAMS<\/strong>/);
 // An app's accent colors its card, with black or white on its tile, whichever reads better.
 const accentShell = (accent: string) => card(renderToStaticMarkup(createElement(FreeAgencyWorkspace, {
@@ -92,13 +94,13 @@ const accentShell = (accent: string) => card(renderToStaticMarkup(createElement(
 })))[0];
 const darkCard = accentShell("#b4482c");
 assert.match(darkCard[0], /style="--preview-card-accent:#b4482c;--preview-card-ink:#ffffff" data-accent=""/);
-assert.match(darkCard[1], /<\/span><small>AI assistant<\/small>/);
+assert.match(darkCard[1], /<small>AI assistant<\/small>/);
 assert.match(accentShell("#f6c56b")[0], /--preview-card-ink:#14171c/);
 // A registered logo fills the card's tile in place of the icon, and stands in for the icon on its preview.
 const logo = "data:image/jpeg;base64,/9j/4AAQ";
 const logoShell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, { ...workspaceProps, lockedApps: [{ ...locked, logo }] }));
 assert.match(card(logoShell)[0][1], /^<img class="agency-preview-card-icon agency-preview-card-logo" src="data:image\/jpeg;base64,\/9j\/4AAQ" alt="" aria-hidden="true" width="36" height="36"\/>/);
-assert.doesNotMatch(card(logoShell)[0][1], /lucide-sparkles/);
+assert.match(card(logoShell)[0][1], /agency-preview-card-glyph" aria-hidden="true".*lucide-sparkles/);
 const logoPreview = renderToStaticMarkup(createElement(AppPreview, { app: { ...locked, logo }, activate: action }));
 assert.match(logoPreview, /<p class="agency-preview-eyebrow"><img class="agency-preview-icon agency-preview-logo" src="data:image\/jpeg;base64,\/9j\/4AAQ" alt="" aria-hidden="true" width="28" height="28"\/>App preview<\/p>/);
 // Where the app is open, its logo takes the icon's place in the sidebar.
@@ -174,7 +176,7 @@ const tools = [
 const overview = renderToStaticMarkup(createElement(OpenAmsPreview, { tools, openTool: () => {}, activate: action, demoUrl: "https://demo.example/" }));
 assert.match(shell, /src="\/brand\/openams-wordmark.svg"/);
 assert.match(overview, /src="\/brand\/openams-mark.svg"/);
-assert.match(overview, /<p class="agency-preview-eyebrow">.*Agency management system<\/p><h1 id="agency-preview-title">OpenAMS<\/h1>/);
+assert.match(overview, /<p class="agency-preview-eyebrow">.*Agency Tools<\/p><h1 id="agency-preview-title">OpenAMS<\/h1>/);
 assert.ok(overview.includes(OPENAMS_PREVIEW.description.replace(/'/g, "&#x27;")));
 for (const highlight of OPENAMS_PREVIEW.highlights) assert.ok(overview.includes(highlight), highlight);
 assert.match(overview, /<span class="agency-preview-browser-title">OpenAMS · My day<\/span><\/div><img src="\/previews\/home\.webp"/);

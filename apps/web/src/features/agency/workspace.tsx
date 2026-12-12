@@ -191,10 +191,7 @@ const previewNav = nav.flatMap(({ view, ...item }) => isPreviewTool(view) ? [{ .
 const OPENAMS_ROUTE = "openams";
 const previewRoutes = [OPENAMS_ROUTE, ...previewNav.map(({ view }) => view)];
 
-/**
- * A locked app's card in a pending agency's sidebar: its icon on its own color, its name with
- * "Preview", and a short line. Opens the app's preview page.
- */
+/** An overview, with a registered mark on the left and a tool glyph on the right. */
 function PreviewCard({ label, line, icon: Icon, logo, mark, accent, current, onClick }: {
   label: string;
   line: string;
@@ -208,6 +205,7 @@ function PreviewCard({ label, line, icon: Icon, logo, mark, accent, current, onC
   current: boolean;
   onClick: () => void;
 }) {
+  const Glyph = mark || logo ? Icon : ChevronRight;
   const style = accent ? { "--preview-card-accent": accent, "--preview-card-ink": inkOn(accent) } as CSSProperties : undefined;
   return (
     <button type="button" className="agency-preview-card" style={style} data-accent={accent ? "" : undefined}
@@ -218,9 +216,10 @@ function PreviewCard({ label, line, icon: Icon, logo, mark, accent, current, onC
           ? <img className="agency-preview-card-icon agency-preview-card-logo" src={logo} alt="" aria-hidden="true" width={36} height={36} />
           : <span className="agency-preview-card-icon" aria-hidden="true"><Icon size={17} /></span>}
       <span className="agency-preview-card-text">
-        <span className="agency-preview-card-name"><strong>{label}</strong><span className="agency-preview-card-tag">Preview</span></span>
+        <strong>{label}</strong>
         <small>{line}</small>
       </span>
+      <span className="agency-preview-card-glyph" aria-hidden="true"><Glyph size={17} /></span>
     </button>
   );
 }
@@ -300,13 +299,13 @@ export function FreeAgencyWorkspace({
             </button>
           </nav>
           {/* Locked apps and OpenAMS itself: one card each, opening its preview. */}
-          <div className="agency-preview-cards" role="group" aria-label="Previews">
+          <div className="agency-preview-cards" role="group" aria-label="Explore tools">
             {lockedApps.map((entry) => (
-              <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "App preview"}
-                icon={appIcon(entry)} logo={entry.logo} accent={entry.preview?.accent} current={lockedApp?.id === entry.id}
+              <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "Explore this app"}
+                icon={appIcon({ icon: entry.icon })} logo={entry.logo} accent={entry.preview?.accent} current={lockedApp?.id === entry.id}
                 onClick={() => go(`preview/${entry.id}`)} />
             ))}
-            <PreviewCard label="OpenAMS" line={OPENAMS_PREVIEW.cardLine} icon={Layers3} mark
+            <PreviewCard label="OpenAMS" line={OPENAMS_PREVIEW.tagline} icon={Layers3} mark
               current={route === OPENAMS_ROUTE || Boolean(preview)} onClick={() => go(OPENAMS_ROUTE)} />
           </div>
         </div>
@@ -1000,9 +999,9 @@ export function AgencyWorkspace({
               })}
             </nav>
           )}
-          {previews.length > 0 && <div className="agency-preview-cards" role="group" aria-label="Previews">
-            {previews.map(entry => <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "App preview"}
-              icon={appIcon(entry)} logo={entry.logo} accent={entry.preview?.accent} current={activePreview?.id === entry.id}
+          {previews.length > 0 && <div className="agency-preview-cards" role="group" aria-label="Explore tools">
+            {previews.map(entry => <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "Explore this app"}
+              icon={appIcon({ icon: entry.icon })} logo={entry.logo} accent={entry.preview?.accent} current={activePreview?.id === entry.id}
               onClick={() => navigate(`preview/${entry.id}`)} />)}
           </div>}
           <div className="agency-sidebar-bottom">

@@ -52,7 +52,7 @@ assert.doesNotMatch(shell, /inert|agency-menu-scrim|aria-modal|role="dialog"/);
 // The drawer holds a close button and everything the sidebar holds: the switcher and every item.
 const drawer = shell.slice(at(/<aside /), at(/<\/aside>/));
 assert.match(drawer, /<button type="button" class="agency-menu-close" aria-label="Close menu">/);
-for (const label of ["Switch agency", "Add another agency", "Sample Listing", "Team", "OpenAMS", "Agency management", "Sign out"])
+for (const label of ["Switch agency", "Add another agency", "Sample Listing", "Team", "OpenAMS", "Agency Tools", "Sign out"])
   assert.ok(drawer.includes(label), label);
 
 // The full workspace's menu button names the sidebar it opens.
