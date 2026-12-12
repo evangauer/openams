@@ -968,13 +968,11 @@ html .agency-app .agency-preview-tool-text small {
 }
 
 .agency-preview-frame iframe {
-  background: #ffffff;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-
-.agency-preview-frame[data-loaded] iframe {
-  opacity: 1;
+  /* Keep the waiting mark behind the frame. Waiting for load would also
+     hide an already usable poster while unrelated scripts finish. */
+  position: relative;
+  z-index: 1;
+  background: transparent;
 }
 
 .agency-preview[data-visual="tour"] .agency-preview-frame iframe {
@@ -1017,9 +1015,7 @@ html .agency-app .agency-preview-tool-text small {
     animation: none;
   }
 
-  .agency-preview-frame iframe {
-    transition: none;
-  }
+
 }
 
 .agency-preview-browser-bar {

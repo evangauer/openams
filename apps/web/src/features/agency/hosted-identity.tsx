@@ -26,6 +26,7 @@ import {
   usingAuthEmulator,
 } from "@/lib/firebase-client";
 import { AgencySwitcher, AgencyWorkspace, FreeAgencyWorkspace } from "./workspace";
+import type { SignInApp } from "@/lib/server/sign-in-apps";
 import { appIcon } from "./app-icon";
 import { ACTIVATION_POLL_LIMIT, ACTIVATION_POLL_MS } from "./free-workspace-model";
 import { signInHelp, suggestedAgencyName, timeZoneOptions } from "./agency-setup-model";
@@ -66,6 +67,31 @@ import "./themes/portal.css";
 import "./themes/brand.css";
 import "./hosted-identity.css";
 
+type EntryBrand = Pick<ConnectedApp, "label" | "icon" | "logo"> & { id?: string };
+
+function ProductMark({ app }: { app?: EntryBrand }) {
+  const Icon = app && appIcon(app);
+  return <span className="auth-mark" aria-hidden="true">
+    {Icon ? <Icon size={36} /> : <img src="/brand/openams-mark.svg" width={36} height={36} alt="" />}
+  </span>;
+}
+
+function SignInProducts({ apps }: { apps: SignInApp[] }) {
+  return <ul className="auth-products">
+    {apps.slice(0, 1).map(app => <li key={app.id}><ProductMark app={app} /><span><strong>{app.label}</strong>{app.summary}</span></li>)}
+    <li><ProductMark /><span><strong>OpenAMS</strong>Clients and policies</span></li>
+    {apps.slice(1).map(app => <li key={app.id}><ProductMark app={app} /><span><strong>{app.label}</strong>{app.summary}</span></li>)}
+  </ul>;
+}
+
+function SignInPath({ app }: { app: EntryBrand }) {
+  return <div className="auth-path">
+    <span><ProductMark app={app} />{app.label}</span>
+    <ArrowRight size={20} aria-hidden="true" />
+    <span><ProductMark />OpenAMS</span>
+  </div>;
+}
+
 /**
  * The frame of every sign-in and onboarding step: the night side with a sundown scene
  * (brand/scenes, copied to public/brand/scenes) and the step itself on the canvas. On a
@@ -76,6 +102,8 @@ function Card({
   lead,
   icon,
   scene = "door",
+  welcomeApps,
+  entry,
   children,
 }: {
   title: string;
@@ -84,14 +112,22 @@ function Card({
   icon?: ReactNode;
   /** "lost": the desert without its door, for a link that no longer works. */
   scene?: "door" | "lost";
+  welcomeApps?: SignInApp[];
+  entry?: EntryBrand;
   children?: ReactNode;
 }) {
   return (
-    <div className="auth-shell" data-scene={scene}>
+    <div className="auth-shell" data-scene={scene} data-welcome={welcomeApps ? "" : undefined}>
       <aside className="auth-night">
         <img className="auth-logo" src="/brand/openams-lockup-horizontal-inverse.svg" alt="OpenAMS" width={136} height={28} />
         <div className="auth-pitch">
-          {scene === "lost" ? (
+          {welcomeApps ? (
+            <>
+              <p className="auth-pitch-title">One workspace<br />for <em>your agency.</em></p>
+              {welcomeApps.length ? <SignInProducts apps={welcomeApps} /> :
+                <p>Keep clients, policies and renewals together in your open-source agency management system.</p>}
+            </>
+          ) : scene === "lost" ? (
             <>
               <p className="auth-pitch-title">The door&apos;s still open.</p>
               <p>Sign-in links close after they&apos;re used. A new one takes a moment.</p>
@@ -107,6 +143,7 @@ function Card({
       </aside>
       <main className="auth-panel">
         <div className="auth-form">
+          {entry && <SignInPath app={entry} />}
           {icon && (
             <div className="auth-icon" aria-hidden="true">
               {icon}
@@ -116,7 +153,10 @@ function Card({
           {lead && <p className="auth-lead">{lead}</p>}
           {children}
         </div>
-        <footer className="auth-foot">OpenAMS · open-source agency management</footer>
+        <footer className="auth-foot">
+          {welcomeApps?.length ? <SignInProducts apps={welcomeApps} /> : null}
+          <span>OpenAMS · Open-source agency management</span>
+        </footer>
       </main>
     </div>
   );
@@ -134,10 +174,12 @@ function Opening() {
 
 /** After a link is requested: what to do next, and a way to ask again. */
 function CheckEmail({
+  entry,
   address,
   addPhone,
   onDifferentEmail,
 }: {
+  entry?: EntryBrand;
   address: string;
   addPhone: boolean;
   onDifferentEmail: () => void;
@@ -154,7 +196,8 @@ function CheckEmail({
   }, [wait]);
   return (
     <Card
-      icon={<Mail size={22} />}
+      entry={entry}
+      icon={!entry && <Mail size={22} />}
       title="Check your email"
       lead={
         <>
@@ -165,8 +208,7 @@ function CheckEmail({
       <ol className="auth-steps">
         <li>Open the sign-in email. It can take a minute to arrive.</li>
         <li>
-          Click the link in it. Open it in this browser and you won&apos;t need to type your
-          email again. There&apos;s no password.
+          Open the link in this browser to continue. In another browser, confirm the same email address.
         </li>
       </ol>
       {usingAuthEmulator && (
@@ -318,6 +360,7 @@ export function SignInForm({
   suggestion,
   invited = false,
   entryApp: waitingApp,
+  welcomeApps = [],
   signup,
 }: {
   suggestion: SetupSuggestion | null;
@@ -326,7 +369,8 @@ export function SignInForm({
   /** Opened from an invitation link: say so, and name nothing until sign-in. */
   invited?: boolean;
   /** The app an entry link will open after sign-in. */
-  entryApp?: Pick<ConnectedApp, "label" | "icon">;
+  entryApp?: EntryBrand;
+  welcomeApps?: SignInApp[];
 }) {
   const [email, setEmail] = useState(suggestion?.email ?? "");
   const [smsEnabled, setSmsEnabled] = useState(false);
@@ -346,6 +390,7 @@ export function SignInForm({
     return (
       <CheckEmail
         address={sent}
+        entry={method === "email" && !invited ? waitingApp : undefined}
         addPhone={method === "add-phone"}
         onDifferentEmail={() => {
           setSent(null);
@@ -353,13 +398,16 @@ export function SignInForm({
         }}
       />
     );
-  const AppIcon = waitingApp ? appIcon(waitingApp) : undefined;
+  const ordinary = method === "email" && !invited;
+  const entry = ordinary ? waitingApp : undefined;
+  const welcome = welcomeApps.find(app => app.id === entry?.id);
   return (
     <Card
       title={method === "add-phone" ? "Set up text sign-in" : invited ? "You've been invited to OpenAMS"
-        : waitingApp ? `Sign in to continue to ${waitingApp.label}` : "Sign in to your agency"}
-      icon={AppIcon && <AppIcon size={24} />}
-      lead={method === "add-phone" ? "First, verify your email with a fresh link. Then add, change or remove the mobile number on that same account." : invited ? "Sign in with the email address your invitation was sent to. We'll email you a link that signs you in, then show the invitation." : waitingApp ? `Use your OpenAMS account or create one with the email you use for ${waitingApp.label}. We’ll send you a sign-in link.` : "Enter your work email. We'll email you a link that signs you in, so there's no password to remember."}
+        : entry ? welcome?.title ?? `Sign in to continue to ${entry.label}` : "Sign in to your agency"}
+      entry={entry}
+      welcomeApps={ordinary ? welcomeApps : undefined}
+      lead={method === "add-phone" ? "First, verify your email with a fresh link. Then add, change or remove the mobile number on that same account." : invited ? "Sign in with the email address your invitation was sent to. We'll email you a link that signs you in, then show the invitation." : entry ? welcome?.lead ?? `Use the email you use for ${entry.label} to sign in with OpenAMS.` : "Enter your work email to open your OpenAMS workspace. We’ll send a link, so you don’t need a password."}
     >
       <form
         className="agency-hosted-form"
@@ -381,15 +429,19 @@ export function SignInForm({
       >
         <label className="agency-field">
           <span>Work email</span>
-          <input
-            type="email"
-            name="email"
-            autoComplete="email"
-            required
-            maxLength={254}
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-          />
+          <span className="auth-email">
+            <Mail size={18} aria-hidden="true" />
+            <input
+              type="email"
+              placeholder="name@agency.com"
+              name="email"
+              autoComplete="email"
+              required
+              maxLength={254}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </span>
         </label>
         <button className="agency-button primary" disabled={busy}>
           {busy ? "Sending…" : "Email me a sign-in link"}
@@ -401,7 +453,7 @@ export function SignInForm({
         <button className="agency-button" onClick={() => { setMethod("text"); setError(""); }}>Use a text message</button>
         <button className="agency-button" onClick={() => { setMethod(method === "add-phone" ? "email" : "add-phone"); setError(""); }}>{method === "add-phone" ? "Use email sign-in" : "Add or change text sign-in"}</button>
       </div>}
-      {!invited && <small>{signInHelp(signup)}</small>}
+      {!invited && <small>{entry && signup === "open" ? "New to OpenAMS? The same link lets you set up your account." : signInHelp(signup)}</small>}
     </Card>
   );
 }
@@ -1330,7 +1382,8 @@ async function loadIdentity(signal: AbortSignal) {
 /** Root of the hosted app: decides between sign-in, joining or setup, and the workspace. */
 const NO_CONNECTED_APPS: ConnectedApp[] = [];
 
-export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, signup, tourUrl }: {
+export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, signup, tourUrl }: {
+  welcomeApps?: SignInApp[];
   tourUrl?: string;
   connectedApps?: ConnectedApp[];
   /** This deployment's sign-up mode (AMS_SIGNUP), known before anyone signs in. */
@@ -1447,7 +1500,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, signup, tourUr
     );
   if (state.kind === "loading") return <Opening />;
   if (state.kind === "signed-out")
-    return <SignInForm suggestion={suggestion} entryApp={waitingEntryApp(connectedApps)} signup={signup} />;
+    return <SignInForm suggestion={suggestion} entryApp={waitingEntryApp(connectedApps)} welcomeApps={welcomeApps} signup={signup} />;
   if (state.kind === "error")
     return (
       <Card title="Agency management" lead={state.message}>

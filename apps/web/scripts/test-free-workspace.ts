@@ -131,7 +131,7 @@ assert.match(richPreview, /<ul class="agency-preview-highlights"><li>.*One sampl
 const frame = richPreview.match(/<iframe[^>]*>/)?.[0] ?? "";
 assert.match(frame, /src="https:\/\/media\.example\/walkthrough"/);
 assert.match(frame, /title="Sample app preview"/);
-assert.match(frame, /loading="lazy"/);
+assert.match(frame, /loading="eager"/);
 assert.match(frame, /referrerPolicy="no-referrer"/i);
 assert.match(frame, /sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"/);
 assert.match(richPreview, /class="agency-preview-placeholder" aria-hidden="true"/);

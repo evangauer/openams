@@ -305,3 +305,17 @@ apps you trust with that information.
 The `email` claim is the person's verified sign-in email. OpenAMS requires a verified
 email when issuing a session cookie and when validating a session (the session exchange
 and session verification in [identity.ts](../apps/api/src/firebase/identity.ts)).
+
+## Introduce an app at sign-in
+
+A deployment can set `AMS_SIGN_IN_APPS` to a JSON array of up to two public descriptions.
+Each entry has the registered `id`, a `summary` of at most 48 characters and, optionally,
+a sign-in `title` (60 characters) and `lead` (160 characters). Only registered apps with
+entry links or a preview can appear. Their labels and marks come from the current app
+list. The title and lead apply only when following an enabled entry link to that app.
+An absent or invalid setting leaves the standard welcome in place. This setting is
+public display text and has no effect on access.
+
+```json
+[{"id":"directory","summary":"Profiles and contacts","title":"Open your directory","lead":"Use your directory email."}]
+```

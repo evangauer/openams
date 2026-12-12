@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseConnectedApps } from "@openams/contracts/connected-apps";
+import { signInApps } from "../src/lib/server/sign-in-apps";
 import { receiveConnectedAppMessage } from "../src/features/agency/connected-app-page";
 import type { IdentityMe } from "../src/features/agency/identity-model";
 import {
@@ -451,6 +452,24 @@ test("any app registered with entryLinks can be opened by a link, and only it ge
   assert.notEqual(new URL(location.href).hash, "#app/quoting");
   enterApp(me, apps);
   assert.equal(new URL(location.href).hash, "#app/quoting");
+});
+
+test("a welcome message follows only a registered entry and never grants access", () => {
+  const copy = { id: sampleApp.id, summary: "Profiles and contacts", title: "Open your directory", lead: "Use your directory email." };
+  const entries = signInApps([sampleApp], JSON.stringify([copy]));
+  assert.equal(entries.length, 1);
+  const render = (entryApp?: typeof sampleApp) => renderToStaticMarkup(createElement(SignInForm, {
+    suggestion: null, signup: "open", welcomeApps: entries, entryApp,
+  }));
+  assert.match(render(sampleApp), /<h1>Open your directory<\/h1>/);
+  assert.match(render(sampleApp), /Use your directory email/);
+  assert.doesNotMatch(render(), /Open your directory|Use your directory email/);
+  assert.match(render(), /Profiles and contacts/);
+  assert.deepEqual(signInApps([], JSON.stringify([copy])), []);
+  assert.deepEqual(signInApps([{ ...sampleApp, entryLinks: undefined }], JSON.stringify([copy])), []);
+  assert.deepEqual(signInApps([sampleApp], JSON.stringify([copy, copy])), []);
+  for (const invalid of ["bad", "", JSON.stringify([{...copy, url: "https://example.org"}])])
+    assert.deepEqual(signInApps([sampleApp], invalid), []);
 });
 
 test("the sign-in card shows the waiting registered app's label and icon", () => {
