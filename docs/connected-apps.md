@@ -41,6 +41,16 @@ or referrer. The frame uses 16:9 on wide screens and 9:16 on phones. The walkthr
 allow the workspace origin to frame it. Select a tool under the frame for screenshots,
 then Overview to return. Without a valid setting, screenshots work as before.
 
+For public preview servers that sleep between visits, the optional server setting
+`AMS_PREVIEW_WARMUP_URLS` accepts a JSON array of up to three exact HTTPS URLs, for
+example `["https://media.example/tour"]`. List only public pages you operate. A visit
+to the hosted workspace starts an anonymous HEAD in parallel with rendering for each
+listed URL that is still the configured overview or a registered preview. Use canonical
+URLs on the default port without credentials, parameters or fragments. No request headers
+from the visitor are copied. No redirects are followed. Each server process waits five
+minutes before another successful check, or 30 seconds after failure. Idle deployments
+make no periodic requests. Leave unset to disable this behavior.
+
 An entry may set `icon`, the sidebar icon: one of `blocks` (the default), `store`,
 `sparkles`, `map-pin`, `megaphone`, `badge-check`, `calculator`, `chart-column`, `mail`
 or `phone`. It may set `logo`, shown in place of the icon wherever the app appears (the
