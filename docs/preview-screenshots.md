@@ -1,10 +1,15 @@
 # Preview screenshots
 
-While an agency's core access is `pending`, the OpenAMS card in the sidebar opens an
-overview of OpenAMS that lists every tool and shows the screenshot of whichever one the
-pointer rests on (My day to begin with), and each tool opens a preview instead of the tool:
-a short description, two or three highlights, and a screenshot of the tool in a browser
-frame. The screenshots live in `apps/web/public/previews/<view>.webp`, one per tool. The
+When an agency has `pending` core access, its OpenAMS card opens the overview.
+If an overview film is configured, the player appears first. Expand **Explore
+OpenAMS** to see the tools and any available demo or activation options.
+The overview leaves the player mounted and loads no tool screenshots.
+
+Without a film, the overview shows the screenshot of whichever tool the pointer
+rests on, starting with My day. In either view, choosing a tool opens its preview
+with a short description, highlights and a screenshot in a browser frame.
+
+The screenshots live in `apps/web/public/previews/<view>.webp`, one per tool. The
 text, each tool's family (which sets its color) and the tools the overview leads with are
 in `apps/web/src/features/agency/tool-previews.ts`. `scripts/test-free-workspace.ts` fails
 if a tool has no screenshot.

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronRight, CirclePlay, Layers3, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, CirclePlay, Layers3, type LucideIcon } from "lucide-react";
 import type { ConnectedApp } from "@/lib/connected-apps";
 import { appIcon } from "./app-icon";
 import { InterestDialog, interestShareNote } from "./app-interest";
@@ -13,7 +13,6 @@ import {
 export type PreviewVisual =
   /** A public page a connected app chose to show (its preview's embedUrl). */
   | { kind: "embed"; url: string; title: string }
-  | { kind: "tour"; url: string; title: string }
   /** A screenshot of an OpenAMS tool (apps/web/public/previews). */
   | { kind: "screenshot"; src: string; alt: string; caption: string };
 
@@ -76,6 +75,41 @@ function PreviewScreenshot({ src, alt, caption }: { src: string; alt: string; ca
   );
 }
 
+type PreviewActionsProps = {
+  /** Activates OpenAMS for the agency; absent for people who can't. */
+  activate?: () => Promise<void>;
+  /** The page's own primary button (a connected app's preview action), in place of activation. */
+  action?: PreviewLink;
+  /** A connected app's interest button, in place of an action or activation, with what it shares under it. */
+  interest?: { label: string; note: string; onOpen: () => void };
+  /** A secondary link to try it elsewhere. */
+  demo?: PreviewLink;
+};
+
+function PreviewActions({ activate, action, interest, demo }: PreviewActionsProps) {
+  return (
+    <div className="agency-feature-preview-actions">
+      {interest ? (
+        <button type="button" className="agency-button primary" onClick={interest.onOpen}>{interest.label}</button>
+      ) : action ? (
+        <a className="agency-button primary" href={action.url} target="_blank" rel="noopener noreferrer">
+          {action.label} <ArrowUpRight size={16} aria-hidden="true" />
+        </a>
+      ) : activate ? (
+        <ActivationButton open={activate} />
+      ) : (
+        <p className="agency-preview-note">Ask your agency&apos;s administrator to activate OpenAMS.</p>
+      )}
+      {demo && (
+        <a className="agency-button" href={demo.url} target="_blank" rel="noopener noreferrer">
+          <CirclePlay size={16} aria-hidden="true" /> {demo.label}
+        </a>
+      )}
+      {interest && <p className="agency-preview-note agency-interest-note">{interest.note}</p>}
+    </div>
+  );
+}
+
 /**
  * A locked page in a pending agency's workspace: what it is, a few points, the way to unlock
  * it and what it looks like. A screenshot sits beside the copy; an app's own page (an embed,
@@ -85,7 +119,7 @@ function PreviewScreenshot({ src, alt, caption }: { src: string; alt: string; ca
 export function FeaturePreview({
   eyebrow = "Feature preview", label, description, highlights, icon: Icon, logo, group, activate, action, interest, demo, visual,
   visualFooter, back, children,
-}: {
+}: PreviewActionsProps & {
   eyebrow?: string;
   label: string;
   description: string;
@@ -95,14 +129,6 @@ export function FeaturePreview({
   logo?: string;
   /** An OpenAMS tool's family, which colors its icon. */
   group?: ToolGroup;
-  /** Activates OpenAMS for the agency; absent for people who can't. */
-  activate?: () => Promise<void>;
-  /** The page's own primary button (a connected app's preview action), in place of activation. */
-  action?: PreviewLink;
-  /** A connected app's interest button, in place of an action or activation, with what it shares under it. */
-  interest?: { label: string; note: string; onOpen: () => void };
-  /** A secondary link to try it elsewhere. */
-  demo?: PreviewLink;
   visual?: PreviewVisual;
   /** Under the visual, in its column. */
   visualFooter?: ReactNode;
@@ -131,7 +157,7 @@ export function FeaturePreview({
         {visual && (
           <div className="agency-preview-visual">
             {visual.kind !== "screenshot"
-              ? <PreviewEmbed key={visual.url} url={visual.url} title={visual.title} icon={Icon} tour={visual.kind === "tour"} />
+              ? <PreviewEmbed key={visual.url} url={visual.url} title={visual.title} icon={Icon} />
               : <PreviewScreenshot src={visual.src} alt={visual.alt} caption={visual.caption} />}
             {visualFooter}
           </div>
@@ -149,25 +175,7 @@ export function FeaturePreview({
             </ul>
           )}
         </div>
-        <div className="agency-feature-preview-actions">
-          {interest ? (
-            <button type="button" className="agency-button primary" onClick={interest.onOpen}>{interest.label}</button>
-          ) : action ? (
-            <a className="agency-button primary" href={action.url} target="_blank" rel="noopener noreferrer">
-              {action.label} <ArrowUpRight size={16} aria-hidden="true" />
-            </a>
-          ) : activate ? (
-            <ActivationButton open={activate} />
-          ) : (
-            <p className="agency-preview-note">Ask your agency&apos;s administrator to activate OpenAMS.</p>
-          )}
-          {demo && (
-            <a className="agency-button" href={demo.url} target="_blank" rel="noopener noreferrer">
-              <CirclePlay size={16} aria-hidden="true" /> {demo.label}
-            </a>
-          )}
-          {interest && <p className="agency-preview-note agency-interest-note">{interest.note}</p>}
-        </div>
+        <PreviewActions activate={activate} action={action} interest={interest} demo={demo} />
       </div>
       {children}
     </section>
@@ -197,12 +205,7 @@ export type OpenAmsTool = { view: PreviewTool; label: string; icon: LucideIcon }
 const GROUP_ORDER = Object.keys(TOOL_GROUPS) as ToolGroup[];
 const featuredTool = (view: PreviewTool) => (FEATURED_TOOLS as readonly PreviewTool[]).includes(view);
 
-/**
- * OpenAMS as a whole, locked until the agency activates it: what it is, a screenshot, and
- * every tool, colored by family, with a few leading. Resting the pointer on a tool, or moving
- * focus to it, shows that tool's screenshot at the top; so do the buttons under the
- * screenshot, which is how a phone flips through them. Choosing a tool opens its own preview.
- */
+/** A configured tour leads with the film. Without one, use the local screenshot gallery. */
 export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: {
   tourUrl?: string;
   tools: readonly OpenAmsTool[];
@@ -212,15 +215,13 @@ export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: 
   demoUrl?: string;
 }) {
   const [shown, setShown] = useState<PreviewTool>(FEATURED_TOOLS[0]);
-  // A hover or keyboard focus must never tear down a playing tour.
-  const [tourSelected, setTourSelected] = useState(Boolean(tourUrl));
-  const showTour = tourSelected && Boolean(tourUrl);
   const dwell = useRef<number | undefined>(undefined);
   useEffect(() => {
-    // The leading tools' screenshots, ahead of the first look at them.
+    // The film and its poster should never compete with the gallery for bandwidth.
+    if (tourUrl) return;
     for (const view of FEATURED_TOOLS) new Image().src = toolScreenshot(view);
     return () => window.clearTimeout(dwell.current);
-  }, []);
+  }, [tourUrl]);
 
   const featured = FEATURED_TOOLS.flatMap((view) => tools.find((tool) => tool.view === view) ?? []);
   const more = tools.filter(({ view }) => !featuredTool(view)).sort((a, b) =>
@@ -232,10 +233,10 @@ export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: 
 
   const tile = ({ view: tool, label: name, icon: Icon }: OpenAmsTool) => (
     <li key={tool}>
-      <button type="button" data-group={TOOL_PREVIEWS[tool].group} data-shown={!showTour && tool === view ? "" : undefined}
-        onClick={() => openTool(tool)} onFocus={() => { if (!showTour) setShown(tool); }}
+      <button type="button" data-group={TOOL_PREVIEWS[tool].group} data-shown={!tourUrl && tool === view ? "" : undefined}
+        onClick={() => openTool(tool)} onFocus={() => { if (!tourUrl) setShown(tool); }}
         onPointerEnter={(event: PointerEvent) => {
-          if (showTour || event.pointerType !== "mouse") return;
+          if (tourUrl || event.pointerType !== "mouse") return;
           window.clearTimeout(dwell.current);
           new Image().src = toolScreenshot(tool);
           dwell.current = window.setTimeout(() => setShown(tool), PEEK_DWELL_MS);
@@ -244,46 +245,76 @@ export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: 
         <span className="agency-preview-tool-icon" aria-hidden="true"><Icon size={17} /></span>
         <span className="agency-preview-tool-text">
           <strong>{name}</strong>
-          <small>{TOOL_PREVIEWS[tool].description}</small>
+          {!tourUrl && <small>{TOOL_PREVIEWS[tool].description}</small>}
         </span>
         <ChevronRight className="agency-preview-tool-arrow" size={16} aria-hidden="true" />
       </button>
     </li>
   );
 
+  const demo = demoUrl ? { label: "Try the live demo", url: demoUrl } : undefined;
+  if (tourUrl) {
+    return (
+      <section className="agency-preview agency-overview" aria-labelledby="agency-preview-title" data-visual="tour">
+        <div className="agency-overview-inner">
+          <h1 id="agency-preview-title">
+            <img src="/brand/openams-mark.svg" alt="" width={32} height={32} />
+            OpenAMS
+          </h1>
+          <PreviewEmbed url={tourUrl} title="OpenAMS overview" icon={Layers3} tour />
+          <details className="agency-overview-details" onToggle={({ currentTarget }) => {
+            // A phone may have room for the summary alone below the film.
+            if (currentTarget.open && currentTarget.getBoundingClientRect().top > window.innerHeight / 2) {
+              currentTarget.scrollIntoView({ block: "start" });
+            }
+          }}>
+            <summary>
+              <Layers3 size={18} aria-hidden="true" /> Explore OpenAMS
+              <ChevronDown size={18} aria-hidden="true" />
+            </summary>
+            <div className="agency-overview-content">
+              <p className="agency-preview-description">Keep client records, policies and renewals together for your whole team.</p>
+              <PreviewActions activate={activate} demo={demo} />
+              {tools.length > 0 && (
+                <div className="agency-preview-tools">
+                  <ul className="agency-preview-more" aria-label="Agency tools">
+                    {featured.map(tile)}
+                    {more.map(tile)}
+                  </ul>
+                </div>
+              )}
+              <a href={tourUrl} target="_blank" rel="noopener noreferrer">
+                Open video in a new tab <ArrowUpRight size={15} aria-hidden="true" />
+              </a>
+            </div>
+          </details>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <FeaturePreview eyebrow={OPENAMS_PREVIEW.tagline} label="OpenAMS" icon={Layers3} logo="/brand/openams-mark.svg"
       description={OPENAMS_PREVIEW.description} highlights={OPENAMS_PREVIEW.highlights} activate={activate}
-      demo={demoUrl ? { label: "Try the live demo", url: demoUrl } : undefined}
-      visual={showTour && tourUrl ? { kind: "tour", url: tourUrl, title: "OpenAMS overview" } : {
+      demo={demo}
+      visual={{
         kind: "screenshot", src: toolScreenshot(view), caption: `OpenAMS · ${label}`,
         alt: `${label} in OpenAMS, showing a fictional demo agency's work.`,
       }}
       visualFooter={current && (
         <div className="agency-preview-peek">
           <div className="agency-preview-pills" role="group" aria-label="Show a tool">
-            {tourUrl && (
-              <button type="button" data-group="daily" aria-pressed={showTour}
-                onClick={() => { window.clearTimeout(dwell.current); setTourSelected(true); }}>Overview</button>
-            )}
             {featured.map(({ view: tool, label: name }) => (
-              <button key={tool} type="button" data-group={TOOL_PREVIEWS[tool].group} aria-pressed={!showTour && tool === view}
-                onClick={() => { window.clearTimeout(dwell.current); setTourSelected(false); setShown(tool); }}>{name}</button>
+              <button key={tool} type="button" data-group={TOOL_PREVIEWS[tool].group} aria-pressed={tool === view}
+                onClick={() => { window.clearTimeout(dwell.current); setShown(tool); }}>{name}</button>
             ))}
           </div>
-          {showTour ? (
-            <p className="agency-preview-peek-line">
-              <span>Choose a tool to explore its screens.</span>
-              <a href={tourUrl} target="_blank" rel="noopener noreferrer">Open tour in a new tab</a>
-            </p>
-          ) : (
-            <p className="agency-preview-peek-line" data-group={TOOL_PREVIEWS[view].group}>
-              <span><strong>{label}</strong> {TOOL_PREVIEWS[view].description}</span>
-              <button type="button" onClick={() => openTool(view)}>
-                See more <ArrowRight size={14} aria-hidden="true" />
-              </button>
-            </p>
-          )}
+          <p className="agency-preview-peek-line" data-group={TOOL_PREVIEWS[view].group}>
+            <span><strong>{label}</strong> {TOOL_PREVIEWS[view].description}</span>
+            <button type="button" onClick={() => openTool(view)}>
+              See more <ArrowRight size={14} aria-hidden="true" />
+            </button>
+          </p>
         </div>
       )}>
       <section className="agency-preview-tools" aria-labelledby="agency-preview-tools-title">

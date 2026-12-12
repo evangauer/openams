@@ -191,9 +191,26 @@ const withTour = renderToStaticMarkup(createElement(OpenAmsPreview, {
 }));
 assert.match(withTour, /<iframe src="https:\/\/video.example\/tour" title="OpenAMS overview"/);
 assert.match(withTour, /referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin"/i);
-assert.match(withTour, /aria-pressed="true">Overview/);
-assert.match(withTour, /aria-pressed="false">My day/);
-assert.doesNotMatch(withTour, /Activate OpenAMS/);
+// The tour is always visible. Expanding the details is optional and never replaces the player.
+const checkTour = (html: string) => {
+  assert.equal(html.match(/<iframe /g)?.length, 1);
+  assert.doesNotMatch(html, /agency-preview-pills|agency-preview-highlights|<figure|\/previews\/|aria-pressed=|interest-note/);
+  assert.ok(html.indexOf("</iframe>") < html.indexOf("<details"));
+  assert.match(html, /<details class="agency-overview-details"><summary>.*Explore OpenAMS.*<\/summary>/);
+  const details = html.match(/<details[^>]*>(.*?)<\/details>/)?.[1] ?? "";
+  assert.match(details, /<ul class="agency-preview-more" aria-label="Agency tools">/);
+  for (const { label } of tools) assert.equal(details.split(`<strong>${label}</strong>`).length, 2);
+  assert.match(details, /href="https:\/\/video\.example\/tour" target="_blank" rel="noopener noreferrer"/);
+  assert.doesNotMatch(html.replace(details, ""), /<button|<a |agency-feature-preview-actions|agency-preview-tools/);
+  return details;
+};
+assert.match(checkTour(withTour), /Ask your agency&#x27;s administrator/);
+assert.doesNotMatch(withTour, /Activate OpenAMS|Try the live demo/);
+const adminTour = checkTour(renderToStaticMarkup(createElement(OpenAmsPreview, {
+  tools, openTool: () => {}, tourUrl: "https://video.example/tour", activate: action, demoUrl: "https://demo.example/",
+})));
+assert.match(adminTour, /Activate OpenAMS/);
+assert.match(adminTour, /href="https:\/\/demo\.example\/" target="_blank" rel="noopener noreferrer">.*Try the live demo/);
 assert.doesNotMatch(overview, /<iframe/);
 const tiles = (list: string) => [...(overview.match(new RegExp(`<ul class="${list}">(.*?)</ul>`))?.[1] ?? "")
   .matchAll(/<li><button type="button" data-group="(\w+)"( data-shown="")?>.*?<strong>(.*?)<\/strong><small>(.*?)<\/small>.*?<\/button><\/li>/g)]

@@ -1007,18 +1007,115 @@ html .agency-app .agency-preview-tool-text small {
   background: transparent;
 }
 
-.agency-preview[data-visual="tour"] .agency-preview-frame iframe {
+/* The overview has just one player. Its controls and the disclosure fit together
+   on a phone without scrolling past a page of tool descriptions. */
+.agency-overview-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  max-width: clamp(600px, calc((100svh - 210px) * 16 / 9), 960px);
+  margin-inline: auto;
+}
+
+.agency-app .agency-overview h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: clamp(26px, 3.5cqi, 34px);
+}
+
+.agency-overview .agency-preview-frame iframe {
   aspect-ratio: 16 / 9;
 }
 
-@container (max-width: 520px) {
-  .agency-preview[data-visual="tour"] .agency-preview-frame {
-    max-width: min(100%, 38svh);
-    margin-inline: auto;
-  }
+.agency-overview-details {
+  scroll-margin-block-start: min(16svh, 112px);
+  border: 1px solid var(--s-line, var(--agency-line));
+  border-radius: 14px;
+  background: var(--s-surface, #fff);
+  color: var(--s-ink, inherit);
+}
 
-  .agency-preview[data-visual="tour"] .agency-preview-frame iframe {
-    aspect-ratio: 9 / 16;
+.agency-overview-details summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 12px 16px;
+  border-radius: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+  list-style: none;
+  cursor: pointer;
+}
+
+.agency-overview-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.agency-overview-details summary:hover {
+  background: var(--s-soft, var(--agency-soft));
+}
+
+.agency-overview-details summary svg {
+  flex: none;
+}
+
+.agency-overview-details summary svg:last-child {
+  margin-left: auto;
+}
+
+.agency-overview-details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+
+.agency-overview-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: 2px 16px 16px;
+}
+
+.agency-overview-content .agency-feature-preview-actions {
+  grid-area: auto;
+}
+
+.agency-overview-content .agency-preview-tools {
+  margin: 4px 0 0;
+}
+
+.agency-overview-content .agency-preview-more {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 228px), 1fr));
+  gap: 6px;
+}
+
+html .agency-app .agency-overview-content .agency-preview-tools li > button {
+  align-items: center;
+  gap: 10px;
+  padding: 9px;
+}
+
+.agency-overview-content > a {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  min-height: 40px;
+  font-size: 14px;
+  color: var(--s-link, var(--agency-green));
+}
+
+@media (min-height: 481px) {
+  @container (max-width: 520px) {
+    .agency-overview-inner {
+      max-width: clamp(238px, calc((100svh - 198px) * 9 / 16), 100%);
+      gap: 14px;
+    }
+
+    .agency-overview .agency-preview-frame iframe {
+      aspect-ratio: 9 / 16;
+    }
   }
 }
 
@@ -1082,7 +1179,7 @@ html .agency-app .agency-preview-tool-text small {
 
 /* Wide enough for both: the copy on the left, the screenshot filling the rest. */
 @container (min-width: 860px) {
-  .agency-preview:is([data-visual="screenshot"], [data-visual="tour"]) .agency-preview-layout {
+  .agency-preview[data-visual="screenshot"] .agency-preview-layout {
     grid-template-areas: "head visual" "body visual" "actions visual";
     grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
     grid-template-rows: auto auto 1fr;
@@ -1091,7 +1188,7 @@ html .agency-app .agency-preview-tool-text small {
     align-items: start;
   }
 
-  .agency-preview:is([data-visual="screenshot"], [data-visual="tour"]) .agency-preview-head {
+  .agency-preview[data-visual="screenshot"] .agency-preview-head {
     padding-top: 8px;
   }
 
