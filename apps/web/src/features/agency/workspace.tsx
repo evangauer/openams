@@ -281,7 +281,7 @@ export function FreeAgencyWorkspace({
         </button>
         <div className="agency-brand">
           <span className="agency-mark"><Layers3 size={21} /></span>
-          <span>OpenAMS</span>
+          <span><img className="agency-brand-name" src="/brand/openams-wordmark.svg" width={128} height={26} alt="OpenAMS" /></span>
         </div>
         {switcher}
         <div className="agency-free-nav">
@@ -917,7 +917,7 @@ export function AgencyWorkspace({
               <Layers3 size={21} />
             </span>
             <span>
-              OpenAMS
+              <img className="agency-brand-name" src="/brand/openams-wordmark.svg" width={128} height={26} alt="OpenAMS" />
               <small>Agency management</small>
             </span>
           </button>

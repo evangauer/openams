@@ -131,7 +131,7 @@ assert.match(richPreview, /<ul class="agency-preview-highlights"><li>.*One sampl
 const frame = richPreview.match(/<iframe[^>]*>/)?.[0] ?? "";
 assert.match(frame, /src="https:\/\/media\.example\/walkthrough"/);
 assert.match(frame, /title="Sample app preview"/);
-assert.match(frame, /loading="lazy"/);
+assert.match(frame, /loading="eager"/);
 assert.match(frame, /referrerPolicy="no-referrer"/i);
 assert.match(frame, /sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"/);
 assert.match(richPreview, /class="agency-preview-placeholder" aria-hidden="true"/);
@@ -172,6 +172,8 @@ const tools = [
   { view: "tasks" as const, label: "Tasks", icon: Home }, { view: "accounts" as const, label: "Accounts", icon: Home },
 ];
 const overview = renderToStaticMarkup(createElement(OpenAmsPreview, { tools, openTool: () => {}, activate: action, demoUrl: "https://demo.example/" }));
+assert.match(shell, /src="\/brand\/openams-wordmark.svg"/);
+assert.match(overview, /src="\/brand\/openams-mark.svg"/);
 assert.match(overview, /<p class="agency-preview-eyebrow">.*Agency management system<\/p><h1 id="agency-preview-title">OpenAMS<\/h1>/);
 assert.ok(overview.includes(OPENAMS_PREVIEW.description.replace(/'/g, "&#x27;")));
 for (const highlight of OPENAMS_PREVIEW.highlights) assert.ok(overview.includes(highlight), highlight);

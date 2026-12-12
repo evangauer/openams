@@ -19,7 +19,7 @@ export type PreviewVisual =
 
 export type PreviewLink = { label: string; url: string };
 
-/** The frame shows its page after it loads, or after this long in any case. */
+/** Remove the loading mark even if the embedded page never fires load. */
 const EMBED_REVEAL_MS = 8_000;
 
 /** How long the pointer rests on a tool before the overview shows it, so passing over one doesn't. */
@@ -45,7 +45,7 @@ export function ActivationButton({ open }: { open: () => Promise<void> }) {
 
 /**
  * A public page in a sandboxed frame. OpenAMS sends it nothing: no assertion, no messages,
- * no referrer. A quiet placeholder holds its place until it loads.
+ * no referrer. Only the selected preview mounts. Let its first paint show immediately.
  */
 function PreviewEmbed({ url, title, icon: Icon, tour }: { url: string; title: string; icon: LucideIcon; tour?: boolean }) {
   const [loaded, setLoaded] = useState(false);
@@ -55,7 +55,7 @@ function PreviewEmbed({ url, title, icon: Icon, tour }: { url: string; title: st
   }, []);
   return (
     <div className="agency-preview-frame" data-loaded={loaded ? "" : undefined}>
-      <iframe src={url} title={title} allowFullScreen loading="lazy" referrerPolicy="no-referrer"
+      <iframe src={url} title={title} allowFullScreen loading="eager" referrerPolicy="no-referrer"
         sandbox={tour ? "allow-scripts allow-same-origin" : "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"}
         onLoad={() => setLoaded(true)} />
       {!loaded && <span className="agency-preview-placeholder" aria-hidden="true"><Icon size={28} /></span>}
@@ -252,7 +252,7 @@ export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: 
   );
 
   return (
-    <FeaturePreview eyebrow={OPENAMS_PREVIEW.tagline} label="OpenAMS" icon={Layers3}
+    <FeaturePreview eyebrow={OPENAMS_PREVIEW.tagline} label="OpenAMS" icon={Layers3} logo="/brand/openams-mark.svg"
       description={OPENAMS_PREVIEW.description} highlights={OPENAMS_PREVIEW.highlights} activate={activate}
       demo={demoUrl ? { label: "Try the live demo", url: demoUrl } : undefined}
       visual={showTour && tourUrl ? { kind: "tour", url: tourUrl, title: "OpenAMS overview" } : {

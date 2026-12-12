@@ -41,6 +41,16 @@ or referrer. The frame uses 16:9 on wide screens and 9:16 on phones. The walkthr
 allow the workspace origin to frame it. Select a tool under the frame for screenshots,
 then Overview to return. Without a valid setting, screenshots work as before.
 
+For public preview servers that sleep between visits, the optional server setting
+`AMS_PREVIEW_WARMUP_URLS` accepts a JSON array of up to three exact HTTPS URLs, for
+example `["https://media.example/tour"]`. List only public pages you operate. A visit
+to the hosted workspace starts an anonymous HEAD in parallel with rendering for each
+listed URL that is still the configured overview or a registered preview. Use canonical
+URLs on the default port without credentials, parameters or fragments. No request headers
+from the visitor are copied. No redirects are followed. Each server process waits five
+minutes before another successful check, or 30 seconds after failure. Idle deployments
+make no periodic requests. Leave unset to disable this behavior.
+
 An entry may set `icon`, the sidebar icon: one of `blocks` (the default), `store`,
 `sparkles`, `map-pin`, `megaphone`, `badge-check`, `calculator`, `chart-column`, `mail`
 or `phone`. It may set `logo`, shown in place of the icon wherever the app appears (the
@@ -305,3 +315,19 @@ apps you trust with that information.
 The `email` claim is the person's verified sign-in email. OpenAMS requires a verified
 email when issuing a session cookie and when validating a session (the session exchange
 and session verification in [identity.ts](../apps/api/src/firebase/identity.ts)).
+
+## Introduce an app at sign-in
+
+A deployment can set `AMS_SIGN_IN_APPS` to a JSON array of up to two public descriptions.
+Each entry has the registered `id`, a `summary` of at most 48 characters and, optionally,
+a sign-in `title` (60 characters) and `lead` (160 characters). Only registered apps with
+entry links or a preview can appear. Marks come from the current app
+list. Set an optional `brandName` (up to 48 characters) when the product name differs
+from its workspace label. `lettering` can be `dm-sans` or `dm-serif-display` to match
+a typographic wordmark. The light version can use the registered preview accent. The title and lead apply only when following an enabled entry link to that app.
+An absent or invalid setting leaves the standard welcome in place. This setting is
+public display text and has no effect on access.
+
+```json
+[{"id":"directory","summary":"Profiles and contacts","title":"Open your directory","lead":"Use your directory email."}]
+```

@@ -40,7 +40,7 @@ html[data-theme="brand"] {
   --s-dark-line: #3a3e47;
   --s-on-dark-accent: #f8d04a;
   --s-promo-from: #2a2d34;
-  --s-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%2316181d'/%3E%3Crect x='28.5' y='16' width='17' height='32' rx='1.5' fill='%23f7cc2e'/%3E%3Cpath d='M28.5 16 19.5 12.8V51.2L28.5 48Z' fill='%23f6f5f1' stroke='%23f6f5f1' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --s-mark: url("/brand/openams-mark.svg");
 }
 
 /* Desert dusk. After a desert sunset: dusk purple, sunset orange, the sun's gold, cactus teal */
@@ -292,6 +292,22 @@ html[data-theme="brand"] .agency-mark {
   background: var(--s-mark) center / cover no-repeat !important;
   color: transparent;
   box-shadow: none !important;
+}
+html[data-theme="brand"] .agency-sidebar .agency-brand .agency-mark,
+html[data-theme="brand"] .agency-free-topbar .agency-mark {
+  border-radius: 0;
+  background-size: contain !important;
+}
+.agency-brand-name {
+  display: block;
+  width: auto;
+  height: clamp(21px, 2.15vw, 26px);
+}
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-brand-name {
+  content: url("/brand/openams-wordmark-inverse.svg");
+}
+html[data-theme="brand"][data-scheme="twilight"] .agency-sidebar .agency-brand .agency-mark {
+  --s-mark: url("/brand/openams-mark-inverse.svg");
 }
 html[data-theme="brand"] .agency-mark svg {
   visibility: hidden;
