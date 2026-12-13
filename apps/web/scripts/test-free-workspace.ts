@@ -193,6 +193,17 @@ for (const invalid of ["bad json", [entry, entry], [{ ...entry, id: "wrong" }], 
 }
 const configured = JSON.stringify([entry]);
 assert.deepEqual(withPreviewPages([noVideo, richApp], configured), [noVideo, richApp]);
+// A host can show the walkthrough before it has a form. Keep its button local to
+// the disclosure and never infer sharing, activation or an external signup link.
+const film = { ...interestApp, preview: { ...interestApp.preview, interest: undefined } };
+const [filmPage] = withPreviewPages([film], configured);
+assert.deepEqual(filmPage, { ...film, page });
+for (const activate of [undefined, action]) {
+  const markup = renderToStaticMarkup(createElement(AppPreview, { app: filmPage!, activate }));
+  assert.match(markup, /Work together.*Explore features.*<iframe [^>]+allow="autoplay".*Explore Sample app.*How do I start/);
+  assert.equal(markup.match(/<iframe/g)?.length, 1);
+  assert.doesNotMatch(markup, /Activate OpenAMS|interested|Shares your name|interest\.example|Explore the tools/);
+}
 const [enhanced] = withPreviewPages(registered, configured);
 assert.deepEqual(enhanced, { ...interestApp, page });
 const landing = renderToStaticMarkup(createElement(AppPreview, { app: enhanced!, activate: action }));

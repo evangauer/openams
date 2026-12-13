@@ -138,11 +138,12 @@ function PreviewBody({ description, highlights }: { description: string; highlig
 }
 
 /** Keep the player mounted while the person reads more or opens an interest dialog. */
-function PreviewOverview({ label, icon: Icon, logo, player, interest, page, children }: {
+function PreviewOverview({ label, icon: Icon, logo, player, interest, page, exploreLabel = "Explore features", children }: {
   label: string;
   icon: LucideIcon;
   logo?: string;
   player: ReactNode;
+  exploreLabel?: string;
   page?: OverviewPage;
   interest?: PreviewActionsProps["interest"];
   children: ReactNode;
@@ -159,7 +160,7 @@ function PreviewOverview({ label, icon: Icon, logo, player, interest, page, chil
     <section className="agency-preview agency-overview" aria-labelledby="agency-preview-title" data-visual="tour">
       <div className="agency-overview-inner" data-interest={interest ? "" : undefined} data-page={page ? "" : undefined}>
         {page ? (
-          <OverviewHeader label={label} page={page} explore={explore}>
+          <OverviewHeader label={label} page={page} explore={explore} exploreLabel={exploreLabel}>
             {interest && <PreviewActions interest={interest} />}
           </OverviewHeader>
         ) : <h1 id="agency-preview-title" className="agency-visually-hidden">{label}</h1>}
@@ -189,7 +190,7 @@ function PreviewOverview({ label, icon: Icon, logo, player, interest, page, chil
  * A locked page in a pending agency's workspace: what it is, a few points, the way to unlock
  * it and what it looks like. A screenshot sits beside the copy; an app's own page (an embed,
  * often an animated tour) spans the width under it, so the tour is shown near full size. On a
- * phone the visual comes after the title. An embed with an interest action leads with the player.
+ * phone the visual comes after the title. An embed with a page or interest action leads with the player.
  */
 export function FeaturePreview({
   eyebrow = "Feature preview", label, description, highlights, icon: Icon, logo, group, activate, action, interest, demo, visual,
@@ -213,7 +214,7 @@ export function FeaturePreview({
   /** More of the page, under the preview. */
   children?: ReactNode;
 }) {
-  if (visual?.kind === "embed" && interest && !back && !visualFooter) {
+  if (visual?.kind === "embed" && (interest || page) && !action && !back && !visualFooter) {
     return (
       <PreviewOverview label={label} icon={Icon} logo={logo} interest={interest} page={page}
         player={<PreviewEmbed key={visual.url} url={visual.url} title={visual.title} icon={Icon} autoplay={!!page} />}>
@@ -335,7 +336,7 @@ export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: 
   const demo = demoUrl ? { label: "Try the live demo", url: demoUrl } : undefined;
   if (tourUrl) {
     return (
-      <PreviewOverview label="OpenAMS" icon={Layers3} page={openAmsPage}
+      <PreviewOverview label="OpenAMS" icon={Layers3} page={openAmsPage} exploreLabel="Explore the tools"
         player={<PreviewEmbed url={tourUrl} title="OpenAMS overview" icon={Layers3} tour />}>
         <PreviewActions activate={activate} demo={demo} />
         {tools.length > 0 && (

@@ -82,10 +82,11 @@ function AgencyLocations({ places }: { places: Place[] }) {
   );
 }
 
-export function OverviewHeader({ label, page, explore, children }: {
+export function OverviewHeader({ label, page, explore, exploreLabel, children }: {
   label: string;
   page: OverviewPage;
   explore: () => void;
+  exploreLabel: string;
   children: ReactNode;
 }) {
   return (
@@ -100,7 +101,7 @@ export function OverviewHeader({ label, page, explore, children }: {
       </div>
       {children || (
         <button type="button" className="agency-button primary" onClick={explore}>
-          Explore the tools <ArrowDown size={16} aria-hidden="true" />
+          {exploreLabel} <ArrowDown size={16} aria-hidden="true" />
         </button>
       )}
     </header>

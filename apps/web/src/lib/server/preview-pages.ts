@@ -24,7 +24,8 @@ export function withPreviewPages(apps: ConnectedApp[], value = process.env.AMS_P
     const entries = pages.parse(JSON.parse(value));
     if (new Set(entries.map(row => row.id)).size !== entries.length) return apps;
     return apps.map(app => {
-      if (!app.preview?.embedUrl || !app.preview.interest) return app;
+      // Preserve the existing link layout for apps with a direct action.
+      if (!app.preview?.embedUrl || app.preview.action) return app;
       const entry = entries.find(item => item.id === app.id && item.label === app.label);
       return entry ? { ...app, page: entry.page } : app;
     });

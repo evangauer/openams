@@ -271,9 +271,11 @@ share your identity with it.
 
 ### Optional preview pages
 
-Set `AMS_PREVIEW_PAGES` on the web service to give an app with a walkthrough and an
-interest button a short introduction above its video. The interest action and sharing
-notice move into the introduction. The page can show places where agencies use
+Set `AMS_PREVIEW_PAGES` on the web service to add an introduction above an app’s
+walkthrough. If the app offers an interest form, its button and sharing notice appear
+in the introduction. Otherwise, Explore features opens the details below the video
+without sharing a user’s information. Apps with a direct action keep their existing
+link layout. The page can show places where agencies use
 the product, attributed quotes and answers to common questions. Up to five badges
 appear at once. Longer lists rotate one badge at a time. Screen readers and visitors
 who prefer reduced motion get the full list without animation.
