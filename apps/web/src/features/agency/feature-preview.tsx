@@ -1,8 +1,9 @@
 "use client";
 
+import type { PreviewApp } from "@/lib/server/preview-pages";
 import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, CirclePlay, Layers3, type LucideIcon } from "lucide-react";
-import type { ConnectedApp } from "@/lib/connected-apps";
+import { OverviewHeader, OverviewInfo, openAmsPage, type OverviewPage } from "./overview-page";
 import { appIcon } from "./app-icon";
 import { InterestDialog, interestShareNote } from "./app-interest";
 import {
@@ -134,21 +135,34 @@ function PreviewBody({ description, highlights }: { description: string; highlig
 }
 
 /** Keep the player mounted while the person reads more or opens an interest dialog. */
-function PreviewOverview({ label, icon: Icon, logo, player, interest, children }: {
+function PreviewOverview({ label, icon: Icon, logo, player, interest, page, children }: {
   label: string;
   icon: LucideIcon;
   logo?: string;
   player: ReactNode;
+  page?: OverviewPage;
   interest?: PreviewActionsProps["interest"];
   children: ReactNode;
 }) {
+  const details = useRef<HTMLDetailsElement>(null);
+  function explore() {
+    const panel = details.current;
+    if (!panel) return;
+    panel.open = true;
+    panel.querySelector("summary")?.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: "start" });
+  }
   return (
     <section className="agency-preview agency-overview" aria-labelledby="agency-preview-title" data-visual="tour">
-      <h1 id="agency-preview-title" className="agency-visually-hidden">{label}</h1>
-      <div className="agency-overview-inner" data-interest={interest ? "" : undefined}>
+      <div className="agency-overview-inner" data-interest={interest ? "" : undefined} data-page={page ? "" : undefined}>
+        {page ? (
+          <OverviewHeader label={label} page={page} explore={explore}>
+            {interest && <PreviewActions interest={interest} />}
+          </OverviewHeader>
+        ) : <h1 id="agency-preview-title" className="agency-visually-hidden">{label}</h1>}
         {player}
         {interest && <PreviewActions interest={interest} />}
-        <details className="agency-overview-details" onToggle={({ currentTarget }) => {
+        <details ref={details} className="agency-overview-details" onToggle={({ currentTarget }) => {
           // A phone may have room for the summary alone below the film.
           if (currentTarget.open && currentTarget.getBoundingClientRect().top > window.innerHeight / 2) {
             currentTarget.scrollIntoView({ block: "start" });
@@ -162,6 +176,7 @@ function PreviewOverview({ label, icon: Icon, logo, player, interest, children }
           </summary>
           <div className="agency-overview-content">{children}</div>
         </details>
+        {page && <OverviewInfo label={label} page={page} />}
       </div>
     </section>
   );
@@ -175,7 +190,7 @@ function PreviewOverview({ label, icon: Icon, logo, player, interest, children }
  */
 export function FeaturePreview({
   eyebrow = "Feature preview", label, description, highlights, icon: Icon, logo, group, activate, action, interest, demo, visual,
-  visualFooter, back, children,
+  visualFooter, back, children, page,
 }: PreviewActionsProps & {
   eyebrow?: string;
   label: string;
@@ -187,6 +202,7 @@ export function FeaturePreview({
   /** An OpenAMS tool's family, which colors its icon. */
   group?: ToolGroup;
   visual?: PreviewVisual;
+  page?: OverviewPage;
   /** Under the visual, in its column. */
   visualFooter?: ReactNode;
   /** A way back to the page this one was opened from, above the title. */
@@ -196,7 +212,7 @@ export function FeaturePreview({
 }) {
   if (visual?.kind === "embed" && interest && !back && !visualFooter) {
     return (
-      <PreviewOverview label={label} icon={Icon} logo={logo} interest={interest}
+      <PreviewOverview label={label} icon={Icon} logo={logo} interest={interest} page={page}
         player={<PreviewEmbed key={visual.url} url={visual.url} title={visual.title} icon={Icon} />}>
         <PreviewBody description={description} highlights={highlights} />
         {demo && <PreviewDemo {...demo} />}
@@ -238,12 +254,12 @@ export function FeaturePreview({
 }
 
 /** A registered app this person can't open, as its preview describes it (docs/connected-apps.md). */
-export function AppPreview({ app, activate }: { app: ConnectedApp; activate?: () => Promise<void> }) {
+export function AppPreview({ app, activate }: { app: PreviewApp; activate?: () => Promise<void> }) {
   const preview = app.preview!;
   const [interested, setInterested] = useState(false);
   return (
     <>
-      <FeaturePreview eyebrow={preview.tagline ?? "App preview"} label={app.label} icon={appIcon(app)} logo={app.logo}
+      <FeaturePreview eyebrow={preview.tagline ?? "App preview"} label={app.label} icon={appIcon(app)} logo={app.logo} page={app.page}
         description={preview.description} highlights={preview.highlights} activate={activate} action={preview.action}
         interest={preview.interest ? {
           label: preview.interest.label, note: interestShareNote(app.label), onOpen: () => setInterested(true),
@@ -316,9 +332,8 @@ export function OpenAmsPreview({ tools, openTool, activate, demoUrl, tourUrl }: 
   const demo = demoUrl ? { label: "Try the live demo", url: demoUrl } : undefined;
   if (tourUrl) {
     return (
-      <PreviewOverview label="OpenAMS" icon={Layers3}
+      <PreviewOverview label="OpenAMS" icon={Layers3} page={openAmsPage}
         player={<PreviewEmbed url={tourUrl} title="OpenAMS overview" icon={Layers3} tour />}>
-        <p className="agency-preview-description">Keep client records, policies and renewals together for your whole team.</p>
         <PreviewActions activate={activate} demo={demo} />
         {tools.length > 0 && (
           <div className="agency-preview-tools">

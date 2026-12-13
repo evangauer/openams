@@ -1159,6 +1159,306 @@ html .agency-app .agency-overview-content .agency-preview-tools li > button {
   }
 }
 
+/* Product introductions share the player and actions with the compact preview.
+   Keep the headline, proof and answers in the page flow, outside the film. */
+.agency-overview-inner[data-page] {
+  --overview-ink: var(--s-ink, var(--agency-ink, #16181d));
+  --overview-muted: var(--s-subtle, var(--agency-muted, #536259));
+  --overview-line: var(--s-line-strong, var(--agency-line, #d6d3ce));
+  --overview-tone: #6648a3;
+  max-width: clamp(540px, calc((100svh - 255px) * 16 / 9), 920px);
+  width: 100%;
+  gap: 20px;
+  color: var(--overview-ink);
+  padding-bottom: 28px;
+}
+
+.agency-overview-inner[data-page][data-interest] {
+  --overview-tone: #ad4128;
+}
+
+.agency-overview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.agency-overview-head > div:first-child {
+  min-width: 0;
+}
+
+.agency-overview-head #agency-preview-title {
+  font: inherit;
+  font-size: clamp(36px, 5.6cqi, 54px);
+  font-weight: 700;
+  line-height: 1.02;
+  letter-spacing: -.052em;
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.agency-overview-head h1 > span:last-child {
+  display: block;
+  color: var(--overview-tone);
+}
+
+.agency-overview-head p,
+.agency-overview-places {
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--overview-muted);
+  margin: 12px 0 0;
+}
+
+.agency-overview-places {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.agency-overview-place,
+.agency-overview-places strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  color: var(--overview-ink);
+}
+
+.agency-overview-place {
+  min-width: 7.4em;
+  animation: agency-place-in .28s ease-out;
+}
+
+.agency-overview-place > span {
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 24px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--overview-tone);
+  background: color-mix(in srgb, var(--overview-tone) 10%, transparent);
+}
+
+@keyframes agency-place-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agency-overview-place { animation: none; }
+}
+
+html .agency-app .agency-overview-places button {
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  color: var(--overview-muted);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 50%;
+}
+
+html .agency-app .agency-overview-places button:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.agency-overview-head > .agency-feature-preview-actions {
+  grid-area: auto;
+  flex: 0 0 225px;
+  display: grid;
+  justify-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  text-align: center;
+}
+
+html .agency-app .agency-overview-head .agency-button {
+  min-height: 46px;
+  min-width: 174px;
+  justify-content: center;
+  overflow-wrap: anywhere;
+}
+
+.agency-overview-head .agency-interest-note {
+  line-height: 1.4;
+  margin: 0;
+}
+
+.agency-overview-info {
+  display: grid;
+  gap: 42px;
+  margin-top: 20px;
+}
+
+.agency-overview-voices {
+  display: flex;
+  align-items: stretch;
+}
+
+.agency-overview-voices figure {
+  flex: 1;
+  margin: 0;
+  display: grid;
+  gap: 14px;
+  align-content: space-between;
+  padding: 0 28px 0 0;
+}
+
+.agency-overview-voices figure + figure {
+  padding: 0 0 0 28px;
+  border-left: 1px solid var(--overview-line);
+}
+
+.agency-overview-voices blockquote {
+  font-size: clamp(21px, 2.8cqi, 25px);
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -.03em;
+  margin: 0;
+  text-wrap: balance;
+}
+
+.agency-overview-voices blockquote::first-letter {
+  color: var(--overview-tone);
+}
+
+.agency-overview-voices figcaption {
+  font-size: 14px;
+  color: var(--overview-muted);
+}
+
+html .agency-app .agency-overview-faq h2 {
+  margin: 0 0 16px;
+  font-size: clamp(23px, 3cqi, 28px);
+  font-weight: 650;
+  letter-spacing: -.035em;
+  line-height: 1.15;
+}
+
+.agency-overview-faq details {
+  border-top: 1px solid var(--overview-line);
+}
+
+.agency-overview-faq details:last-child {
+  border-bottom: 1px solid var(--overview-line);
+}
+
+.agency-overview-faq summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  padding: 14px 0;
+  gap: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.agency-overview-faq summary::-webkit-details-marker { display: none; }
+.agency-overview-faq summary svg { flex: none; }
+.agency-overview-faq details[open] summary svg { transform: rotate(45deg); }
+
+.agency-overview-faq p {
+  color: var(--overview-muted);
+  margin: 0 24px 18px 0;
+  line-height: 1.55;
+  max-width: 65ch;
+}
+
+@container (max-width: 640px) {
+  .agency-overview-inner[data-page] {
+    max-width: 100%;
+    gap: 16px;
+  }
+
+  .agency-overview-head {
+    text-align: center;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .agency-overview-head #agency-preview-title {
+    font-size: clamp(30px, 9.5cqi, 40px);
+  }
+
+  .agency-overview-head > .agency-feature-preview-actions {
+    flex: auto;
+    width: 100%;
+  }
+
+  .agency-overview-head p,
+  .agency-overview-places {
+    font-size: 15px;
+    margin-top: 6px;
+    justify-content: center;
+  }
+
+  .agency-overview-inner .agency-interest-note {
+    font-size: 13px;
+    margin: 0;
+    text-wrap: balance;
+  }
+
+  .agency-overview-voices {
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  .agency-overview-voices figure,
+  .agency-overview-voices figure + figure {
+    border: 0;
+    padding: 0;
+    gap: 8px;
+  }
+
+  .agency-overview-info {
+    margin-top: 12px;
+    gap: 32px;
+  }
+}
+
+@media (min-height: 481px) {
+  @container (max-width: 520px) {
+    .agency-overview-inner[data-page] > .agency-preview-frame {
+      width: clamp(min(212px, 100%), calc((100svh - 300px) * 9 / 16), 100%);
+      justify-self: center;
+    }
+  }
+}
+
+@container (max-width: 320px) {
+  .agency-overview-places { font-size: 13px; gap: 4px; }
+  .agency-overview-head { gap: 6px; }
+  .agency-overview-places { margin-top: 2px; }
+}
+
+@media (max-height: 480px) {
+  @container (min-width: 480px) {
+    .agency-overview-inner[data-page] { max-width: 670px; gap: 10px; }
+    .agency-overview-head { flex-direction: row; text-align: left; gap: 12px; }
+    .agency-overview-head #agency-preview-title { font-size: 29px; }
+    .agency-overview-head > .agency-feature-preview-actions { flex: 0 0 184px; }
+    .agency-overview-places { font-size: 13px; justify-content: flex-start; margin-top: 0; }
+    .agency-overview-inner[data-page] > .agency-preview-frame {
+      width: clamp(280px, calc((100svh - 195px) * 16 / 9), 100%);
+      justify-self: center;
+    }
+  }
+}
+
+html[data-scheme="twilight"] .agency-overview-inner[data-page] { --overview-tone: #d4baff; }
+html[data-scheme="twilight"] .agency-overview-inner[data-page][data-interest] { --overview-tone: #ffa88b; }
+
 /* Stacked at a middle width: a little taller than 16:10, so a tour that fits itself to the
    frame stays readable. */
 .agency-preview[data-visual="embed"] .agency-preview-frame iframe {

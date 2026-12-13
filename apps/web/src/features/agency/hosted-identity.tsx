@@ -1,6 +1,7 @@
 "use client";
 // Hosted sign-in (AMS_AUTH_MODE=firebase): email link → server session cookie, then
 // create an agency or accept an invitation, then the existing workspace.
+import type { PreviewApp } from "@/lib/server/preview-pages";
 import {
   Fragment,
   useCallback,
@@ -1403,7 +1404,7 @@ const NO_CONNECTED_APPS: ConnectedApp[] = [];
 export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, signup, tourUrl }: {
   welcomeApps?: SignInApp[];
   tourUrl?: string;
-  connectedApps?: ConnectedApp[];
+  connectedApps?: PreviewApp[];
   /** This deployment's sign-up mode (AMS_SIGNUP), known before anyone signs in. */
   signup?: IdentityMe["signup"];
 } = {}) {

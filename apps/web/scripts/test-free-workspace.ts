@@ -5,6 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Home } from "lucide-react";
 import { parseConnectedApps } from "@openams/contracts/connected-apps";
+import { withPreviewPages } from "../src/lib/server/preview-pages";
 import { freeWorkspaceRoute } from "../src/features/agency/free-workspace-model";
 import type { IdentityMe } from "../src/features/agency/identity-model";
 
@@ -173,6 +174,36 @@ const noVideoPreview = renderToStaticMarkup(createElement(AppPreview, { app: noV
 assert.match(noVideoPreview, /I&#x27;m interested.*Shares your name, email, agency and role with Sample app\./);
 assert.doesNotMatch(noVideoPreview, /<iframe|<details|Activate OpenAMS/);
 
+// Only matching, opt-in app previews receive extra copy. It cannot provide a new action or URL.
+const page = {
+  heading: "Work together.", emphasis: "Stay organized.",
+  places: [{ code: "A", name: "Sample City" }, { code: "B", name: "Example Town" }],
+  quotes: [{ quote: "A useful example.", attribution: "Sample agency" }],
+  questions: [{ question: "How do I start?", answer: "Watch the sample tour." }],
+};
+const entry = { id: interestApp.id, label: interestApp.label, page };
+const registered = [interestApp];
+for (const invalid of ["bad json", [entry, entry], [{ ...entry, id: "wrong" }], [{ ...entry, label: "Other" }],
+  [{ ...entry, page: { ...page, url: "https://unrelated.example" } }],
+  [{ ...entry, page: { ...page, questions: [] } }], [{ ...entry, page: { ...page, heading: "x".repeat(57) } }]]) {
+  assert.deepEqual(withPreviewPages(registered, typeof invalid === "string" ? invalid : JSON.stringify(invalid)), registered);
+}
+const configured = JSON.stringify([entry]);
+assert.deepEqual(withPreviewPages([noVideo, richApp], configured), [noVideo, richApp]);
+const [enhanced] = withPreviewPages(registered, configured);
+assert.deepEqual(enhanced, { ...interestApp, page });
+const landing = renderToStaticMarkup(createElement(AppPreview, { app: enhanced!, activate: action }));
+assert.match(landing, /Work together\..*Stay organized\..*Used by agencies in.*Sample City, Example Town/);
+assert.equal(landing.match(/<iframe/g)?.length, 1);
+assert.equal(landing.match(/I&#x27;m interested/g)?.length, 2);
+const notices = [...landing.matchAll(/aria-describedby="([^"]+)">I&#x27;m interested/g)].map(match => match[1]);
+assert.equal(new Set(notices).size, 2);
+for (const id of notices) assert.ok(landing.includes('id="' + id + '" class="agency-preview-note agency-interest-note"'));
+assert.ok(landing.indexOf("I&#x27;m interested") < landing.indexOf("<iframe"));
+assert.ok(landing.indexOf("</iframe>") < landing.lastIndexOf("I&#x27;m interested"));
+assert.match(landing, /Explore Sample app.*<blockquote>“A useful example\.”<\/blockquote>.*Sample agency.*Questions about Sample app.*How do I start\?.*Watch the sample tour\./);
+assert.doesNotMatch(landing, /Activate OpenAMS|interest\.example/);
+
 // OpenAMS's own tools: a screenshot, a few points, activation, and "Try it live" in the demo.
 assert.deepEqual(Object.keys(TOOL_PREVIEWS).sort(), ["accounts", "audit", "certificates", "claims", "documents", "financials",
   "forms", "home", "inbox", "policies", "policychanges", "renewals", "reports", "services", "tasks"]);
@@ -223,7 +254,9 @@ assert.match(withTour, /referrerPolicy="no-referrer" sandbox="allow-scripts allo
 // The tour is always visible. Expanding the details is optional and never replaces the player.
 const checkTour = (html: string) => {
   assert.equal(html.match(/<iframe /g)?.length, 1);
-  assert.match(html, /<h1 id="agency-preview-title" class="agency-visually-hidden">OpenAMS<\/h1>/);
+  assert.match(html, /<h1 id="agency-preview-title">.*Your agency\..*One workspace\..*<\/h1>/);
+  assert.match(html, /Explore the tools.*<iframe.*Explore OpenAMS.*Questions about OpenAMS/);
+  assert.equal(html.match(/<details>/g)?.length, 2);
   assert.doesNotMatch(html, /agency-preview-pills|agency-preview-highlights|<figure|\/previews\/|aria-pressed=|interest-note/);
   assert.ok(html.indexOf("</iframe>") < html.indexOf("<details"));
   assert.match(html, /<details class="agency-overview-details"><summary>.*Explore OpenAMS.*<\/summary>/);
@@ -231,7 +264,7 @@ const checkTour = (html: string) => {
   assert.match(details, /<ul class="agency-preview-more" aria-label="Agency tools">/);
   for (const { label } of tools) assert.equal(details.split(`<strong>${label}</strong>`).length, 2);
   assert.match(details, /href="https:\/\/video\.example\/tour" target="_blank" rel="noopener noreferrer"/);
-  assert.doesNotMatch(html.replace(details, ""), /<button|<a |agency-feature-preview-actions|agency-preview-tools/);
+  assert.doesNotMatch(html.replace(details, ""), /Activate OpenAMS|<a |agency-feature-preview-actions|agency-preview-tools/);
   return details;
 };
 assert.match(checkTour(withTour), /Ask your agency&#x27;s administrator/);

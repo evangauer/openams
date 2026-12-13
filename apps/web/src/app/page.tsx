@@ -7,6 +7,7 @@ import {
   signupMode,
 } from "@/lib/server/ams-context";
 import { connectedAppSettings } from "@/lib/server/connected-apps";
+import { withPreviewPages } from "@/lib/server/preview-pages";
 import { signInApps } from "@/lib/server/sign-in-apps";
 import { warmPreviews } from "@/lib/server/preview-warmup";
 import { overviewTour } from "@/lib/server/overview-tour";
@@ -25,7 +26,7 @@ export default async function AgencyPage() {
     // Dispatch in parallel with rendering. A slow or missing preview cannot delay sign-in.
     if (configured && process.env.AMS_PREVIEW_WARMUP_URLS) after(warmPreviews(tourUrl, apps));
     return configured ? (
-      <HostedAgency connectedApps={apps} welcomeApps={signInApps(apps)} signup={signupMode()} tourUrl={tourUrl} />
+      <HostedAgency connectedApps={withPreviewPages(apps)} welcomeApps={signInApps(apps)} signup={signupMode()} tourUrl={tourUrl} />
     ) : (
       <main className="setup-notice">
         <h1>OpenAMS sign-in isn&apos;t configured</h1>

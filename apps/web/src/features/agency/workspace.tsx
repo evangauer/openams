@@ -1,5 +1,6 @@
 "use client";
 
+import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
 import { AgencyAvatar } from "./agency-switcher";
 import { ConnectedAppPage } from "./connected-app-page";
@@ -236,7 +237,7 @@ export function FreeAgencyWorkspace({
   membership: IdentityMembership;
   apps: ConnectedApp[];
   /** Registered apps this person can't open that asked to be previewed. */
-  lockedApps?: ConnectedApp[];
+  lockedApps?: PreviewApp[];
   switcher: ReactNode;
   activate?: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -408,7 +409,7 @@ export function AgencyWorkspace({
   previewApps = [],
 }: {
   connectedApps?: ConnectedApp[];
-  previewApps?: ConnectedApp[];
+  previewApps?: PreviewApp[];
   local: boolean;
   /**
    * The public demo (AMS_PREVIEW=public): no roles to choose; each browser gets a private

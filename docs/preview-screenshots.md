@@ -1,8 +1,10 @@
 # Preview screenshots
 
 When an agency has `pending` core access, its OpenAMS card opens the overview.
-If an overview film is configured, the player appears first. Expand **Explore
-OpenAMS** to see the tools and any available demo or activation options.
+If an overview film is configured, the player appears below a short introduction.
+Choose **Explore the tools** or expand **Explore OpenAMS** for the tool previews
+and any available demo or activation options. The questions beneath the tour open
+independently.
 The overview leaves the player mounted and loads no tool screenshots.
 
 Without a film, the overview shows the screenshot of whichever tool the pointer

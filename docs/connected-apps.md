@@ -36,9 +36,10 @@ The option's earlier name, `availableWithoutPlan`, is still accepted and read ba
 
 Optionally set `AMS_OVERVIEW_URL` at runtime to the public HTTPS address of a walkthrough
 on a separate origin from `AMS_APP_URL`. Leave out credentials, query parameters and fragments.
-The overview then opens with this page in a sandboxed frame. It receives no sign-in message
+The overview then shows the introduction and a sandboxed player. It receives no sign-in message
 or referrer. The frame uses 16:9 on wide screens and 9:16 on phones. The walkthrough must
-allow the workspace origin to frame it. Expand **Explore OpenAMS** for the tool previews,
+allow the workspace origin to frame it. Choose **Explore the tools** above the player or
+expand **Explore OpenAMS** below it to see the tool previews,
 the optional demo and any activation options available to you. Opening and closing this
 section keeps the player in place. Without a valid setting, the overview uses screenshots.
 
@@ -268,7 +269,37 @@ Expand **Explore [app name]** for the description, highlights and optional demo 
 Watching the walkthrough or reading these details does not load the interest form or
 share your identity with it.
 
-The URL follows the `embedUrl` rules, and its origin may be neither the workspace's nor the
+### Optional preview pages
+
+Set `AMS_PREVIEW_PAGES` on the web service to give an app with a walkthrough and an
+interest button a short introduction above its video. The same interest action and
+sharing notice appear above and below the video. The page can show a list of places
+where agencies use the product, attributed quotes and answers to common questions.
+
+```json
+[{
+  "id": "sample-app",
+  "label": "Sample app",
+  "page": {
+    "heading": "Capture a request.",
+    "emphasis": "Assign it once.",
+    "places": [{ "code": "SC", "name": "Sample City" }],
+    "quotes": [{ "quote": "A useful example.", "attribution": "Fictional agency" }],
+    "questions": [{ "question": "How can I try it?", "answer": "Watch the sample tour." }]
+  }
+}]
+```
+
+All text is public and rendered as plain text. Include only approved copy. Omit
+`places` or `quotes` when there is no verified material. A page requires a matching
+app ID and label, two headline parts, and one to four questions. It supports up to
+twelve places and two quotes. The setting accepts up to four distinct apps. Invalid
+configuration leaves the normal previews in place. This setting cannot add an app,
+change access or set any URL.
+
+### Interest form
+
+The `interest.url` follows the `embedUrl` rules, and its origin may be neither the workspace's nor the
 app's own `url` origin, so an assertion for the page can never pass for one that launches the
 app.
 
