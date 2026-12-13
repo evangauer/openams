@@ -272,9 +272,13 @@ share your identity with it.
 ### Optional preview pages
 
 Set `AMS_PREVIEW_PAGES` on the web service to give an app with a walkthrough and an
-interest button a short introduction above its video. The same interest action and
-sharing notice appear above and below the video. The page can show a list of places
-where agencies use the product, attributed quotes and answers to common questions.
+interest button a short introduction above its video. The interest action and sharing
+notice move into the introduction. The page can show a static list of places where
+agencies use the product, attributed quotes and answers to common questions.
+
+The workspace allows autoplay in this video frame and the OpenAMS tour. The
+player should start muted, respect reduced motion and keep a play button available
+if the browser prevents playback. The interest form has no autoplay permission.
 
 ```json
 [{
@@ -284,7 +288,7 @@ where agencies use the product, attributed quotes and answers to common question
     "heading": "Capture a request.",
     "emphasis": "Assign it once.",
     "places": [{ "code": "SC", "name": "Sample City" }],
-    "quotes": [{ "quote": "A useful example.", "attribution": "Fictional agency" }],
+    "quotes": [{ "quote": "A useful example.", "attribution": "Fictional agency", "place": "SC" }],
     "questions": [{ "question": "How can I try it?", "answer": "Watch the sample tour." }]
   }
 }]
@@ -293,7 +297,9 @@ where agencies use the product, attributed quotes and answers to common question
 All text is public and rendered as plain text. Include only approved copy. Omit
 `places` or `quotes` when there is no verified material. A page requires a matching
 app ID and label, two headline parts, and one to four questions. It supports up to
-twelve places and two quotes. The setting accepts up to four distinct apps. Invalid
+twelve places and two quotes. Each place needs a unique code. A quote can use
+`place` to reference a listed code and display its badge and full name beside the
+attribution. The setting accepts up to four distinct apps. Invalid
 configuration leaves the normal previews in place. This setting cannot add an app,
 change access or set any URL.
 

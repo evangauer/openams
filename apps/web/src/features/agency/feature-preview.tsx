@@ -47,7 +47,9 @@ export function ActivationButton({ open }: { open: () => Promise<void> }) {
  * A public page in a sandboxed frame. OpenAMS sends it nothing: no assertion, no messages,
  * no referrer. Only the selected preview mounts. Let its first paint show immediately.
  */
-function PreviewEmbed({ url, title, icon: Icon, tour }: { url: string; title: string; icon: LucideIcon; tour?: boolean }) {
+function PreviewEmbed({ url, title, icon: Icon, tour, autoplay }: {
+  url: string; title: string; icon: LucideIcon; tour?: boolean; autoplay?: boolean;
+}) {
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     const reveal = window.setTimeout(() => setLoaded(true), EMBED_REVEAL_MS);
@@ -57,6 +59,7 @@ function PreviewEmbed({ url, title, icon: Icon, tour }: { url: string; title: st
     <div className="agency-preview-frame" data-loaded={loaded ? "" : undefined}>
       <iframe src={url} title={title} allowFullScreen loading="eager" referrerPolicy="no-referrer"
         sandbox={tour ? "allow-scripts allow-same-origin" : "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"}
+        allow={tour || autoplay ? "autoplay" : undefined}
         onLoad={() => setLoaded(true)} />
       {!loaded && <span className="agency-preview-placeholder" aria-hidden="true"><Icon size={28} /></span>}
     </div>
@@ -161,7 +164,7 @@ function PreviewOverview({ label, icon: Icon, logo, player, interest, page, chil
           </OverviewHeader>
         ) : <h1 id="agency-preview-title" className="agency-visually-hidden">{label}</h1>}
         {player}
-        {interest && <PreviewActions interest={interest} />}
+        {interest && !page && <PreviewActions interest={interest} />}
         <details ref={details} className="agency-overview-details" onToggle={({ currentTarget }) => {
           // A phone may have room for the summary alone below the film.
           if (currentTarget.open && currentTarget.getBoundingClientRect().top > window.innerHeight / 2) {
@@ -213,7 +216,7 @@ export function FeaturePreview({
   if (visual?.kind === "embed" && interest && !back && !visualFooter) {
     return (
       <PreviewOverview label={label} icon={Icon} logo={logo} interest={interest} page={page}
-        player={<PreviewEmbed key={visual.url} url={visual.url} title={visual.title} icon={Icon} />}>
+        player={<PreviewEmbed key={visual.url} url={visual.url} title={visual.title} icon={Icon} autoplay={!!page} />}>
         <PreviewBody description={description} highlights={highlights} />
         {demo && <PreviewDemo {...demo} />}
         {children}

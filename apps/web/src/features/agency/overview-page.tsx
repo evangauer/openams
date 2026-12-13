@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { ArrowDown, Pause, Play, Plus } from "lucide-react";
+import type { ReactNode } from "react";
+import { ArrowDown, Plus } from "lucide-react";
 import type { PreviewPage } from "@/lib/server/preview-pages";
 
 export type OverviewPage = PreviewPage & { intro?: string };
@@ -22,42 +22,23 @@ export const openAmsPage: OverviewPage = {
   ],
 };
 
-function AgencyLocations({ places }: { places: NonNullable<PreviewPage["places"]> }) {
-  const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const [still, setStill] = useState(false);
+type Place = NonNullable<PreviewPage["places"]>[number];
 
-  useEffect(() => {
-    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const update = () => setStill(motion.matches);
-    update();
-    motion.addEventListener("change", update);
-    return () => motion.removeEventListener("change", update);
-  }, []);
-  useEffect(() => {
-    if (paused || still || places.length < 2) return;
-    const timer = window.setInterval(() => setIndex(i => (i + 1) % places.length), 3200);
-    return () => window.clearInterval(timer);
-  }, [paused, still, places.length]);
+function PlaceBadge({ place, index }: { place: Place; index: number }) {
+  return (
+    <span className="agency-overview-place" data-tone={index % 7} title={place.name} aria-hidden="true">
+      {place.code}
+    </span>
+  );
+}
 
-  const place = places[index % places.length]!;
-  const names = places.map(item => item.name).join(", ");
+function AgencyLocations({ places }: { places: Place[] }) {
   return (
     <div className="agency-overview-places">
-      <span>Used by agencies in</span>
-      <span className="agency-visually-hidden">{names}</span>
-      {still ? <strong aria-hidden="true">{names}</strong> : (
-        <>
-          <span className="agency-overview-place" aria-hidden="true" key={place.code}>
-            <span>{place.code}</span> {place.name}
-          </span>
-          {places.length > 1 && (
-            <button type="button" aria-label={paused ? "Resume locations" : "Pause locations"} onClick={() => setPaused(!paused)}>
-              {paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
-            </button>
-          )}
-        </>
-      )}
+      <span>Used by agencies<span className="agency-visually-hidden"> in {places.map(item => item.name).join(", ")}</span></span>
+      <span className="agency-overview-badges">
+        {places.map((place, index) => <PlaceBadge key={place.code} place={place} index={index} />)}
+      </span>
     </div>
   );
 }
@@ -92,12 +73,19 @@ export function OverviewInfo({ label, page }: { label: string; page: PreviewPage
     <div className="agency-overview-info">
       {page.quotes?.length ? (
         <section className="agency-overview-voices" aria-label="From agencies">
-          {page.quotes.map(({ quote, attribution }) => (
-            <figure key={quote}>
-              <blockquote>“{quote}”</blockquote>
-              <figcaption>{attribution}</figcaption>
-            </figure>
-          ))}
+          {page.quotes.map(({ quote, attribution, place }) => {
+            const index = page.places?.findIndex(item => item.code === place) ?? -1;
+            const location = page.places?.[index];
+            return (
+              <figure key={quote}>
+                <blockquote>“{quote}”</blockquote>
+                <figcaption>
+                  {location && <PlaceBadge place={location} index={index} />}
+                  <span>{location && <strong>{location.name}</strong>}{attribution}</span>
+                </figcaption>
+              </figure>
+            );
+          })}
         </section>
       ) : null}
       <section className="agency-overview-faq">

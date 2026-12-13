@@ -6,9 +6,12 @@ const page = z.object({
   heading: text(56),
   emphasis: text(56),
   places: z.array(z.object({ code: text(4), name: text(32) }).strict()).min(1).max(12).optional(),
-  quotes: z.array(z.object({ quote: text(180), attribution: text(72) }).strict()).max(2).optional(),
+  quotes: z.array(z.object({ quote: text(180), attribution: text(72), place: text(4).optional() }).strict()).max(2).optional(),
   questions: z.array(z.object({ question: text(96), answer: text(320) }).strict()).min(1).max(4),
-}).strict();
+}).strict().refine(({ places = [], quotes = [] }) => {
+  const codes = new Set(places.map(place => place.code));
+  return codes.size === places.length && quotes.every(quote => !quote.place || codes.has(quote.place));
+});
 const pages = z.array(z.object({ id: text(32), label: text(40), page }).strict()).max(4);
 
 export type PreviewPage = z.infer<typeof page>;

@@ -178,13 +178,15 @@ assert.doesNotMatch(noVideoPreview, /<iframe|<details|Activate OpenAMS/);
 const page = {
   heading: "Work together.", emphasis: "Stay organized.",
   places: [{ code: "A", name: "Sample City" }, { code: "B", name: "Example Town" }],
-  quotes: [{ quote: "A useful example.", attribution: "Sample agency" }],
+  quotes: [{ quote: "A useful example.", attribution: "Sample agency", place: "B" }, { quote: "Another view.", attribution: "Another team" }],
   questions: [{ question: "How do I start?", answer: "Watch the sample tour." }],
 };
 const entry = { id: interestApp.id, label: interestApp.label, page };
 const registered = [interestApp];
 for (const invalid of ["bad json", [entry, entry], [{ ...entry, id: "wrong" }], [{ ...entry, label: "Other" }],
   [{ ...entry, page: { ...page, url: "https://unrelated.example" } }],
+  [{ ...entry, page: { ...page, places: [page.places[0], page.places[0]] } }],
+  [{ ...entry, page: { ...page, quotes: [{ ...page.quotes[0], place: "C" }] } }],
   [{ ...entry, page: { ...page, questions: [] } }], [{ ...entry, page: { ...page, heading: "x".repeat(57) } }]]) {
   assert.deepEqual(withPreviewPages(registered, typeof invalid === "string" ? invalid : JSON.stringify(invalid)), registered);
 }
@@ -193,14 +195,20 @@ assert.deepEqual(withPreviewPages([noVideo, richApp], configured), [noVideo, ric
 const [enhanced] = withPreviewPages(registered, configured);
 assert.deepEqual(enhanced, { ...interestApp, page });
 const landing = renderToStaticMarkup(createElement(AppPreview, { app: enhanced!, activate: action }));
-assert.match(landing, /Work together\..*Stay organized\..*Used by agencies in.*Sample City, Example Town/);
+assert.match(landing, /Work together\..*Stay organized\..*Used by agencies.* in Sample City, Example Town/);
 assert.equal(landing.match(/<iframe/g)?.length, 1);
-assert.equal(landing.match(/I&#x27;m interested/g)?.length, 2);
+assert.equal(landing.match(/I&#x27;m interested/g)?.length, 1);
 const notices = [...landing.matchAll(/aria-describedby="([^"]+)">I&#x27;m interested/g)].map(match => match[1]);
-assert.equal(new Set(notices).size, 2);
+assert.equal(notices.length, 1);
 for (const id of notices) assert.ok(landing.includes('id="' + id + '" class="agency-preview-note agency-interest-note"'));
 assert.ok(landing.indexOf("I&#x27;m interested") < landing.indexOf("<iframe"));
-assert.ok(landing.indexOf("</iframe>") < landing.lastIndexOf("I&#x27;m interested"));
+assert.ok(landing.indexOf("agency-interest-note") < landing.indexOf("<iframe"));
+assert.match(landing, /<iframe [^>]+allow="autoplay"/);
+assert.doesNotMatch(interestPreview, /allow="autoplay"/);
+assert.doesNotMatch(landing, /Pause locations|Resume locations/);
+assert.match(landing, /data-tone="0" title="Sample City".*data-tone="1" title="Example Town"/);
+assert.match(landing, /<figcaption>.*data-tone="1" title="Example Town".*<strong>Example Town<\/strong>Sample agency/);
+assert.match(landing, /<figcaption><span>Another team<\/span><\/figcaption>/);
 assert.match(landing, /Explore Sample app.*<blockquote>“A useful example\.”<\/blockquote>.*Sample agency.*Questions about Sample app.*How do I start\?.*Watch the sample tour\./);
 assert.doesNotMatch(landing, /Activate OpenAMS|interest\.example/);
 
@@ -250,6 +258,7 @@ const withTour = renderToStaticMarkup(createElement(OpenAmsPreview, {
   tools, openTool: () => {}, tourUrl: "https://video.example/tour",
 }));
 assert.match(withTour, /<iframe src="https:\/\/video.example\/tour" title="OpenAMS overview"/);
+assert.match(withTour, /<iframe [^>]+allow="autoplay"/);
 assert.match(withTour, /referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin"/i);
 // The tour is always visible. Expanding the details is optional and never replaces the player.
 const checkTour = (html: string) => {
