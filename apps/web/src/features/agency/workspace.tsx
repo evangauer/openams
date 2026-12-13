@@ -289,12 +289,12 @@ export function FreeAgencyWorkspace({
             {apps.map((entry) => {
               const Icon = appIcon(entry);
               return (
-                <button key={entry.id} aria-current={app?.id === entry.id ? "page" : undefined} onClick={() => go(`app/${entry.id}`)}>
+                <button key={entry.id} aria-current={app?.id === entry.id ? "page" : undefined} onClick={() => openWorkspacePage(`app/${entry.id}`)}>
                   <Icon size={17} /> {entry.label}
                 </button>
               );
             })}
-            <button aria-current={route === "team" ? "page" : undefined} onClick={() => go("team")}>
+            <button aria-current={route === "team" ? "page" : undefined} onClick={() => openWorkspacePage("team")}>
               <Users size={17} /> Team
             </button>
           </nav>
@@ -304,10 +304,10 @@ export function FreeAgencyWorkspace({
             {lockedApps.map((entry) => (
               <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "Explore this app"}
                 icon={appIcon({ icon: entry.icon })} logo={entry.logo} accent={entry.preview?.accent} current={lockedApp?.id === entry.id}
-                onClick={() => go(`preview/${entry.id}`)} />
+                onClick={() => openWorkspacePage(`preview/${entry.id}`)} />
             ))}
             <PreviewCard label="OpenAMS" line={OPENAMS_PREVIEW.tagline} icon={Layers3} mark
-              current={route === OPENAMS_ROUTE || Boolean(preview)} onClick={() => go(OPENAMS_ROUTE)} />
+              current={route === OPENAMS_ROUTE || Boolean(preview)} onClick={() => openWorkspacePage(OPENAMS_ROUTE)} />
           </div>
         </div>
         <button className="agency-button quiet agency-free-signout" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button>
@@ -318,7 +318,7 @@ export function FreeAgencyWorkspace({
         <main id="agency-main" className={app ? "agency-connected-app-main" : "agency-main"}>
           {app ? (
             <ConnectedAppPage key={app.id} app={app} handoffEmail={me.email} tenantId={membership.tenantId}
-              onOpenAccount={() => go("accounts")} onToast={setNotice} />
+              onOpenAccount={() => openWorkspacePage("accounts")} onToast={setNotice} />
           ) : route === "team" ? (
             <section className="agency-panel agency-team-panel">
               <h1>Team</h1>
@@ -332,7 +332,7 @@ export function FreeAgencyWorkspace({
             <AppPreview key={lockedApp.id} app={lockedApp} activate={activate} />
           ) : preview ? (
             <ToolPreview key={preview.view} view={preview.view} label={preview.label} icon={preview.icon}
-              activate={activate} demoUrl={demoUrl} back={() => go(OPENAMS_ROUTE)} />
+              activate={activate} demoUrl={demoUrl} back={() => openWorkspacePage(OPENAMS_ROUTE)} />
           ) : route === OPENAMS_ROUTE ? (
             <OpenAmsPreview tourUrl={tourUrl} tools={previewNav} openTool={go} activate={activate} demoUrl={demoUrl} />
           ) : null}
@@ -381,6 +381,12 @@ const go = (view: string) => {
   window.history.pushState(null, "", `#${view}`);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 };
+// pushState keeps the old scroll position. Start explicit page visits at the heading
+// while leaving the browser's Back/Forward scroll restoration alone.
+function openWorkspacePage(view: string) {
+  go(view);
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
 const dataOf = (record: AmsRecord) => record.data as Record<string, unknown>;
 const accountName = (book: Book, id: string | null) => {
   const account = findAccount(book, id);
@@ -613,8 +619,7 @@ export function AgencyWorkspace({
     setQuery("");
     setStatus("all");
     setSelected(null);
-    go(next);
-    window.scrollTo({ top: 0, behavior: "instant" });
+    openWorkspacePage(next);
   }
   function saved(records: AmsRecord[]) {
     const setup = records.find((r) => r.kind === "workspace") as
