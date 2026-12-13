@@ -1,6 +1,8 @@
 "use client";
 
+import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
+import { AgencyAvatar } from "./agency-switcher";
 import { ConnectedAppPage } from "./connected-app-page";
 import { AppPreview, FeaturePreview, OpenAmsPreview, ToolPreview } from "./feature-preview";
 import { OPENAMS_PREVIEW } from "./tool-previews";
@@ -191,10 +193,7 @@ const previewNav = nav.flatMap(({ view, ...item }) => isPreviewTool(view) ? [{ .
 const OPENAMS_ROUTE = "openams";
 const previewRoutes = [OPENAMS_ROUTE, ...previewNav.map(({ view }) => view)];
 
-/**
- * A locked app's card in a pending agency's sidebar: its icon on its own color, its name with
- * "Preview", and a short line. Opens the app's preview page.
- */
+/** An overview, with a registered mark on the left and a tool glyph on the right. */
 function PreviewCard({ label, line, icon: Icon, logo, mark, accent, current, onClick }: {
   label: string;
   line: string;
@@ -208,6 +207,7 @@ function PreviewCard({ label, line, icon: Icon, logo, mark, accent, current, onC
   current: boolean;
   onClick: () => void;
 }) {
+  const Glyph = mark || logo ? Icon : ChevronRight;
   const style = accent ? { "--preview-card-accent": accent, "--preview-card-ink": inkOn(accent) } as CSSProperties : undefined;
   return (
     <button type="button" className="agency-preview-card" style={style} data-accent={accent ? "" : undefined}
@@ -218,9 +218,10 @@ function PreviewCard({ label, line, icon: Icon, logo, mark, accent, current, onC
           ? <img className="agency-preview-card-icon agency-preview-card-logo" src={logo} alt="" aria-hidden="true" width={36} height={36} />
           : <span className="agency-preview-card-icon" aria-hidden="true"><Icon size={17} /></span>}
       <span className="agency-preview-card-text">
-        <span className="agency-preview-card-name"><strong>{label}</strong><span className="agency-preview-card-tag">Preview</span></span>
+        <strong>{label}</strong>
         <small>{line}</small>
       </span>
+      <span className="agency-preview-card-glyph" aria-hidden="true"><Glyph size={17} /></span>
     </button>
   );
 }
@@ -236,7 +237,7 @@ export function FreeAgencyWorkspace({
   membership: IdentityMembership;
   apps: ConnectedApp[];
   /** Registered apps this person can't open that asked to be previewed. */
-  lockedApps?: ConnectedApp[];
+  lockedApps?: PreviewApp[];
   switcher: ReactNode;
   activate?: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -265,7 +266,7 @@ export function FreeAgencyWorkspace({
     <div className="agency-app agency-free-workspace" data-connected-app={app ? "" : undefined}>
       {/* Narrow screens only: the content comes first, the sidebar opens from here as a drawer. */}
       <header className="agency-free-topbar" inert={menu.open}>
-        <span className="agency-mark" aria-hidden="true"><Layers3 size={17} /></span>
+        <AgencyAvatar agency={membership} />
         <strong className="agency-free-topbar-name">{membership.agencyName}</strong>
         <button ref={menu.button} type="button" className="agency-menu-button" aria-label="Open menu"
           aria-controls="agency-free-sidebar" aria-expanded={menu.open} onClick={menu.toggle}>
@@ -276,38 +277,37 @@ export function FreeAgencyWorkspace({
       <aside id="agency-free-sidebar" ref={menu.drawer} className="agency-sidebar"
         data-open={menu.open ? "" : undefined} role={menu.open ? "dialog" : undefined}
         aria-modal={menu.open || undefined} aria-label={menu.open ? "Menu" : undefined}>
-        <button type="button" className="agency-menu-close" aria-label="Close menu" onClick={menu.close}>
-          <X size={20} aria-hidden="true" />
-        </button>
-        <div className="agency-brand">
-          <span className="agency-mark"><Layers3 size={21} /></span>
-          <span><img className="agency-brand-name" src="/brand/openams-wordmark.svg" width={128} height={26} alt="OpenAMS" /></span>
+        <div className="agency-free-identity">
+          {switcher}
+          <button type="button" className="agency-menu-close" aria-label="Close menu" onClick={menu.close}>
+            <X size={20} aria-hidden="true" />
+          </button>
         </div>
-        {switcher}
         <div className="agency-free-nav">
-          <h2>Available now</h2>
-          <nav aria-label="Available now">
+          <h2 id="agency-available">Available</h2>
+          <nav aria-labelledby="agency-available">
             {apps.map((entry) => {
               const Icon = appIcon(entry);
               return (
-                <button key={entry.id} aria-current={app?.id === entry.id ? "page" : undefined} onClick={() => go(`app/${entry.id}`)}>
+                <button key={entry.id} aria-current={app?.id === entry.id ? "page" : undefined} onClick={() => openWorkspacePage(`app/${entry.id}`)}>
                   <Icon size={17} /> {entry.label}
                 </button>
               );
             })}
-            <button aria-current={route === "team" ? "page" : undefined} onClick={() => go("team")}>
+            <button aria-current={route === "team" ? "page" : undefined} onClick={() => openWorkspacePage("team")}>
               <Users size={17} /> Team
             </button>
           </nav>
           {/* Locked apps and OpenAMS itself: one card each, opening its preview. */}
-          <div className="agency-preview-cards" role="group" aria-label="Previews">
+          <h2 id="agency-other-tools">Our Other Tools</h2>
+          <div className="agency-preview-cards" role="group" aria-labelledby="agency-other-tools">
             {lockedApps.map((entry) => (
-              <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "App preview"}
-                icon={appIcon(entry)} logo={entry.logo} accent={entry.preview?.accent} current={lockedApp?.id === entry.id}
-                onClick={() => go(`preview/${entry.id}`)} />
+              <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "Explore this app"}
+                icon={appIcon({ icon: entry.icon })} logo={entry.logo} accent={entry.preview?.accent} current={lockedApp?.id === entry.id}
+                onClick={() => openWorkspacePage(`preview/${entry.id}`)} />
             ))}
-            <PreviewCard label="OpenAMS" line={OPENAMS_PREVIEW.cardLine} icon={Layers3} mark
-              current={route === OPENAMS_ROUTE || Boolean(preview)} onClick={() => go(OPENAMS_ROUTE)} />
+            <PreviewCard label="OpenAMS" line={OPENAMS_PREVIEW.tagline} icon={Layers3} mark
+              current={route === OPENAMS_ROUTE || Boolean(preview)} onClick={() => openWorkspacePage(OPENAMS_ROUTE)} />
           </div>
         </div>
         <button className="agency-button quiet agency-free-signout" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button>
@@ -318,7 +318,7 @@ export function FreeAgencyWorkspace({
         <main id="agency-main" className={app ? "agency-connected-app-main" : "agency-main"}>
           {app ? (
             <ConnectedAppPage key={app.id} app={app} handoffEmail={me.email} tenantId={membership.tenantId}
-              onOpenAccount={() => go("accounts")} onToast={setNotice} />
+              onOpenAccount={() => openWorkspacePage("accounts")} onToast={setNotice} />
           ) : route === "team" ? (
             <section className="agency-panel agency-team-panel">
               <h1>Team</h1>
@@ -332,7 +332,7 @@ export function FreeAgencyWorkspace({
             <AppPreview key={lockedApp.id} app={lockedApp} activate={activate} />
           ) : preview ? (
             <ToolPreview key={preview.view} view={preview.view} label={preview.label} icon={preview.icon}
-              activate={activate} demoUrl={demoUrl} back={() => go(OPENAMS_ROUTE)} />
+              activate={activate} demoUrl={demoUrl} back={() => openWorkspacePage(OPENAMS_ROUTE)} />
           ) : route === OPENAMS_ROUTE ? (
             <OpenAmsPreview tourUrl={tourUrl} tools={previewNav} openTool={go} activate={activate} demoUrl={demoUrl} />
           ) : null}
@@ -381,6 +381,12 @@ const go = (view: string) => {
   window.history.pushState(null, "", `#${view}`);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 };
+// pushState keeps the old scroll position. Start explicit page visits at the heading
+// while leaving the browser's Back/Forward scroll restoration alone.
+function openWorkspacePage(view: string) {
+  go(view);
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
 const dataOf = (record: AmsRecord) => record.data as Record<string, unknown>;
 const accountName = (book: Book, id: string | null) => {
   const account = findAccount(book, id);
@@ -409,7 +415,7 @@ export function AgencyWorkspace({
   previewApps = [],
 }: {
   connectedApps?: ConnectedApp[];
-  previewApps?: ConnectedApp[];
+  previewApps?: PreviewApp[];
   local: boolean;
   /**
    * The public demo (AMS_PREVIEW=public): no roles to choose; each browser gets a private
@@ -613,8 +619,7 @@ export function AgencyWorkspace({
     setQuery("");
     setStatus("all");
     setSelected(null);
-    go(next);
-    window.scrollTo({ top: 0, behavior: "instant" });
+    openWorkspacePage(next);
   }
   function saved(records: AmsRecord[]) {
     const setup = records.find((r) => r.kind === "workspace") as
@@ -1000,9 +1005,9 @@ export function AgencyWorkspace({
               })}
             </nav>
           )}
-          {previews.length > 0 && <div className="agency-preview-cards" role="group" aria-label="Previews">
-            {previews.map(entry => <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "App preview"}
-              icon={appIcon(entry)} logo={entry.logo} accent={entry.preview?.accent} current={activePreview?.id === entry.id}
+          {previews.length > 0 && <div className="agency-preview-cards" role="group" aria-label="Explore tools">
+            {previews.map(entry => <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "Explore this app"}
+              icon={appIcon({ icon: entry.icon })} logo={entry.logo} accent={entry.preview?.accent} current={activePreview?.id === entry.id}
               onClick={() => navigate(`preview/${entry.id}`)} />)}
           </div>}
           <div className="agency-sidebar-bottom">

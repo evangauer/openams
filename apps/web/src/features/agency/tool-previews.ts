@@ -167,9 +167,7 @@ export const FEATURED_TOOLS = ["home", "accounts", "renewals", "forms"] as const
  * same rule as the tools: only what OpenAMS does today.
  */
 export const OPENAMS_PREVIEW = {
-  tagline: "Agency management system",
-  /** Under the name on the sidebar card. */
-  cardLine: "Agency management",
+  tagline: "Agency Tools",
   description: "Run the agency from one place: accounts, policies, renewals, service work and commissions, with the whole team working from the same records.",
   highlights: [
     "Tasks, renewals and service requests due today, in one list",

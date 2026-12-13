@@ -36,10 +36,12 @@ The option's earlier name, `availableWithoutPlan`, is still accepted and read ba
 
 Optionally set `AMS_OVERVIEW_URL` at runtime to the public HTTPS address of a walkthrough
 on a separate origin from `AMS_APP_URL`. Leave out credentials, query parameters and fragments.
-The overview then opens with this page in a sandboxed frame. It receives no sign-in message
+The overview then shows the introduction and a sandboxed player. It receives no sign-in message
 or referrer. The frame uses 16:9 on wide screens and 9:16 on phones. The walkthrough must
-allow the workspace origin to frame it. Select a tool under the frame for screenshots,
-then Overview to return. Without a valid setting, screenshots work as before.
+allow the workspace origin to frame it. Choose **Explore the tools** above the player or
+expand **Explore OpenAMS** below it to see the tool previews,
+the optional demo and any activation options available to you. Opening and closing this
+section keeps the player in place. Without a valid setting, the overview uses screenshots.
 
 For public preview servers that sleep between visits, the optional server setting
 `AMS_PREVIEW_WARMUP_URLS` accepts a JSON array of up to three exact HTTPS URLs, for
@@ -261,7 +263,53 @@ preview, framed with `sandbox="allow-scripts allow-same-origin allow-forms allow
 allow-popups-to-escape-sandbox"` and no referrer. The page's origin joins the workspace's
 `frame-src` policy while the app is registered.
 
-The URL follows the `embedUrl` rules, and its origin may be neither the workspace's nor the
+With both `embedUrl` and `interest`, the walkthrough comes first (16:9 on wide screens,
+9:16 on portrait phones). The interest button and sharing notice sit directly below it.
+Expand **Explore [app name]** for the description, highlights and optional demo link.
+Watching the walkthrough or reading these details does not load the interest form or
+share your identity with it.
+
+### Optional preview pages
+
+Set `AMS_PREVIEW_PAGES` on the web service to add an introduction above an app’s
+walkthrough. If the app offers an interest form, its button and sharing notice appear
+in the introduction. Otherwise, Explore features opens the details below the video
+without sharing a user’s information. Apps with a direct action keep their existing
+link layout. The page can show places where agencies use
+the product, attributed quotes and answers to common questions. Up to five badges
+appear at once. Longer lists rotate one badge at a time. Screen readers and visitors
+who prefer reduced motion get the full list without animation.
+
+The workspace allows autoplay in this video frame and the OpenAMS tour. The
+player should start muted, respect reduced motion and keep a play button available
+if the browser prevents playback. The interest form has no autoplay permission.
+
+```json
+[{
+  "id": "sample-app",
+  "label": "Sample app",
+  "page": {
+    "heading": "Capture a request.",
+    "emphasis": "Assign it once.",
+    "places": [{ "code": "SC", "name": "Sample City" }],
+    "quotes": [{ "quote": "A useful example.", "attribution": "Fictional agency", "place": "SC" }],
+    "questions": [{ "question": "How can I try it?", "answer": "Watch the sample tour." }]
+  }
+}]
+```
+
+All text is public and rendered as plain text. Include only approved copy. Omit
+`places` or `quotes` when there is no verified material. A page requires a matching
+app ID and label, two headline parts, and one to four questions. It supports up to
+twelve places and two quotes. Each place needs a unique code. A quote can use
+`place` to reference a listed code and display its badge and full name beside the
+attribution. The setting accepts up to four distinct apps. Invalid
+configuration leaves the normal previews in place. This setting cannot add an app,
+change access or set any URL.
+
+### Interest form
+
+The `interest.url` follows the `embedUrl` rules, and its origin may be neither the workspace's nor the
 app's own `url` origin, so an assertion for the page can never pass for one that launches the
 app.
 

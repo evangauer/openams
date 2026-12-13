@@ -1,6 +1,7 @@
 "use client";
 // Hosted sign-in (AMS_AUTH_MODE=firebase): email link → server session cookie, then
 // create an agency or accept an invitation, then the existing workspace.
+import type { PreviewApp } from "@/lib/server/preview-pages";
 import {
   Fragment,
   useCallback,
@@ -101,8 +102,6 @@ function SignInProducts({ apps, dark = false }: { apps: SignInApp[]; dark?: bool
 function SignInPath({ app }: { app: EntryBrand & Partial<SignInApp> }) {
   return <div className="auth-path">
     <ProductName app={app} />
-    <ArrowRight size={20} aria-hidden="true" />
-    <OpenAmsLogo />
   </div>;
 }
 
@@ -131,14 +130,14 @@ function Card({
   children?: ReactNode;
 }) {
   return (
-    <div className="auth-shell" data-scene={scene} data-welcome={welcomeApps ? "" : undefined}>
+    <div className="auth-shell" data-scene={scene} data-welcome={welcomeApps ? "" : undefined} data-entry={entry ? "" : undefined}>
       <aside className="auth-night">
         <img className="auth-logo" src="/brand/openams-lockup-horizontal-inverse.svg" alt="OpenAMS" width={136} height={28} />
         <div className="auth-pitch">
           {welcomeApps ? (
             <>
               <p className="auth-pitch-title">One workspace<br />for <em>your agency.</em></p>
-              {welcomeApps.length ? <SignInProducts apps={welcomeApps} dark /> :
+              {entry ? null : welcomeApps.length ? <SignInProducts apps={welcomeApps} dark /> :
                 <p>Keep clients, policies and renewals together in your open-source agency management system.</p>}
             </>
           ) : scene === "lost" ? (
@@ -167,10 +166,12 @@ function Card({
           {lead && <p className="auth-lead">{lead}</p>}
           {children}
         </div>
-        <footer className="auth-foot">
-          {welcomeApps?.length ? <SignInProducts apps={welcomeApps} /> : null}
-          <span>OpenAMS · Open-source agency management</span>
-        </footer>
+        {!entry && (
+          <footer className="auth-foot">
+            {welcomeApps?.length ? <SignInProducts apps={welcomeApps} /> : null}
+            <span>OpenAMS · Open-source agency management</span>
+          </footer>
+        )}
       </main>
     </div>
   );
@@ -425,7 +426,7 @@ export function SignInForm({
         : entry ? welcome?.title ?? `Sign in to continue to ${entry.label}` : "Sign in to your agency"}
       entry={entry}
       welcomeApps={ordinary ? welcomeApps : undefined}
-      lead={method === "add-phone" ? "First, verify your email with a fresh link. Then add, change or remove the mobile number on that same account." : invited ? "Sign in with the email address your invitation was sent to. We'll email you a link that signs you in, then show the invitation." : entry ? welcome?.lead ?? `Use the email you use for ${entry.label} to sign in with OpenAMS.` : "Enter your work email to open your OpenAMS workspace. We’ll send a link, so you don’t need a password."}
+      lead={method === "add-phone" ? "First, verify your email with a fresh link. Then add, change or remove the mobile number on that same account." : invited ? "Sign in with the email address your invitation was sent to. We'll email you a link that signs you in, then show the invitation." : entry ? welcome?.lead ?? `Use the email you use for ${entry.label} to sign in with OpenAMS.` : "Use your work email. No password needed."}
     >
       <form
         className="agency-hosted-form"
@@ -471,7 +472,7 @@ export function SignInForm({
         <button className="agency-button" onClick={() => { setMethod("text"); setError(""); }}>Use a text message</button>
         <button className="agency-button" onClick={() => { setMethod(method === "add-phone" ? "email" : "add-phone"); setError(""); }}>{method === "add-phone" ? "Use email sign-in" : "Add or change text sign-in"}</button>
       </div>}
-      {!invited && <small>{entry && signup === "open" ? "New to OpenAMS? The same link lets you set up your account." : signInHelp(signup)}</small>}
+      {!invited && <small>{entry && signup === "open" ? "New to OpenAMS? This link creates your account." : signInHelp(signup)}</small>}
     </Card>
   );
 }
@@ -1403,7 +1404,7 @@ const NO_CONNECTED_APPS: ConnectedApp[] = [];
 export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, signup, tourUrl }: {
   welcomeApps?: SignInApp[];
   tourUrl?: string;
-  connectedApps?: ConnectedApp[];
+  connectedApps?: PreviewApp[];
   /** This deployment's sign-up mode (AMS_SIGNUP), known before anyone signs in. */
   signup?: IdentityMe["signup"];
 } = {}) {

@@ -329,6 +329,10 @@ html[data-theme] .auth-form .agency-login-roles {
 
 /* Phone and narrow windows: the night side becomes a band across the top. */
 @media (max-width: 860px) {
+  /* Keep Safari at the user's zoom level during confirmation and setup. */
+  html[data-theme] .auth-form .agency-field :is(input:not([type="checkbox"]), select, textarea) {
+    font-size: 16px;
+  }
   .auth-shell {
     display: block;
   }
@@ -477,19 +481,18 @@ html[data-theme] .auth-form .agency-login-roles {
 .auth-mark svg { width: 80%; height: 80%; }
 .auth-product-name[data-lettering="dm-sans"] .auth-mark img { border-radius: 28%; }
 .auth-path {
-  --mark-size: clamp(30px, 2.8vw, 34px);
+  --mark-size: clamp(28px, 3vw, 40px);
   display: flex;
   align-items: center;
-  gap: clamp(8px, 1.4vw, 20px);
-  margin: 0 0 clamp(24px, 5svh, 54px);
+  margin: 0 0 clamp(22px, 4svh, 36px);
 }
 .auth-path .auth-product-name[data-lettering="dm-serif-display"] {
-  font-size: clamp(15px, 1.6vw, 19px);
+  font-size: clamp(18px, 1.85vw, 24px);
   gap: .45em;
 }
 .auth-path .auth-product-name > span:last-child { max-width: 7.75em; text-wrap: balance; }
 .auth-path .auth-mark { width: 2.1em; height: 2.1em; }
-.auth-path > svg { flex: none; color: var(--color-ink-muted); }
+
 html[data-theme] .auth-shell[data-welcome] .auth-form h1 {
   font-size: clamp(30px, 2.72vw, 40px);
   font-weight: 750;
@@ -520,6 +523,18 @@ html[data-theme] .auth-form .agency-field .auth-email input {
 html[data-theme] .auth-shell[data-welcome] .agency-button.primary { font-size: 16px; min-height: 50px; }
 html[data-theme] .auth-shell[data-welcome] .auth-form > small { text-align: center; font-size: 14px; }
 .auth-foot .auth-products { display: none; }
+/* When entering from a registered app, give its name and the form the space
+   normally used for the catalog. Keep the door visible below the pitch. */
+.auth-shell[data-welcome][data-entry] .auth-pitch { margin-block: auto; }
+.auth-shell[data-welcome][data-entry] .auth-pitch-title { margin: 0; }
+.auth-shell[data-welcome][data-entry] .auth-scene { flex: 0 0 min(31vw, 46svh); max-height: none; }
+html[data-theme] .auth-shell[data-welcome][data-entry] .auth-form h1 {
+  font-size: clamp(40px, 4.4vw, 64px);
+  line-height: 1.03;
+  letter-spacing: -.045em;
+}
+html[data-theme] .auth-shell[data-welcome][data-entry] .auth-lead { font-size: 18px; line-height: 1.4; }
+html[data-theme] .auth-shell[data-welcome][data-entry] .agency-button.primary { min-height: 54px; font-size: 18px; }
 @media (min-width: 861px) and (max-height: 700px) {
   .auth-shell[data-welcome] .auth-logo { margin-top: 22px; height: 28px; }
   .auth-shell[data-welcome] .auth-pitch { padding-top: 26px; }
@@ -543,11 +558,17 @@ html[data-theme] .auth-shell[data-welcome] .auth-form > small { text-align: cent
     background-position: center, center 63%;
     background-size: 100% 100%, 100% max(100%, min(33vw, 22svh));
   }
+  .auth-shell[data-welcome][data-entry] .auth-logo {
+    height: clamp(30px, 9vw, 40px);
+    margin-top: clamp(22px, 4.75svh, 48px);
+  }
+  .auth-shell[data-welcome][data-entry] .auth-scene { height: clamp(88px, 16svh, 178px); flex: none; }
+  html[data-theme] .auth-shell[data-welcome][data-entry] .auth-form h1 { font-size: clamp(36px, min(12.8vw, 6.2svh), 54px); }
+  html[data-theme] .auth-shell[data-welcome][data-entry] .auth-lead { font-size: clamp(16px, 4.6vw, 19px); }
   .auth-shell[data-welcome] .auth-panel { padding: 0 clamp(18px, 6vw, 44px) 22px; }
   .auth-shell[data-welcome] .auth-form { padding: clamp(22px, 4svh, 36px) 0 24px; }
-  .auth-path { --mark-size: clamp(22px, 7vw, 34px); margin-bottom: 22px; gap: clamp(6px, 2vw, 14px); }
-  .auth-path .auth-product-name[data-lettering="dm-serif-display"] { font-size: clamp(14px, 4.2vw, 19px); }
-  .auth-path > svg { width: clamp(14px, 4vw, 20px); }
+  .auth-path { justify-content: center; margin-bottom: 22px; }
+  .auth-path .auth-product-name[data-lettering="dm-serif-display"] { font-size: clamp(18px, 5.45vw, 23px); }
   html[data-theme] .auth-shell[data-welcome] .auth-form h1 { font-size: clamp(25px, 7vw, 32px); }
   html[data-theme] .auth-shell[data-welcome] .auth-lead { font-size: 15px; }
   html[data-theme] .auth-shell[data-welcome] .agency-hosted-form { margin-top: 18px; gap: 12px; }
@@ -564,13 +585,20 @@ html[data-theme] .auth-shell[data-welcome] .auth-form > small { text-align: cent
   .auth-shell .auth-logo, .auth-shell[data-welcome] .auth-logo { height: 24px; margin: 14px auto; }
   .auth-shell .auth-scene, .auth-shell[data-welcome] .auth-scene { display: none; }
   .auth-path { margin-bottom: 14px; }
+  .auth-shell[data-welcome][data-entry] .auth-logo { height: 24px; margin: 12px auto; }
+  .auth-path .auth-product-name[data-lettering="dm-serif-display"] { font-size: 16px; }
 }
 @media (max-height: 480px) and (orientation: landscape) {
   .auth-shell[data-welcome] .auth-form { padding-top: 14px; }
   .auth-shell[data-welcome] .auth-logo { margin: 8px auto; }
   .auth-path { --mark-size: 25px; margin-bottom: 10px; }
   .auth-path .auth-product-name[data-lettering="dm-serif-display"] { font-size: 14px; }
-  html[data-theme] .auth-shell[data-welcome] .auth-form h1 { font-size: 24px; }
+  html[data-theme] .auth-shell[data-welcome] .auth-form h1,
+  html[data-theme] .auth-shell[data-welcome][data-entry] .auth-form h1 { font-size: 24px; }
+  html[data-theme] .auth-shell[data-welcome][data-entry] .auth-lead { font-size: 14px; }
+  .auth-shell[data-welcome][data-entry] .auth-logo { height: 22px; margin: 7px auto; }
+  .auth-shell[data-welcome][data-entry] .auth-form { padding-top: 8px; }
+  html[data-theme] .auth-shell[data-welcome][data-entry] .agency-button.primary { min-height: 44px; font-size: 16px; }
   html[data-theme] .auth-shell[data-welcome] .auth-lead { margin-top: 6px; font-size: 14px; }
   html[data-theme] .auth-shell[data-welcome] .agency-hosted-form { margin-top: 12px; gap: 9px; }
 }
