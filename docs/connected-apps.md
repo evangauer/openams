@@ -273,8 +273,10 @@ share your identity with it.
 
 Set `AMS_PREVIEW_PAGES` on the web service to give an app with a walkthrough and an
 interest button a short introduction above its video. The interest action and sharing
-notice move into the introduction. The page can show a static list of places where
-agencies use the product, attributed quotes and answers to common questions.
+notice move into the introduction. The page can show places where agencies use
+the product, attributed quotes and answers to common questions. Up to five badges
+appear at once. Longer lists rotate one badge at a time. Screen readers and visitors
+who prefer reduced motion get the full list without animation.
 
 The workspace allows autoplay in this video frame and the OpenAMS tour. The
 player should start muted, respect reduced motion and keep a play button available

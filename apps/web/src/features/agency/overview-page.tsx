@@ -1,8 +1,9 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, Plus } from "lucide-react";
 import type { PreviewPage } from "@/lib/server/preview-pages";
+import { badgeSlots, BADGE_LIMIT } from "./overview-badges";
 
 export type OverviewPage = PreviewPage & { intro?: string };
 
@@ -33,11 +34,49 @@ function PlaceBadge({ place, index }: { place: Place; index: number }) {
 }
 
 function AgencyLocations({ places }: { places: Place[] }) {
+  const [turn, setTurn] = useState<number | null>(0);
+  const rotating = places.length > BADGE_LIMIT;
+  const inspecting = useRef(false);
+
+  useEffect(() => {
+    if (!rotating) return;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let timer: number | undefined;
+    function sync() {
+      window.clearInterval(timer);
+      if (motion.matches) {
+        setTurn(null);
+        return;
+      }
+      setTurn(current => current ?? 0);
+      if (!document.hidden) {
+        timer = window.setInterval(() => {
+          if (!inspecting.current) setTurn(current => (current ?? 0) + 1);
+        }, 2600);
+      }
+    }
+    sync();
+    motion.addEventListener("change", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.clearInterval(timer);
+      motion.removeEventListener("change", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [rotating]);
+
   return (
     <div className="agency-overview-places">
       <span>Used by agencies<span className="agency-visually-hidden"> in {places.map(item => item.name).join(", ")}</span></span>
-      <span className="agency-overview-badges">
-        {places.map((place, index) => <PlaceBadge key={place.code} place={place} index={index} />)}
+      <span className="agency-overview-badges" aria-hidden="true"
+        onPointerEnter={event => { inspecting.current = event.pointerType === "mouse"; }}
+        onPointerLeave={() => { inspecting.current = false; }}>
+        {badgeSlots(places.length, turn).map(({ index, previous }) => (
+          <span className="agency-overview-slot" key={places[index]!.code}>
+            {previous !== undefined && <PlaceBadge place={places[previous]!} index={previous} />}
+            <PlaceBadge place={places[index]!} index={index} />
+          </span>
+        ))}
       </span>
     </div>
   );

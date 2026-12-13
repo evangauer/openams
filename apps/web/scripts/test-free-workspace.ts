@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Home } from "lucide-react";
 import { parseConnectedApps } from "@openams/contracts/connected-apps";
 import { withPreviewPages } from "../src/lib/server/preview-pages";
+import { BADGE_LIMIT, badgeSlots } from "../src/features/agency/overview-badges";
 import { freeWorkspaceRoute } from "../src/features/agency/free-workspace-model";
 import type { IdentityMe } from "../src/features/agency/identity-model";
 
@@ -211,6 +212,28 @@ assert.match(landing, /<figcaption>.*data-tone="1" title="Example Town".*<strong
 assert.match(landing, /<figcaption><span>Another team<\/span><\/figcaption>/);
 assert.match(landing, /Explore Sample app.*<blockquote>“A useful example\.”<\/blockquote>.*Sample agency.*Questions about Sample app.*How do I start\?.*Watch the sample tour\./);
 assert.doesNotMatch(landing, /Activate OpenAMS|interest\.example/);
+
+// The location row moves one badge at a time without repeating a visible place.
+assert.equal(BADGE_LIMIT, 5);
+for (let count = 1; count <= 12; count++) {
+  const all = Array.from({ length: count }, (_, index) => ({ index }));
+  assert.deepEqual(badgeSlots(count, null), all);
+  assert.deepEqual(badgeSlots(count, 0), all.slice(0, BADGE_LIMIT));
+  const seen = new Set<number>();
+  for (let turn = 1; turn <= count * BADGE_LIMIT; turn++) {
+    const before = badgeSlots(count, turn - 1);
+    const after = badgeSlots(count, turn);
+    assert.equal(after.length, Math.min(count, BADGE_LIMIT));
+    assert.equal(new Set(after.map(slot => slot.index)).size, after.length);
+    const changed = after.filter(({ index }, i) => index !== before[i]!.index);
+    assert.equal(changed.length, count > BADGE_LIMIT ? 1 : 0);
+    after.forEach(({ index, previous }, i) => {
+      seen.add(index);
+      assert.equal(previous, index === before[i]!.index ? undefined : before[i]!.index);
+    });
+  }
+  assert.equal(seen.size, count);
+}
 
 // OpenAMS's own tools: a screenshot, a few points, activation, and "Try it live" in the demo.
 assert.deepEqual(Object.keys(TOOL_PREVIEWS).sort(), ["accounts", "audit", "certificates", "claims", "documents", "financials",

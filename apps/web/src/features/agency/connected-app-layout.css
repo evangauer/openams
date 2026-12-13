@@ -1230,6 +1230,35 @@ html .agency-app .agency-overview-content .agency-preview-tools li > button {
   justify-content: inherit;
 }
 
+.agency-overview-slot {
+  display: grid;
+  perspective: 90px;
+}
+
+.agency-overview-slot > .agency-overview-place {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+}
+
+.agency-overview-slot > :first-child:not(:only-child) {
+  pointer-events: none;
+  animation: agency-place-out 210ms ease-in both;
+}
+
+.agency-overview-slot > :nth-child(2) {
+  animation: agency-place-in 270ms ease-out 210ms both;
+}
+
+@keyframes agency-place-out {
+  to { transform: rotateX(90deg); visibility: hidden; }
+}
+
+@keyframes agency-place-in {
+  from { transform: rotateX(-90deg); }
+  75% { transform: rotateX(5deg); }
+  to { transform: rotateX(0); }
+}
+
 .agency-overview-place {
   --place-ink: #984023;
   display: inline-grid;
@@ -1476,8 +1505,6 @@ html .agency-app .agency-overview-faq h2 {
   .agency-preview-placeholder {
     animation: none;
   }
-
-
 }
 
 .agency-preview-browser-bar {
