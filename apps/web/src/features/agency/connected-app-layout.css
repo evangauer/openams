@@ -1174,7 +1174,7 @@ html .agency-app .agency-overview-content .agency-preview-tools li > button {
 }
 
 .agency-overview-inner[data-page][data-interest] {
-  --overview-tone: #ad4128;
+  --overview-tone: #a73e24;
 }
 
 .agency-overview-head {
@@ -1437,9 +1437,8 @@ html .agency-app .agency-overview-faq h2 {
 }
 
 @container (max-width: 320px) {
-  .agency-overview-places { font-size: 13px; gap: 4px; }
+  .agency-overview-places { font-size: 13px; gap: 4px; margin-top: 2px; }
   .agency-overview-head { gap: 6px; }
-  .agency-overview-places { margin-top: 2px; }
 }
 
 @media (max-height: 480px) {
@@ -1455,9 +1454,6 @@ html .agency-app .agency-overview-faq h2 {
     }
   }
 }
-
-html[data-scheme="twilight"] .agency-overview-inner[data-page] { --overview-tone: #d4baff; }
-html[data-scheme="twilight"] .agency-overview-inner[data-page][data-interest] { --overview-tone: #ffa88b; }
 
 /* Stacked at a middle width: a little taller than 16:10, so a tour that fits itself to the
    frame stays readable. */
