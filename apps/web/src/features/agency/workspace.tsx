@@ -317,7 +317,7 @@ export function FreeAgencyWorkspace({
         {notice && <div className="agency-alert" role="status">{notice}<button onClick={() => setNotice("")}>Dismiss</button></div>}
         <main id="agency-main" className={app ? "agency-connected-app-main" : "agency-main"}>
           {app ? (
-            <ConnectedAppPage key={app.id} app={app} handoffEmail={me.email} tenantId={membership.tenantId}
+            <ConnectedAppPage key={`${membership.tenantId}:${app.id}`} app={app} handoffEmail={me.email} tenantId={membership.tenantId}
               onOpenAccount={() => openWorkspacePage("accounts")} onToast={setNotice} />
           ) : route === "team" ? (
             <section className="agency-panel agency-team-panel">
@@ -1141,7 +1141,7 @@ export function AgencyWorkspace({
               <AppPreview key={activePreview.id} app={activePreview} />
             ) : activeApp ? (
               <ConnectedAppPage
-                key={activeApp.id}
+                key={`${session.actor.tenantId}:${activeApp.id}`}
                 app={activeApp}
                 tenantId={session.actor.tenantId}
                 handoffEmail={hosted?.handoffEmail}
