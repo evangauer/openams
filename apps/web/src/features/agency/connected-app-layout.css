@@ -15,6 +15,28 @@
   min-height: 0;
 }
 
+.agency-connected-app-sign-in {
+  align-self: center;
+  margin-block: auto;
+  max-width: 30rem;
+  padding: 1.5rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.agency-connected-app-sign-in h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.agency-connected-app-sign-in p {
+  margin: 0.5rem 0 1.25rem;
+}
+
+.agency-connected-app-sign-in .agency-button {
+  min-height: 44px;
+}
+
 .agency-connected-app-frame {
   display: block;
   flex: 1 1 0;

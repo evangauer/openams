@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { appHandoffFor, clearAppHandoff, sendAppContext } from "./app-entry";
 import type { ConnectedApp } from "@/lib/connected-apps";
 
 type AppActions = {
   onOpenAccount: (id: string) => void;
   onToast: (text: string) => void;
+  onSignInRequired?: (href: string) => void;
 };
 
 export async function receiveConnectedAppMessage(event: MessageEvent, {
@@ -42,6 +43,13 @@ export async function receiveConnectedAppMessage(event: MessageEvent, {
       headers: { "Content-Type": "application/json", ...(tenantId ? { "X-OpenAMS-Workspace": tenantId } : {}) },
       signal,
     });
+    // Only a lost session warrants another sign-in. Never turn a permission
+    // denial or a workspace change into a request to authenticate again.
+    if (response.status === 401 && !signal.aborted && actions.onSignInRequired) {
+      const hint = tenantId && /^[\w-]{1,128}$/.test(tenantId) ? "#tenant=" + tenantId : "";
+      actions.onSignInRequired(app.entryLinks ? "/?entry=" + encodeURIComponent(app.id) + hint : "/");
+      return;
+    }
     if (!response.ok) throw new Error("App launch denied");
     const { token, expiresAt } = await response.json() as { token: string; expiresAt: string };
     const handoff = appHandoffFor(app, handoffEmail, tenantId);
@@ -61,6 +69,7 @@ export function ConnectedAppPage({
   tenantId?: string;
 } & AppActions) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const [signInHref, setSignInHref] = useState<string | null>(null);
   const actions = useRef({ onOpenAccount, onToast });
   const { id, origin, entryLinks } = app;
   useEffect(() => { actions.current = { onOpenAccount, onToast }; }, [onOpenAccount, onToast]);
@@ -84,7 +93,8 @@ export function ConnectedAppPage({
     const controller = new AbortController();
     function receive(event: MessageEvent) {
       void receiveConnectedAppMessage(event, {
-        source: frame.current?.contentWindow, app: { id, origin, entryLinks }, actions: actions.current,
+        source: frame.current?.contentWindow, app: { id, origin, entryLinks },
+        actions: { ...actions.current, onSignInRequired: setSignInHref },
         signal: controller.signal, handoffEmail, tenantId,
       });
     }
@@ -94,6 +104,14 @@ export function ConnectedAppPage({
       window.removeEventListener("message", receive);
     };
   }, [id, origin, entryLinks, handoffEmail, tenantId]);
+
+  if (signInHref) return (
+    <section className="agency-connected-app-sign-in" role="alert">
+      <h1>Your session ended</h1>
+      <p>Sign in again to return to {app.label}.</p>
+      <a className="agency-button" href={signInHref}>Sign in again</a>
+    </section>
+  );
 
   return <iframe
     ref={frame}

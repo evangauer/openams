@@ -757,3 +757,39 @@ test("direct continuation belongs to one newly created agency", () => {
   window.sessionStorage.removeItem("openams.continueAccess");
   assert.equal(continueAccessFor(first.tenantId), false);
 });
+
+test("an expired app launch can return to the same authorized workspace without replaying a handoff", async ({ mock }) => {
+  const redirects: string[] = [];
+  const replies: unknown[] = [];
+  const frame = { postMessage: (data: unknown) => replies.push(data) } as unknown as Window;
+  let status = 401;
+  const request = mock.method(globalThis, "fetch", async () => new Response(null, { status }));
+  const controller = new AbortController();
+  const launch = (app = sampleApp, tenantId = first.tenantId, from = sampleApp.origin) =>
+    receiveConnectedAppMessage(
+      { origin: from, source: frame, data: { openams: 1, type: "token.request", requestId: "demo" } } as MessageEvent,
+      { source: frame, app, signal: controller.signal, tenantId, handoffEmail: email,
+        actions: { onOpenAccount() {}, onToast() {}, onSignInRequired: (href) => redirects.push(href) } },
+    );
+
+  await launch();
+  assert.deepEqual(redirects, ["/?entry=directory#tenant=fixture-first"]);
+  assert.equal(replies.length, 0);
+  const resume = appEntryFromUrl(origin + redirects[0], 100);
+  assert.deepEqual(resume?.entry, { appId: "directory", tenantHint: first.tenantId, savedAt: 100 });
+  await launch(sampleApp, "invalid#hint");
+  await launch({ ...sampleApp, entryLinks: undefined });
+  assert.deepEqual(redirects.slice(1), ["/?entry=directory", "/"]);
+
+  for (status of [403, 409, 503]) await launch();
+  assert.equal(replies.length, 3);
+  assert.equal(redirects.length, 3);
+  status = 401;
+  await launch(sampleApp, first.tenantId, "https://other.example");
+  const pending = launch();
+  controller.abort();
+  await pending;
+  assert.equal(redirects.length, 3);
+  assert.equal(replies.length, 3);
+  assert.equal(request.mock.callCount(), 7);
+});
