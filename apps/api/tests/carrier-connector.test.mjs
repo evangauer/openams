@@ -36,12 +36,13 @@ async function fixture(t) {
       url: req.url,
       auth: req.headers.authorization === "Bearer " + config.key,
     });
-    const status = responses.shift() ?? 200;
+    const reply = responses.shift() ?? 200;
+    const status = typeof reply === "number" ? reply : 200;
     res.writeHead(status, { location: "/forbidden" });
     res.end(
       JSON.stringify({
-        sha256: status === 202 ? "wrong" : sha256,
-        bytes: bytes.length,
+        sha256: reply === "wrong digest" ? "wrong" : sha256,
+        bytes: reply === "wrong length" ? 0 : bytes.length,
       }),
     );
   });
@@ -108,7 +109,7 @@ test("a failed transfer survives restart and source removal, redirects and wrong
   const path = join(folder, "fictional.xml");
   const content = "<fictional-test-export/>";
   await writeFile(path, content);
-  responses.push(503, 307, 202, 200);
+  responses.push(503, 307, 202, "wrong digest", "wrong length", 200);
   let client = await open();
   try {
     assert.equal((await client.scan(1)).pending, 1);
@@ -124,9 +125,11 @@ test("a failed transfer survives restart and source removal, redirects and wrong
   try {
     assert.equal((await client.scan(1)).status, 307);
     assert.equal((await client.scan(1)).pending, 1);
+    assert.equal((await client.scan(1)).status, 502);
+    assert.equal((await client.scan(1)).status, 502);
     assert.equal((await client.scan(1)).confirmed, 1);
     assert.equal((await client.scan(1)).pending, 0);
-    assert.equal(requests.length, 4);
+    assert.equal(requests.length, 6);
     assert.ok(
       requests.every(
         (r) => r.url === "/api/carrier-files" && r.bytes.toString() === content,
