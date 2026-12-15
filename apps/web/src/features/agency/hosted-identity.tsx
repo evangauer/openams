@@ -749,11 +749,13 @@ export function JoinOrSetUp({
   me,
   reload,
   suggestion,
+  welcomeApps,
   back,
   switcher,
   connectingApp,
 }: {
   me: IdentityMe;
+  welcomeApps?: SignInApp[];
   back?: () => void;
   switcher?: ReactNode;
   /** Opened from the choice of agency for an entry link: "Back" returns to that choice. */
@@ -763,6 +765,12 @@ export function JoinOrSetUp({
   suggestion: SetupSuggestion | null;
 }) {
   const zones = useMemo(timeZones, []);
+  const entry = appEntryFor(me.email);
+  const agencyAction = me.signup !== "open" ? "Set up agency"
+    : me.membership || entry ? "Add agency" : "Create agency";
+  const agencyNameHint = !me.pendingInvitations.length && entry && !entry.landedTenantId
+    ? welcomeApps?.find(app => app.id === entry.appId)?.agencyNameHint ?? "Use your existing agency name."
+    : undefined;
   const [name, setName] = useState(() => suggestedAgencyName(me, suggestion));
   // Null until the person edits "Your name"; their text is never replaced.
   const [typedName, setTypedName] = useState<string | null>(null);
@@ -794,13 +802,13 @@ export function JoinOrSetUp({
           ? "You have an invitation"
           : me.setupAvailable
             ? me.signup === "open"
-              ? me.membership ? "Add another agency" : appEntryFor(me.email) ? "Set up your agency workspace" : "Create your agency"
+              ? me.membership ? "Add another agency" : entry ? "Add an agency" : "Create your agency"
               : "Set up your agency"
             : "Waiting for an invitation"
       }
       lead={
         me.pendingInvitations.length || me.setupAvailable ? (
-          <>Signed in to OpenAMS as {me.email}.{!me.pendingInvitations.length && appEntryFor(me.email) && " Use your existing agency name to create its workspace."}</>
+          <>Signed in to OpenAMS as {me.email}.{agencyNameHint && ` ${agencyNameHint}`}</>
         ) : (
           <>
             Signed in as {me.email}. Ask your agency&apos;s administrator to
@@ -959,7 +967,7 @@ export function JoinOrSetUp({
           className="agency-button primary"
           disabled={busy || !name.trim() || Boolean(me.terms && !agreed)}
         >
-          {busy ? "Working…" : me.signup === "open" ? "Create agency" : "Set up agency"}
+          {busy ? "Working…" : agencyAction}
           <ArrowRight size={15} />
         </button>
         {error && <p role="alert">{error}</p>}
@@ -1561,6 +1569,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, s
     showInvitations={identity.pendingInvitations.length ? () => setShowSetup(true) : undefined} />;
   if (showSetup || !membership)
     return <JoinOrSetUp me={identity} reload={() => { setSuggestion(takeSetupSuggestion()); load(); }}
+      welcomeApps={welcomeApps}
       suggestion={connectingApp || entry?.handoff ? entry : suggestion} connectingApp={connectingApp}
       back={membership || connectingApp ? () => setShowSetup(false) : undefined}
       switcher={!membership && identity.memberships?.length ? switcher : undefined} />;

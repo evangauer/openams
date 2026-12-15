@@ -634,10 +634,35 @@ const newcomer: IdentityMe = { ...me, membership: null, memberships: [], terms }
 const render = (identity: IdentityMe, suggestion: SetupSuggestion | null) =>
   renderToStaticMarkup(createElement(JoinOrSetUp, { me: identity, reload: () => {}, suggestion }));
 
+test("only the matching app can supply the agency name hint during setup", () => {
+  const copy = { id: sampleApp.id, summary: "Profiles", agencyNameHint: "Use the name on your directory listing." };
+  const welcomeApps = signInApps([sampleApp], JSON.stringify([copy]));
+  const setup = (identity = newcomer) => renderToStaticMarkup(createElement(JoinOrSetUp, {
+    me: identity, reload: () => {}, suggestion: null, welcomeApps,
+  }));
+  capture(fragment + "&agencyNameHint=Untrusted");
+  const form = setup();
+  assert.match(form, /<h1>Add an agency<\/h1>/);
+  assert.match(form, /Use the name on your directory listing\./);
+  assert.match(form, />Add agency<svg/);
+  assert.doesNotMatch(form, /Untrusted|Create agency/);
+  assert.doesNotMatch(setup({ ...newcomer, email: "other@example.test" }), /directory listing/);
+  const other = { ...sampleApp, id: "second-app" };
+  capture(fragment.replace("entry=directory", "entry=second-app"), [other]);
+  assert.doesNotMatch(setup(), /directory listing/);
+  capture(origin);
+  assert.match(setup(), /<h1>Create your agency<\/h1>/);
+  assert.doesNotMatch(setup(), /directory listing/);
+  assert.match(setup({ ...newcomer, signup: "admin" }), />Set up agency<svg/);
+  for (const agencyNameHint of [" ", "x".repeat(121)]) {
+    assert.deepEqual(signInApps([sampleApp], JSON.stringify([{ ...copy, agencyNameHint }])), []);
+  }
+});
+
 test("Your name starts with the link's name after a handoff, before the terms are accepted", () => {
   capture(named);
   const form = render(newcomer, appEntryFor(email));
-  assert.match(form, /<h1>Set up your agency workspace<\/h1>/);
+  assert.match(form, /<h1>Add an agency<\/h1>/);
   assert.equal(yourName(form), "Riley Fixture");
   assert.match(form, /value="Second Fixture Agency"/);
   assert.match(form, /<input type="checkbox" required=""\/>/, "the terms are still unchecked");
@@ -651,10 +676,12 @@ test("Your name starts with the link's name after a handoff, before the terms ar
 });
 
 test("Add another agency starts with the name the person already has, and never replaces what they type", () => {
+  capture(origin);
   const owner: IdentityMe = { ...me, terms };
   // No link: the name they use in OpenAMS, even before the terms box is checked (Dec 4 report).
   const plain = render(owner, null);
   assert.match(plain, /<h1>Add another agency<\/h1>/);
+  assert.match(plain, />Add agency<svg/);
   assert.equal(yourName(plain), "Fixture owner");
   // With a link's name too, their OpenAMS name wins.
   assert.equal(yourName(render(owner, { displayName: "Riley Fixture" })), "Fixture owner");
