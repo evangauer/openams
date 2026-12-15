@@ -162,7 +162,7 @@ export function AgencySwitcher({
           <button type="button" role="menuitem" tabIndex={-1} className="agency-switcher-item agency-switcher-action"
             onClick={() => act(addAgency)}>
             <span className="agency-switcher-action-icon" aria-hidden="true"><Plus size={16} /></span>
-            <span className="agency-switcher-item-name">Add another agency</span>
+            <span className="agency-switcher-item-name">Add an agency</span>
           </button>
         )}
         {showInvitations && (

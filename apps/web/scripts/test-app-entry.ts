@@ -675,12 +675,12 @@ test("Your name starts with the link's name after a handoff, before the terms ar
   assert.equal(yourName(render(newcomer, null)), "");
 });
 
-test("Add another agency starts with the name the person already has, and never replaces what they type", () => {
+test("Adding an agency starts with the existing person’s name and preserves edits", () => {
   capture(origin);
   const owner: IdentityMe = { ...me, terms };
   // No link: the name they use in OpenAMS, even before the terms box is checked (Dec 4 report).
   const plain = render(owner, null);
-  assert.match(plain, /<h1>Add another agency<\/h1>/);
+  assert.match(plain, /<h1>Add an agency<\/h1>/);
   assert.match(plain, />Add agency<svg/);
   assert.equal(yourName(plain), "Fixture owner");
   // With a link's name too, their OpenAMS name wins.
@@ -700,7 +700,7 @@ test("Add another agency starts with the name the person already has, and never 
 /** The value of the setup form's "Agency name" field. */
 const agencyField = (markup: string) => markup.match(/<span>Agency name<\/span><input [^>]*\bvalue="([^"]*)"/)?.[1];
 
-test("Add another agency never starts with the name of an agency the person already has", () => {
+test("Adding an agency never preselects an existing agency name", () => {
   const owner: IdentityMe = { ...me, terms };
   // A link kept from an earlier visit names the agency they already made from it: no one-click duplicate.
   assert.equal(agencyField(render(owner, { agencyName: "First Fixture Agency" })), "");

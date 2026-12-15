@@ -57,7 +57,7 @@ assert.equal(menuFocusIndex("End", 0, 3), 2);
 assert.equal(menuFocusIndex("Enter", 0, 3), null);
 assert.equal(menuFocusIndex("ArrowDown", 0, 0), null);
 // Type-ahead: the next item starting with the letters, wrapping, case-insensitive.
-const labels = ["Harbor Agency", "Second Fixture Agency", "Sample Agency", "Add another agency"];
+const labels = ["Harbor Agency", "Second Fixture Agency", "Sample Agency", "Add an agency"];
 assert.equal(menuTypeaheadIndex(labels, "s", 0), 1);
 assert.equal(menuTypeaheadIndex(labels, "s", 1), 2);
 assert.equal(menuTypeaheadIndex(labels, "s", 2), 1);
@@ -97,7 +97,7 @@ const items = [...markup.matchAll(/<button type="button" role="(menuitem(?:radio
 assert.deepEqual(items, [
   ["menuitemradio", "true", ["HA", "Harbor Agency"]],
   ["menuitemradio", "false", ["SF", "Second Fixture Agency"]],
-  ["menuitem", null, ["Add another agency"]],
+  ["menuitem", null, ["Add an agency"]],
   ["menuitem", null, ["Agency invitations"]],
 ]);
 assert.equal((markup.match(/role="separator"/g) ?? []).length, 1);
@@ -106,7 +106,7 @@ assert.match(markup, /aria-checked="true"[^>]*>(?:(?!<\/button>).)*lucide-check/
 const plain = renderToStaticMarkup(createElement(AgencySwitcher, {
   me: { ...me, memberships: [me.memberships![1]] }, switchTenant,
 }));
-assert.doesNotMatch(plain, /role="separator"|Add another agency|Agency invitations/);
+assert.doesNotMatch(plain, /role="separator"|Add an agency|Agency invitations/);
 assert.match(plain, /aria-label="Switch agency: Harbor Agency"/);
 assert.match(plain, /role="menuitemradio" aria-checked="true"[^>]*>(?:(?!<\/button>).)*Harbor Agency/);
 assert.match(plain, /role="menuitemradio" aria-checked="false"[^>]*>(?:(?!<\/button>).)*Second Fixture Agency/);

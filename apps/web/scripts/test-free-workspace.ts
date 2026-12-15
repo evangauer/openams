@@ -53,7 +53,7 @@ const action = async () => {};
 const switcher = createElement(AgencySwitcher, { me, switchTenant: action, addAgency: () => {} });
 const workspaceProps = { me, membership, apps: [listing], switcher, signOut: action };
 const shell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, { ...workspaceProps, activate: action }));
-for (const label of ["Available", "Our Other Tools", "Sample Listing", "Team", "Add another agency", "Second Fixture Agency"])
+for (const label of ["Available", "Our Other Tools", "Sample Listing", "Team", "Add an agency", "Second Fixture Agency"])
   assert.ok(shell.includes(label), label);
 assert.match(shell, /<h2 id="agency-available">Available<\/h2><nav aria-labelledby="agency-available">/);
 assert.match(shell, /<\/nav><h2 id="agency-other-tools">Our Other Tools<\/h2><div class="agency-preview-cards" role="group" aria-labelledby="agency-other-tools">/);
@@ -72,7 +72,7 @@ assert.match(shell, /<button type="button" class="agency-switcher-trigger" aria-
 assert.match(shell, /<div id="[^"]+" class="agency-switcher-menu" role="menu" aria-label="Agencies" hidden="">/);
 assert.match(shell, /role="menuitemradio" aria-checked="true"[^>]*>(?:(?!<\/button>).)*First Fixture Agency/);
 assert.match(shell, /role="menuitemradio" aria-checked="false"[^>]*>(?:(?!<\/button>).)*Second Fixture Agency/);
-assert.match(shell, /role="separator"[^>]*><\/div><button type="button" role="menuitem"[^>]*>(?:(?!<\/button>).)*Add another agency/);
+assert.match(shell, /role="separator"[^>]*><\/div><button type="button" role="menuitem"[^>]*>(?:(?!<\/button>).)*Add an agency/);
 assert.doesNotMatch(shell, /<select|<label>\s*<span>Agency<\/span>/);
 const memberShell = renderToStaticMarkup(createElement(FreeAgencyWorkspace, workspaceProps));
 assert.equal(card(memberShell).length, 1);

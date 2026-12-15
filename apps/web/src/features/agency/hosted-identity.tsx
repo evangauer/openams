@@ -802,7 +802,7 @@ export function JoinOrSetUp({
           ? "You have an invitation"
           : me.setupAvailable
             ? me.signup === "open"
-              ? me.membership ? "Add another agency" : entry ? "Add an agency" : "Create your agency"
+              ? me.membership || entry ? "Add an agency" : "Create your agency"
               : "Set up your agency"
             : "Waiting for an invitation"
       }
