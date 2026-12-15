@@ -57,7 +57,7 @@ assert.match(drawer, /<div class="agency-free-identity"><div class="agency-switc
 assert.ok(drawer.indexOf("First Fixture Agency") < drawer.indexOf("Close menu"));
 assert.doesNotMatch(drawer, /agency-brand/);
 assert.match(drawer, /<button type="button" class="agency-menu-close" aria-label="Close menu">/);
-for (const label of ["Switch agency", "Add another agency", "Available", "Sample Listing", "Team", "Our Other Tools", "OpenAMS", "Agency Tools", "Sign out"])
+for (const label of ["Switch agency", "Add an agency", "Available", "Sample Listing", "Team", "Our Other Tools", "OpenAMS", "Agency Tools", "Sign out"])
   assert.ok(drawer.includes(label), label);
 
 // The full workspace's menu button names the sidebar it opens.
