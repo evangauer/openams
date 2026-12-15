@@ -1,0 +1,289 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import express from "express";
+import {
+  backend,
+  openRepository,
+  openFiles,
+  firebaseServices,
+} from "./support/backend.mjs";
+import { createAmsRouter } from "../dist/routes.js";
+import {
+  SqliteCarrierStore,
+  FirestoreCarrierStore,
+} from "../dist/carrier-store.js";
+import { fileHash } from "../dist/files.js";
+import { connector } from "../../../scripts/carrier-connector.mjs";
+import {
+  createLocalBackup,
+  restoreLocalBackup,
+} from "../../../scripts/backup.mjs";
+
+async function fixture(t) {
+  const root = await mkdtemp(join(tmpdir(), "carrier-intake-"));
+  const folder = join(root, "exports");
+  await mkdir(folder);
+  const repository = openRepository(join(root, "agency.sqlite"));
+  const files = openFiles(join(root, "files"));
+  const store =
+    backend === "sqlite"
+      ? new SqliteCarrierStore(repository)
+      : new FirestoreCarrierStore((await firebaseServices()).firestore);
+  const tenantId = "fictional_" + randomUUID(),
+    other = "other_" + randomUUID();
+  const member = {
+    id: "reviewer",
+    name: "Test Manager",
+    role: "manager",
+    active: true,
+  };
+  const state = { blocked: false, enabled: true, demo: false };
+  const app = express();
+  app.use(
+    "/api",
+    createAmsRouter({
+      authenticate(req, res, next) {
+        if (!req.get("x-test-user")) return res.sendStatus(401);
+        res.locals.amsActor = {
+          tenantId: req.get("x-test-user"),
+          userId: member.id,
+          name: member.name,
+          role: member.role,
+        };
+        next();
+      },
+      actor: (req) => req.res.locals.amsActor,
+      members: async () => [member],
+      enabled: async () => state.enabled,
+      repository: () => repository,
+      files,
+      demo: { info: () => (state.demo ? {} : null) },
+      carrierFiles: {
+        store,
+        guard: (req, res, next) => {
+          assert.equal(res.locals.amsActor.tenantId, tenantId);
+          if (state.blocked) return res.sendStatus(402);
+          next();
+        },
+      },
+    }),
+  );
+  const listener = app.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const server = "http://127.0.0.1:" + listener.address().port;
+  t.after(async () => {
+    listener.close();
+    repository.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const manage = (path = "", method = "GET", user = tenantId, body) =>
+    fetch(server + "/api/ams/carrier-files" + path, {
+      method,
+      body,
+      headers: {
+        "x-test-user": user,
+        "content-type": "application/octet-stream",
+        "x-file-name": "manual.dat",
+      },
+    });
+  const issued = await manage("/key", "POST");
+  assert.equal(issued.status, 201);
+  const { key } = await issued.json();
+  const data = Buffer.from([255, 1, 0, 13, 10]),
+    hash = fileHash(data);
+  const send = (headers = {}, body = data) =>
+    fetch(server + "/api/carrier-files", {
+      method: "POST",
+      body,
+      headers: {
+        authorization: "Bearer " + key,
+        "content-type": "application/octet-stream",
+        "x-file-sha256": hash,
+        "x-file-name": "test.001",
+        "x-openams-workspace": other,
+        ...headers,
+      },
+    });
+  return {
+    manage,
+    send,
+    store,
+    member,
+    state,
+    folder,
+    root,
+    other,
+    tenantId,
+    config: { server, key },
+    data,
+    hash,
+  };
+}
+test("real connector to inbox preserves bytes, review, tenant boundaries and retries", async (t) => {
+  const {
+    manage,
+    send,
+    store,
+    folder,
+    root,
+    other,
+    tenantId,
+    config,
+    data,
+    hash,
+  } = await fixture(t);
+  await writeFile(join(folder, "Sample file.AL3"), data);
+  const client = await connector({
+    folder,
+    state: join(root, "state"),
+    config,
+  });
+  try {
+    assert.equal((await client.scan(1)).confirmed, 1);
+  } finally {
+    client.close();
+  }
+  const page = await (await manage()).json();
+  assert.equal(page.files.length, 1);
+  assert.equal(page.files[0].name, "Sample file.AL3");
+  assert.equal(page.files[0].sha256, hash);
+  assert.deepEqual(Object.keys(page.connector).sort(), [
+    "expiresAt",
+    "issuedBy",
+  ]);
+  assert.equal((await manage("/key", "POST")).status, 409);
+  const path = "/" + hash;
+  const res = await manage(path + "/content");
+  assert.match(res.headers.get("content-disposition"), /^attachment/);
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), data);
+  assert.deepEqual((await (await manage("", "GET", other)).json()).files, []);
+  assert.equal((await manage(path + "/content", "GET", other)).status, 404);
+  assert.equal((await manage(path + "/review", "POST", other)).status, 404);
+  assert.equal((await manage(path + "/review", "POST")).status, 200);
+  const reviewed = await store.get(tenantId, hash);
+  assert.equal(reviewed.reviewedBy, "reviewer");
+  assert.deepEqual(await (await send()).json(), {
+    sha256: hash,
+    bytes: data.length,
+  });
+  assert.equal((await manage("", "POST", tenantId, data)).status, 200);
+  assert.deepEqual(await store.get(tenantId, hash), reviewed);
+  assert.equal((await manage("", "POST", other, data)).status, 200);
+  assert.equal((await store.get(other, hash)).reviewedBy, null);
+  assert.equal((await manage("/revoke", "POST")).status, 200);
+  assert.equal((await send()).status, 401);
+  assert.equal((await manage(path + "/content")).status, 200);
+});
+test("upload requires a valid grant, active issuer, access, safe name and matching bytes", async (t) => {
+  const { send, manage, member, state, config, store, tenantId } =
+    await fixture(t);
+  assert.equal((await send({ authorization: "Bearer fake" })).status, 401);
+  assert.equal(
+    (
+      await fetch(config.server + "/api/ams/carrier-files", {
+        headers: { authorization: "Bearer " + config.key },
+      })
+    ).status,
+    401,
+  );
+  assert.equal((await send({ "x-file-name": "..%2Fevil.xml" })).status, 400);
+  assert.equal((await send({ "x-file-name": "bad.exe" })).status, 400);
+  assert.equal((await send({ "x-file-sha256": "a".repeat(64) })).status, 422);
+  assert.equal((await send({}, Buffer.alloc(0))).status, 400);
+  state.blocked = true;
+  assert.equal((await send()).status, 402);
+  state.blocked = false;
+  state.enabled = false;
+  assert.equal((await send()).status, 401);
+  state.enabled = true;
+  member.role = "viewer";
+  assert.equal((await manage()).status, 403);
+  assert.equal((await send()).status, 403);
+  member.role = "admin";
+  member.active = false;
+  assert.equal((await send()).status, 403);
+  member.active = true;
+  state.demo = true;
+  assert.equal((await manage()).status, 403);
+  assert.equal((await send()).status, 401);
+  state.demo = false;
+  const grant = await store.grant(tenantId);
+  await store.revoke(tenantId);
+  await store.issue(tenantId, {
+    ...grant,
+    expiresAt: new Date(0).toISOString(),
+  });
+  assert.equal((await send()).status, 401);
+  assert.deepEqual((await (await manage()).json()).files, []);
+});
+test(
+  "local recovery retains originals and forgets connector grants",
+  { skip: backend !== "sqlite" },
+  async (t) => {
+    const { root, send, tenantId, hash, data } = await fixture(t);
+    assert.equal((await send()).status, 200);
+    const snapshot = root + "-backup",
+      restored = root + "-restored";
+    t.after(() =>
+      Promise.all(
+        [snapshot, restored].map((path) =>
+          rm(path, { recursive: true, force: true }),
+        ),
+      ),
+    );
+    const manifest = await createLocalBackup(root, snapshot);
+    assert.equal(manifest.carrierOriginalCount, 1);
+    await restoreLocalBackup(snapshot, restored);
+    const repository = openRepository(join(restored, "agency.sqlite"));
+    try {
+      const store = new SqliteCarrierStore(repository);
+      assert.equal(await store.grant(tenantId), null);
+      assert.equal((await store.get(tenantId, hash)).name, "test.001");
+      assert.deepEqual(
+        await openFiles(join(restored, "files")).get(
+          `ams-documents/${tenantId}/carrier-files/${hash}`,
+        ),
+        data,
+      );
+    } finally {
+      repository.close();
+    }
+  },
+);
+
+test("paging keeps all receipts when timestamps tie", async (t) => {
+  const { store, tenantId, manage } = await fixture(t);
+  const hashes = Array.from({ length: 52 }, (_, n) =>
+    fileHash(Buffer.from(String(n))),
+  );
+  await Promise.all(
+    hashes.map((sha256) =>
+      store.put(tenantId, {
+        sha256,
+        name: "example.dat",
+        bytes: 12,
+        receivedAt: "2026-01-02T03:04:05.006Z",
+        receivedBy: "manager",
+        source: "manual",
+        reviewedAt: null,
+        reviewedBy: null,
+      }),
+    ),
+  );
+  const first = await (await manage()).json();
+  assert.equal(first.files.length, 50);
+  const next = await (
+    await manage("?before=" + encodeURIComponent(first.next))
+  ).json();
+  assert.equal(next.next, null);
+  assert.deepEqual(
+    [...first.files, ...next.files].map((file) => file.sha256),
+    hashes.sort().reverse(),
+  );
+  assert.equal((await manage("?before=bad")).status, 400);
+});

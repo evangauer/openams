@@ -1699,3 +1699,39 @@
     padding: 16px;
   }
 }
+
+.carrier-inbox .carrier-row,
+.carrier-inbox summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+}
+.carrier-inbox .carrier-row + .carrier-row,
+.carrier-inbox details {
+  border-top: 1px solid var(--agency-line);
+}
+.carrier-inbox .carrier-info {
+  flex: 1 1 230px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.carrier-inbox small {
+  display: block;
+  opacity: .8;
+}
+.carrier-inbox .carrier-empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  text-align: center;
+  padding: 30px 12px;
+}
+.carrier-inbox summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.carrier-inbox [role="alert"] {
+  color: var(--color-danger, #a12b33);
+}

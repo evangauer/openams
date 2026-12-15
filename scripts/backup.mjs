@@ -67,8 +67,14 @@ function inspect(database) {
           .filter((message) => message.original)
           .map((message) => ({ id: message.id, data: message.original }))
       : [];
+    const carrierOriginals = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ams_carrier_files'").get()
+      ? db.prepare("SELECT tenant, value FROM ams_carrier_files").all().map((row) => {
+          const { sha256, bytes } = JSON.parse(row.value);
+          return { id: sha256, data: { sha256, bytes, storageKey: `ams-documents/${row.tenant}/carrier-files/${sha256}` } };
+        })
+      : [];
     const retained = new Map();
-    for (const reference of [...documents, ...templateOriginals, ...mailboxOriginals]) {
+    for (const reference of [...documents, ...templateOriginals, ...mailboxOriginals, ...carrierOriginals]) {
       const previous = retained.get(reference.data.storageKey);
       if (
         previous &&
@@ -83,6 +89,7 @@ function inspect(database) {
       documents,
       templateOriginals,
       mailboxOriginals,
+      carrierOriginals,
       files: [...retained.values()],
     };
   } finally {
@@ -99,7 +106,7 @@ export async function verifyLocalBackup(directory) {
     manifest.databaseSha256
   )
     throw new Error("Database hash mismatch.");
-  const { counts, documents, templateOriginals, mailboxOriginals, files } = inspect(
+  const { counts, documents, templateOriginals, mailboxOriginals, carrierOriginals, files } = inspect(
     join(root, "agency.sqlite"),
   );
   if (JSON.stringify(counts) !== JSON.stringify(manifest.counts))
@@ -107,7 +114,8 @@ export async function verifyLocalBackup(directory) {
   if (
     manifest.documentCount !== documents.length ||
     (manifest.templateOriginalCount ?? 0) !== templateOriginals.length ||
-    (manifest.mailboxOriginalCount ?? 0) !== mailboxOriginals.length
+    (manifest.mailboxOriginalCount ?? 0) !== mailboxOriginals.length ||
+    (manifest.carrierOriginalCount ?? 0) !== carrierOriginals.length
   )
     throw new Error("File reference counts do not match the manifest.");
   for (const record of files) {
@@ -136,10 +144,17 @@ export async function createLocalBackup(source, output) {
     try {
       await backup(db, join(dest, "agency.sqlite"));
       await chmod(join(dest, "agency.sqlite"), 0o600);
+      // Restoring an old snapshot must never reactivate a revoked upload key.
+      const snapshot = new DatabaseSync(join(dest, "agency.sqlite"));
+      try {
+        snapshot.exec("DROP TABLE IF EXISTS ams_carrier_keys");
+      } finally {
+        snapshot.close();
+      }
     } finally {
       db.close();
     }
-    const { counts, documents, templateOriginals, mailboxOriginals, files } = inspect(
+    const { counts, documents, templateOriginals, mailboxOriginals, carrierOriginals, files } = inspect(
       join(dest, "agency.sqlite"),
     );
     for (const record of files) {
@@ -164,6 +179,7 @@ export async function createLocalBackup(source, output) {
       documentCount: documents.length,
       templateOriginalCount: templateOriginals.length,
       mailboxOriginalCount: mailboxOriginals.length,
+      carrierOriginalCount: carrierOriginals.length,
     };
     await writeFile(
       join(dest, "manifest.json"),

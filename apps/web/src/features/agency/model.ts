@@ -15,6 +15,7 @@ export interface AgencySession {
   workspaceName: string;
   timeZone?: string;
   certificateTemplateHashes?: string[];
+  carrierFilesEnabled?: boolean;
   mailboxReviewEnabled?: boolean;
   /** Hosted forms are available; publishing may still be off (the public demo). */
   formsEnabled?: boolean;
