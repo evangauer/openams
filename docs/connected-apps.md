@@ -372,7 +372,10 @@ a sign-in `title` (60 characters) and `lead` (160 characters). Only registered a
 entry links or a preview can appear. Marks come from the current app
 list. Set an optional `brandName` (up to 48 characters) when the product name differs
 from its workspace label. `lettering` can be `dm-sans` or `dm-serif-display` to match
-a typographic wordmark. The light version can use the registered preview accent. The title and lead apply only when following an enabled entry link to that app.
+a typographic wordmark. The light version can use the registered preview accent.
+An optional `agencyNameHint` (up to 120 characters) tells someone adding an agency
+which name to use. The title, lead and hint apply only to an enabled entry link
+for that app. The hint is display text and never changes the suggested name.
 An absent or invalid setting leaves the standard welcome in place. This setting is
 public display text and has no effect on access.
 

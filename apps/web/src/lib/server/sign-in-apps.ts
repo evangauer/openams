@@ -10,6 +10,7 @@ const copy = z.array(z.object({
   lettering: z.enum(["dm-sans", "dm-serif-display"]).optional(),
   title: z.string().trim().min(1).max(60).optional(),
   lead: z.string().trim().min(1).max(160).optional(),
+  agencyNameHint: z.string().trim().min(1).max(120).optional(),
 }).strict()).max(2);
 
 export type SignInApp = Pick<ConnectedApp, "id" | "label" | "icon" | "logo"> & {
@@ -19,6 +20,7 @@ export type SignInApp = Pick<ConnectedApp, "id" | "label" | "icon" | "logo"> & {
   accent?: string;
   title?: string;
   lead?: string;
+  agencyNameHint?: string;
 };
 
 export function signInApps(apps: ConnectedApp[], value = process.env.AMS_SIGN_IN_APPS): SignInApp[] {
@@ -32,7 +34,7 @@ export function signInApps(apps: ConnectedApp[], value = process.env.AMS_SIGN_IN
       const { id, label, icon, logo } = app;
       return [{ id, label, icon, logo, summary: row.summary,
         brandName: row.brandName, lettering: row.lettering, accent: app.preview?.accent,
-        ...(app.entryLinks ? { title: row.title, lead: row.lead } : {}) }];
+        ...(app.entryLinks ? { title: row.title, lead: row.lead, agencyNameHint: row.agencyNameHint } : {}) }];
     });
   } catch {
     return [];
