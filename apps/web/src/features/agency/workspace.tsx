@@ -2,6 +2,8 @@
 
 import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
+import { Opportunities } from "./opportunities";
+import { DetailValue, RecordRevisions } from "./record-revisions";
 import { AgencyAvatar } from "./agency-switcher";
 import { ConnectedAppPage } from "./connected-app-page";
 import { AppPreview, FeaturePreview, OpenAmsPreview, ToolPreview } from "./feature-preview";
@@ -21,6 +23,7 @@ import {
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
+  BriefcaseBusiness,
   Building2,
   Check,
   CheckCheck,
@@ -173,6 +176,7 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "accounts", label: "Accounts", icon: UsersRound },
   { view: "inbox", label: "Incoming mail", icon: Inbox },
   { view: "forms", label: "Forms", icon: ClipboardPen },
+  { view: "opportunities", label: "Opportunities", icon: BriefcaseBusiness },
   { view: "renewals", label: "Renewals", icon: RefreshCw },
   { view: "tasks", label: "Tasks", icon: CheckCheck },
   { view: "services", label: "Service requests", icon: ClipboardList },
@@ -686,6 +690,7 @@ export function AgencyWorkspace({
   function openRecord(record: AmsRecord) {
     if (record.kind === "accounts" && !record.archivedAt)
       navigate(`accounts/${record.id}`);
+    else if (record.kind === "opportunities") navigate(`opportunities/${record.id}`);
     else setSelected(record);
   }
   async function localSignIn(
@@ -1159,6 +1164,9 @@ export function AgencyWorkspace({
                 create={setIntent}
                 saved={saved}
               />
+            ) : view === "opportunities" ? (
+              <Opportunities key={routePath} book={book} session={session} saved={saved}
+                navigate={navigate} open={openRecord} route={accountId} sourceId={accountTab} />
             ) : view === "inbox" ? (
               <MailboxInbox session={session} book={book} refreshBook={() => void refresh()} openAccount={(id) => navigate(`accounts/${id}`)} />
             ) : view === "reports" ? (
@@ -1209,6 +1217,7 @@ export function AgencyWorkspace({
                 book={book}
                 session={session}
                 edit={setIntent}
+                navigate={navigate}
                 open={openRecord}
                 saved={saved}
               />
@@ -2267,7 +2276,13 @@ function RecordDetail({
       value !== "" &&
       (!Array.isArray(value) || value.length),
   );
-  // A follow-up task leads back to the form submission that opened it.
+  // A follow-up task leads back to the record that opened it.
+  const opportunity =
+    record.kind === "tasks"
+      ? ((book.opportunities || []) as AmsRecord<"opportunities">[]).find(
+          (item) => item.data.followUpTaskId === record.id,
+        )
+      : undefined;
   const formSubmission =
     record.kind === "tasks"
       ? ((book.formsubmissions || []) as AmsRecord<"formsubmissions">[]).find(
@@ -2303,6 +2318,16 @@ function RecordDetail({
           </p>
         )}
         <PortalRenewalStepper record={record} />
+        {opportunity && (
+          <p className="agency-form-note">
+            {opportunity.data.followUp?.mode === "do_not_contact"
+              ? "Do not contact for this opportunity."
+              : "Follow-up for a lost opportunity."}{" "}
+            <button type="button" className="account-text-button" onClick={() => open(opportunity)}>
+              Open opportunity
+            </button>
+          </p>
+        )}
         {formSubmission && (
           <p className="agency-form-note">
             A client sent this through the form “{formSubmission.data.formName}”.{" "}
@@ -2519,136 +2544,6 @@ function RecordDetail({
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-function DetailValue({
-  field,
-  value,
-  book,
-  session,
-}: {
-  field: string;
-  value: unknown;
-  book: Book;
-  session: AgencySession;
-}): ReactNode {
-  if (field.endsWith("Cents")) return money(Number(value));
-  if (field.endsWith("Bps")) return `${Number(value) / 100}%`;
-  if (field.endsWith("Date") || field.endsWith("At")) return dateLabel(value);
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "string" && field.endsWith("Id")) {
-    const member = session.members.find((m) => m.id === value);
-    const related = Object.values(book)
-      .flat()
-      .find((r) => r.id === value);
-    return member?.name || (related ? recordTitle(related) : value);
-  }
-  if (Array.isArray(value))
-    return (
-      <ul className="agency-value-list">
-        {value.map((item, index) => (
-          <li key={index}>
-            <DetailValue
-              field={field.endsWith("Ids") ? field.slice(0, -1) : field}
-              value={item}
-              book={book}
-              session={session}
-            />
-          </li>
-        ))}
-      </ul>
-    );
-  if (value && typeof value === "object")
-    return (
-      <span className="agency-nested-values">
-        {Object.entries(value)
-          .filter(([, v]) => v !== "" && v !== null)
-          .map(([key, v]) => (
-            <span key={key}>
-              <small>{human(key.replace(/Cents$/, ""))}</small>
-              <DetailValue
-                field={key}
-                value={v}
-                book={book}
-                session={session}
-              />
-            </span>
-          ))}
-      </span>
-    );
-  return typeof value === "string"
-    ? ["status", "stage", "billing", "priority", "kind", "method"].includes(
-        field,
-      )
-      ? human(value)
-      : value
-    : String(value ?? "—");
-}
-function RecordRevisions({
-  record,
-  book,
-  session,
-}: {
-  record: AmsRecord;
-  book: Book;
-  session: AgencySession;
-}) {
-  const [revision, setRevision] = useState<AmsRecord | null>(null);
-  const [error, setError] = useState("");
-  async function load(value: string) {
-    if (!value) {
-      setRevision(null);
-      return;
-    }
-    try {
-      const result = await request<{ record: AmsRecord }>(
-        `records/${record.kind}/${record.id}/revisions/${value}`,
-      );
-      setRevision(result.record);
-      setError("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load revision.");
-    }
-  }
-  return (
-    <section className="agency-revisions">
-      <h3>Saved history</h3>
-      <p>
-        Revisions preserve the record as it was saved. Audit history adds the
-        actor, action, and reason.
-      </p>
-      <select
-        aria-label="View saved revision"
-        value={revision?.revision || ""}
-        onChange={(e) => void load(e.target.value)}
-      >
-        <option value="">Choose a revision</option>
-        {Array.from(
-          { length: Math.min(record.revision, 200) },
-          (_, i) => record.revision - i,
-        ).map((number) => (
-          <option key={number} value={number}>
-            Revision {number}
-          </option>
-        ))}
-      </select>
-      {error && <p role="alert">{error}</p>}
-      {revision && (
-        <>
-          <p>
-            Saved {dateLabel(revision.updatedAt)} by{" "}
-            {session.members.find((m) => m.id === revision.updatedBy)?.name ||
-              revision.updatedBy}
-          </p>
-          <DetailValue
-            field="revision"
-            value={revision.data}
-            book={book}
-            session={session}
-          />
-        </>
-      )}
-    </section>
   );
 }
 function AuditView({ book }: { book: Book }) {

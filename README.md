@@ -74,6 +74,10 @@ Records and uploaded files persist in `~/.openams/local` (set
 `AMS_LOCAL_DIRECTORY` to use another folder). Both servers bind to 127.0.0.1 only.
 Nothing is sent to carriers, mailboxes or payment providers.
 
+[Opportunities and market submissions](docs/opportunities.md) track each line of
+new business from intake through quote comparison, outcomes and follow-up. Open
+**Tools → Opportunities** in the fictional demo to try the workflow.
+
 Optional [Incoming mail](docs/mailboxes.md) supports read-only Gmail and Microsoft
 365 connections with a shared review and filing queue. Provider credentials and
 consent are required; the local demo leaves live connections disabled.

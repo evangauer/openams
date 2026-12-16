@@ -374,6 +374,125 @@ export const AmsPolicyChangeSchema = z
     appliedBy: reference,
   })
   .strict();
+export const AMS_OPEN_OPPORTUNITY_STAGES = [
+  "received",
+  "gathering",
+  "ready",
+  "submitted",
+  "quoted",
+  "presented",
+] as const;
+export const AmsOpportunityFollowUpSchema = z.discriminatedUnion("mode", [
+  z
+    .object({
+      mode: z.literal("expiration"),
+      nextExpiration: AmsDate,
+      leadDays: z.number().int().min(1).max(365),
+    })
+    .strict(),
+  z.object({ mode: z.literal("manual"), dueDate: AmsDate }).strict(),
+  z.object({ mode: z.literal("do_not_contact") }).strict(),
+]);
+export type AmsOpportunityFollowUp = z.infer<
+  typeof AmsOpportunityFollowUpSchema
+>;
+
+/** Calendar days in the agency's time zone. Never backdate a new task. */
+export function opportunityDueDate(
+  plan: AmsOpportunityFollowUp,
+  today: string,
+) {
+  if (plan.mode === "do_not_contact") return null;
+  if (plan.mode === "manual") return plan.dueDate;
+  const date = new Date(`${plan.nextExpiration}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - plan.leadDays);
+  const due = date.toISOString().slice(0, 10);
+  return due < today ? today : due;
+}
+
+export const AmsMarketSubmissionSchema = z
+  .object({
+    id: AmsId,
+    carrier: AmsText,
+    status: z.enum(["planned", "submitted", "quoted", "declined", "withdrawn"]),
+    submittedOn: AmsDate.nullable().default(null),
+    reference: optionalText,
+    premiumCents: AmsCents.nullable().default(null),
+    terms: z.string().trim().max(2000).default(""),
+  })
+  .strict()
+  .superRefine((market, ctx) => {
+    if ((market.status === "planned") !== (market.submittedOn === null))
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Record a submission date only for markets already approached.",
+      });
+    if (market.status === "quoted" && market.premiumCents === null)
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter the premium for each quote.",
+      });
+    if (
+      ["planned", "submitted", "declined"].includes(market.status) &&
+      market.premiumCents !== null
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Record premiums on quotes only.",
+      });
+  });
+
+export const AmsOpportunitySchema = z
+  .object({
+    accountId: AmsId,
+    title: AmsText,
+    line: AmsText,
+    targetYear: z.number().int().min(1900).max(9999),
+    producerId: AmsId,
+    source: optionalText,
+    currentCarrier: optionalText,
+    currentPremiumCents: AmsCents.nullable().default(null),
+    expirationDate: AmsDate.nullable().default(null),
+    stage: z
+      .enum([...AMS_OPEN_OPPORTUNITY_STAGES, "won", "lost"])
+      .default("received"),
+    requestedCoverage: note,
+    missingInfo: note,
+    notes: note,
+    documentIds: z.array(AmsId).max(30).default([]),
+    formSubmissionId: reference,
+    previousOpportunityId: reference,
+    markets: z.array(AmsMarketSubmissionSchema).max(30).default([]),
+    policyId: reference,
+    outcomeReason: z.string().trim().max(2000).default(""),
+    closedAt: z.string().datetime().nullable().default(null),
+    followUpTaskId: reference,
+    followUp: AmsOpportunityFollowUpSchema.nullable().default(null),
+  })
+  .strict()
+  .superRefine((opportunity, ctx) => {
+    const { stage, markets } = opportunity;
+    if (new Set(markets.map((m) => m.id)).size !== markets.length)
+      ctx.addIssue({
+        code: "custom",
+        message: "Give each market submission a unique identity.",
+      });
+    if (stage === "submitted" && !markets.some((m) => m.submittedOn))
+      ctx.addIssue({
+        code: "custom",
+        message: "Record at least one submission first.",
+      });
+    if (
+      ["quoted", "presented"].includes(stage) &&
+      !markets.some((m) => m.status === "quoted")
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Add a current quote before recording this stage.",
+      });
+  });
+
 export const AmsRenewalSchema = z
   .object({
     accountId: AmsId,
@@ -915,6 +1034,7 @@ export const AMS_KINDS = [
   "exposures",
   "policies",
   "policychanges",
+  "opportunities",
   "renewals",
   "tasks",
   "notes",
@@ -944,6 +1064,7 @@ export const AMS_DATA_SCHEMAS = {
   exposures: AmsExposureSchema,
   policies: AmsPolicySchema,
   policychanges: AmsPolicyChangeSchema,
+  opportunities: AmsOpportunitySchema,
   renewals: AmsRenewalSchema,
   tasks: AmsTaskSchema,
   notes: AmsNoteSchema,
@@ -1037,6 +1158,8 @@ export const AmsCommandSchema = z
       "policyChange.review",
       "policyChange.withdraw",
       "policy.withdrawNonrenewal",
+      "opportunity.close",
+      "opportunity.reschedule",
       "renewal.close",
       "task.followUp",
       "reminder.deliver",

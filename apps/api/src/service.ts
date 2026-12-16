@@ -48,6 +48,13 @@ import {
   taskScheduleKey,
 } from "./task-follow-up.js";
 
+import {
+  checkOpportunityEdit,
+  closeOpportunity,
+  followUpChanges,
+  rescheduleOpportunity,
+} from "./opportunity.js";
+
 type Schemas = typeof AMS_DATA_SCHEMAS;
 const immutableKinds: AmsKind[] = [
   "workspace",
@@ -467,6 +474,11 @@ export class AmsService {
         for (const field of ["ownerId", "producerId", "serviceOwnerId"])
           if (
             kind !== "reminders" &&
+            // A lost opportunity retains its original producer after reassignment.
+            !(
+              kind === "opportunities" &&
+              command.action === "opportunity.reschedule"
+            ) &&
             values[field] &&
             !memberIds.has(String(values[field]))
           )
@@ -475,8 +487,8 @@ export class AmsService {
               "invalid_owner",
               "Choose an active member of this agency.",
             );
-        const checkReference = async (
-          relatedKind: AmsKind,
+        const checkReference = async <R extends AmsKind>(
+          relatedKind: R,
           relatedId: unknown,
         ) => {
           if (typeof relatedId !== "string" || !relatedId) return;
@@ -493,8 +505,56 @@ export class AmsService {
               "account_mismatch",
               "Related policies, documents, and work must belong to the same account.",
             );
+          return related;
         };
-        await checkReference("policies", values.policyId);
+        const linkedPolicy = await checkReference("policies", values.policyId);
+        if (kind === "opportunities") {
+          const deal = data as AmsData<"opportunities">;
+          if (
+            command.action !== "opportunity.reschedule" &&
+            !members.some(
+              (m) =>
+                m.id === deal.producerId &&
+                amsCanWrite(m.role, "opportunities"),
+            )
+          )
+            throw new AmsError(
+              422,
+              "invalid_owner",
+              "Choose a producer who can work on opportunities.",
+            );
+          const intake = await checkReference(
+            "formsubmissions",
+            deal.formSubmissionId,
+          );
+          if (intake && intake.data.status !== "filed")
+            throw new AmsError(
+              422,
+              "unfiled_intake",
+              "File the intake to this account first.",
+            );
+          const prior = await checkReference(
+            "opportunities",
+            deal.previousOpportunityId,
+          );
+          if (
+            prior &&
+            (prior.data.stage !== "lost" ||
+              (command.action === "create" &&
+                prior.data.followUp?.mode === "do_not_contact"))
+          )
+            throw new AmsError(
+              422,
+              "invalid_attempt",
+              "Choose a lost opportunity eligible for follow-up.",
+            );
+          if (linkedPolicy && linkedPolicy.data.status !== "active")
+            throw new AmsError(
+              422,
+              "issued_term_required",
+              "Choose an issued, active term on this account.",
+            );
+        }
         await checkReference("policies", values.previousPolicyId);
         await checkReference("renewals", values.renewalId);
         await checkReference("documents", values.sourceDocumentId);
@@ -670,6 +730,12 @@ export class AmsService {
             "Keep each record under 128 KB; attach supporting files as documents.",
           );
         const id = previous?.id ?? options.id ?? createId();
+        if (kind === "opportunities")
+          checkOpportunityEdit(
+            data as AmsData<"opportunities">,
+            previous as AmsRecord<"opportunities"> | undefined,
+            businessDate,
+          );
         const previousTask =
           kind === "tasks"
             ? (previous as AmsRecord<"tasks"> | undefined)
@@ -1395,6 +1461,7 @@ export class AmsService {
             "certificates",
             "policies",
             "statements",
+            "opportunities",
             "policychanges",
           ].includes(command.kind)
         )
@@ -1873,6 +1940,117 @@ export class AmsService {
             );
           }
         }
+      } else if (
+        command.action === "opportunity.close" &&
+        original?.kind === "opportunities"
+      ) {
+        const deal = original as AmsRecord<"opportunities">;
+        if (deal.data.closedAt)
+          throw new AmsError(
+            409,
+            "opportunity_closed",
+            "This opportunity already has an outcome.",
+          );
+        const outcome = parseAms(closeOpportunity, command.data);
+        const outcomeReason = reason();
+        const changes =
+          outcome.stage === "lost"
+            ? followUpChanges(
+                deal.data,
+                outcome.followUp,
+                businessDate,
+                deal.data.producerId,
+              )
+            : null;
+        const task = changes
+          ? await save("tasks", {
+              accountId: deal.data.accountId,
+              ...changes,
+              followUp: { reminderDaysBefore: 0 },
+            })
+          : null;
+        await save(
+          "opportunities",
+          {
+            ...deal.data,
+            ...outcome,
+            outcomeReason,
+            closedAt: now,
+            followUpTaskId: task?.id ?? null,
+          },
+          deal,
+        );
+      } else if (
+        command.action === "opportunity.reschedule" &&
+        original?.kind === "opportunities"
+      ) {
+        const deal = original as AmsRecord<"opportunities">;
+        if (
+          deal.data.stage !== "lost" ||
+          !deal.data.followUpTaskId ||
+          deal.data.followUp?.mode === "do_not_contact"
+        )
+          throw new AmsError(
+            409,
+            "no_follow_up",
+            "This opportunity has no active follow-up.",
+          );
+        reason();
+        const input = parseAms(rescheduleOpportunity, command.data);
+        const task = await requireRecord("tasks", deal.data.followUpTaskId);
+        if (task.version !== input.taskVersion)
+          throw new AmsError(
+            409,
+            "stale_record",
+            "Refresh the follow-up task and review its current schedule.",
+          );
+        if (task.data.status === "done" || task.data.followUp.repeatEveryDays)
+          throw new AmsError(
+            409,
+            "task_changed",
+            "Review the completed or recurring task in Tasks.",
+          );
+        if (
+          !members.some(
+            (m) =>
+              m.id === input.ownerId &&
+              m.active &&
+              amsCanWrite(m.role, "tasks"),
+          )
+        )
+          throw new AmsError(
+            422,
+            "invalid_owner",
+            "Choose an active task owner.",
+          );
+        const changes = followUpChanges(
+          deal.data,
+          input.followUp,
+          businessDate,
+          input.ownerId,
+        );
+        await save(
+          "tasks",
+          {
+            ...task.data,
+            ...(changes
+              ? { ownerId: changes.ownerId, dueDate: changes.dueDate }
+              : {
+                  ownerId: input.ownerId,
+                  status: "done",
+                  completedAt: now,
+                  completedBy: actor.userId,
+                  // A later task reopen must not restart an opted-out reminder.
+                  followUp: AmsTaskFollowUpSchema.parse({}),
+                }),
+          },
+          task,
+        );
+        await save(
+          "opportunities",
+          { ...deal.data, followUp: input.followUp },
+          deal,
+        );
       } else if (
         command.action === "renewal.close" &&
         original?.kind === "renewals"
@@ -3426,6 +3604,15 @@ export class AmsService {
         "lifecycle_required",
         "Create the account with its relationship, then use the archive action.",
       );
+    if (
+      kind === "opportunities" &&
+      ["won", "lost"].includes(String(data.stage))
+    )
+      throw new AmsError(
+        422,
+        "lifecycle_required",
+        "Create an open opportunity before recording the outcome.",
+      );
     if (kind === "statements") {
       const parsed = parseAms(AMS_DATA_SCHEMAS.statements, data);
       if (
@@ -3450,6 +3637,13 @@ export class AmsService {
         cancellationDate: null,
         nonrenewal: null,
         reinstatements: [],
+      },
+      opportunities: {
+        closedAt: null,
+        policyId: null,
+        outcomeReason: "",
+        followUpTaskId: null,
+        followUp: null,
       },
       renewals: { stage: "review", replacementPolicyIds: [] },
       tasks: {
@@ -3502,6 +3696,16 @@ export class AmsService {
     record: AmsRecord,
     patch: Record<string, unknown>,
   ) {
+    if (
+      record.kind === "opportunities" &&
+      ((record as AmsRecord<"opportunities">).data.closedAt ||
+        ["won", "lost"].includes(String(patch.stage)))
+    )
+      throw new AmsError(
+        409,
+        "lifecycle_required",
+        "Use the outcome controls. Closed opportunities retain their history.",
+      );
     const current = record.data as Record<string, unknown>;
     for (const field of [
       "accountId",
@@ -3512,6 +3716,17 @@ export class AmsService {
       "previousPolicyId",
       "completedAt",
       "completedBy",
+      ...(record.kind === "opportunities"
+        ? [
+            "closedAt",
+            "policyId",
+            "outcomeReason",
+            "followUpTaskId",
+            "followUp",
+            "previousOpportunityId",
+            "formSubmissionId",
+          ]
+        : []),
       ...(record.kind === "tasks"
         ? [
             "workflow",

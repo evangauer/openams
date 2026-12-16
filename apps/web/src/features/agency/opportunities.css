@@ -1,0 +1,410 @@
+.op-pipeline {
+  min-width: 0;
+  container-type: inline-size;
+}
+.op-pipeline .agency-page-header {
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.op-panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+.op-scope,
+.op-filters,
+.op-heading,
+.op-scope button,
+.op-filters label,
+.op-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.op-scope,
+.op-filters {
+  flex-wrap: wrap;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--color-border-hairline);
+}
+.op-scope {
+  gap: 22px;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+.op-scope button {
+  border-bottom: 2px solid transparent;
+  padding: 15px 0 13px;
+  color: inherit;
+}
+.op-scope button[aria-pressed="true"] {
+  color: var(--color-accent-ink);
+  border-color: var(--color-accent);
+  font-weight: 600;
+}
+.op-scope button span,
+.op-stage {
+  display: inline-block;
+  font-size: 11.5px;
+  line-height: 1.5;
+  background: var(--color-surface-subtle);
+  border-radius: 20px;
+  padding: 2px 8px;
+}
+.op-scope button[aria-pressed="true"] span,
+.op-stage:is([data-stage="won"], [data-stage="quoted"], [data-stage="ready"]) {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-ink);
+}
+.op-scope > span {
+  margin-left: auto;
+  font-size: 12px;
+}
+.op-scope strong {
+  color: var(--color-ink);
+  margin-left: 5px;
+}
+.op-filters {
+  padding-block: 14px;
+}
+.op-filters label,
+.op-filters select {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  padding: 8px 10px;
+  color: var(--color-ink-muted);
+  font: inherit;
+  font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.op-filters label {
+  flex: 1 1 235px;
+}
+.op-filters label:focus-within {
+  box-shadow: var(--shadow-focus);
+}
+.op-filters input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+}
+.op-columns {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.9fr)
+    minmax(0, 1.35fr) 14px;
+  text-align: left;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  width: 100%;
+}
+.op-columns > span,
+.op-row small,
+.op-row strong {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.op-labels {
+  font-size: 11px;
+  color: var(--color-ink-muted);
+  padding-block: 10px;
+  background: var(--color-surface-subtle);
+  font-weight: 500;
+}
+.op-list .op-row {
+  border-top: 1px solid var(--color-border-hairline);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--color-ink);
+}
+.op-list .op-row:hover {
+  background: var(--color-surface-subtle);
+}
+.op-row strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.op-row small,
+.op-row svg {
+  font-size: 11.5px;
+  color: var(--color-ink-subtle);
+}
+.op-stage {
+  max-width: 100%;
+  white-space: normal;
+}
+.op-mobile {
+  display: none;
+}
+.op-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+  padding: 60px 18px;
+}
+.op-empty svg {
+  color: var(--color-accent);
+  margin-bottom: 8px;
+}
+.op-empty p,
+.op-editor .op-hint,
+.op-heading small {
+  color: var(--color-ink-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.op-editor.agency-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: 92dvh;
+}
+.op-editor .ui-dialog-header {
+  padding-right: 48px;
+  border-bottom: 1px solid var(--color-border-hairline);
+  overflow-wrap: anywhere;
+}
+.op-editor .ui-dialog-title,
+.op-editor .ui-dialog-description {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.op-editor form {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.op-editor .ui-dialog-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 22px;
+  overscroll-behavior: contain;
+}
+.op-editor .ui-dialog-footer {
+  flex-wrap: wrap;
+  padding-block: 12px;
+  background: var(--color-surface);
+}
+.op-editor fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.op-editor .agency-field > span {
+  font-size: 12px;
+  color: var(--color-ink-muted);
+}
+.op-editor .agency-field :is(input, select, textarea) {
+  font-size: 13px;
+  padding: 8px 9px;
+  color: var(--color-ink);
+  background: var(--color-surface);
+  border-color: var(--color-border-strong);
+}
+.op-editor .agency-field :is(input, select, textarea):disabled {
+  opacity: 1;
+  background: var(--color-surface-subtle);
+  border-color: transparent;
+}
+.op-editor textarea {
+  resize: vertical;
+}
+.op-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13px 16px;
+}
+.op-grid + .op-grid,
+.op-documents,
+.op-compare,
+.op-editor .op-market {
+  margin-top: 14px;
+}
+.op-editor .op-market {
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+}
+.op-editor h3,
+.op-markets {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 21px 0 11px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+.op-heading {
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.op-markets,
+.op-documents {
+  font-size: 13px;
+  font-weight: 400;
+}
+.op-documents label {
+  display: block;
+  padding-top: 5px;
+  overflow-wrap: anywhere;
+}
+.op-documents input {
+  accent-color: var(--color-accent);
+  margin-right: 7px;
+}
+.op-heading h3 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.op-editor .op-link {
+  font-size: 12px;
+  display: inline-flex;
+  margin: 0 14px 10px 0;
+  color: var(--color-accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.op-heading .op-link,
+.op-notice .op-link {
+  margin: 0;
+}
+.op-compare,
+.op-notice {
+  background: var(--color-accent-soft);
+  border-radius: 9px;
+  padding: 14px;
+  color: var(--color-accent-ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.op-notice {
+  margin-bottom: 14px;
+  display: grid;
+  gap: 6px;
+}
+.op-compare > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 12px;
+  margin-top: 9px;
+  border-top: 1px solid var(--color-border-strong);
+  padding-top: 9px;
+}
+.op-compare small {
+  grid-column: 2;
+  text-align: right;
+}
+.op-compare p {
+  grid-column: 1/-1;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.op-editor .op-error {
+  padding: 8px 20px;
+  color: var(--color-danger);
+  font-size: 13px;
+}
+@container (max-width:790px) {
+  .op-labels {
+    display: none;
+  }
+  .op-row {
+    grid-template-columns: 1fr auto;
+    gap: 4px 8px;
+    padding: 13px;
+  }
+  .op-row > span:nth-child(even) {
+    text-align: right;
+  }
+  .op-row > span:nth-child(5) {
+    grid-column: 1/-1;
+  }
+  .op-mobile {
+    display: inline;
+  }
+  .op-row svg {
+    display: none;
+  }
+  .op-scope,
+  .op-filters {
+    padding-inline: 12px;
+    gap: 10px;
+  }
+  .op-scope button {
+    gap: 4px;
+  }
+  .op-filters select {
+    flex: 1 1 128px;
+  }
+  .op-filters select:last-child {
+    flex-basis: 175px;
+  }
+  .op-filters label {
+    flex-basis: 100%;
+  }
+  .op-scope > span {
+    padding-block: 7px;
+  }
+}
+@media (max-width: 570px) {
+  .op-grid {
+    grid-template-columns: 1fr;
+  }
+  .op-editor .ui-dialog-body,
+  .op-editor .ui-dialog-footer {
+    padding: 12px;
+  }
+  .op-editor .ui-dialog-header {
+    padding: 12px 43px 12px 12px;
+  }
+  .op-editor .ui-dialog-title {
+    font-size: 17px;
+  }
+  .op-editor .ui-dialog-footer .agency-button {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+  .op-editor .agency-field :is(input, select, textarea) {
+    font-size: 16px;
+  }
+  .op-heading {
+    flex-wrap: wrap;
+  }
+}
+
+.op-row > span:first-child small,
+.op-row > span:first-child strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.op-compare > div > span {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.op-editor .agency-revisions {
+  overflow-wrap: anywhere;
+}
+.op-editor .agency-nested-values > span {
+  min-width: 0;
+  max-width: 100%;
+}

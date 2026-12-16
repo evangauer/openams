@@ -124,6 +124,7 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
     more(f("exposureIds", "Covered exposures", "exposures")),
     moreNotes,
   ],
+  opportunities: [], // Dedicated editor with market submissions and outcomes.
   renewals: [
     account,
     f("title", "Renewal name", "text", true),
@@ -413,6 +414,8 @@ export const actionLabels: Record<string, string> = {
   "policy.cancel": "Record cancellation",
   "policy.reinstate": "Record reinstatement",
   "policy.renew": "Create next term",
+  "opportunity.close": "Close opportunity",
+  "opportunity.reschedule": "Change opportunity follow-up",
   "renewal.close": "Close renewal",
   "task.complete": "Complete task",
   "task.reopen": "Reopen task",

@@ -11,6 +11,7 @@ import {
 
 export const accountRecordKinds: AmsKind[] = [
   "policies",
+  "opportunities",
   "renewals",
   "tasks",
   "services",
