@@ -49,13 +49,14 @@ export function mountApplicationTemplates(
           .strict(),
         req.query,
       );
-      if (!Buffer.isBuffer(req.body))
+      const pdf: unknown = req.body;
+      if (!Buffer.isBuffer(pdf))
         throw new AmsError(
           415,
           "binary_required",
           "Upload a blank fillable PDF.",
         );
-      const sha256 = fileHash(req.body);
+      const sha256 = fileHash(pdf);
       const requestFingerprint = digest({ commandId, number, edition, sha256 });
       const tenant = actor.tenantId;
       const prior = await deps
@@ -75,14 +76,14 @@ export function mountApplicationTemplates(
         res.json({ ...prior.result, replayed: true });
         return;
       }
-      const inspected = await processCertificatePdf(req.body, undefined, true);
+      const inspected = await processCertificatePdf(pdf, undefined, true);
       const storageKey = `ams-documents/${tenant}/applications/${commandId}/${sha256}`;
       const data = parseAms(applicationTemplate, {
         number,
         edition,
         storageKey,
         sha256,
-        bytes: req.body.length,
+        bytes: Buffer.byteLength(pdf),
         requestFingerprint,
         fields: inspected.fields.map((f) => ({
           key: f.pdfKey,
@@ -103,7 +104,7 @@ export function mountApplicationTemplates(
           "template_size",
           "This edition has too much field metadata to map.",
         );
-      await deps.files.put(storageKey, req.body, "application/pdf");
+      await deps.files.put(storageKey, pdf, "application/pdf");
       const result = await service().registerPdfTemplate(actor, {
         id: commandId,
         action: "create",

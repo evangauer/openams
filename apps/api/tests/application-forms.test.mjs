@@ -96,6 +96,10 @@ test("application editions require a blank, verified PDF and explicit manager ma
   const f = await fixture(t);
   const bytes = await blank();
   await f.upload(bytes, 403, { role: "member" });
+  await f.upload(JSON.stringify({ length: 24 }), 415, {
+    ...f.admin,
+    "Content-Type": "application/json",
+  });
   await f.upload(
     await blank((_, form) =>
       form.getTextField("Applicant").setText("Already filled"),
@@ -112,6 +116,7 @@ test("application editions require a blank, verified PDF and explicit manager ma
   );
   const id = randomUUID();
   const pending = (await f.upload(bytes, 201, f.admin, id)).records[0];
+  assert.equal(pending.data.bytes, bytes.byteLength);
   assert.equal((await f.upload(bytes, 200, f.admin, id)).replayed, true);
   assert.deepEqual(
     pending.data.fields.map((f) => f.page),
