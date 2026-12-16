@@ -338,3 +338,61 @@ test("preview is tenant scoped, read only and unavailable to connector keys", as
   member.role = "viewer";
   assert.equal((await manage(path)).status, 403);
 });
+
+test("term checks bind only to verified original positions and reject client-supplied targets", async (t) => {
+  const { send, config, tenantId, other, member, store } = await fixture(t);
+  const bytes = Buffer.from(
+    "1MHG176   ".padEnd(176) +
+      "2TRG212   ".padEnd(212) +
+      "5BPI285   F100015BISB10001    TEST-123".padEnd(285) +
+      "2TRG212   ".padEnd(212) +
+      "3MTG060   ".padEnd(60),
+  );
+  const hash = fileHash(bytes);
+  assert.equal((await send({ "x-file-sha256": hash }, bytes)).status, 200);
+  const check = {
+    message: 1,
+    transaction: 1,
+    kind: "endorsement",
+    effectiveDate: "2028-02-29",
+  };
+  const compare = (checks, tenant = tenantId) =>
+    fetch(config.server + "/api/ams/carrier-files/" + hash + "/preview", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(tenant
+          ? { "x-test-user": tenant }
+          : { authorization: "Bearer " + config.key }),
+      },
+      body: JSON.stringify({ checks }),
+    });
+  const response = await compare([check]);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  assert.equal(
+    (await response.json()).rows[0].issue,
+    "No matching policy number",
+  );
+  for (const checks of [
+    [],
+    [check, check],
+    Array(251).fill(check),
+    ...[
+      { effectiveDate: "2026-02-29" },
+      { message: 2 },
+      { transaction: 2 },
+      { transaction: 3 },
+      { number: "TEST-999" },
+      { tenantId: other },
+      { kind: "issue" },
+      { policyId: "other" },
+    ].map((fields) => [{ ...check, ...fields }]),
+  ])
+    assert.equal((await compare(checks)).status, 400);
+  assert.equal((await compare([check], other)).status, 404);
+  assert.equal((await compare([check], null)).status, 401);
+  member.role = "viewer";
+  assert.equal((await compare([check])).status, 403);
+  assert.equal((await store.get(tenantId, hash)).reviewedAt, null);
+});

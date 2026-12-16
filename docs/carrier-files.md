@@ -22,10 +22,29 @@ Choose **Compare AL3** on an AL3, DAT or numbered file. The preview checks
 the stored digest, reads message and transaction boundaries, then looks for
 existing policy terms in this agency with the exact same number. It excludes
 archived records. Even a single candidate needs a person to verify the carrier,
-account and dates. A duplicate number, unsupported policy group, missing term
-or incomplete search stays unresolved. **Mark reviewed** records a file-level
-review. Neither action files a document against an account, updates a policy,
-posts a payment or acknowledges anything to a sender.
+account and dates. An unsupported policy group, missing term or
+incomplete search stays unresolved.
+
+For supported rows with matching numbers, use the original to choose a
+transaction type and date, then choose **Check terms**. Leave uncertain rows
+on **Number only**. OpenAMS rechecks the original and current agency records
+in one batch. It will not choose between different accounts, carriers or
+lines sharing a number.
+
+- **Renewal** uses the new term start to find an active or expired prior
+  term ending that day. Check existing successors (including linked terms
+  with changed numbers), nonrenewal notices, gaps and overlaps separately.
+- **Endorsement** uses the transaction effective date. The start of an active
+  term is included and its expiration is excluded.
+- **Cancellation** can also fall on expiration. A date shared by two terms
+  requires manual review. Check existing cancellations and reinstatements
+  before acting on a notice.
+
+These are possible matches only. The count covers the selected transactions.
+The comparison does not reconcile changes between rows or verify coverage.
+Closing or refreshing the comparison discards the entries. **Mark reviewed**
+records a file-level review only. Neither action files a document against
+an account, updates a policy, posts a payment or acknowledges a delivery.
 
 This experimental reader supports a narrow fixed-width layout. It accepts
 printable ASCII groups with a four-character identifier and three decimal

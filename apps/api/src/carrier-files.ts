@@ -1,4 +1,5 @@
-import { previewAl3 } from "./al3-preview.js";
+import { parseAms } from "./service.js";
+import { previewAl3, previewInput } from "./al3-preview.js";
 import { randomBytes } from "node:crypto";
 import express, {
   type Router,
@@ -112,6 +113,14 @@ export function mountCarrierFiles(
     handle(async (req, res, { tenantId }) => {
       const { bytes } = await original(tenantId, req.params.id);
       res.json(await previewAl3(bytes, deps.repository(), tenantId));
+    }),
+  );
+  router.post(
+    base + "/:id/preview",
+    handle(async (req, res, { tenantId }) => {
+      const { checks } = parseAms(previewInput, req.body);
+      const { bytes } = await original(tenantId, req.params.id);
+      res.json(await previewAl3(bytes, deps.repository(), tenantId, checks));
     }),
   );
   router.get(

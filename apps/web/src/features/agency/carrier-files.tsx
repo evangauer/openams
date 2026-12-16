@@ -37,6 +37,7 @@ type Preview = {
     transaction: number;
     number: string | null;
     issue: string | null;
+    canCompare: boolean;
     candidate: {
       carrier: string;
       effectiveDate: string;
@@ -306,49 +307,12 @@ export function CarrierFiles({ session }: { session: AgencySession }) {
                     </button>
                   )}
                   {preview?.hash === file.sha256 && (
-                    <section
-                      className="carrier-preview"
-                      aria-label="AL3 comparison"
-                    >
-                      <strong>
-                        {preview.rows.length}{" "}
-                        {preview.rows.length === 1
-                          ? "transaction"
-                          : "transactions"}
-                        {" · "}
-                        {
-                          preview.rows.filter((row) => row.candidate).length
-                        }{" "}
-                        with a possible match
-                      </strong>
-                      <p>
-                        Preview by policy number only. Verify the carrier and
-                        term against the original. No policy changes will be
-                        applied.
-                      </p>
-                      <ol>
-                        {preview.rows.map((row) => (
-                          <li key={row.message + "-" + row.transaction}>
-                            <small>
-                              Message {row.message} · Transaction{" "}
-                              {row.transaction}
-                            </small>
-                            <strong>{row.number ?? "Manual review"}</strong>
-                            {row.candidate ? (
-                              <div>
-                                {row.candidate.carrier} · {row.candidate.status}
-                                <small>
-                                  {row.candidate.effectiveDate} to{" "}
-                                  {row.candidate.expirationDate}
-                                </small>
-                              </div>
-                            ) : (
-                              <div>{row.issue}</div>
-                            )}
-                          </li>
-                        ))}
-                      </ol>
-                    </section>
+                    <Comparison
+                      key={file.sha256}
+                      preview={preview}
+                      busy={busy}
+                      run={run}
+                    />
                   )}
                 </div>
               ))}
@@ -424,5 +388,185 @@ export function CarrierFiles({ session }: { session: AgencySession }) {
         </DialogBody>
       </DialogContent>
     </Dialog>
+  );
+}
+
+type Entry = { kind: string; effectiveDate: string };
+type Row = Preview["rows"][number];
+
+function Comparison({
+  preview,
+  busy,
+  run,
+}: {
+  preview: Preview & { hash: string };
+  busy: boolean;
+  run: (action: () => Promise<void>) => Promise<void>;
+}) {
+  const [entries, setEntries] = useState<Record<number, Entry>>({});
+  const [results, setResults] = useState<Record<number, Row>>({});
+  const [problem, setProblem] = useState("");
+  const indexes = Object.keys(entries).map(Number);
+  const any = preview.rows.some((row) => row.canCompare);
+
+  function change(index: number, entry: Entry) {
+    setProblem("");
+    const next = { ...entries };
+    if (entry.kind) next[index] = entry;
+    else delete next[index];
+    setEntries(next);
+    const remaining = { ...results };
+    delete remaining[index];
+    setResults(remaining);
+  }
+
+  async function compare() {
+    setProblem("");
+    setResults({});
+    const checks = indexes.map((index) => {
+      const { message, transaction } = preview.rows[index];
+      return { message, transaction, ...entries[index] };
+    });
+    try {
+      const response = await request<Preview>(
+        path + "/" + preview.hash + "/preview",
+        {
+          ...post,
+          body: JSON.stringify({ checks }),
+        },
+      );
+      setResults(
+        Object.fromEntries(
+          indexes.map((index) => [index, response.rows[index]]),
+        ),
+      );
+    } catch (error) {
+      setProblem(
+        error instanceof Error
+          ? error.message
+          : "Could not check terms. Try again.",
+      );
+    }
+  }
+
+  const checked = Object.values(results);
+  const matches = checked.filter((row) => row.candidate).length;
+  return (
+    <section className="carrier-preview" aria-label="AL3 comparison">
+      <strong>
+        {preview.rows.length}{" "}
+        {preview.rows.length === 1 ? "transaction" : "transactions"}
+      </strong>
+      <p>
+        Verify each policy number and carrier against the original.
+        {any &&
+          " Enter the type and date from the original to check terms. Entries clear when you close or refresh the comparison."}{" "}
+        No policy changes will be applied.
+      </p>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (indexes.length && !busy) void run(compare);
+        }}
+      >
+        <ol>
+          {preview.rows.map((row, index) => {
+            const entry = entries[index] ?? { kind: "", effectiveDate: "" };
+            const result = results[index];
+            const display = result ?? (entry.kind ? null : row);
+            const label =
+              "Message " + row.message + " · Transaction " + row.transaction;
+            return (
+              <li key={label}>
+                <small>{label}</small>
+                <strong>{row.number ?? "Manual review"}</strong>
+                {row.canCompare && (
+                  <div
+                    className="carrier-term-fields"
+                    role="group"
+                    aria-label={label}
+                  >
+                    <label className="agency-field">
+                      <span>Transaction type</span>
+                      <select
+                        disabled={busy}
+                        value={entry.kind}
+                        onChange={(e) =>
+                          change(index, { ...entry, kind: e.target.value })
+                        }
+                      >
+                        <option value="">Number only</option>
+                        <option value="renewal">Renewal</option>
+                        <option value="endorsement">Endorsement</option>
+                        <option value="cancellation">Cancellation</option>
+                      </select>
+                    </label>
+                    {entry.kind && (
+                      <label className="agency-field">
+                        <span>
+                          {entry.kind === "renewal"
+                            ? "New term start"
+                            : "Transaction effective date"}
+                        </span>
+                        <input
+                          type="date"
+                          required
+                          disabled={busy}
+                          value={entry.effectiveDate}
+                          onChange={(e) =>
+                            change(index, {
+                              ...entry,
+                              effectiveDate: e.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+                {display?.candidate ? (
+                  <div>
+                    <small>
+                      {!result
+                        ? "Number match only"
+                        : entry.kind === "renewal"
+                          ? "Possible prior term"
+                          : "Possible term"}
+                    </small>
+                    {display.candidate.carrier} · {display.candidate.status}
+                    <small>
+                      {display.candidate.effectiveDate} to{" "}
+                      {display.candidate.expirationDate}
+                    </small>
+                  </div>
+                ) : (
+                  <div>{display?.issue ?? "Pending term check"}</div>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+        {any && (
+          <div className="carrier-row">
+            <button
+              className="agency-button primary"
+              type="submit"
+              disabled={busy || !indexes.length}
+            >
+              Check terms
+            </button>
+            <span role="status">
+              {checked.length > 0 && (
+                <>
+                  {checked.length} of {preview.rows.length} checked · {matches}{" "}
+                  possible {matches === 1 ? "match" : "matches"}
+                </>
+              )}
+            </span>
+          </div>
+        )}
+        {problem && <p role="alert">{problem}</p>}
+      </form>
+    </section>
   );
 }
