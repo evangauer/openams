@@ -1,0 +1,303 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { Al3Preview } from "@openams/contracts/al3-preview";
+import { changeLimit, type ChangeFact } from "@openams/contracts";
+import { Download, FileCheck2 } from "lucide-react";
+import { downloadOriginal, saveCarrierFile } from "./carrier-files";
+import { changePath, entryCsv, pairedTemplate } from "./carrier-change-model";
+import { dateLabel, human, money, request } from "./model";
+
+export const message = (e: unknown) =>
+  e instanceof Error ? e.message : "Refresh and try again.";
+export function Original({ name, sha256 }: { name: string; sha256: string }) {
+  const [error, setError] = useState("");
+  return (
+    <>
+      <button
+        className="dr-link"
+        type="button"
+        onClick={() => {
+          setError("");
+          void downloadOriginal({ name, sha256 }).catch((e) =>
+            setError(message(e)),
+          );
+        }}
+      >
+        <Download size={15} />
+        Original
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
+type Source = ({ facts: ChangeFact[] } | Al3Preview) & { name: string };
+function PairedEntry({
+  data,
+  hash,
+  navigate,
+}: {
+  data: Al3Preview;
+  hash: string;
+  navigate: (path: string) => void;
+}) {
+  const [selected, choose] = useState("");
+  const [kind, setKind] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const supported = data.rows.filter((r) => r.number);
+  const row = selected ? data.rows[Number(selected)] : undefined;
+  async function upload(form: FormData) {
+    if (!row || busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      const csv = entryCsv(hash, row, form);
+      const result = await request<{ sha256: string }>("carrier-files", {
+        method: "POST",
+        headers: {
+          "content-type": "application/octet-stream",
+          "x-file-name": `Staff-${hash.slice(0, 10)}-M${row.message}-T${row.transaction}.changes.csv`,
+        },
+        body: new Blob([csv], { type: "application/octet-stream" }),
+      });
+      navigate(changePath(result.sha256));
+    } catch (e) {
+      setError(message(e));
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <h2>Pair a change with this AL3 original</h2>
+      <p>
+        The reader supplies the transaction position and number. Enter the other
+        fields from the original or prepare a change file for the whole batch.
+        Verify the insured separately.
+      </p>
+      <div className="dr-between">
+        <span>
+          {supported.length} of {data.rows.length} transactions have supported
+          numbers
+        </span>
+        {!!supported.length && supported.length <= changeLimit && (
+          <button
+            className="agency-button"
+            onClick={() =>
+              saveCarrierFile(
+                new Blob([pairedTemplate(hash, data.rows)], {
+                  type: "text/csv",
+                }),
+                "paired.changes.csv",
+              )
+            }
+          >
+            Download paired template
+          </button>
+        )}
+      </div>
+      {supported.length > changeLimit && (
+        <p>
+          Use individual entries or split the export into files of {changeLimit}{" "}
+          rows or fewer.
+        </p>
+      )}
+      {supported.length > 0 && (
+        <label className="agency-field">
+          <span>Original transaction</span>
+          <select
+            disabled={busy}
+            value={selected}
+            onChange={(e) => {
+              choose(e.target.value);
+              setKind("");
+              setError("");
+            }}
+          >
+            <option value="">Choose a transaction</option>
+            {data.rows.map((item, i) => (
+              <option disabled={!item.number} key={i} value={i}>
+                M{item.message} · T{item.transaction} ·{" "}
+                {item.number || item.issue}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {row && (
+        <form
+          className="dr-decision"
+          key={selected}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void upload(new FormData(e.currentTarget));
+          }}
+        >
+          <fieldset className="dr-selects" disabled={busy}>
+            <label className="agency-field">
+              <span>Transaction type</span>
+              <select
+                name="kind"
+                required
+                value={kind}
+                onChange={(e) => setKind(e.target.value)}
+              >
+                <option value="">Choose type</option>
+                <option value="endorsement">Endorsement</option>
+                <option value="cancellation">Cancellation</option>
+              </select>
+            </label>
+            <label className="agency-field">
+              <span>Effective date</span>
+              <input required type="date" name="date" />
+            </label>
+            {["carrier", "line", "reference"].map((name) => (
+              <label key={name} className="agency-field">
+                <span>
+                  {name === "reference" ? "Carrier reference" : human(name)}
+                </span>
+                <input name={name} required maxLength={150} />
+              </label>
+            ))}
+            <label className="agency-field">
+              <span>
+                Premium change ($){kind === "cancellation" ? " · Optional" : ""}
+              </span>
+              <input
+                key={kind}
+                type="number"
+                step="0.01"
+                name="amount"
+                required={kind !== "cancellation"}
+                placeholder="Use a minus sign for a credit"
+              />
+            </label>
+          </fieldset>
+          <label className="dr-check">
+            <input type="checkbox" required disabled={busy} />I checked the
+            insured, transaction and figures. Save a separate staff entry in the
+            carrier inbox for reconciliation.
+          </label>
+          <div>
+            <button className="agency-button primary" disabled={busy}>
+              {busy ? "Saving…" : "Save change file"}
+            </button>
+          </div>
+        </form>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </>
+  );
+}
+
+export function ChangeSource({
+  hash,
+  al3,
+  navigate,
+  run,
+  locked,
+}: {
+  hash: string;
+  al3: boolean;
+  navigate: (path: string) => void;
+  run: () => void;
+  locked: boolean;
+}) {
+  const [data, setData] = useState<Source>();
+  const [error, setError] = useState("");
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    const abort = new AbortController();
+    request<Source>(`carrier-files/${hash}/${al3 ? "preview" : "changes"}`, {
+      signal: abort.signal,
+    })
+      .then((next) => {
+        if (!abort.signal.aborted) setData(next);
+      })
+      .catch((e) => {
+        if (!abort.signal.aborted) setError(message(e));
+      });
+    return () => abort.abort();
+  }, [al3, hash, attempt]);
+  if (error)
+    return (
+      <div role="alert">
+        {error}{" "}
+        <button
+          className="dr-link"
+          onClick={() => {
+            setError("");
+            retry((n) => n + 1);
+          }}
+        >
+          Retry
+        </button>
+      </div>
+    );
+  if (!data) return <p role="status">Checking the original…</p>;
+  return (
+    <section className="dr-panel">
+      <div className="dr-between">
+        <div>
+          <h2>
+            <FileCheck2 size={18} />
+            <bdi>{data.name}</bdi>
+          </h2>
+          <p title={hash}>SHA-256 · {hash.slice(0, 12)}</p>
+        </div>
+        <Original name={data.name} sha256={hash} />
+      </div>
+      {"facts" in data ? (
+        <>
+          <div className="dr-between">
+            <strong>
+              {data.facts.length}{" "}
+              {data.facts.length === 1 ? "change" : "changes"} ready to check
+            </strong>
+            <button
+              disabled={locked}
+              className="agency-button primary"
+              onClick={run}
+            >
+              Run reconciliation
+            </button>
+          </div>
+          <p>
+            OpenAMS will save matches and flag exceptions against recorded
+            policy events. Policy terms, coverage, commissions and receipt
+            status stay unchanged.
+          </p>
+          {data.facts[0].source && (
+            <p className="dr-alert">
+              Paired with AL3 · {data.facts[0].source.sha256.slice(0, 12)}. The
+              original confirms numbers and positions only. Remaining values
+              come from the change file.
+            </p>
+          )}
+          {data.facts.map((fact, i) => (
+            <div className="cc-preview" key={i}>
+              <strong>{fact.number}</strong>
+              <span>
+                {human(fact.kind)}
+                <small>{fact.reference}</small>
+              </span>
+              <span>
+                {fact.carrier}
+                <small>{fact.line}</small>
+              </span>
+              <span>
+                {dateLabel(fact.effectiveDate)}
+                <small>
+                  {fact.delta !== null ? money(fact.delta) : "No amount"}
+                </small>
+              </span>
+            </div>
+          ))}
+        </>
+      ) : (
+        <PairedEntry hash={hash} data={data} navigate={navigate} />
+      )}
+    </section>
+  );
+}

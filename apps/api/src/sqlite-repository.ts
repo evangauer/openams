@@ -220,6 +220,12 @@ export class SqliteAmsRepository implements AmsRepository {
                 )
                 .get(tenant)!.next,
             ),
+          keyOwner: async (key) => {
+            const row = this.db
+              .prepare("SELECT record_id FROM ams_keys WHERE tenant=? AND key=?")
+              .get(tenant, key);
+            return row ? String(row.record_id) : null;
+          },
           unique: async (key, recordId) => {
             const row = this.db
               .prepare(

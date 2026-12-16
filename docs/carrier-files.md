@@ -13,7 +13,8 @@ to its sender, or require a carrier password. No download software is bundled.
 Confirm that your software and agreements allow the export and its use here.
 Compatibility with any particular download product is unverified.
 
-**Review is manual.** A receipt confirms storage. Treat each original as
+A receipt confirms storage. Staff start [automated change checks](#reconcile-endorsements-and-cancellations)
+and review exceptions separately. Treat each original as
 untrusted and scan it before opening. There is no automatic expiry or delete
 action for received files. Check retention requirements before use.
 
@@ -169,7 +170,8 @@ deliveries still need a separate check against the source.
    exact policy number only. Check the insured, transaction type, carrier and
    dates on the original before selecting the proposal and term. Even a single
    candidate requires an explicit choice. If none fits, check the original
-   separately. Do not use this workflow for endorsements or cancellations.
+   separately. Use the [change queue](#reconcile-endorsements-and-cancellations)
+   for endorsements and cancellations.
 4. Enter the carrier, line, dates, premium, taxes and fees from the original.
    Enter zero only for a verified zero. Check the wording, limits, deductibles
    and exclusions against the agreed terms and declarations. Record what you
@@ -230,6 +232,104 @@ independent of the folder connector test below.
    **$5,520.25** and explain the correction. Save clearance and inspect the
    [review history](screenshots/download-cleared.png). The policy should
    still be a draft until you record issuance separately.
+
+## Reconcile endorsements and cancellations
+
+In **Documents → Download reconciliation → Endorsements & cancellations**, a
+manager or administrator can check a batch against recorded policy events.
+The folder connector only delivers files. A manager starts each run. The
+checks save a review and any exact links without applying an endorsement,
+cancelling or reinstating a policy, changing commissions, moving money,
+marking the original reviewed or acknowledging a delivery.
+
+### Prepare a change file
+
+Choose **Download template** or start with this [fictional example](examples/Policy-activity.changes.csv).
+Use an authorized export or verified transcription. Keep the exact header
+and column order in a UTF-8 file ending in `.changes.csv`. Use one to 50
+changes per file, up to 200,000 bytes. Quote fields containing commas and
+double embedded quotes. Preserve leading zeroes and punctuation in numbers.
+
+| Column | Expected value |
+| --- | --- |
+| `policy_number` | Exact number as recorded in OpenAMS |
+| `carrier` and `line` | Recorded carrier and line of business |
+| `transaction_type` | `endorsement` or `cancellation` |
+| `effective_date` | Transaction date in `YYYY-MM-DD` form |
+| `reference` | Carrier reference identifying this change on the term |
+| `premium_delta` | Signed dollar change to two decimal places. Use a minus sign for a credit. Enter a verified zero for a no-cost endorsement. Leave an unknown cancellation amount blank. |
+
+Use plain text up to 150 characters for the number, carrier, line and reference.
+Amounts exclude currency signs and thousands separators. Never enter the
+full term premium in place of a change.
+
+For a stored AL3 file, choose **Carrier files → Enter policy change**. Check
+the insured, select a supported transaction, verify the details against the
+original and save a separate staff entry. For a batch, **Download paired
+template** supplies the number plus `source_sha256,message,transaction`
+for each supported position. Fill in the other fields and remove unrelated
+rows. Use one original per file and one row per position. Check unsupported
+transactions separately. OpenAMS verifies the original digest, one-based
+position and policy number. The experimental AL3 reader cannot supply or
+validate dates, actions, references or amounts.
+
+### Run the checks
+
+1. Upload the file in **Carrier files** or use the current folder connector.
+   Older connector copies may skip this extension. Choose **Refresh files**
+   after a delivery. **New change files** lists unchecked files among the
+   latest 50 receipts. Use **Carrier files** for older deliveries.
+2. Review the selection, then choose **Reconcile selected** and keep the page
+   open. Files run oldest first. Each saves independently. If a file fails,
+   earlier results remain available. Check the error before retrying. For
+   one file, choose **Review file → Run reconciliation** to preview it first.
+3. Open **Needs attention**. Filter by type, account, number, file or reference.
+   Expand a row to compare the recorded event with the supplied values.
+   **Matched** means the checked fields agree. Always verify the insured,
+   wording, coverages, notices and the completeness of the delivery separately.
+4. Open **Review file** from a row to **Place on hold** with a next action
+   and follow-up date. Make any verified policy corrections through ordinary
+   servicing. Use **Recheck file** after a policy edit or schedule change.
+   A recheck refreshes all rows. Holds persist until reviewed. **Resolve
+   hold** requires an exact match and a note. **Close exception** records a
+   reason without counting a match. A reviewer can reopen a closed exception.
+   Prior revisions are read-only.
+
+The check requires one issued term on the effective date. The expiration
+date is eligible only for a cancellation. Ambiguous terms and numbers shared
+across accounts, lines or carriers stay unresolved. Carrier, line and
+reference comparisons ignore case and repeated whitespace. A recorded
+endorsement must match the reference, date and signed change to the cent.
+A scheduled change stays pending until applied. Withdrawals, changes during
+a cancellation interval, later reinstatements and nonzero cancellation
+adjustments require review. A cancellation record has no premium adjustment
+to compare.
+
+The same event or paired transaction can have only one saved match. Repeated
+references on the same number and change type within a file are flagged.
+Policy and schedule searches stop after ten pages of up to 100 records each.
+An incomplete search prevents saving. An endorsement with incomplete history
+in the most recent 1,000 audit entries stays in review. If the agency changes
+during a run, refresh the records and recheck the affected file.
+
+### Rehearse a change batch
+
+Use an isolated local admin workspace. Create **Foxglove Workshop** and
+three issued **Commercial property** policies with **Evergreen Fixture**,
+each for January 1, 2026 through January 1, 2027 at $3,000. Record the
+following fictional servicing events in 2026.
+
+| Policy | Recorded events | Expected result |
+| --- | --- | --- |
+| FX-702 | March 10 endorsement END-17 for −$125.25 and April 1 endorsement END-18 for +$150.50 | The credit matches. The file amount of $175.50 is $25 higher for END-18. |
+| FX-703 | May 15 cancellation CAN-24 | Matched cancellation |
+| FX-704 | June 1 cancellation CAN-27 and June 10 reinstatement REIN-1 | Review the reinstatement |
+
+Run [Policy-activity.changes.csv](examples/Policy-activity.changes.csv).
+The [queue](screenshots/changes-queue.png) shows two matches and three
+exceptions, including the missing policy UNKNOWN-9. Open [the $25
+difference](screenshots/changes-comparison.png), place it on hold and recheck.
+Confirm the hold persists and all three policies remain unchanged.
 
 ## Try it with fictional data
 
@@ -322,7 +422,8 @@ original key, folder and server using a manual `--once` pass. That pass also
 reads other eligible files, so verify all copies are complete first.
 
 - The scan is nonrecursive. It accepts regular files of 1 byte through 20 MiB
-  ending in .al3, .dat, .xml, .pdf or three digits such as .001. Extension
+  ending in .al3, .dat, .xml, .pdf or three digits such as .001. Files ending
+  in .changes.csv have a 200,000-byte limit. Other CSV files are skipped. Extension
   checks do not establish format or safety. Dot-prefixed names, symlinks,
   subdirectories and other extensions are skipped. Avoid hard links and
   filenames longer than 200 characters.

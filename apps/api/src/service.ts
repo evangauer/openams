@@ -18,6 +18,11 @@ import {
   requireDownloadClearance,
   reviewDownload,
 } from "./download-reconciliation.js";
+import {
+  prepareChanges,
+  reconcileChanges,
+  type ChangeFile,
+} from "./carrier-reconciliation.js";
 import { applyBinding, guardBinding } from "./binding.js";
 import {
   amsBasisPoints,
@@ -33,6 +38,7 @@ import {
   AmsSignedCents,
   AmsId,
   AmsMarketActionSchema,
+  reconcileChangesInput,
   AmsDownloadReviewInputSchema,
   type AmsDownloadReviewInput,
   AmsBindingActionSchema,
@@ -105,6 +111,7 @@ const immutableKinds: AmsKind[] = [
   "reminders",
   "correspondence",
   "formsubmissions",
+  "carrierchanges",
   "downloadreviews",
   "marketactivities",
 ];
@@ -167,6 +174,7 @@ const text = z.string().trim().min(1).max(2000);
 export interface AmsServiceDependencies {
   repository: AmsRepository;
   members: (tenantId: string) => Promise<AmsMember[]>;
+  changeFile?: (actor: AmsActor, sha256: string) => Promise<ChangeFile>;
   downloadNumber?: (
     actor: AmsActor,
     input: AmsDownloadReviewInput,
@@ -373,7 +381,22 @@ export class AmsService {
     verifiedForm = false,
   ): Promise<AmsCommandResult> {
     const command = parseAms(AmsCommandSchema, input);
-    if (
+    let changes: Awaited<ReturnType<typeof prepareChanges>> | undefined;
+    if (command.action === "carrier.reconcile") {
+      if (
+        command.kind !== "carrierchanges" ||
+        !this.deps.changeFile ||
+        !amsCanRead(actor.role, "carrierchanges")
+      )
+        throw new AmsError(403, "permission_denied", "A manager must review carrier changes.");
+      const input = parseAms(reconcileChangesInput, command.data);
+      changes = await prepareChanges(
+        this.deps.repository,
+        actor,
+        input,
+        await this.deps.changeFile(actor, input.sha256),
+      );
+    } else if (
       !amsCanWrite(
         actor.role,
         verifiedCorrespondence ? "correspondence" : command.kind,
@@ -1100,7 +1123,7 @@ export class AmsService {
       const original =
         command.action === "workspace.configure"
           ? workspace
-          : command.action === "create"
+          : command.action === "create" || changes
             ? null
             : command.recordId
               ? await requireRecord(
@@ -1111,6 +1134,7 @@ export class AmsService {
               : null;
       if (
         command.action !== "create" &&
+        !changes &&
         !(command.action === "workspace.configure" && !original)
       ) {
         if (!original)
@@ -1151,7 +1175,16 @@ export class AmsService {
         return command.reason;
       };
 
-      if (
+      if (changes) {
+        const id = "changes_" + digest(changes.input.sha256);
+        const prior = await tx.get("carrierchanges", id);
+        if (prior?.id !== command.recordId || prior?.version !== command.expectedVersion)
+          throw new AmsError(409, "stale_record", "Refresh the change review before saving.");
+        const batch = await reconcileChanges(
+          tx, changes, prior, businessDate, now, actor.userId,
+        );
+        await save("carrierchanges", batch, prior ?? undefined, { id });
+      } else if (
         command.action === "workspace.configure" &&
         command.kind === "workspace"
       ) {
@@ -4043,10 +4076,12 @@ export class AmsService {
         accountId: accountOf(records[0]),
         accountIds: [...accountIds],
         // Download evidence belongs only in the restricted review revision.
-        reason: download ? "" : command.reason,
-        details: download
-          ? { status: download.input.status, policyId: download.input.policyId }
-          : command.data,
+        reason: download || changes ? "" : command.reason,
+        details: changes
+          ? { action: changes.input.decision?.type ?? "scan" }
+          : download
+            ? { status: download.input.status, policyId: download.input.policyId }
+            : command.data,
         records: records.map((record) => ({
           kind: record.kind,
           id: record.id,

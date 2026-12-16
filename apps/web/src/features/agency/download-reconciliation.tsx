@@ -43,6 +43,7 @@ function Picker({
       session={props.session}
       policies={props.book.policies}
       label={label}
+      changes={props.navigate}
       reconcile={(hash) => props.navigate(downloadPath(id, hash))}
     />
   );
@@ -95,7 +96,15 @@ function Queue({ props, rows }: { props: Props; rows: Placement[] }) {
             Compare carrier downloads with confirmed proposals and policy terms.
           </p>
         </div>
-        <Picker props={props} />
+        <div className="dr-actions">
+          <button
+            className="agency-button"
+            onClick={() => navigate("documents/changes")}
+          >
+            Endorsements &amp; cancellations
+          </button>
+          <Picker props={props} />
+        </div>
       </header>
       <section className="dr-panel dr-queue">
         <div className="dr-actions dr-filters">

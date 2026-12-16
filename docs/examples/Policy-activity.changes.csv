@@ -1,0 +1,6 @@
+policy_number,carrier,line,transaction_type,effective_date,reference,premium_delta
+FX-702,Evergreen Fixture,Commercial property,endorsement,2026-03-10,END-17,-125.25
+FX-703,Evergreen Fixture,Commercial property,cancellation,2026-05-15,CAN-24,
+FX-702,Evergreen Fixture,Commercial property,endorsement,2026-04-01,END-18,175.50
+FX-704,Evergreen Fixture,Commercial property,cancellation,2026-06-01,CAN-27,
+UNKNOWN-9,Evergreen Fixture,Commercial property,cancellation,2026-07-01,CAN-32,

@@ -1,3 +1,5 @@
+import { readCsvRows } from "@openams/contracts";
+export { readCsvRows };
 export const importKinds = ["accounts", "policies", "contacts", "exposures", "notes", "tasks"] as const;
 export type ImportKind = (typeof importKinds)[number];
 /** Resolve a DOM value to a trusted option before using it in paths or templates. */
@@ -99,59 +101,6 @@ export const importTemplates: Record<ImportKind, string> = {
     taskHeaders.join(",") +
     "\ntask-001,example-001,2026-11-01T15:00:00Z,Previous team,,,,Request updated payroll,Confirm figures with office manager,2026-12-01,normal\n",
 };
-export function readCsvRows(text: string): string[][] {
-  if (text.length > 200_000)
-    throw new Error(
-      "Use a CSV under 200 KB and at most 250 rows per reviewed batch.",
-    );
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = "";
-  let quoted = false;
-  let closed = false;
-  const source = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-  const pushCell = () => {
-    row.push(cell.trim());
-    cell = "";
-    closed = false;
-  };
-  for (let index = 0; index < source.length; index++) {
-    const ch = source[index];
-    if (quoted) {
-      if (ch === '"') {
-        if (source[index + 1] === '"') {
-          cell += '"';
-          index++;
-        } else {
-          quoted = false;
-          closed = true;
-        }
-      } else cell += ch;
-      continue;
-    }
-    if (ch === "," || ch === "\n") {
-      pushCell();
-      if (ch === "\n") {
-        if (row.some(Boolean)) rows.push(row);
-        row = [];
-      }
-      continue;
-    }
-    if (ch === '"' && !cell && !closed) {
-      quoted = true;
-      continue;
-    }
-    if (ch === '"' || (closed && !/\s/.test(ch)))
-      throw new Error(
-        "Invalid CSV quoting. Use the template and quote fields containing commas.",
-      );
-    if (!closed) cell += ch;
-  }
-  if (quoted) throw new Error("The CSV contains an unclosed quoted field.");
-  pushCell();
-  if (row.some(Boolean)) rows.push(row);
-  return rows;
-}
 export function parseImportCsv(
   text: string,
   kind: ImportKind,

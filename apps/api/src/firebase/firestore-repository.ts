@@ -330,6 +330,15 @@ class BufferedAttempt {
     }
     return stored;
   }
+  private async keyOwner(key: string) {
+    if (this.releasedDownloads.has(key)) return null;
+    const existing = this.keys.get(key) ?? this.storedKeys.get(key);
+    if (existing !== undefined) return existing;
+    const doc = await this.read(this.refs.key(key));
+    const owner = doc.exists ? String(doc.get("recordId")) : null;
+    this.storedKeys.set(key, owner);
+    return owner;
+  }
   api(): AmsTransaction {
     return {
       consumeFormPromotion: async (attempt, submissionId) => {
@@ -408,13 +417,9 @@ class BufferedAttempt {
         }
         return Math.max(this.storedSequence, ...this.audits.keys()) + 1;
       },
+      keyOwner: (key) => this.keyOwner(key),
       unique: async (key, recordId) => {
-        let existing = this.keys.get(key) ?? this.storedKeys.get(key);
-        if (existing === undefined) {
-          const doc = await this.read(this.refs.key(key));
-          existing = doc.exists ? String(doc.get("recordId")) : null;
-          this.storedKeys.set(key, existing);
-        }
+        const existing = await this.keyOwner(key);
         if (existing !== null && existing !== recordId) throw duplicate();
         if (existing === null) this.keys.set(key, recordId);
       },

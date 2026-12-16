@@ -46,7 +46,7 @@ const post = {
   headers: { "content-type": "application/json" },
   body: "{}",
 };
-function save(blob: Blob, name: string) {
+export function saveCarrierFile(blob: Blob, name: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = name;
@@ -62,17 +62,25 @@ export async function downloadOriginal(
   );
   if (!response.ok)
     throw new Error("Could not retrieve this original. Refresh and try again.");
-  save(
+  saveCarrierFile(
     await response.blob(),
-    "carrier-" + file.sha256.slice(0, 16) + "." + file.name.split(".").at(-1),
+    "carrier-" +
+      file.sha256.slice(0, 16) +
+      (/\.changes\.csv$/i.test(file.name)
+        ? ".changes.csv"
+        : "." + file.name.split(".").at(-1)),
   );
 }
 export function CarrierFiles({
   session,
   policies,
+  changes,
+  received,
   reconcile,
   label = "Carrier files",
 }: {
+  received?: () => void;
+  changes?: (path: string) => void;
   reconcile?: (hash: string) => void;
   label?: string;
   session: AgencySession;
@@ -131,7 +139,7 @@ export function CarrierFiles({
   }
   async function pair() {
     const { key } = await request<{ key: string }>(path + "/key", post);
-    save(
+    saveCarrierFile(
       new Blob([JSON.stringify({ server: location.origin, key })], {
         type: "application/json",
       }),
@@ -150,6 +158,8 @@ export function CarrierFiles({
   async function upload(file: File) {
     if (!file.size || file.size > 20 * 1024 * 1024)
       throw new Error("Choose a nonempty file up to 20 MB.");
+    if (/\.changes\.csv$/i.test(file.name) && file.size > 200_000)
+      throw new Error("Choose a change file up to 200 KB.");
     const result = await request<{ sha256: string }>(path, {
       method: "POST",
       headers: {
@@ -163,6 +173,7 @@ export function CarrierFiles({
         result.sha256.slice(0, 12) +
         " · Identical files appear once.",
     );
+    received?.();
     await load();
   }
   async function review(file: Original) {
@@ -254,7 +265,7 @@ export function CarrierFiles({
             />
           ) : local ? (
             <LocalComparison
-              save={save}
+              save={saveCarrierFile}
               policies={policies}
               back={() => setLocal(false)}
             />
@@ -361,7 +372,7 @@ export function CarrierFiles({
                       <strong>No files received yet</strong>
                       <span>
                         Upload an AL3, DAT, XML, PDF or numbered file up to 20
-                        MB, or connect a folder.
+                        MB, a .changes.csv up to 200 KB, or connect a folder.
                       </span>
                     </div>
                   )}
@@ -419,6 +430,28 @@ export function CarrierFiles({
                             }}
                           >
                             Reconcile download
+                          </button>
+                        )}
+                      {changes &&
+                        /\.(changes\.csv|al3|dat|[0-9]{3})$/i.test(
+                          file.name,
+                        ) && (
+                          <button
+                            className="agency-button"
+                            disabled={busy}
+                            onClick={() => {
+                              setOpen(false);
+                              const al3 = !/\.changes\.csv$/i.test(file.name);
+                              changes(
+                                "documents/changes/" +
+                                  (al3 ? "al3/" : "") +
+                                  file.sha256,
+                              );
+                            }}
+                          >
+                            {/\.changes\.csv$/i.test(file.name)
+                              ? "Reconcile changes"
+                              : "Enter policy change"}
                           </button>
                         )}
                       {!file.reviewedAt && (

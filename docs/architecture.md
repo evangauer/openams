@@ -86,6 +86,17 @@ original or the detailed review. Ordinary issuance and win commands enforce
 current clearance for linked records. Reviewing a download never writes a
 policy or changes the file-level receipt.
 
+[Change reconciliation](carrier-files.md#reconcile-endorsements-and-cancellations)
+runs one `carrier.reconcile` command per selected file. The server reads
+the stored change file and any paired original within the agency. It compares
+policy terms, cancellations, reinstatements, scheduled endorsements and
+applied endorsement history. An agency audit sequence check rejects competing
+writes during the scan. The transaction reserves exact events and any paired
+AL3 positions, then saves a manager-only `carrierchanges` revision. The
+ordinary audit entry excludes the file digest, change details and review notes.
+Upload keys cannot run a reconciliation. The source, policy and file-level
+review status are independent of the reconciliation.
+
 ## Not built yet
 
 - Outbound invitation email (invitations are recorded; the inviter tells the person)

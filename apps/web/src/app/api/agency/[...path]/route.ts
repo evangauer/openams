@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 const id = "[A-Za-z0-9_-]{1,128}";
 const chatThread = `chat/(team|direct/${id})`;
 const readPath = new RegExp(
-  `^(carrier-files(/${id}/(content|preview))?|(certificate|application)-templates/${id}/content|certificates/${id}/email-draft|session|audit|export|records/${id}(/${id}(/revisions/[1-9][0-9]*)?)?|documents/${id}/content|${chatThread}/messages|mailboxes|mailboxes/messages|mailboxes/messages/${id}(/original)?|mailboxes/${id}/events|form-submissions/${id}/files/[a-z][a-z0-9_]{0,39}|forms/address)$`,
+  `^(carrier-files(/${id}/(content|preview|changes))?|(certificate|application)-templates/${id}/content|certificates/${id}/email-draft|session|audit|export|records/${id}(/${id}(/revisions/[1-9][0-9]*)?)?|documents/${id}/content|${chatThread}/messages|mailboxes|mailboxes/messages|mailboxes/messages/${id}(/original)?|mailboxes/${id}/events|form-submissions/${id}/files/[a-z][a-z0-9_]{0,39}|forms/address)$`,
 );
 const writePath = new RegExp(
   `^(carrier-files(/(key|revoke|${id}/(review|preview)))?|(certificate|application)-templates|certificates/${id}/prepare|opportunities/${id}/(review|prepare)|commands|import/(validate|apply)|accounts/${id}/(documents|emails)|reminders/process|demo/start|chat/pulse|${chatThread}/(messages|read|reactions)|mailboxes/connect|mailboxes/authorize/(gmail|microsoft365)|mailboxes/${id}/(folders|select-folder|sync|disconnect|reset)|mailboxes/messages/${id}/(file|dismiss|retry)|forms/${id}/publish|forms/address)$`,

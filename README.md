@@ -98,6 +98,11 @@ renewal. Managers can compare terms, place discrepancies on hold and record
 a resolution before staff record issuance. Only the policy number and position
 come from the supported AL3 layout. Staff verify terms against the original.
 
+[Endorsement and cancellation reconciliation](docs/carrier-files.md#reconcile-endorsements-and-cancellations)
+checks selected change files against recorded events. Managers can review
+premium differences, scheduled changes, reinstatements and duplicates in
+one queue. Policy changes remain separate servicing actions.
+
 [Application form preparation](docs/application-forms.md) fills compatible,
 agency-supplied PDFs using mappings approved for each edition. Producers can
 save answers, review the filled PDF and include it in a market packet. OpenAMS

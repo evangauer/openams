@@ -10,6 +10,10 @@ export * from "./forms.js";
 export * from "./form-catalog.js";
 export type { AmsMailboxProvider, AmsMailboxMessageStatus, AmsMailboxError, AmsMailbox, AmsIncomingMessage, AmsMailboxList, AmsMailboxFolderPage } from "./mailbox.js";
 
+export * from "./csv.js";
+export * from "./carrier-changes.js";
+import { carrierBatch } from "./carrier-changes.js";
+
 export const AMS_SCHEMA_VERSION = 1;
 export const AmsTimeZone = z
   .string()
@@ -1795,6 +1799,7 @@ export const AMS_KINDS = [
   "policies",
   "policychanges",
   "opportunities",
+  "carrierchanges",
   "downloadreviews",
   "marketactivities",
   "renewals",
@@ -1828,6 +1833,7 @@ export const AMS_DATA_SCHEMAS = {
   policies: AmsPolicySchema,
   policychanges: AmsPolicyChangeSchema,
   opportunities: AmsOpportunitySchema,
+  carrierchanges: carrierBatch,
   downloadreviews: downloadReview,
   marketactivities: AmsMarketActivitySchema,
   renewals: AmsRenewalSchema,
@@ -1928,6 +1934,7 @@ export const AmsCommandSchema = z
       "policy.withdrawNonrenewal",
       "opportunity.prepare",
       "opportunity.market",
+      "carrier.reconcile",
       "opportunity.download",
       "opportunity.binding",
       "opportunity.close",
@@ -2000,7 +2007,7 @@ export const AMS_FINANCIAL_KINDS: readonly AmsKind[] = [
   "statements",
 ];
 export function amsCanWrite(role: AmsRole, kind: AmsKind) {
-  if (kind === "downloadreviews") return false;
+  if (kind === "downloadreviews" || kind === "carrierchanges") return false;
   // Agency setup, approved templates and what the agency publishes to the public.
   if (
     kind === "workspace" ||
@@ -2022,7 +2029,8 @@ export function amsCanWrite(role: AmsRole, kind: AmsKind) {
   );
 }
 export function amsCanRead(role: AmsRole, kind: AmsKind) {
-  if (kind === "downloadreviews") return role === "admin" || role === "manager";
+  if (kind === "downloadreviews" || kind === "carrierchanges")
+    return role === "admin" || role === "manager";
   return (
     !AMS_FINANCIAL_KINDS.includes(kind) ||
     ["admin", "manager", "accountant"].includes(role)

@@ -169,6 +169,9 @@ function WorkspaceProviders({
 import "./hosted-identity.css";
 import "./connected-app-layout.css";
 
+const CarrierChanges = dynamic(() =>
+  import("./carrier-changes").then((m) => m.CarrierChanges),
+);
 const DownloadReconciliation = dynamic(() =>
   import("./download-reconciliation").then((m) => m.DownloadReconciliation),
 );
@@ -1180,6 +1183,28 @@ export function AgencyWorkspace({
                 saved={saved}
               />
             ) : view === "documents" &&
+              (accountId === "changes" || accountId === "reconcile") &&
+              !session.carrierFilesEnabled ? (
+              <section>
+                <p role="alert">A manager or administrator can review carrier files when the inbox is enabled.</p>
+                <button className="agency-button" onClick={() => navigate("documents")}>
+                  Back to documents
+                </button>
+              </section>
+            ) : view === "documents" &&
+              accountId === "changes" &&
+              session.carrierFilesEnabled ? (
+              <CarrierChanges
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                target={accountTab}
+                file={termId}
+              />
+            ) : view === "documents" &&
               accountId === "reconcile" &&
               session.carrierFilesEnabled ? (
               <DownloadReconciliation
@@ -1483,6 +1508,7 @@ export function AgencyWorkspace({
                           key={session.actor.tenantId}
                           session={session}
                           policies={book.policies}
+                          changes={navigate}
                           reconcile={(hash) => navigate("documents/reconcile/file/" + hash)}
                         />
                       )}

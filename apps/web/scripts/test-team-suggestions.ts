@@ -27,6 +27,7 @@ const nonFinancial = AMS_KINDS.filter(
     kind !== "suggestions" &&
     kind !== "certificatetemplates" &&
     kind !== "applicationtemplates" &&
+    kind !== "carrierchanges" &&
     kind !== "downloadreviews" &&
     kind !== "forms",
 );
@@ -43,12 +44,14 @@ assert.ok(!amsCanWrite("member", "workspace") && !amsCanWrite("accountant", "wor
 assert.ok(!readsFinancials("member") && !readsFinancials("viewer"), "members and viewers do not see financials");
 assert.ok(writesFinancials("accountant") && readsFinancials("accountant"));
 assert.ok(
-  AMS_KINDS.every((kind) => amsCanRead("accountant", kind) === (kind !== "downloadreviews")),
+  AMS_KINDS.every((kind) => amsCanRead("accountant", kind) === (kind !== "downloadreviews" && kind !== "carrierchanges")),
   "accountants can read the book except restricted carrier download evidence",
 );
 for (const role of roles) {
-  assert.equal(amsCanRead(role, "downloadreviews"), role === "admin" || role === "manager");
-  assert.equal(amsCanWrite(role, "downloadreviews"), false, "only the verified review workflow can save evidence");
+  for (const kind of ["downloadreviews", "carrierchanges"] as const) {
+    assert.equal(amsCanRead(role, kind), role === "admin" || role === "manager");
+    assert.equal(amsCanWrite(role, kind), false, "only the verified review workflow can save evidence");
+  }
 }
 for (const kind of ["accounts", "policies", "renewals"] as const)
   assert.ok(!amsCanWrite("accountant", kind), `accountants cannot change ${kind}`);
