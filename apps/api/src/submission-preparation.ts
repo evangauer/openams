@@ -1,5 +1,12 @@
 import {
+  activeApplication,
+  formSources,
+  renderApplication,
+} from "./application-preparation.js";
+import { fileHash, type AmsFiles } from "./files.js";
+import {
   amsSubmissionAnswers,
+  applicationTitle,
   outstandingRequirements,
   type AmsRecord,
   type AmsSubmissionPreview,
@@ -41,6 +48,7 @@ function attachmentName(file: Document, index: number) {
  * opportunity or intake reaches the PDF. */
 export async function reviewSubmission(
   repository: AmsRepository,
+  storage: AmsFiles,
   tenant: string,
   id: string,
   input: AmsSubmissionReview,
@@ -92,7 +100,21 @@ export async function reviewSubmission(
   };
   const files: Document[] = [];
   const prep = d.preparation;
-  if (selection.type === "application") {
+  const sources = formSources(deal, account, workspace, preview.agency);
+  let form: Awaited<ReturnType<typeof renderApplication>> | undefined;
+  if (selection.type === "form") {
+    const template = await get("applicationtemplates", selection.templateId);
+    activeApplication(template, selection);
+    form = await renderApplication(
+      storage,
+      tenant,
+      template,
+      sources(selection),
+    );
+    preview.formTitle = form.title;
+    preview.notice =
+      "Check the actual PDF against the printed form. This copy is unsigned and has not been sent.";
+  } else if (selection.type === "application") {
     if (!d.requestedCoverage || !prep?.effectiveDate)
       invalid("Enter the requested coverage and effective date.");
     if (
@@ -152,20 +174,44 @@ export async function reviewSubmission(
       preview.sections.push({ heading: "Application responses", fields });
     }
     distinct(selection.documentIds);
-    if (selection.documentIds.some((id) => !d.documentIds.includes(id)))
-      invalid("Choose documents linked to this opportunity.");
+
     const documents = await Promise.all(
       selection.documentIds.map((id) => get("documents", id)),
     );
+    const editions = new Set<string>();
     for (const file of documents) {
       if (
         !file ||
         file.archivedAt ||
-        file.data.submissionOutput ||
         !scope.includes(file.data.accountId) ||
         !file.data.storageKey.startsWith(`ams-documents/${tenant}/`)
       )
         invalid("Choose original documents from this account.");
+      const output = file.data.submissionOutput;
+      if (output) {
+        if (
+          output.type !== "form" ||
+          !output.form ||
+          output.opportunityId !== id
+        )
+          invalid("Choose a reviewed form from this opportunity.");
+        const template = await get(
+          "applicationtemplates",
+          output.form.templateId,
+        );
+        activeApplication(template, output.form);
+        const edition = applicationTitle(template.data);
+        if (editions.has(edition))
+          invalid("Choose one reviewed copy per form edition.");
+        editions.add(edition);
+        if (output.form.sourceHash !== sources(output.form).sourceHash)
+          throw new AmsError(
+            409,
+            "stale_form",
+            "Application information changed. Prepare a fresh form before including it.",
+          );
+      } else if (!d.documentIds.includes(file.id))
+        invalid("Choose documents linked to this opportunity.");
       preview.attachments.push({
         name: attachmentName(file, files.length),
         bytes: file.data.bytes,
@@ -213,8 +259,10 @@ export async function reviewSubmission(
     workspaceVersion,
     preview,
     attachments: files.map((f) => f.version),
+    ...(form && { pdfHash: fileHash(form.pdf), origin: form.origin }),
   });
   return {
+    form,
     preview,
     reviewHash,
     files,

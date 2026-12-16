@@ -56,7 +56,7 @@ function inspect(database) {
       .all()
       .map((row) => JSON.parse(row.value));
     const templateOriginals = db
-      .prepare("SELECT value FROM ams_records WHERE kind='certificatetemplates'")
+      .prepare("SELECT value FROM ams_records WHERE kind IN ('certificatetemplates','applicationtemplates')")
       .all()
       .map((row) => JSON.parse(row.value));
     const mailboxOriginals = hasMailbox

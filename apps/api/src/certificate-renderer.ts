@@ -5,8 +5,13 @@ let active = 0;
 export async function processCertificatePdf(
   bytes: Buffer,
   fields?: Record<string, string | boolean>,
+  application = false,
 ): Promise<{
-  fields: AmsData<"certificatetemplates">["fields"];
+  fields: (AmsData<"certificatetemplates">["fields"][number] & {
+    page?: number;
+    required?: boolean;
+    protected?: boolean;
+  })[];
   bytes?: Uint8Array;
 }> {
   if (active >= 2)
@@ -21,7 +26,7 @@ export async function processCertificatePdf(
       const worker = new Worker(
         new URL("./certificate-pdf.js", import.meta.url),
         {
-          workerData: { bytes, fields },
+          workerData: { bytes, fields, application },
           resourceLimits: { maxOldGenerationSizeMb: 128 },
         },
       );

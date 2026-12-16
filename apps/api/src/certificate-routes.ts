@@ -125,7 +125,7 @@ export function mountCertificateRoutes(
       const inspected = await processCertificatePdf(req.body);
       const storageKey = `ams-documents/${actor.tenantId}/templates/${input.commandId}/${sha256}`;
       await deps.files.put(storageKey, req.body, "application/pdf");
-      const result = await service().registerCertificateTemplate(actor, {
+      const result = await service().registerPdfTemplate(actor, {
         id: input.commandId,
         action: "create",
         kind: "certificatetemplates",

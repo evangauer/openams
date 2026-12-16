@@ -26,6 +26,7 @@ const nonFinancial = AMS_KINDS.filter(
     kind !== "workspace" &&
     kind !== "suggestions" &&
     kind !== "certificatetemplates" &&
+    kind !== "applicationtemplates" &&
     kind !== "forms",
 );
 

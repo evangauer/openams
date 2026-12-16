@@ -26,7 +26,7 @@
 >   [launch checklist](docs/firebase.md#launch-checklist) before you store real
 >   client data.
 >
-> Not supported yet: agency-bill accounting, carrier downloads, ACORD forms, a
+> Not supported yet: agency-bill accounting, carrier downloads, a bundled ACORD catalog, a
 > public API and webhooks, and self-hosting on Docker Compose with PostgreSQL.
 > The [roadmap](ROADMAP.md) separates what exists from what is planned.
 
@@ -79,6 +79,11 @@ new business from intake through outcomes and follow-up. Track outstanding items
 prepare a separate packet for each market and compare selected quotes in a client
 PDF. In the fictional demo, open **Tools → Opportunities → Taproom expansion →
 Prepare submission** to try it. Nothing is sent automatically.
+
+[Application form preparation](docs/application-forms.md) fills compatible,
+agency-supplied PDFs using mappings approved for each edition. Producers can
+save answers, review the filled PDF and include it in a market packet. OpenAMS
+distributes no licensed ACORD forms.
 
 Optional [Incoming mail](docs/mailboxes.md) supports read-only Gmail and Microsoft
 365 connections with a shared review and filing queue. Provider credentials and

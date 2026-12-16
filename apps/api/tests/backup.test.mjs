@@ -22,7 +22,7 @@ import {
   restoreLocalBackup,
   verifyLocalBackup,
 } from "../../../scripts/backup.mjs";
-test("local recovery retains authorized and revoked certificate template originals", async (t) => {
+test("local recovery retains authorized and revoked certificate and application template originals", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "ams-template-recovery-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = join(root, "source");
@@ -53,12 +53,27 @@ test("local recovery retains authorized and revoked certificate template origina
     await repository.transact("agency", async (tx) => tx.put(record));
     originals.push({ storageKey, bytes });
   }
+  const bytes = Buffer.from("Original practice application");
+  const storageKey = `ams-documents/agency/applications/test/${fileHash(bytes)}`;
+  await files.put(storageKey, bytes);
+  const at = "2026-11-12T00:00:00.000Z";
+  const application = versioned({
+    id: randomUUID(), kind: "applicationtemplates", revision: 1,
+    createdAt: at, updatedAt: at, createdBy: "admin", updatedBy: "admin", archivedAt: null,
+    data: {
+      number: "TEST", edition: "2027", requestFingerprint: fileHash(bytes),
+      storageKey, sha256: fileHash(bytes), bytes: bytes.length, fields: [{ key: "Applicant", page: 1 }],
+      approval: null, revokedAt: null, revocationReason: "",
+    },
+  });
+  await repository.transact("agency", async (tx) => tx.put(application));
+  originals.push({ storageKey, bytes });
   const backup = join(root, "backup"), target = join(root, "restored");
   const manifest = await createLocalBackup(source, backup);
   await restoreLocalBackup(backup, target);
   for (const original of originals)
     assert.deepEqual(await new LocalAmsFiles(join(target, "files")).get(original.storageKey), original.bytes);
-  assert.equal(manifest.templateOriginalCount, 2);
+  assert.equal(manifest.templateOriginalCount, 3);
   assert.equal(manifest.documentCount, 0);
   await writeFile(join(backup, "files", originals[0].storageKey), "Tampered template");
   await assert.rejects(verifyLocalBackup(backup), /Document integrity/);

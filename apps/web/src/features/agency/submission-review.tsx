@@ -2,6 +2,7 @@
 
 import {
   outstandingRequirements,
+  applicationTitle,
   type AmsSubmissionPreview,
   type AmsSubmissionReview,
 } from "@openams/contracts";
@@ -55,7 +56,28 @@ export function PacketSelection({
 }) {
   const d = record.data;
   const blockers = packetBlockers(record, selection.marketId);
-  const linked = ((book.documents || []) as Document[]).filter(
+  const documents = (book.documents || []) as Document[];
+  const editions = new Map(
+    ((book.applicationtemplates || []) as AmsRecord<"applicationtemplates">[])
+      .filter((t) => t.data.approval && !t.data.revokedAt)
+      .map((t) => [t.version, applicationTitle(t.data)]),
+  );
+  const formNames = new Map<string, string>();
+  const forms = documents
+    .filter((file) => {
+      const output = file.data.submissionOutput;
+      const edition = output?.form && editions.get(output.form.templateVersion);
+      if (
+        !edition ||
+        output?.type !== "form" ||
+        output.opportunityId !== record.id
+      )
+        return false;
+      formNames.set(file.id, edition);
+      return true;
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const linked = documents.filter(
     (file) => d.documentIds.includes(file.id) && !file.data.submissionOutput,
   );
   return (
@@ -101,6 +123,38 @@ export function PacketSelection({
           Review the contents before filing.
         </div>
       )}
+      {forms.length > 0 && (
+        <>
+          <h3>Include reviewed forms</h3>
+          <p className="op-hint">
+            Choose one copy per edition. The packet checks that its source
+            information is still current.
+          </p>
+          {forms.map((file) => (
+            <label key={file.id} className="sp-check">
+              <input
+                type="checkbox"
+                checked={selection.documentIds.includes(file.id)}
+                onChange={() => {
+                  const other = selection.documentIds.filter(
+                    (id) =>
+                      id === file.id ||
+                      formNames.get(id) !== formNames.get(file.id),
+                  );
+                  update({ ...selection, documentIds: toggle(other, file.id) });
+                }}
+              />
+              <span>
+                {file.data.name}
+                <small>
+                  Filed {dateLabel(file.createdAt)} · Revision{" "}
+                  {file.data.submissionOutput?.sourceRevision}
+                </small>
+              </span>
+            </label>
+          ))}
+        </>
+      )}
       <h3>Include original files</h3>
       <p className="op-hint">
         Choose each attachment for this packet. Files will be included in full.
@@ -135,7 +189,7 @@ export function PacketSelection({
       <div className="sp-callout">
         <strong>
           {selection.documentIds.length
-            ? `ZIP · Application PDF and ${selection.documentIds.length} original ${selection.documentIds.length === 1 ? "file" : "files"}`
+            ? `ZIP · Application PDF and ${selection.documentIds.length} attached ${selection.documentIds.length === 1 ? "file" : "files"}`
             : "Application PDF only"}
         </strong>
         <p>

@@ -269,7 +269,7 @@
 @media (max-width: 570px) {
   .sp-nav {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
     padding: 0 11px;
   }
@@ -296,5 +296,95 @@
   }
   .sp-entry .agency-button {
     width: 100%;
+  }
+}
+
+.af-find,
+.af-pair {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 2fr) minmax(116px, 1fr);
+  gap: 12px;
+  margin: 12px 0;
+}
+.af-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.af-bar,
+.af-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+}
+.af-bar {
+  justify-content: space-between;
+}
+.af-progress {
+  margin: 12px 0;
+}
+.af-filter {
+  margin-top: 14px;
+}
+.af-filter button {
+  font-size: 12px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--color-border);
+}
+.af-filter button[aria-pressed="true"] {
+  color: var(--color-accent-ink);
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+.af-row {
+  min-width: 0;
+  padding: 16px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--color-border-hairline);
+}
+.af-row .sp-check {
+  padding: 3px 0;
+}
+.af-bar small,
+.af-error {
+  color: var(--color-ink-muted);
+  font-size: 12px;
+}
+.af-error {
+  display: block;
+  color: var(--color-danger);
+  margin-top: 6px;
+}
+.af-row .agency-field,
+.af-find .agency-field {
+  min-width: 0;
+}
+.af-row .af-bar {
+  margin: 0 0 5px;
+}
+.af-row .af-answer {
+  margin-top: 6px;
+}
+.af-row .af-answer select {
+  font-size: 12px;
+  max-width: 100%;
+}
+.sp-dialog .agency-field input[type="file"] {
+  max-width: 100%;
+  font-size: 13px;
+}
+@media (max-width: 570px) {
+  .af-pair {
+    grid-template-columns: 1fr;
+  }
+  .sp-dialog .op-heading {
+    flex-wrap: wrap;
+  }
+  .sp-nav {
+    gap: 4px;
+    padding: 0 5px;
   }
 }

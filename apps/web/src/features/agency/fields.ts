@@ -221,6 +221,7 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
   correspondence: [],
   documents: [],
   certificatetemplates: [],
+  applicationtemplates: [],
   certificateholders: [
     f("name", "Holder name", "text", true),
     f("address", "Address", "address"),
@@ -414,6 +415,7 @@ export const actionLabels: Record<string, string> = {
   "policy.cancel": "Record cancellation",
   "policy.reinstate": "Record reinstatement",
   "policy.renew": "Create next term",
+  "template.approve": "Approved application template",
   "opportunity.prepare": "Prepare opportunity document",
   "opportunity.close": "Close opportunity",
   "opportunity.reschedule": "Change opportunity follow-up",

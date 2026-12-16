@@ -21,6 +21,8 @@ import {
   AmsFormSubmissionSchema,
   amsFormValueText,
   amsSubmissionAnswers,
+  applicationApproval,
+  checkMapping,
   amsCanRead,
   amsCanWrite,
   type AmsActor,
@@ -56,10 +58,16 @@ import {
   rescheduleOpportunity,
 } from "./opportunity.js";
 
+import {
+  activeApplication,
+  validateOverrides,
+} from "./application-preparation.js";
+
 type Schemas = typeof AMS_DATA_SCHEMAS;
 const immutableKinds: AmsKind[] = [
   "workspace",
   "certificatetemplates",
+  "applicationtemplates",
   "documents",
   "payments",
   "journals",
@@ -169,8 +177,11 @@ export class AmsService {
     return this.run(actor, input, true);
   }
   /** Only the PDF ingestion/rendering routes may attest to template bytes or a generated draft. */
-  async registerCertificateTemplate(actor: AmsActor, input: AmsCommand) {
-    if (input.action !== "create" || input.kind !== "certificatetemplates")
+  async registerPdfTemplate(actor: AmsActor, input: AmsCommand) {
+    if (
+      input.action !== "create" ||
+      !["certificatetemplates", "applicationtemplates"].includes(input.kind)
+    )
       throw new AmsError(
         400,
         "invalid_template",
@@ -761,12 +772,26 @@ export class AmsService {
             "Keep each record under 128 KB; attach supporting files as documents.",
           );
         const id = previous?.id ?? options.id ?? createId();
-        if (kind === "opportunities")
+        if (kind === "opportunities") {
+          const prior = (previous as AmsRecord<"opportunities"> | undefined)
+            ?.data.applicationDrafts;
+          for (const draft of (data as AmsData<"opportunities">)
+            .applicationDrafts || []) {
+            const existing = prior?.find(
+              (d) => d.templateId === draft.templateId,
+            );
+            if (existing && digest(existing) === digest(draft)) continue;
+            validateOverrides(
+              await requireRecord("applicationtemplates", draft.templateId),
+              draft,
+            );
+          }
           checkOpportunityEdit(
             data as AmsData<"opportunities">,
             previous as AmsRecord<"opportunities"> | undefined,
             businessDate,
           );
+        }
         const previousTask =
           kind === "tasks"
             ? (previous as AmsRecord<"tasks"> | undefined)
@@ -1401,7 +1426,11 @@ export class AmsService {
         if (
           immutableKinds.includes(command.kind) &&
           !(command.kind === "documents" && verifiedDocument) &&
-          !(command.kind === "certificatetemplates" && verifiedCertificate)
+          !(
+            ["certificatetemplates", "applicationtemplates"].includes(
+              command.kind,
+            ) && verifiedCertificate
+          )
         )
           throw new AmsError(
             400,
@@ -1996,11 +2025,27 @@ export class AmsService {
             "stale_record",
             "Review the current account and opportunity again.",
           );
+        if (output.form)
+          activeApplication(
+            await requireRecord("applicationtemplates", output.form.templateId),
+            output.form,
+          );
         // Recheck the selected, immutable documents inside the write transaction.
         for (const id of output.attachmentIds) {
           const file = await requireRecord("documents", id);
+          const attached = file.data.submissionOutput;
+          if (attached?.form)
+            activeApplication(
+              await requireRecord(
+                "applicationtemplates",
+                attached.form.templateId,
+              ),
+              attached.form,
+            );
           if (
-            !deal.data.documentIds.includes(id) ||
+            (attached
+              ? !attached.form || attached.opportunityId !== deal.id
+              : !deal.data.documentIds.includes(id)) ||
             !(await sameAccount(file.data.accountId, account.id))
           )
             throw new AmsError(
@@ -2417,6 +2462,43 @@ export class AmsService {
           { ...service.data, ...resolution, status: "completed" },
           service,
         );
+      } else if (
+        (command.action === "template.approve" ||
+          command.action === "template.revoke") &&
+        original?.kind === "applicationtemplates"
+      ) {
+        const template = original as AmsRecord<"applicationtemplates">;
+        if (template.data.revokedAt)
+          throw new AmsError(
+            409,
+            "template_revoked",
+            "This edition is already revoked.",
+          );
+        if (command.action === "template.revoke") {
+          await save(
+            "applicationtemplates",
+            { ...template.data, revokedAt: now, revocationReason: reason() },
+            template,
+          );
+        } else {
+          if (template.data.approval)
+            throw new AmsError(
+              409,
+              "template_approved",
+              "Upload a new blank to replace an approved mapping.",
+            );
+          const approval = parseAms(applicationApproval, command.data);
+          const issue = checkMapping(template.data, approval.mapping);
+          if (issue) throw new AmsError(422, "invalid_mapping", issue);
+          await save(
+            "applicationtemplates",
+            {
+              ...template.data,
+              approval: { ...approval, at: now, by: actor.userId },
+            },
+            template,
+          );
+        }
       } else if (
         command.action === "template.revoke" &&
         original?.kind === "certificatetemplates"

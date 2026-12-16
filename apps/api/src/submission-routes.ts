@@ -46,14 +46,21 @@ export function mountSubmissionRoutes(
       requireProducer(actor);
       const id = parseAms(AmsId, req.params.id);
       const input = parseAms(AmsSubmissionReviewSchema, req.body);
-      const { preview, reviewHash } = await reviewSubmission(
+      const { preview, reviewHash, form } = await reviewSubmission(
         deps.repository(),
+        deps.files,
         actor.tenantId,
         id,
         input,
         () => deps.workspaceName(actor.tenantId),
       );
-      res.json({ preview, reviewHash });
+      res
+        .set("Cache-Control", "private, no-store")
+        .json({
+          preview,
+          reviewHash,
+          ...(form && { formPdf: form.pdf.toString("base64") }),
+        });
     }),
   );
 
@@ -96,6 +103,7 @@ export function mountSubmissionRoutes(
       try {
         const {
           preview,
+          form,
           reviewHash,
           files,
           accountId,
@@ -104,6 +112,7 @@ export function mountSubmissionRoutes(
           deal,
         } = await reviewSubmission(
           repository,
+          deps.files,
           tenant,
           id,
           { selection, expectedVersion },
@@ -115,7 +124,8 @@ export function mountSubmissionRoutes(
             "review_changed",
             "The reviewed content changed. Review the latest version before filing.",
           );
-        const pdf = await renderSubmission(preview, deal.revision);
+        const pdf =
+          form?.pdf ?? (await renderSubmission(preview, deal.revision));
         const entries: Record<string, Uint8Array> = { "Application.pdf": pdf };
         for (const [index, file] of files.entries()) {
           const bytes = await deps.files.get(file.data.storageKey);
@@ -142,8 +152,11 @@ export function mountSubmissionRoutes(
         const mediaType = files.length ? "application/zip" : "application/pdf";
         const sha256 = fileHash(bytes);
         const storageKey = `ams-documents/${tenant}/${commandId}/${sha256}`;
-        const label =
-          selection.type === "application" ? "Application" : "Quote comparison";
+        const label = form
+          ? form.title.replace(/[^a-zA-Z0-9 ._-]/g, "-")
+          : selection.type === "application"
+            ? "Application"
+            : "Quote comparison";
         const suffix = [preview.line, preview.market]
           .filter(Boolean)
           .join(" - ")
@@ -153,7 +166,7 @@ export function mountSubmissionRoutes(
         const marketIds =
           selection.type === "comparison"
             ? selection.options.map((o) => o.marketId)
-            : selection.marketId
+            : selection.type === "application" && selection.marketId
               ? [selection.marketId]
               : [];
         // As with uploaded documents, the immutable object becomes accessible
@@ -179,11 +192,12 @@ export function mountSubmissionRoutes(
               sha256,
               storageKey,
               category:
-                selection.type === "application" ? "application" : "other",
+                selection.type === "comparison" ? "other" : "application",
               description: `${label} for ${deal.data.title}, opportunity revision ${deal.revision}. Prepared only.`,
               submissionOutput: {
                 opportunityId: id,
                 sourceRevision: deal.revision,
+                ...(form && { form: form.origin }),
                 type: selection.type,
                 marketIds,
                 attachmentIds: files.map((f) => f.id),

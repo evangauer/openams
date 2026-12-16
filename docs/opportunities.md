@@ -48,9 +48,16 @@ opportunity. You can add a market in **Planned** status before you start.
    Supported originals include PDF, JPG, PNG, DOCX, XLSX, TXT and CSV. Email
    originals stay on the account.
 
-The summary is for underwriting review. Obtain any required carrier forms and
-signatures separately. The team handles delivery and records what actually
+The summary is for underwriting review. Confirm the required carrier forms and
+obtain signatures separately. The team handles delivery and records what actually
 happened. Preparing a file leaves opportunity stages and market statuses unchanged.
+
+## Include an ACORD application
+
+Choose **Prepare submission → ACORD forms** to fill an agency-approved
+edition, save answers and review the resulting PDF. Choose the reviewed
+copies to include under **Market packet**. See the [application setup and
+review guide](application-forms.md) for permissions and supported files.
 
 ## Record market responses
 

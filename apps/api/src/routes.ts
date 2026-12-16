@@ -1,4 +1,5 @@
 import { mountSubmissionRoutes } from "./submission-routes.js";
+import { mountApplicationTemplates } from "./application-templates.js";
 import { mountCertificateRoutes } from "./certificate-routes.js";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
@@ -137,6 +138,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       handle,
     );
   mountCertificateRoutes(router, deps, handle, service);
+  mountApplicationTemplates(router, deps, handle, service);
   mountSubmissionRoutes(router, deps, handle, service);
   mountFormRoutes(router, deps, handle, service);
   router.post(

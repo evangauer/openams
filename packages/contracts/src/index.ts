@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  applicationTemplate,
+  applicationDraft,
+  applicationOrigin,
+} from "./application-forms.js";
+export * from "./application-forms.js";
 import { AmsFormSchema, AmsFormSubmissionSchema } from "./forms.js";
 export * from "./forms.js";
 export * from "./form-catalog.js";
@@ -489,6 +495,13 @@ export const AmsSubmissionReviewSchema = z
     selection: z.discriminatedUnion("type", [
       z
         .object({
+          type: z.literal("form"),
+          templateId: AmsId,
+          templateVersion: submissionVersion,
+        })
+        .strict(),
+      z
+        .object({
           type: z.literal("application"),
           marketId: AmsId.nullable(),
           documentIds: z.array(AmsId).max(30),
@@ -521,7 +534,8 @@ export const AmsPrepareSubmissionSchema = AmsSubmissionReviewSchema.extend({
   reviewed: z.literal(true),
 });
 export interface AmsSubmissionPreview {
-  type: "application" | "comparison";
+  type: "application" | "comparison" | "form";
+  formTitle?: string;
   agency: string;
   contact: string;
   applicant: string;
@@ -535,6 +549,7 @@ export interface AmsSubmissionPreview {
   notice: string;
 }
 export interface AmsSubmissionReviewResult {
+  formPdf?: string;
   preview: AmsSubmissionPreview;
   reviewHash: string;
 }
@@ -560,6 +575,14 @@ export const AmsOpportunitySchema = z
     formSubmissionId: reference,
     previousOpportunityId: reference,
     preparation: AmsSubmissionPreparationSchema.optional(),
+    applicationDrafts: z
+      .array(applicationDraft)
+      .max(20)
+      .refine(
+        (rows) => new Set(rows.map((r) => r.templateId)).size === rows.length,
+        "Keep one draft for each form edition.",
+      )
+      .optional(),
     markets: z.array(AmsMarketSubmissionSchema).max(30).default([]),
     policyId: reference,
     outcomeReason: z.string().trim().max(2000).default(""),
@@ -816,7 +839,8 @@ export const AmsDocumentSchema = z
       .object({
         opportunityId: AmsId,
         sourceRevision: z.number().int().positive(),
-        type: z.enum(["application", "comparison"]),
+        type: z.enum(["application", "comparison", "form"]),
+        form: applicationOrigin.optional(),
         marketIds: z.array(AmsId).max(30),
         attachmentIds: z.array(AmsId).max(30),
         reviewHash: submissionVersion,
@@ -1181,6 +1205,7 @@ export const AMS_KINDS = [
   "certificates",
   "certificateholders",
   "certificatetemplates",
+  "applicationtemplates",
   "invoices",
   "payments",
   "commissions",
@@ -1211,6 +1236,7 @@ export const AMS_DATA_SCHEMAS = {
   certificates: AmsCertificateSchema,
   certificateholders: AmsCertificateHolderSchema,
   certificatetemplates: AmsCertificateTemplateSchema,
+  applicationtemplates: applicationTemplate,
   invoices: AmsInvoiceSchema,
   payments: AmsPaymentSchema,
   commissions: AmsCommissionSchema,
@@ -1312,6 +1338,7 @@ export const AmsCommandSchema = z
       "certificate.deliver",
       "certificate.reissue",
       "template.revoke",
+      "template.approve",
       "invoice.post",
       "invoice.void",
       "payment.record",
@@ -1363,7 +1390,12 @@ export const AMS_FINANCIAL_KINDS: readonly AmsKind[] = [
 ];
 export function amsCanWrite(role: AmsRole, kind: AmsKind) {
   // Agency setup, approved templates and what the agency publishes to the public.
-  if (kind === "workspace" || kind === "certificatetemplates" || kind === "forms")
+  if (
+    kind === "workspace" ||
+    kind === "certificatetemplates" ||
+    kind === "applicationtemplates" ||
+    kind === "forms"
+  )
     return ["admin", "manager"].includes(role);
   // Everyone on the team, viewers included, can suggest and support ideas.
   if (kind === "suggestions") return true;

@@ -6,6 +6,8 @@ import {
   outstandingRequirements,
   type AmsCommandResult,
   type AmsSubmissionReviewResult,
+  type AmsSubmissionReview,
+  type ApplicationDraft,
 } from "@openams/contracts";
 import {
   Dialog,
@@ -34,8 +36,16 @@ import {
   type ComparisonChoice,
 } from "./submission-review";
 
+import { ApplicationLibrary } from "./application-library";
+import {
+  ApplicationEditor,
+  ApplicationPreview,
+  formEditor,
+} from "./application-editor";
+
 const steps = {
   application: "Application",
+  forms: "ACORD forms",
   packet: "Market packet",
   comparison: "Client comparison",
 };
@@ -43,7 +53,7 @@ type Step = keyof typeof steps;
 type Review = AmsSubmissionReviewResult & {
   commandId: string;
   expectedVersion: string;
-  selection: ApplicationChoice | ComparisonChoice;
+  selection: AmsSubmissionReview["selection"];
 };
 type Props = OpportunityProps & { record: Opportunity; back: () => void };
 
@@ -67,6 +77,18 @@ export function SubmissionPreparation({
     includeCurrentPremium: false,
     options: [],
   });
+  const [managing, setManaging] = useState(false);
+  const [templateId, setTemplateId] = useState("");
+  const [changes, setChanges] = useState<ApplicationDraft["overrides"]>();
+  const [downloaded, setDownloaded] = useState(false);
+  const isForm = step === "forms";
+  const editor = formEditor(
+    book,
+    record,
+    session.workspaceName,
+    templateId,
+    changes,
+  );
   const [review, setReview] = useState<Review>();
   const [approved, setApproved] = useState(false);
   const [output, setOutput] = useState<AmsRecord<"documents">>();
@@ -81,7 +103,12 @@ export function SubmissionPreparation({
     setDraft(applicationDraft(updated));
     setDirty(false);
     setPacket({ type: "application", marketId: null, documentIds: [] });
-    setNotice("Application saved. Choose a market to review the packet.");
+    setChanges(undefined);
+    setNotice(
+      isForm
+        ? "Form draft saved. Review the PDF when the answers are complete."
+        : "Application saved. Choose a market to review the packet.",
+    );
     saved(records);
   });
   const busy = pending || mutation.busy;
@@ -93,12 +120,15 @@ export function SubmissionPreparation({
   );
   const path = `opportunities/${record.id}`;
   const isPacket = step === "packet";
-  const canReview = isPacket
-    ? !packetBlockers(record, packet.marketId).length
-    : comparison.options.length > 0 &&
-      comparison.options.every((o) => o.terms.trim());
+  const canReview = isForm
+    ? !!editor.selection && !editor.missing.length && editor.filled > 0
+    : isPacket
+      ? !packetBlockers(record, packet.marketId).length
+      : comparison.options.length > 0 &&
+        comparison.options.every((o) => o.terms.trim());
   const changeStep = (next: Step) => {
     setStep(next);
+    setDownloaded(false);
     setReview(undefined);
     setOutput(undefined);
     setApproved(false);
@@ -121,7 +151,7 @@ export function SubmissionPreparation({
     if (locked || inFlight.current || output) return;
     setError("");
     setNotice("");
-    if (step === "application") {
+    if (step === "application" || (isForm && dirty)) {
       if (!dirty) return;
       await mutation.run(() => ({
         id: crypto.randomUUID(),
@@ -129,8 +159,10 @@ export function SubmissionPreparation({
         kind: "opportunities",
         recordId: record.id,
         expectedVersion: record.version,
-        data: draft,
-        reason: "Updated application and submission requirements.",
+        data: isForm ? { applicationDrafts: editor.updated } : draft,
+        reason: isForm
+          ? "Saved application form answers."
+          : "Updated application and submission requirements.",
       }));
       return;
     }
@@ -141,7 +173,11 @@ export function SubmissionPreparation({
       if (!review) {
         const input = {
           expectedVersion: record.version,
-          selection: isPacket ? packet : comparison,
+          selection: isForm
+            ? editor.selection!
+            : isPacket
+              ? packet
+              : comparison,
         };
         const result = await request<AmsSubmissionReviewResult>(
           `${path}/review`,
@@ -151,9 +187,10 @@ export function SubmissionPreparation({
             body: JSON.stringify(input),
           },
         );
+        setDownloaded(false);
         setReview({ ...result, ...input, commandId: crypto.randomUUID() });
         setApproved(false);
-      } else if (approved) {
+      } else if (approved && (!isForm || downloaded)) {
         const { selection, expectedVersion, reviewHash, commandId } = review;
         // Retrying this screen reuses the entire reviewed command, even after a lost response.
         const result = await request<AmsCommandResult>(`${path}/prepare`, {
@@ -188,6 +225,24 @@ export function SubmissionPreparation({
     }
   }
 
+  if (managing)
+    return (
+      <ApplicationLibrary
+        templates={editor.templates}
+        saved={(records) => {
+          setPacket({ type: "application", marketId: null, documentIds: [] });
+          saved(records);
+        }}
+        close={(id) => {
+          setTemplateId(id || templateId);
+          setChanges(undefined);
+          setManaging(false);
+          setNotice(
+            id ? "Edition approved. Review the suggested answers." : "",
+          );
+        }}
+      />
+    );
   return (
     <Dialog
       open
@@ -218,7 +273,7 @@ export function SubmissionPreparation({
             {(Object.keys(steps) as Step[]).map((key) => (
               <button
                 type="button"
-                disabled={locked || (dirty && key !== "application")}
+                disabled={locked || (dirty && key !== step)}
                 aria-current={step === key ? "step" : undefined}
                 key={key}
                 onClick={() => changeStep(key)}
@@ -256,26 +311,35 @@ export function SubmissionPreparation({
               </div>
             ) : review ? (
               <>
-                <SubmissionReview
-                  view={review.preview}
-                  documentIds={
-                    review.selection.type === "application"
-                      ? review.selection.documentIds
-                      : []
-                  }
-                />
+                {isForm ? (
+                  <ApplicationPreview
+                    review={review}
+                    opened={() => setDownloaded(true)}
+                  />
+                ) : (
+                  <SubmissionReview
+                    view={review.preview}
+                    documentIds={
+                      review.selection.type === "application"
+                        ? review.selection.documentIds
+                        : []
+                    }
+                  />
+                )}
                 <label className="sp-check sp-approval">
                   <input
                     type="checkbox"
                     checked={approved}
                     onChange={(e) => setApproved(e.target.checked)}
-                    disabled={busy}
+                    disabled={busy || (isForm && !downloaded)}
                   />
                   <span>
                     I reviewed the{" "}
-                    {isPacket
-                      ? "application and any selected originals for this market"
-                      : "prices and wording for the client"}
+                    {isForm
+                      ? "filled PDF against the original form"
+                      : isPacket
+                        ? "application and any selected originals for this market"
+                        : "prices and wording for the client"}
                     .
                   </span>
                 </label>
@@ -292,6 +356,29 @@ export function SubmissionPreparation({
                       setDirty(true);
                       setNotice("");
                       setDraft(next);
+                    }}
+                  />
+                ) : isForm ? (
+                  <ApplicationEditor
+                    editor={editor}
+                    dirty={dirty}
+                    manage={
+                      session.writableKinds.includes("applicationtemplates")
+                        ? () => setManaging(true)
+                        : undefined
+                    }
+                    choose={(id) => {
+                      setTemplateId(id);
+                      setChanges(undefined);
+                      setNotice("");
+                      setError("");
+                    }}
+                    change={(next) => {
+                      setTemplateId(editor.selected!.id);
+                      setChanges(next);
+                      setDirty(true);
+                      setNotice("");
+                      setError("");
                     }}
                   />
                 ) : isPacket ? (
@@ -342,9 +429,15 @@ export function SubmissionPreparation({
                         ? dirty
                           ? "Save to continue"
                           : `${open.length} open requirements`
-                        : isPacket
-                          ? `${packet.documentIds.length} files selected`
-                          : `${comparison.options.length} selected`}
+                        : isForm
+                          ? dirty
+                            ? "Save changes to continue"
+                            : editor.selection
+                              ? `${editor.missing.length} to review`
+                              : "Choose an edition"
+                          : isPacket
+                            ? `${packet.documentIds.length} files selected`
+                            : `${comparison.options.length} selected`}
                   </small>
                 )}
                 <button
@@ -354,7 +447,9 @@ export function SubmissionPreparation({
                   onClick={review ? () => changeStep(step) : leave}
                 >
                   {review
-                    ? "Edit selection"
+                    ? isForm
+                      ? "Edit answers"
+                      : "Edit selection"
                     : output
                       ? "Done"
                       : "Back to opportunity"}
@@ -365,7 +460,7 @@ export function SubmissionPreparation({
                     className="agency-button"
                     onClick={() => changeStep("packet")}
                   >
-                    Prepare another
+                    {isForm ? "Build market packet" : "Prepare another"}
                   </button>
                 ) : step === "application" && !dirty ? (
                   <button
@@ -382,7 +477,9 @@ export function SubmissionPreparation({
                       busy ||
                       (review
                         ? !approved
-                        : step !== "application" && !canReview)
+                        : isForm && dirty
+                          ? editor.rows.some((r) => r.custom && !!r.problem)
+                          : step !== "application" && !canReview)
                     }
                     className="agency-button primary"
                   >
@@ -392,9 +489,13 @@ export function SubmissionPreparation({
                         ? "Save to account"
                         : step === "application"
                           ? "Save preparation"
-                          : isPacket
-                            ? "Review packet"
-                            : "Review comparison"}
+                          : isForm
+                            ? dirty
+                              ? "Save form draft"
+                              : "Review PDF"
+                            : isPacket
+                              ? "Review packet"
+                              : "Review comparison"}
                   </button>
                 )}
               </>
