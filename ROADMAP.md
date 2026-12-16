@@ -14,6 +14,7 @@ _Last reviewed: November 17, 2026._
 - Renewals with owner, stage, due dates and follow-ups
 - Servicing tasks and requests with assignment and due dates
 - Documents and correspondence filed to the account, with history
+- [Carrier file inbox](docs/carrier-files.md) for reviewing completed exports from a folder or manual upload
 - CSV import with a dry run before anything is saved, and full export
 - [Hosted forms](docs/forms.md): public intake forms for 15 lines of business, with
   file uploads, a review queue and one-step filing to an account
@@ -48,7 +49,7 @@ None of these exist yet.
 These aren't supported yet.
 
 - Agency-bill accounting (invoices, receipts, payables, reconciliation)
-- Carrier downloads, which depend on authorized carrier and IVANS connections
+- Direct carrier downloads, which depend on authorized carrier and IVANS connections
 - A bundled ACORD catalog, subject to licensing
 - Claims tracking
 - Reporting: expirations, retention, production and commissions

@@ -1,3 +1,4 @@
+import { FirestoreCarrierStore } from "./carrier-store.js";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
@@ -22,6 +23,7 @@ import {
   createFirebaseAuthenticate,
   createIdentityRouter,
   signupModeFromEnv,
+  firestoreMember,
   firestoreMembers,
   SessionCache,
   sessionCacheSecondsFromEnv,
@@ -265,6 +267,11 @@ const agencyWrites = agencyWriteLimit(
 );
 app.use(
   createAmsRouter({
+    carrierFiles: {
+      store: new FirestoreCarrierStore(db),
+      issuer: firestoreMember(db),
+      guard: inSequence(agencyRequests, accessControl.gate, agencyWrites),
+    },
     // 5 requests a second per user with bursts of 200. One workspace load is ~25
     // requests (more for a large book, which pages each record type), so this leaves room
     // for normal use while capping how hard one account can push an instance. Each list

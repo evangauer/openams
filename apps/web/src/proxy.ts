@@ -98,7 +98,9 @@ function respond(request: NextRequest, appOrigins: string[]) {
 export const config = {
   matcher: [
     {
-      source: "/((?!_next/static|_next/image|favicon.ico|icon.svg).*)",
+      // These binary upload routes enforce their own limits. Running them through
+      // the page nonce proxy would buffer and truncate request bodies at 10 MiB.
+      source: "/((?!_next/static|_next/image|favicon.ico|icon.svg|api/carrier-files$|api/agency/carrier-files$).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },
