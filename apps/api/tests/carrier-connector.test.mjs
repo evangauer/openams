@@ -11,6 +11,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -261,4 +262,42 @@ test("explicit staging preserves the original, refuses collisions and supports n
   } finally {
     reader.close();
   }
+});
+
+test("a missing or replaced pickup folder cannot strand the queue or feed it new files", async (t) => {
+  const { root, folder, open, requests, responses } = await fixture(t);
+  const source = join(root, "delivery.001");
+  const offline = join(root, "disconnected");
+  await writeFile(source, "closed original");
+  await stageCompleted(source, folder);
+  const client = await open(true);
+  t.after(() => client.close());
+  responses.push(503);
+  assert.equal((await client.scan(1)).pending, 1);
+  await rename(folder, offline);
+  await assert.rejects(open(true), { code: "ENOENT" });
+  const retry = await client.scan(1);
+  assert.equal(retry.sourceUnavailable, true);
+  assert.equal(retry.errors, 1);
+  assert.equal(retry.confirmed, 1);
+  assert.equal(retry.pending, 0);
+  assert.deepEqual(requests[1].bytes, requests[0].bytes);
+
+  await mkdir(folder);
+  await writeFile(source, "wrong directory");
+  await stageCompleted(source, folder);
+  assert.equal((await client.scan(1)).sourceUnavailable, true);
+  assert.equal(requests.length, 2);
+
+  await rename(folder, join(root, "other"));
+  await rename(offline, folder);
+  const next = join(root, "next.002");
+  await writeFile(next, "next delivery");
+  await stageCompleted(next, folder);
+  const resumed = await client.scan(1);
+  assert.equal(resumed.errors, 0);
+  assert.equal(resumed.known, 1);
+  assert.equal(resumed.confirmed, 1);
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].bytes.toString(), "next delivery");
 });

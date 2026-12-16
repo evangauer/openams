@@ -177,8 +177,8 @@ export async function connector({
 }) {
   const url = destination(config);
   const root = await realpath(folder);
-  if (!(await lstat(resolve(folder))).isDirectory())
-    throw new Error("Choose a regular directory");
+  const original = await lstat(resolve(folder), { bigint: true });
+  if (!original.isDirectory()) throw new Error("Choose a regular directory");
   await mkdir(state, { recursive: true, mode: 0o700 });
   const key = createHash("sha256")
     .update("queue-v1:" + config.key)
@@ -253,23 +253,47 @@ export async function connector({
     done.run(new Date().toISOString(), hash);
     return 0;
   }
+  // A disconnected share may briefly expose another directory at the same
+  // path. Resume pickup only from the directory opened for this session.
+  async function checkSource() {
+    const info = await lstat(root, { bigint: true });
+    if (
+      !info.isDirectory() ||
+      info.dev !== original.dev ||
+      info.ino !== original.ino ||
+      (await realpath(folder)) !== root
+    )
+      throw new Error("The export folder changed.");
+  }
+
   const staged = new Map();
   return {
     close: () => db.close(),
     async scan(settleMs = 5000) {
-      if ((await realpath(root)) !== root || !(await lstat(root)).isDirectory())
-        throw new Error("The export folder changed.");
-      const first = await inspect(root);
-      await wait(settleMs);
-      const second = await inspect(root);
       const result = {
         confirmed: 0,
         known: 0,
         deferred: 0,
-        errors: second.errors,
+        errors: 0,
         pending: 0,
         status: 0,
       };
+      // Keep delivery of previously staged copies independent of source I/O.
+      let first, second;
+      try {
+        await checkSource();
+        first = await inspect(root);
+        await wait(settleMs);
+        await checkSource();
+        second = await inspect(root);
+        await checkSource();
+        result.errors = second.errors;
+      } catch {
+        result.sourceUnavailable = true;
+        result.errors++;
+        staged.clear();
+        second = { seen: new Map() };
+      }
       for (const name of staged.keys()) {
         if (!second.seen.has(name)) staged.delete(name);
       }
@@ -312,6 +336,7 @@ export async function connector({
             result.deferred++;
             continue;
           }
+          await checkSource();
           stage(name, bytes, hash);
           staged.set(name, version);
           size += bytes.length + Buffer.byteLength(name) + 29;

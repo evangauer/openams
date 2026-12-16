@@ -17,6 +17,36 @@ Compatibility with any particular download product is unverified.
 untrusted and scan it before opening. There is no automatic expiry or delete
 action for received files. Check retention requirements before use.
 
+## Check the handoff before pairing
+
+Have the download operator trace a delivery already processed by the current
+AMS. Identify the receiving software and version, schedule, completion signal,
+and whether the agency can keep receiving closed originals after changing
+systems. Trace one exception as well. A manual copy tests format only. Confirm
+a supported, independent recurring delivery path before planning a switch.
+Leave routing, acknowledgements, holds and resend settings alone.
+
+For a portable, offline count check, build from a trusted checkout with
+dependencies installed. Choose an unused output path outside the repository.
+
+```sh
+npm run build:carrier-check -- ../OpenAMS-File-Check.html
+```
+
+Open the saved HTML file directly in a browser. Try the fictional example
+(three transactions, two policy number hints), then change a count to see a
+discrepancy. On an approved workstation, the operator can select one authorized,
+completed original. Keep it under agency control. Compare the exact original
+byte size (not a compressed size) and transaction count independently reported
+for the same delivery. Leave unknown values blank. Clear between checks.
+
+The page uses the inbox's limited AL3 reader and displays aggregate counts.
+It does not upload or persist selections, query accounts or check policy terms.
+Browser and OS file pickers may remember recent locations. If counts differ or
+the layout is unsupported, investigate with the operator. Even equal counts
+cannot prove byte identity, successful processing or freedom from duplicates.
+Use a source checksum and reconcile each transaction before relying on a copy.
+
 ## Compare on this device
 
 Choose **Compare locally** and select a completed AL3, DAT or numbered
@@ -206,6 +236,13 @@ reads other eligible files, so verify all copies are complete first.
   files already queued. `deferred` includes changing files, empty files and
   files that would exceed the roughly 256 MiB pending budget. Check `pending`,
   `errors` and `status` as well. A one-shot pass exits nonzero for incomplete work.
+- If a running connector loses its pickup directory, `sourceUnavailable`
+  and an error flag the affected pass. It can still send previously queued
+  copies. Pickup resumes when the original directory returns. A replacement
+  with a different filesystem identity is ignored. If the identity changed
+  permanently, verify the source before restarting. The directory must exist
+  at startup. Use a private directory on a trusted filesystem with stable
+  file identifiers. This check cannot secure an adversary-controlled path.
 - A retry may send the same bytes again. Identical bytes share a single inbox
   entry within an agency even across renamed files, repeated manual uploads or
   a new pairing. Changed bytes under an old name create a separate entry.

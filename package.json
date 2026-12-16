@@ -15,6 +15,7 @@
   ],
   "scripts": {
     "build": "npm run build --workspace @openams/contracts && npm run build --workspace @openams/api && npm run build --workspace @openams/web",
+    "build:carrier-check": "npm run build --workspace @openams/contracts && node scripts/build-carrier-check.mjs",
     "dev": "npm run build --workspace @openams/contracts && npm run build --workspace @openams/api && node scripts/dev.mjs",
     "dev:firebase": "npm run build --workspace @openams/contracts && npm run build --workspace @openams/api && node scripts/dev-firebase.mjs",
     "emulators": "firebase emulators:start --project demo-openams --only auth,firestore,storage",
