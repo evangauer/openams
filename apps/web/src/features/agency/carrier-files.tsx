@@ -20,6 +20,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import type { Al3Preview as Preview } from "@openams/contracts/al3-preview";
+import { ConnectorSetup, type FolderGrant } from "./connector-setup";
 import { LocalComparison, Comparison } from "./al3-comparison";
 import { request, type AgencySession, type AmsRecord } from "./model";
 import { workspaceHeaders } from "./workspace-tenant";
@@ -35,7 +36,7 @@ type Original = {
   source: "manual" | "connector";
 };
 type Page = {
-  connector: { expiresAt: string; issuedBy: string } | null;
+  connector: FolderGrant | null;
   files: Original[];
   next: string | null;
 };
@@ -68,7 +69,7 @@ export function CarrierFiles({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [confirm, setConfirm] = useState(false);
+  const [setup, setSetup] = useState(false);
   const who = (id: string) =>
     session.members.find((m) => m.id === id)?.name ?? "Former team member";
   const date = (value: string) =>
@@ -77,7 +78,7 @@ export function CarrierFiles({
       dateStyle: "medium",
       timeStyle: "short",
     });
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<unknown>) {
     setBusy(true);
     setError("");
     setMessage("");
@@ -108,6 +109,7 @@ export function CarrierFiles({
         ? { ...data, files: [...page.files, ...data.files] }
         : data,
     );
+    return data;
   }
   async function pair() {
     const { key } = await request<{ key: string }>(path + "/key", post);
@@ -124,7 +126,6 @@ export function CarrierFiles({
   }
   async function revoke() {
     await request(path + "/revoke", post);
-    setConfirm(false);
     setMessage("Key revoked. Previously received files are still available.");
     await load();
   }
@@ -176,7 +177,7 @@ export function CarrierFiles({
     );
     setMessage("Marked as reviewed. No policy records changed.");
   }
-  const grant = page?.connector;
+
   return (
     <Dialog
       open={open}
@@ -186,7 +187,7 @@ export function CarrierFiles({
         setLocal(false);
         setPending(undefined);
         setPreview(undefined);
-        setConfirm(false);
+        setSetup(false);
         if (value) {
           setPage(undefined);
           void run(() => load());
@@ -201,9 +202,16 @@ export function CarrierFiles({
       </DialogTrigger>
       <DialogContent className="agency-dialog">
         <DialogHeader>
-          <DialogTitle>Carrier files</DialogTitle>
+          <DialogTitle>
+            {setup ? "Folder connector" : "Carrier files"}
+          </DialogTitle>
           <DialogDescription>
-            {local ? (
+            {setup ? (
+              <>
+                Test delivery to {session.workspaceName}. Keep your existing
+                receiver and mailbox routing unchanged.
+              </>
+            ) : local ? (
               "Compare AL3 on this device. OpenAMS does not upload your files or save this comparison."
             ) : (
               <>
@@ -214,7 +222,33 @@ export function CarrierFiles({
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="carrier-inbox">
-          {local ? (
+          {setup && page ? (
+            <ConnectorSetup
+              key={page.connector?.pairing ?? "unpaired"}
+              grant={page.connector}
+              busy={busy}
+              who={who}
+              date={date}
+              error={error}
+              message={message}
+              pair={() => void run(pair)}
+              revoke={() => void run(revoke)}
+              refresh={() =>
+                void run(async () => {
+                  const result = await load();
+                  if (!result.connector?.testReceipt)
+                    setMessage(
+                      "No matching folder receipt yet. Check the command result and workspace.",
+                    );
+                })
+              }
+              back={() => {
+                setError("");
+                setMessage("");
+                setSetup(false);
+              }}
+            />
+          ) : local ? (
             <LocalComparison
               save={save}
               policies={policies}
@@ -266,7 +300,7 @@ export function CarrierFiles({
                   className="agency-button primary"
                   onClick={() => {
                     setPreview(undefined);
-                    setConfirm(false);
+                    setSetup(false);
                     setError("");
                     setMessage("");
                     setLocal(true);
@@ -282,6 +316,19 @@ export function CarrierFiles({
                   <Upload size={14} />
                   Upload export
                 </button>
+                <button
+                  className="agency-button"
+                  disabled={busy || !page}
+                  onClick={() => {
+                    setError("");
+                    setMessage("");
+                    setPreview(undefined);
+                    setSetup(true);
+                  }}
+                >
+                  <FolderSync size={15} />
+                  Folder connector
+                </button>
                 <input
                   ref={input}
                   type="file"
@@ -292,7 +339,7 @@ export function CarrierFiles({
                     e.target.value = "";
                     if (file) {
                       setPreview(undefined);
-                      setConfirm(false);
+                      setSetup(false);
                       setMessage("");
                       setError("");
                       setPending(file);
@@ -310,7 +357,7 @@ export function CarrierFiles({
                       <strong>No files received yet</strong>
                       <span>
                         Upload an AL3, DAT, XML, PDF or numbered file up to 20
-                        MB, or connect a folder below.
+                        MB, or connect a folder.
                       </span>
                     </div>
                   )}
@@ -392,65 +439,6 @@ export function CarrierFiles({
                       Load older files
                     </button>
                   )}
-                  <details>
-                    <summary>
-                      <FolderSync size={15} /> Folder connector
-                    </summary>
-                    <p>
-                      Run scripts/carrier-connector.mjs with Node 24 on the
-                      computer holding your completed exports. Continuous pickup
-                      requires a matching .ready checksum for each file. The
-                      configuration contains a private upload key for this
-                      agency.
-                    </p>
-                    {grant ? (
-                      <>
-                        <p>
-                          Issued by {who(grant.issuedBy)} ·{" "}
-                          {Date.parse(grant.expiresAt) <= Date.now()
-                            ? "Expired"
-                            : "Expires"}{" "}
-                          {date(grant.expiresAt)}
-                        </p>
-                        {confirm ? (
-                          <div className="carrier-row">
-                            <span>Stop uploads with this key?</span>
-                            <button
-                              className="agency-button"
-                              disabled={busy}
-                              onClick={() => setConfirm(false)}
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              className="agency-button primary"
-                              disabled={busy}
-                              onClick={() => void run(revoke)}
-                            >
-                              Confirm revocation
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            className="agency-button"
-                            disabled={busy}
-                            onClick={() => setConfirm(true)}
-                          >
-                            Revoke key
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      <button
-                        className="agency-button"
-                        disabled={busy}
-                        onClick={() => void run(pair)}
-                      >
-                        <Download size={14} />
-                        Create and download 90-day key
-                      </button>
-                    )}
-                  </details>
                 </>
               )}
             </>

@@ -60,10 +60,35 @@ export function mountCarrierFiles(
         store.grant(tenantId),
         store.list(tenantId, before),
       ]);
+      // A non-secret identifier lets the setup command reject another
+      // workspace's config before sending anything, even on the same origin.
+      let connector = null;
+      if (grant) {
+        const pairing = fileHash(Buffer.from("pairing-v1:" + grant.hash)).slice(
+          0,
+          24,
+        );
+        const bytes = Buffer.from(
+          "OpenAMS fictional delivery " + pairing + "\n",
+        );
+        const test = await store.get(tenantId, fileHash(bytes));
+        connector = {
+          expiresAt: grant.expiresAt,
+          issuedBy: grant.issuedBy,
+          pairing,
+          testReceipt:
+            test?.source === "connector" &&
+            test.name === "openams-test-" + pairing + ".dat" &&
+            test.bytes === bytes.length
+              ? {
+                  receivedAt: test.receivedAt,
+                  checksum: test.sha256.slice(0, 12),
+                }
+              : null,
+        };
+      }
       res.json({
-        connector: grant
-          ? { expiresAt: grant.expiresAt, issuedBy: grant.issuedBy }
-          : null,
+        connector,
         files: files.slice(0, 50),
         next: files.length > 50 ? cursorFor(files[49]!) : null,
       });

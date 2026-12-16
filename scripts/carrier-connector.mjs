@@ -9,13 +9,15 @@ import { constants } from "node:fs";
 import {
   lstat,
   mkdir,
+  mkdtemp,
   open,
   opendir,
   readFile,
   realpath,
+  rm,
   writeFile,
 } from "node:fs/promises";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as wait } from "node:timers/promises";
@@ -362,24 +364,111 @@ export async function connector({
   };
 }
 
-if (import.meta.main) {
+// Exercise normal staging, marked pickup and receipt verification with
+// a disposable queue. Never scan the working directory or a supplied folder.
+// Identical test bytes per key keep repeated runs to one inbox entry.
+async function testDelivery(config, pairing) {
+  const temp = await mkdtemp(join(tmpdir(), "openams-test-"));
+  try {
+    const folder = join(temp, "pickup");
+    await mkdir(folder, { mode: 0o700 });
+    const source = join(temp, "openams-test-" + pairing + ".dat");
+    const bytes = Buffer.from("OpenAMS fictional delivery " + pairing + "\n");
+    await writeFile(source, bytes, { flag: "wx", mode: 0o600 });
+    await stageCompleted(source, folder);
+    const client = await connector({
+      folder,
+      config,
+      state: join(temp, "state"),
+    });
+    try {
+      const receipt = await client.scan(1);
+      if (
+        receipt.confirmed !== 1 ||
+        receipt.errors ||
+        receipt.pending ||
+        receipt.deferred
+      ) {
+        console.error(
+          receipt.status === 401 || receipt.status === 403
+            ? "Upload refused. Check key expiry, revocation and issuer access."
+            : "No matching receipt. Check the inbox, connection and server before retrying.",
+          receipt.status ? "HTTP " + receipt.status : "",
+        );
+        process.exitCode = 1;
+        return;
+      }
+      const replay = await client.scan(1);
+      if (
+        replay.confirmed ||
+        replay.errors ||
+        replay.pending ||
+        replay.deferred ||
+        replay.known !== 1
+      )
+        throw new Error("Repeat scan failed.");
+      console.log(
+        "Fictional receipt " +
+          sha(bytes).slice(0, 12) +
+          " confirmed. Repeat scan skipped the file. Check the receipt in OpenAMS.",
+      );
+    } finally {
+      client.close();
+    }
+  } finally {
+    await rm(temp, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+async function main() {
   try {
     const { values } = parseArgs({
       options: {
         config: { type: "string" },
         stage: { type: "string" },
+        test: { type: "boolean" },
+        pairing: { type: "string" },
+        server: { type: "string" },
         folder: { type: "string" },
         once: { type: "boolean" },
         "require-ready": { type: "boolean" },
       },
     });
+    const pinned = values.pairing !== undefined || values.server !== undefined;
+    if (
+      values.test &&
+      (values.folder !== undefined ||
+        values.stage !== undefined ||
+        values.once ||
+        values["require-ready"])
+    )
+      throw new Error("Test separately.");
     if (values.stage !== undefined) {
-      if (values.config !== undefined || values.once || values["require-ready"])
+      if (
+        pinned ||
+        values.config !== undefined ||
+        values.once ||
+        values["require-ready"]
+      )
         throw new Error("Stage and upload separately.");
       await stageCompleted(values.stage, values.folder);
       console.log("Staged a completed copy and checksum. No upload requested.");
     } else {
       const config = JSON.parse(await readFile(values.config, "utf8"));
+      if (values.test || pinned) {
+        destination(config);
+        if (
+          config.server !== values.server ||
+          sha("pairing-v1:" + sha(config.key)).slice(0, 24) !== values.pairing
+        ) {
+          console.error(
+            "Configuration does not match this server and pairing. Check the workspace and key. Nothing sent.",
+          );
+          process.exitCode = 1;
+          return;
+        }
+      }
+      if (values.test) return await testDelivery(config, values.pairing);
       const client = await connector({
         folder: values.folder,
         config,
@@ -402,8 +491,10 @@ if (import.meta.main) {
     }
   } catch {
     console.error(
-      "Check the paths, permissions and configuration. Staging requires unused filenames. Usage: node carrier-connector.mjs --stage <completed-file> --folder <directory> OR node carrier-connector.mjs --config <file.json> --folder <directory> [--once [--require-ready]]",
+      "Check the paths, permissions and configuration. Staging requires unused filenames. Usage: node carrier-connector.mjs --stage <completed-file> --folder <directory> OR node carrier-connector.mjs --config <file.json> --folder <directory> [--once [--require-ready]] OR use the test command from Folder connector.",
     );
     process.exitCode = 1;
   }
 }
+
+if (import.meta.main) await main();

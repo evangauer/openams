@@ -1793,3 +1793,52 @@
   font-weight: 600;
 }
 .carrier-preview time { white-space: nowrap; }
+
+.connector-setup {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.connector-setup ol {
+  list-style: none;
+  counter-reset: setup;
+  margin: 0;
+  padding: 0;
+}
+.connector-setup li {
+  counter-increment: setup;
+  position: relative;
+  border-top: 1px solid var(--agency-line);
+  padding: 15px 0 15px 38px;
+}
+.connector-setup li::before {
+  content: counter(setup);
+  position: absolute;
+  left: 0;
+  top: 13px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #eaf3ee;
+  color: #245b4b;
+  font-weight: 650;
+}
+.connector-setup p { margin: 5px 0 10px; }
+.connector-setup [role="status"]:not(:empty) { margin-top: 10px; }
+.connector-toolbar, .connector-command, .connector-receipt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.connector-toolbar { margin-bottom: 10px; }
+.connector-command {
+  padding: 10px;
+  border-radius: 8px;
+  background: #f2f5f2;
+  margin-bottom: 12px;
+}
+.connector-command code { flex: 1 1 290px; font-size: 12px; user-select: all; }
+.connector-receipt { color: #245b4b; gap: 4px; }
+.connector-setup .agency-button { white-space: normal; }

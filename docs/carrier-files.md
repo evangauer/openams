@@ -157,32 +157,44 @@ withholds all candidates if another page remains.
    workspaces have the connector disabled. With local evaluation (`npm run dev`),
    select the local admin role in the ordinary workspace. A local pairing works
    only on the same machine. Remote use requires HTTPS.
-2. Open **Folder connector → Create and download 90-day key**. Keep
-   `openams-connector.json` private, outside your repository, synced folders
-   and export folder. Verify the server address before use. Store the file
-   where only the connector user can read it. The key is shown only in this
-   download. Revoke and reissue it if lost or exposed.
-3. On Windows, use Node.js 24.22.1 or a newer 24.x release. Copy
-   [carrier-connector.mjs](../scripts/carrier-connector.mjs) from the same
-   version of OpenAMS to a private directory with the configuration file.
-   No package install, administrator access or service registration is required.
-   From that directory in PowerShell, run the following once to create a
-   fresh folder and send a fictional transport test. The sample is plain text,
-   without any policy data.
+2. From **Carrier files → Folder connector**, confirm the workspace name and
+   server. On the receiving computer, use Node.js 24.22.1 or a later 24.x
+   release. Select **Download connector**. It provides the standalone
+   [script](../scripts/carrier-connector.mjs) from this build. No package
+   install, administrator access or service registration is needed.
+3. Choose **Create and download 90-day key** once. Store
+   `openams-connector.json` beside `carrier-connector.mjs` where only the
+   receiving user has access, outside synced folders, the pickup folder and
+   any repository. Keep the filenames unchanged. Protect the browser download
+   location too. If a key already exists, coordinate with its owner. Reconcile
+   pending deliveries before replacing a key. Revoke a compromised key promptly.
+4. Open PowerShell or a terminal in that private directory. Copy the displayed
+   test command. The server and pairing identifier are public checks against
+   a wrong configuration. The secret stays in the JSON file. Verify the
+   server independently before running any command. In test mode, the script
+   creates and stages one fictional DAT file in a temporary directory, checks
+   the upload receipt, repeats the scan locally and removes its temporary state.
+   It refuses a supplied folder. It does not scan your exports.
+5. Select **Check receipt** and compare the 12 checksum characters against
+   the terminal. Each key uses a different sample. Rerunning the command with
+   the same key sends the same bytes, leaving one retained inbox entry with
+   the first receipt time. The page checks the recorded source, name, length
+   and digest for that key even if the entry is on an older page. This
+   historical receipt does not report current connectivity. If the command
+   failed or the receipt is missing, stop and verify the configuration,
+   access and inbox before proceeding.
+6. Open **Next step for completed exports** to try one marked fictional file.
+   The generated pickup command keeps the server and pairing checks. Confirm
+   every expected file arrived, then **Revoke key** when finished testing.
+   Revoke does not delete stored originals.
 
-   ```powershell
-   $exports = Join-Path $PWD ("sample-" + [guid]::NewGuid().ToString())
-   New-Item -ItemType Directory -Path $exports | Out-Null
-   Set-Content -LiteralPath (Join-Path $exports "fictional.dat") -Value "Fictional transfer test"
-   node .\carrier-connector.mjs --config .\openams-connector.json --folder $exports --once
-   node .\carrier-connector.mjs --config .\openams-connector.json --folder $exports --once
-   ```
-
-4. Expect one confirmation and then one known file with zero pending.
-   Refresh the inbox. Download **Original** to compare bytes with the source.
-   The download filename uses the first 16 SHA-256 characters and the file
-   extension. **Mark reviewed** records review only. Revoke the key at the
-   end of the test. The source file is never moved, renamed or deleted.
+For a recurring pilot, assign an operator to reconcile source deliveries
+against inbox receipts and an exception owner to verify transaction outcomes.
+Keep the incumbent receiver responsible for acknowledgements. Confirm a
+supported export that survives an AMS change before relying on unattended
+delivery. If only a manual copy is available, stay with file evaluation.
+The connector does not create an export, schedule a background service or
+notify you when an expected delivery never arrives.
 
 ## Folder operation
 
@@ -204,6 +216,10 @@ them or whether the exporting program succeeded. Never generate markers by
 periodically hashing an active directory.
 
 Try this in the private directory from step 3 before revoking the test key.
+Use the generated pickup command from the setup screen for the last line.
+The legacy command below still works with a manually verified configuration.
+On the command line, `--server` and `--pairing` must be supplied together.
+They are required with `--test` and optional for an ordinary scan.
 
 ```powershell
 $pickup = Join-Path $PWD ("ready-" + [guid]::NewGuid().ToString())

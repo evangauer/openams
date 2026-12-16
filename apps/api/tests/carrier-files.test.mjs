@@ -1,10 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import express from "express";
 import {
   backend,
@@ -157,6 +160,8 @@ test("real connector to inbox preserves bytes, review, tenant boundaries and ret
   assert.deepEqual(Object.keys(page.connector).sort(), [
     "expiresAt",
     "issuedBy",
+    "pairing",
+    "testReceipt",
   ]);
   assert.equal((await manage("/key", "POST")).status, 409);
   const path = "/" + hash;
@@ -395,4 +400,80 @@ test("term checks bind only to verified original positions and reject client-sup
   member.role = "viewer";
   assert.equal((await compare([check])).status, 403);
   assert.equal((await store.get(tenantId, hash)).reviewedAt, null);
+});
+
+test("guided delivery pins the agency and server, sends only its fictional file and deduplicates repeated runs", async (t) => {
+  const { root, folder, config, manage, other } = await fixture(t);
+  const { connector: grant } = await (await manage()).json();
+  assert.match(grant.pairing, /^[0-9a-f]{24}$/);
+  assert.equal(grant.testReceipt, null);
+  const configPath = join(root, "config.json");
+  await writeFile(configPath, JSON.stringify(config));
+  await writeFile(join(root, "unrelated.dat"), "do not scan");
+  const cmd = fileURLToPath(
+    new URL("../../../scripts/carrier-connector.mjs", import.meta.url),
+  );
+  const run = (pairing = grant.pairing, server = config.server, extra = []) =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        cmd,
+        "--config",
+        configPath,
+        "--test",
+        "--pairing",
+        pairing,
+        "--server",
+        server,
+        ...extra,
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, TMPDIR: folder, TEMP: folder, TMP: folder },
+      },
+    );
+  await assert.rejects(run("a".repeat(24)), /Configuration does not match/);
+  await assert.rejects(
+    run(grant.pairing, "https://example.invalid"),
+    /Configuration does not match/,
+  );
+  for (const extra of [
+    ["--folder", root],
+    ["--once"],
+    ["--stage", "unrelated.dat"],
+    ["--require-ready"],
+  ])
+    await assert.rejects(run(undefined, undefined, extra));
+  assert.equal((await (await manage()).json()).files.length, 0);
+  const first = await run();
+  const again = await run();
+  assert.equal(first.stdout, again.stdout);
+  assert.ok(!first.stdout.includes(config.key));
+  const page = await (await manage()).json();
+  assert.equal(page.files.length, 1);
+  assert.equal(page.files[0].name, "openams-test-" + grant.pairing + ".dat");
+  assert.equal(page.files[0].source, "connector");
+  const checksum = page.files[0].sha256.slice(0, 12);
+  assert.ok(first.stdout.includes(checksum));
+  assert.deepEqual(page.connector.testReceipt, {
+    receivedAt: page.files[0].receivedAt,
+    checksum,
+  });
+  assert.equal((await (await manage("", "GET", other)).json()).connector, null);
+  assert.equal((await manage("/revoke", "POST")).status, 200);
+  await assert.rejects(run(), /Upload refused/);
+  assert.deepEqual(await readdir(folder), []);
+  assert.equal((await manage("/key", "POST")).status, 201);
+  const next = (await (await manage()).json()).connector;
+  assert.notEqual(next.pairing, grant.pairing);
+  assert.equal(next.testReceipt, null);
+  await assert.rejects(run(next.pairing), /Configuration does not match/);
+});
+
+test("a manual upload cannot stand in for a connector receipt", async (t) => {
+  const { manage, tenantId } = await fixture(t);
+  const { pairing } = (await (await manage()).json()).connector;
+  const body = Buffer.from("OpenAMS fictional delivery " + pairing + "\n");
+  assert.equal((await manage("", "POST", tenantId, body)).status, 200);
+  assert.equal((await (await manage()).json()).connector.testReceipt, null);
 });
