@@ -664,6 +664,25 @@ const newcomer: IdentityMe = { ...me, membership: null, memberships: [], terms }
 const render = (identity: IdentityMe, suggestion: SetupSuggestion | null) =>
   renderToStaticMarkup(createElement(JoinOrSetUp, { me: identity, reload: () => {}, suggestion }));
 
+test("first agency creation shares the sign-in products on desktop and mobile", () => {
+  capture(origin);
+  const apps = [sampleApp, { ...sampleApp, id: notebook.id, label: "Sample Notebook" }];
+  const welcomeApps = signInApps(apps, JSON.stringify([notebook, directory]));
+  const signIn = renderToStaticMarkup(createElement(SignInForm, {
+    suggestion: null, signup: "open", welcomeApps,
+  }));
+  const setup = (identity: IdentityMe) => renderToStaticMarkup(createElement(JoinOrSetUp, {
+    me: identity, reload: () => {}, suggestion: null, welcomeApps,
+  }));
+  const lists = (html: string) => html.match(/<ul class="auth-products">[\s\S]*?<\/ul>/g) ?? [];
+  const page = setup(newcomer);
+  assert.match(page, /<h1>Create your agency<\/h1>/);
+  assert.equal(lists(page).length, 2);
+  assert.deepEqual(lists(page), lists(signIn));
+  assert.deepEqual(lists(setup(me)), []);
+  assert.deepEqual(lists(render(newcomer, null)), []);
+});
+
 test("only the matching app can supply the agency name hint during setup", () => {
   const copy = { id: sampleApp.id, summary: "Profiles", agencyNameHint: "Use the name on your directory listing." };
   const welcomeApps = signInApps([sampleApp], JSON.stringify([copy]));
@@ -673,6 +692,7 @@ test("only the matching app can supply the agency name hint during setup", () =>
   capture(fragment + "&agencyNameHint=Untrusted");
   const form = setup();
   assert.match(form, /<h1>Add an agency<\/h1>/);
+  assert.doesNotMatch(form, /class="auth-products"/);
   assert.match(form, /Use the name on your directory listing\./);
   assert.match(form, />Add agency<svg/);
   assert.doesNotMatch(form, /Untrusted|Create agency/);

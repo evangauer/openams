@@ -765,6 +765,8 @@ export function JoinOrSetUp({
 }) {
   const zones = useMemo(timeZones, []);
   const entry = appEntryFor(me.email);
+  const creatingFirstAgency = me.setupAvailable && me.signup === "open" &&
+    !me.pendingInvitations.length && !me.membership && !entry;
   const agencyAction = me.signup !== "open" ? "Set up agency"
     : me.membership || entry ? "Add agency" : "Create agency";
   const agencyNameHint = !me.pendingInvitations.length && entry && !entry.landedTenantId
@@ -796,6 +798,7 @@ export function JoinOrSetUp({
   }
   return (
     <Card
+      welcomeApps={creatingFirstAgency && welcomeApps?.length ? welcomeApps : undefined}
       title={
         me.pendingInvitations.length
           ? "You have an invitation"
