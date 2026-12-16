@@ -53,10 +53,28 @@ function save(blob: Blob, name: string) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
+export async function downloadOriginal(
+  file: Pick<Original, "name" | "sha256">,
+) {
+  const response = await fetch(
+    "/api/agency/" + path + "/" + file.sha256 + "/content",
+    { headers: workspaceHeaders(), cache: "no-store", redirect: "error" },
+  );
+  if (!response.ok)
+    throw new Error("Could not retrieve this original. Refresh and try again.");
+  save(
+    await response.blob(),
+    "carrier-" + file.sha256.slice(0, 16) + "." + file.name.split(".").at(-1),
+  );
+}
 export function CarrierFiles({
   session,
   policies,
+  reconcile,
+  label = "Carrier files",
 }: {
+  reconcile?: (hash: string) => void;
+  label?: string;
   session: AgencySession;
   policies?: AmsRecord[];
 }) {
@@ -147,20 +165,6 @@ export function CarrierFiles({
     );
     await load();
   }
-  async function download(file: Original) {
-    const response = await fetch(
-      "/api/agency/" + path + "/" + file.sha256 + "/content",
-      { headers: workspaceHeaders(), cache: "no-store", redirect: "error" },
-    );
-    if (!response.ok)
-      throw new Error(
-        "Could not retrieve this original. Refresh and try again.",
-      );
-    save(
-      await response.blob(),
-      "carrier-" + file.sha256.slice(0, 16) + "." + file.name.split(".").at(-1),
-    );
-  }
   async function review(file: Original) {
     const updated = await request<Original>(
       path + "/" + file.sha256 + "/review",
@@ -197,7 +201,7 @@ export function CarrierFiles({
       <DialogTrigger asChild>
         <button className="agency-button">
           <Inbox size={16} />
-          Carrier files
+          {label}
         </button>
       </DialogTrigger>
       <DialogContent className="agency-dialog">
@@ -387,7 +391,7 @@ export function CarrierFiles({
                       <button
                         className="agency-button"
                         disabled={busy}
-                        onClick={() => void run(() => download(file))}
+                        onClick={() => void run(() => downloadOriginal(file))}
                       >
                         <Download size={14} />
                         Original
@@ -404,6 +408,19 @@ export function CarrierFiles({
                             : "Compare AL3"}
                         </button>
                       )}
+                      {reconcile &&
+                        /\.(al3|dat|[0-9]{3})$/i.test(file.name) && (
+                          <button
+                            className="agency-button"
+                            disabled={busy}
+                            onClick={() => {
+                              setOpen(false);
+                              reconcile(file.sha256);
+                            }}
+                          >
+                            Reconcile download
+                          </button>
+                        )}
                       {!file.reviewedAt && (
                         <button
                           className="agency-button"

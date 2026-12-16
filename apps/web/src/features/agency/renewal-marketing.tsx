@@ -527,6 +527,19 @@ function Placement({
             <FileCheck2 size={19} />
             Proposal and replacement
           </h2>
+          {props.session.carrierFilesEnabled &&
+            d.binding?.confirmation &&
+            !d.binding.stopped &&
+            (!d.binding.reconciliation || d.binding.download) && (
+              <button
+                className="op-link"
+                onClick={() => navigate("documents/reconcile/" + deal.id)}
+              >
+                {d.binding.download
+                  ? "Open download review"
+                  : "Reconcile carrier download"}
+              </button>
+            )}
           {((ready && proposals.length > 0) || d.binding) && (
             <button
               className="agency-button primary"

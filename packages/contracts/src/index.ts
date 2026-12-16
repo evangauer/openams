@@ -759,10 +759,70 @@ export const AmsBindingActionSchema = z.discriminatedUnion("type", [
 ]);
 export type AmsBindingAction = z.infer<typeof AmsBindingActionSchema>;
 
+// Only the number and transaction position are read from the supported AL3
+// layout. Everything else is an explicit transcription from the original.
+export const AmsDownloadFactsSchema = z
+  .object({
+    carrier: optionalText,
+    line: optionalText,
+    effectiveDate: AmsDate.nullable(),
+    expirationDate: AmsDate.nullable(),
+    premiumCents: AmsCents.nullable(),
+    taxCents: AmsCents.nullable(),
+    feeCents: AmsCents.nullable(),
+    coverage: z.enum(["unchecked", "matches", "different"]),
+  })
+  .strict();
+export type AmsDownloadFacts = z.infer<typeof AmsDownloadFactsSchema>;
+const downloadSource = {
+  sha256: submissionVersion,
+  message: z.number().int().min(1).max(250),
+  transaction: z.number().int().min(1).max(250),
+};
+const downloadDecision = {
+  policyId: AmsId,
+  policyVersion: submissionVersion,
+  status: z.enum(["held", "cleared", "released"]),
+  followUpOn: AmsDate.nullable(),
+};
+export const AmsDownloadReviewInputSchema = z
+  .object({
+    ...downloadSource,
+    ...downloadDecision,
+    kind: z.enum(["renewal", "new_business"]),
+    facts: AmsDownloadFactsSchema,
+    review: bindingText,
+    resolution: z.string().trim().max(2000),
+    reviewed: z.literal(true),
+  })
+  .strict();
+export type AmsDownloadReviewInput = z.infer<
+  typeof AmsDownloadReviewInputSchema
+>;
+const downloadReview = AmsDownloadReviewInputSchema.extend({
+  accountId: AmsId,
+  opportunityId: AmsId,
+  opportunityVersion: submissionVersion,
+  policyRevision: z.number().int().positive(),
+  policyStatus: z.enum(["draft", "active"]),
+  quoteRevision: z.number().int().positive(),
+  number: AmsText,
+  differences: z.array(AmsText).max(20),
+});
+// The shared proposal exposes just the outcome and the term it applies to.
+// Original file references and the comparison stay with the managers.
+const downloadLink = bindingStamp.extend({
+  ...downloadDecision,
+  reviewId: AmsId,
+  policyRevision: z.number().int().positive(),
+  policyStatus: z.enum(["draft", "active"]),
+});
+
 const binding = z
   .object({
     ...selection,
     ...plan,
+    download: downloadLink.optional(),
     selected: bindingStamp,
     quoteRevision: z.number().int().positive(),
     applicant: AmsText,
@@ -808,6 +868,7 @@ const binding = z
   .strict();
 export type AmsBinding = z.infer<typeof binding>;
 export * from "./binding.js";
+export * from "./download-review.js";
 
 // A renewal uses the existing submission, comparison and binding records.
 // The expiring term is distinct from the issued term linked at a win.
@@ -1734,6 +1795,7 @@ export const AMS_KINDS = [
   "policies",
   "policychanges",
   "opportunities",
+  "downloadreviews",
   "marketactivities",
   "renewals",
   "tasks",
@@ -1766,6 +1828,7 @@ export const AMS_DATA_SCHEMAS = {
   policies: AmsPolicySchema,
   policychanges: AmsPolicyChangeSchema,
   opportunities: AmsOpportunitySchema,
+  downloadreviews: downloadReview,
   marketactivities: AmsMarketActivitySchema,
   renewals: AmsRenewalSchema,
   tasks: AmsTaskSchema,
@@ -1865,6 +1928,7 @@ export const AmsCommandSchema = z
       "policy.withdrawNonrenewal",
       "opportunity.prepare",
       "opportunity.market",
+      "opportunity.download",
       "opportunity.binding",
       "opportunity.close",
       "opportunity.reschedule",
@@ -1936,6 +2000,7 @@ export const AMS_FINANCIAL_KINDS: readonly AmsKind[] = [
   "statements",
 ];
 export function amsCanWrite(role: AmsRole, kind: AmsKind) {
+  if (kind === "downloadreviews") return false;
   // Agency setup, approved templates and what the agency publishes to the public.
   if (
     kind === "workspace" ||
@@ -1957,6 +2022,7 @@ export function amsCanWrite(role: AmsRole, kind: AmsKind) {
   );
 }
 export function amsCanRead(role: AmsRole, kind: AmsKind) {
+  if (kind === "downloadreviews") return role === "admin" || role === "manager";
   return (
     !AMS_FINANCIAL_KINDS.includes(kind) ||
     ["admin", "manager", "accountant"].includes(role)

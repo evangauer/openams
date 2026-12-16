@@ -1,5 +1,6 @@
 import { parseAms } from "./service.js";
-import { previewAl3, previewInput } from "./al3-preview.js";
+import { previewAl3, previewInput, readTransactions } from "./al3-preview.js";
+import { Al3Error } from "@openams/contracts/al3-preview";
 import { randomBytes } from "node:crypto";
 import express, {
   type Router,
@@ -9,7 +10,7 @@ import express, {
 } from "express";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
-import type { AmsActor } from "@openams/contracts";
+import type { AmsActor, AmsDownloadReviewInput } from "@openams/contracts";
 import { fileHash } from "./files.js";
 import { AmsError } from "./repository.js";
 import type { AmsRouterDependencies } from "./routes.js";
@@ -27,6 +28,68 @@ const keyHash = (key: string) => fileHash(Buffer.from(key));
 const pathFor = (tenant: string, hash: string) =>
   `ams-documents/${tenant}/carrier-files/${hash}`;
 const media = "application/octet-stream";
+
+async function verifiedOriginal(
+  deps: AmsRouterDependencies,
+  tenantId: string,
+  id: unknown,
+) {
+  const file =
+    typeof id === "string" && /^[0-9a-f]{64}$/.test(id)
+      ? await deps.carrierFiles?.store.get(tenantId, id)
+      : null;
+  if (!file || file.sha256 !== id)
+    throw new AmsError(404, "not_found", "Carrier file not found.");
+  const bytes = await deps.files.get(pathFor(tenantId, file.sha256));
+  if (bytes.length !== file.bytes || fileHash(bytes) !== file.sha256)
+    throw new AmsError(
+      409,
+      "invalid_content",
+      "Original file failed integrity verification.",
+    );
+  return { file, bytes };
+}
+
+export async function downloadNumber(
+  deps: AmsRouterDependencies,
+  actor: AmsActor,
+  input: AmsDownloadReviewInput,
+) {
+  if (!canManageFiles(deps, actor))
+    throw new AmsError(
+      403,
+      "permission_denied",
+      "Download review requires a manager and an enabled carrier inbox.",
+    );
+  const { file, bytes } = await verifiedOriginal(
+    deps,
+    actor.tenantId,
+    input.sha256,
+  );
+  if (!/\.(al3|dat|[0-9]{3})$/i.test(file.name))
+    throw new AmsError(
+      422,
+      "unsupported_al3",
+      "Choose a supported AL3 download.",
+    );
+  try {
+    const row = readTransactions(bytes).find(
+      (row) =>
+        row.message === input.message && row.transaction === input.transaction,
+    );
+    if (!row?.number || row.issue)
+      throw new AmsError(
+        422,
+        "invalid_transaction",
+        "Select a transaction with one supported policy number.",
+      );
+    return row.number;
+  } catch (error) {
+    if (error instanceof Al3Error)
+      throw new AmsError(error.status, error.code, error.message);
+    throw error;
+  }
+}
 
 export function mountCarrierFiles(
   router: Router,
@@ -122,22 +185,16 @@ export function mountCarrierFiles(
     if (!file) throw new AmsError(404, "not_found", "Carrier file not found.");
     return file;
   }
-  async function original(tenantId: string, id: unknown) {
-    const file = await lookup(tenantId, id);
-    const bytes = await deps.files.get(pathFor(tenantId, file.sha256));
-    if (fileHash(bytes) !== file.sha256 || bytes.length !== file.bytes)
-      throw new AmsError(
-        409,
-        "invalid_content",
-        "Original file failed integrity verification.",
-      );
-    return { file, bytes };
-  }
+  const original = (tenant: string, id: unknown) =>
+    verifiedOriginal(deps, tenant, id);
   router.get(
     base + "/:id/preview",
     handle(async (req, res, { tenantId }) => {
-      const { bytes } = await original(tenantId, req.params.id);
-      res.json(await previewAl3(bytes, deps.repository(), tenantId));
+      const { file, bytes } = await original(tenantId, req.params.id);
+      res.json({
+        ...(await previewAl3(bytes, deps.repository(), tenantId)),
+        name: file.name,
+      });
     }),
   );
   router.post(

@@ -238,6 +238,19 @@ export class SqliteAmsRepository implements AmsRepository {
               )
               .run(tenant, key, recordId);
           },
+          releaseDraftDownload: async (key, policyId) => {
+            const { changes } = this.db
+              .prepare(
+                "DELETE FROM ams_keys WHERE tenant=? AND key=? AND record_id=?",
+              )
+              .run(tenant, key, policyId);
+            if (changes !== 1)
+              throw new AmsError(
+                409,
+                "download_state",
+                "The original is no longer reserved for this draft.",
+              );
+          },
           audit: (audit) => {
             this.db
               .prepare("INSERT INTO ams_audit VALUES(?,?,?)")

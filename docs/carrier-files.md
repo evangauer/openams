@@ -151,6 +151,86 @@ standard. It rejects broken framing, more than 50,000 groups or more than 250
 transactions. Policy lookup stops at ten pages of up to 100 records and
 withholds all candidates if another page remains.
 
+## Reconcile an issuance download
+
+Use **Documents → Download reconciliation** as a manager or administrator.
+The queue shows confirmed proposals for new business and renewal replacements.
+It is separate from **Mark reviewed** and the temporary **Compare AL3** check.
+Each transaction needs its own decision. Unmatched transactions and outstanding
+deliveries still need a separate check against the source.
+
+1. Record the [client choice and written carrier confirmation](opportunities.md#track-a-proposal-through-issuance).
+   Prepare the policy draft, or locate the active issued term. For a renewal,
+   use a replacement linked to the expiring policy with no overlap.
+2. From **Proposal to bind** or **Renewal marketing**, choose **Reconcile
+   carrier download**. Open **Carrier files** and choose **Reconcile download**
+   beside a saved AL3, DAT or numbered file. Starting from the inbox also works.
+3. Select the message and transaction. The reader supplies its position and
+   exact policy number only. Check the insured, transaction type, carrier and
+   dates on the original before selecting the proposal and term. Even a single
+   candidate requires an explicit choice. If none fits, check the original
+   separately. Do not use this workflow for endorsements or cancellations.
+4. Enter the carrier, line, dates, premium, taxes and fees from the original.
+   Enter zero only for a verified zero. Check the wording, limits, deductibles
+   and exclusions against the agreed terms and declarations. Record what you
+   checked and where to find the evidence.
+5. Choose **Place on hold** for missing or disputed values. Supply a reason,
+   next action and follow-up date. The producer can see the hold in bind work.
+   Managers can find the review under **Needs attention**. A hold blocks
+   recording issuance for that draft and closing the placement as won.
+6. Use **Recheck download** after verifying or correcting the discrepancy.
+   Correct any inaccurate policy values separately. Clearance requires all
+   fields, a coverage assessment and matching policy values. Explain any
+   differences from the proposal, additional charges, flagged confirmation,
+   coverage differences or prior hold. Changing to another source also
+   requires a reason. Prior revisions stay available in **Review record**.
+7. **Clear review** records an internal decision. Record issuance separately,
+   then use **Proposal to bind → Reconcile and record win** to close the
+   placement. A changed applicant or an edited policy blocks use of an old
+   clearance. The separate issuance step can advance a cleared draft once.
+   A later endorsement does not rewrite a completed review.
+
+One file digest, message and transaction can be reserved for only one policy
+at a time in the agency. If the wrong draft was selected, choose **Recheck
+download → Withdraw review**, verify the mistake and record a reason. This
+removes the hold and allows a fresh selection while the policy is still a
+draft. The withdrawal stays in history. Issued policies and superseded
+transactions keep their reservations. A completed win is read-only.
+
+The ordinary manual path remains available for placements without a linked
+review. The review never updates policy values, binds coverage, sends a
+message or acknowledges a file. Rehearse with fictional data before a pilot.
+
+### Rehearse a premium discrepancy
+
+Use the local **admin** role in an ordinary, empty test workspace. Keep this
+[fictional file](examples/Renewals-Workshop.001) on the test machine. The file
+contains invented transaction groups for the experimental reader. Never send
+it to a carrier or place it in a production pickup folder. This exercise is
+independent of the folder connector test below.
+
+1. Create **Foxglove Workshop LLC** and a commercial property term **CP-4923**
+   ending December 1, 2027. Record the fictional issuance, then follow
+   [renewal marketing](opportunities.md#market-a-renewal). Use **Evergreen
+   Fixture** for the chosen quote, **Commercial property** as the line and
+   **$5,520.25** as the premium. Use replacement cost with a $2,500 deductible.
+   Record a fictional choice, request and matching confirmation in the test
+   workspace. Create replacement draft **CP-4924** for December 1, 2027 to
+   December 1, 2028, with zero taxes and fees.
+2. In **Carrier files** upload the example and save it to the inbox. Choose
+   **Reconcile download**. The first transaction has no matching policy. The
+   third contains two policy groups and cannot be selected. Choose message 1,
+   transaction 2 and the replacement draft.
+3. Enter the figures above, deliberately typing **$5,650.50** as the original
+   premium. Check the fictional wording and save a hold for today. Look for
+   the [highlighted $130.25 difference](screenshots/download-comparison.png).
+   Reload and verify **Needs attention** shows the hold and the draft still
+   carries **$5,520.25**.
+4. Recheck against the fictional transaction, correct the transcription to
+   **$5,520.25** and explain the correction. Save clearance and inspect the
+   [review history](screenshots/download-cleared.png). The policy should
+   still be a draft until you record issuance separately.
+
 ## Try it with fictional data
 
 1. Use a test workspace. Public demos, hosted previews and fictional demo

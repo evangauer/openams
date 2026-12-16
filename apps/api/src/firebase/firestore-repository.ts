@@ -305,6 +305,7 @@ class BufferedAttempt {
   private revisions = new Map<string, string>();
   private receipts = new Map<string, string>();
   private audits = new Map<number, string>();
+  private releasedDownloads = new Set<string>();
   private keys = new Map<string, string>();
   private epochs = new Map<string, number>();
   private storedEpochs = new Map<string, number>();
@@ -417,6 +418,16 @@ class BufferedAttempt {
         if (existing !== null && existing !== recordId) throw duplicate();
         if (existing === null) this.keys.set(key, recordId);
       },
+      releaseDraftDownload: async (key, policyId) => {
+        const doc = await this.read(this.refs.key(key));
+        if (!doc.exists || doc.get("recordId") !== policyId)
+          throw new AmsError(
+            409,
+            "download_state",
+            "The original is no longer reserved for this draft.",
+          );
+        this.releasedDownloads.add(key);
+      },
       audit: (audit) => {
         sequenceDocId(audit.sequence);
         if (this.audits.has(audit.sequence))
@@ -456,6 +467,7 @@ class BufferedAttempt {
       tx.create(refs.revision(key), { value });
     for (const [id, value] of this.receipts)
       tx.create(refs.receipt(id), { id, value });
+    for (const key of this.releasedDownloads) tx.delete(refs.key(key));
     for (const [key, recordId] of this.keys)
       tx.create(refs.key(key), { key, recordId });
     for (const [id, epoch] of this.epochs)

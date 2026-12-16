@@ -1,6 +1,6 @@
 import { mountSubmissionRoutes } from "./submission-routes.js";
 import { mountApplicationTemplates } from "./application-templates.js";
-import { mountCarrierFiles, canManageFiles } from "./carrier-files.js";
+import { mountCarrierFiles, canManageFiles, downloadNumber } from "./carrier-files.js";
 import type { CarrierStore } from "./carrier-store.js";
 import { mountCertificateRoutes } from "./certificate-routes.js";
 import { rateLimit } from "express-rate-limit";
@@ -127,6 +127,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
     };
   const service = () =>
     new AmsService({
+      downloadNumber: (actor, input) => downloadNumber(deps, actor, input),
       repository: deps.repository(),
       members: deps.members,
       certificateTemplates: deps.certificateTemplates,

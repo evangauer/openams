@@ -12,6 +12,7 @@
 - [Public demo](public-demo.md): the same build open to anyone, with a private sandbox per visitor.
 - [Certificate servicing](certificates.md): authorized templates, holders, reviewed PDFs, delivery records and reissue.
 - [Architecture](architecture.md): application and adapter boundaries.
+- [Carrier downloads](carrier-files.md) covers the file inbox, reconciliation and a fictional renewal exercise.
 - [Incoming mail](mailboxes.md): optional Gmail and Microsoft 365 setup, review workflow and current limits.
 - [Hosted forms](forms.md): public intake forms by line of business, submissions and filing, limits and protections.
 - [Preview screenshots](preview-screenshots.md): the tool screenshots shown while an agency is pending, and how to capture them.

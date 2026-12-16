@@ -76,6 +76,16 @@ The [carrier file connector](carrier-files.md) sends completed files to a separa
 upload-only endpoint at `/api/carrier-files`. Its key determines the agency. The
 review inbox uses the normal authenticated workspace routes.
 
+[Download reconciliation](carrier-files.md#reconcile-an-issuance-download)
+checks the stored byte count and SHA-256 digest and reads the exact message and
+transaction before accepting an `opportunity.download` command. Within one
+agency transaction the server checks the proposal and policy versions, reserves
+the source position, saves a restricted `downloadreviews` revision and updates
+the proposal's review status. Only administrators and managers can read the
+original or the detailed review. Ordinary issuance and win commands enforce
+current clearance for linked records. Reviewing a download never writes a
+policy or changes the file-level receipt.
+
 ## Not built yet
 
 - Outbound invitation email (invitations are recorded; the inviter tells the person)

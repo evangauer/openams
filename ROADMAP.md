@@ -15,6 +15,7 @@ _Last reviewed: November 17, 2026._
 - Servicing tasks and requests with assignment and due dates
 - Documents and correspondence filed to the account, with history
 - [Carrier file inbox](docs/carrier-files.md) for reviewing completed exports from a folder or manual upload
+- [Download reconciliation](docs/carrier-files.md#reconcile-an-issuance-download) for new business and renewals, with manager review, holds and resolution history
 - CSV import with a dry run before anything is saved, and full export
 - [Hosted forms](docs/forms.md): public intake forms for 15 lines of business, with
   file uploads, a review queue and one-step filing to an account

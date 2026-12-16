@@ -14,6 +14,10 @@ import {
   scheduleResult,
   reviewId,
 } from "./policy-servicing.js";
+import {
+  requireDownloadClearance,
+  reviewDownload,
+} from "./download-reconciliation.js";
 import { applyBinding, guardBinding } from "./binding.js";
 import {
   amsBasisPoints,
@@ -29,6 +33,8 @@ import {
   AmsSignedCents,
   AmsId,
   AmsMarketActionSchema,
+  AmsDownloadReviewInputSchema,
+  type AmsDownloadReviewInput,
   AmsBindingActionSchema,
   AmsLinkedEndorsementSchema,
   AmsPolicyServiceSchema,
@@ -99,6 +105,7 @@ const immutableKinds: AmsKind[] = [
   "reminders",
   "correspondence",
   "formsubmissions",
+  "downloadreviews",
   "marketactivities",
 ];
 /** What the public form endpoint hands over once a submission has been checked. */
@@ -160,6 +167,10 @@ const text = z.string().trim().min(1).max(2000);
 export interface AmsServiceDependencies {
   repository: AmsRepository;
   members: (tenantId: string) => Promise<AmsMember[]>;
+  downloadNumber?: (
+    actor: AmsActor,
+    input: AmsDownloadReviewInput,
+  ) => Promise<string>;
   now?: () => Date;
   createId?: () => string;
   certificateTemplates?: (tenantId: string) => Promise<string[]>;
@@ -407,6 +418,24 @@ export class AmsService {
         "form_workflow_required",
         "Publish forms and receive submissions through the form workflow.",
       );
+    let download: { input: AmsDownloadReviewInput; number: string } | undefined;
+    if (command.action === "opportunity.download") {
+      if (
+        command.kind !== "opportunities" ||
+        !this.deps.downloadNumber ||
+        !amsCanRead(actor.role, "downloadreviews")
+      )
+        throw new AmsError(
+          403,
+          "permission_denied",
+          "A manager must review the carrier original.",
+        );
+      const input = parseAms(AmsDownloadReviewInputSchema, command.data);
+      download = {
+        input,
+        number: await this.deps.downloadNumber(actor, input),
+      };
+    }
     const approvedTemplates = command.action.startsWith("certificate.")
       ? ((await this.deps.certificateTemplates?.(actor.tenantId)) ?? [])
       : [];
@@ -1108,6 +1137,7 @@ export class AmsService {
         today: businessDate,
         by: actor.userId,
         at: now,
+        canonicalAccount,
         members,
         sameAccount,
       };
@@ -1735,6 +1765,7 @@ export class AmsService {
               "invalid_policy_state",
               "Only a draft can be recorded as issued.",
             );
+          await requireDownloadClearance(servicing, policy);
           const evidence = parseAms(
             z
               .object({
@@ -2229,6 +2260,27 @@ export class AmsService {
             );
         }
         await save("documents", document);
+      } else if (download && original?.kind === "opportunities") {
+        const deal = original as AmsRecord<"opportunities">;
+        const account = await canonicalAccount(deal.data.accountId);
+        const result = await reviewDownload(
+          servicing,
+          deal,
+          download.input,
+          download.number,
+          account.data.legalName || account.data.name,
+        );
+        await save(
+          "downloadreviews",
+          result.review,
+          result.previous ?? undefined,
+          { id: result.id },
+        );
+        await save(
+          "opportunities",
+          { ...deal.data, binding: result.binding },
+          deal,
+        );
       } else if (
         command.action === "opportunity.binding" &&
         original?.kind === "opportunities"
@@ -2242,6 +2294,7 @@ export class AmsService {
           tx,
           today: businessDate,
           timeZone: workspace?.data.timeZone ?? timeZone,
+          canonicalAccount,
           applicant: account.data.legalName || account.data.name,
           by: actor.userId,
           at: now,
@@ -2301,6 +2354,12 @@ export class AmsService {
             "This opportunity already has an outcome.",
           );
         const outcome = parseAms(closeOpportunity, command.data);
+        if (outcome.stage === "won")
+          await requireDownloadClearance(
+            servicing,
+            await requireRecord("policies", outcome.policyId),
+            deal,
+          );
         const outcomeReason = reason();
         const changes =
           outcome.stage === "lost"
@@ -3983,8 +4042,11 @@ export class AmsService {
         at: now,
         accountId: accountOf(records[0]),
         accountIds: [...accountIds],
-        reason: command.reason,
-        details: command.data,
+        // Download evidence belongs only in the restricted review revision.
+        reason: download ? "" : command.reason,
+        details: download
+          ? { status: download.input.status, policyId: download.input.policyId }
+          : command.data,
         records: records.map((record) => ({
           kind: record.kind,
           id: record.id,

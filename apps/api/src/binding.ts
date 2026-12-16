@@ -10,6 +10,7 @@ import {
   type AmsData,
   type AmsRecord,
 } from "@openams/contracts";
+import { requireDownloadClearance } from "./download-reconciliation.js";
 import { AmsError, digest, type AmsTransaction } from "./repository.js";
 
 type Deal = AmsRecord<"opportunities">;
@@ -21,6 +22,7 @@ type Context = {
   applicant: string;
   by: string;
   at: string;
+  canonicalAccount: (id: string) => Promise<AmsRecord<"accounts">>;
   sameAccount: (a: string, b: string) => Promise<boolean>;
 };
 
@@ -38,7 +40,8 @@ export function guardBinding(
   previous: Deal | undefined,
   command: string,
 ) {
-  if (command === "opportunity.binding") return;
+  if (command === "opportunity.binding" || command === "opportunity.download")
+    return;
   const before = previous?.data.binding;
   if (digest(before ?? null) !== digest(data.binding ?? null))
     blocked("Record the client's choice through Proposal to bind.");
@@ -227,6 +230,10 @@ export async function applyBinding(
     blocked("Record the client's choice first.");
   const stamp = { by: ctx.by, at: ctx.at };
   if (input.type === "stop") {
+    if (b.download)
+      blocked(
+        "Withdraw the download review with a reason before ending tracking.",
+      );
     if (b.request && !input.reference)
       invalid(
         "Record the external resolution of the request before ending tracking.",
@@ -309,6 +316,7 @@ export async function applyBinding(
       "stale_record",
       "The issued term changed. Compare the current version.",
     );
+  await requireDownloadClearance(ctx, policy, deal);
   const p = policy.data;
   if (
     d.renewal &&
