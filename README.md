@@ -86,6 +86,11 @@ renewal preparation. **My day** shows each person their due reviews.
 In the fictional demo, open **Tools → Opportunities → Taproom expansion →
 Prepare submission** to try it. Nothing is sent automatically.
 
+[Renewal marketing](docs/opportunities.md#market-a-renewal) starts in **Renewals**
+or on a serviced policy. Review exposures and loss runs, compare the incumbent
+and other markets against the expiring premium, then track each line through an
+issued replacement or a documented loss. A single case can have both outcomes.
+
 [Application form preparation](docs/application-forms.md) fills compatible,
 agency-supplied PDFs using mappings approved for each edition. Producers can
 save answers, review the filled PDF and include it in a market packet. OpenAMS

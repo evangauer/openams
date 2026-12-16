@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { marketingPath, sourceWarning } from "./renewal-model";
 import { useAccountCommand } from "./account-command";
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
 import { dateLabel, findAccount, today, type AmsRecord } from "./model";
@@ -60,6 +61,14 @@ export function OpportunityEditor(props: Props) {
   const mutation = useAccountCommand(saved);
   const d = record?.data;
   const binding = d && currentBinding(d);
+  const renewal = d?.renewal;
+  const reviewWarning =
+    renewal &&
+    sourceWarning(
+      d,
+      book.policies?.find((p) => p.id === renewal.policyId) as
+        AmsRecord<"policies"> | undefined,
+    );
   const day = today(session.timeZone);
   const [account, setAccount] = useState(d?.accountId || accountId || "");
   const root = canonicalAccountId(book, account);
@@ -207,6 +216,26 @@ export function OpportunityEditor(props: Props) {
               </fieldset>
             ) : (
               <>
+                {renewal && (
+                  <div className="op-notice">
+                    <button
+                      type="button"
+                      className="op-link"
+                      disabled={locked || dirty}
+                      onClick={() =>
+                        navigate(
+                          marketingPath(renewal.caseId, renewal.policyId),
+                        )
+                      }
+                    >
+                      Back to renewal marketing
+                    </button>
+                    <p>
+                      {reviewWarning ||
+                        "Expiring details come from the linked policy. Record retained business through Proposal to bind."}
+                    </p>
+                  </div>
+                )}
                 {record && !readOnly && (
                   <div className="sp-entry">
                     <div>
@@ -388,7 +417,7 @@ export function OpportunityEditor(props: Props) {
                       <input
                         required
                         name="line"
-                        readOnly={!!binding}
+                        readOnly={!!binding || !!renewal}
                         maxLength={500}
                         defaultValue={
                           d?.line || previous?.data.line || prefill.line
@@ -400,7 +429,7 @@ export function OpportunityEditor(props: Props) {
                       <input
                         required
                         name="targetYear"
-                        readOnly={!!binding}
+                        readOnly={!!binding || !!renewal}
                         min={1900}
                         max={9999}
                         type="number"
@@ -447,6 +476,7 @@ export function OpportunityEditor(props: Props) {
                       <span>Current carrier</span>
                       <input
                         name="currentCarrier"
+                        readOnly={!!renewal}
                         maxLength={500}
                         defaultValue={
                           d?.currentCarrier || prefill.currentCarrier
@@ -459,6 +489,7 @@ export function OpportunityEditor(props: Props) {
                         type="number"
                         min="0"
                         step="0.01"
+                        readOnly={!!renewal}
                         defaultValue={premium === null ? "" : premium / 100}
                         onChange={(e) =>
                           setPremium(dollarsToCents(e.target.value))
@@ -470,6 +501,7 @@ export function OpportunityEditor(props: Props) {
                       <input
                         type="date"
                         name="expirationDate"
+                        readOnly={!!renewal}
                         defaultValue={
                           d?.expirationDate ||
                           prefill.expirationDate ||
@@ -584,7 +616,7 @@ export function OpportunityEditor(props: Props) {
                     disabled={locked}
                     onClick={() => setOutcome(true)}
                   >
-                    Record outcome
+                    {renewal ? "Record loss" : "Record outcome"}
                   </button>
                 )}
                 {!outcome &&

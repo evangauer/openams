@@ -1,5 +1,6 @@
 "use client";
 
+import { marketingPath } from "./renewal-model";
 import { servicingPath } from "./servicing-model";
 import { useState } from "react";
 import { Check as Tick } from "lucide-react";
@@ -82,6 +83,7 @@ export function BindingDialog({
     (p) =>
       !p.archivedAt &&
       p.data.status === "active" &&
+      (!d.renewal || p.data.previousPolicyId === d.renewal.policyId) &&
       sameAccount(book, d.accountId, p.data.accountId),
   );
   const step =
@@ -132,6 +134,20 @@ export function BindingDialog({
             {applicant} · {d.line} · {d.title}
           </DialogDescription>
         </DialogHeader>
+        {d.renewal && (
+          <button
+            className="op-link"
+            type="button"
+            disabled={dirty || locked}
+            onClick={() =>
+              navigate(marketingPath(d.renewal?.caseId, d.renewal?.policyId))
+            }
+          >
+            {b?.confirmation && !b.reconciliation
+              ? "Review replacement in renewal marketing"
+              : "Back to renewal marketing"}
+          </button>
+        )}
         <ol className="bind-steps">
           {["Client choice", "Bind request", "Confirmation", "Issued term"].map(
             (label, i) => {

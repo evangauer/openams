@@ -96,6 +96,7 @@ const closedStatuses = [
   "issued",
   "void",
   "renewed",
+  "partial",
   "won",
   "lost",
   "applied",
@@ -183,7 +184,15 @@ export function AccountWorkspace({
         ]
       : []),
     ...(session.readableKinds.includes("opportunities")
-      ? [{ id: "opportunities" as const, label: "Opportunities", count: scoped.opportunities?.length || 0 }]
+      ? [
+          {
+            id: "opportunities" as const,
+            label: "Opportunities",
+            count: (scoped.opportunities || []).filter(
+              (r) => !(r as AmsRecord<"opportunities">).data.renewal,
+            ).length,
+          },
+        ]
       : []),
     { id: "activity", label: "Activity" },
     ...(session.readableKinds.includes("documents")

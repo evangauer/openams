@@ -31,6 +31,7 @@ import {
   type Work,
   type Action,
 } from "./servicing-model";
+import { marketingPath } from "./renewal-model";
 import { ServiceQueue } from "./servicing-queue";
 import { ServicingDialog } from "./servicing-dialog";
 import "./servicing.css";
@@ -443,6 +444,12 @@ function TermView({
                     ) : (
                       <p>{r.data.outcomeReason}</p>
                     )}
+                    <button
+                      className="sr-link"
+                      onClick={() => navigate(marketingPath(r.id, p.id))}
+                    >
+                      Renewal marketing
+                    </button>
                     <button className="sr-link" onClick={() => open(r)}>
                       Open renewal
                     </button>

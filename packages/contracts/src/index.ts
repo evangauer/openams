@@ -809,8 +809,109 @@ const binding = z
 export type AmsBinding = z.infer<typeof binding>;
 export * from "./binding.js";
 
+// A renewal uses the existing submission, comparison and binding records.
+// The expiring term is distinct from the issued term linked at a win.
+export const AMS_RENEWAL_ITEMS = {
+  renewal_exposures: "Updated exposures and operations",
+  renewal_losses: "Loss runs and claims review",
+} as const;
+export const isRenewalItem = (id: string) =>
+  Object.hasOwn(AMS_RENEWAL_ITEMS, id);
+const renewalSource = bindingStamp.extend({
+  caseId: AmsId,
+  policyId: AmsId,
+  policyVersion: submissionVersion,
+  policyRevision: z.number().int().positive(),
+  lossDocumentId: reference,
+});
+const renewalPlacement = z
+  .object({
+    policyId: AmsId,
+    opportunityId: AmsId,
+    draftId: reference,
+  })
+  .strict();
+
+const renewalItem = z
+  .object({
+    status: z.enum(["needed", "requested", "received", "waived"]),
+    note: optionalText,
+    dueDate: AmsDate.nullable().default(null),
+  })
+  .strict()
+  .superRefine((item, ctx) => {
+    if (item.status !== "needed" && !item.note)
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter the request, evidence or waiver reference.",
+      });
+    if (
+      (item.status === "needed" || item.status === "requested") &&
+      !item.dueDate
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Give each outstanding item a due date.",
+      });
+  });
+const renewalTerm = { policyId: AmsId, policyVersion: submissionVersion };
+export const AmsRenewalMarketingSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("start"),
+      ...renewalTerm,
+      producerId: AmsId,
+      dueDate: AmsDate,
+      markets: z.array(AmsText).max(30),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("review"),
+      ...renewalTerm,
+      opportunityVersion: submissionVersion,
+      exposures: renewalItem,
+      losses: renewalItem,
+      lossDocumentId: reference,
+      reviewed: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("draft"),
+      ...renewalTerm,
+      opportunityVersion: submissionVersion,
+      number: AmsText,
+      billing: z.enum(["agency", "direct"]),
+      reviewed: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("finish"),
+      reviewed: z.literal(true),
+      terms: z
+        .array(
+          z
+            .object({
+              policyId: AmsId,
+              opportunityVersion: submissionVersion,
+              replacementVersion: submissionVersion.nullable(),
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(100),
+    })
+    .strict(),
+]);
+export type AmsRenewalMarketing = z.infer<typeof AmsRenewalMarketingSchema>;
+export const isRenewalClosed = (stage: string) =>
+  ["renewed", "lost", "partial"].includes(stage);
+
 export const AmsOpportunitySchema = z
   .object({
+    renewal: renewalSource.optional(),
     accountId: AmsId,
     title: AmsText,
     line: AmsText,
@@ -898,6 +999,7 @@ export const AmsOpportunitySchema = z
 
 export const AmsRenewalSchema = z
   .object({
+    marketing: z.array(renewalPlacement).min(1).max(100).optional(),
     accountId: AmsId,
     title: AmsText,
     policyIds: z.array(AmsId).min(1).max(100),
@@ -911,6 +1013,7 @@ export const AmsRenewalSchema = z
         "proposal",
         "waiting",
         "renewed",
+        "partial",
         "lost",
       ])
       .default("review"),
@@ -1766,6 +1869,7 @@ export const AmsCommandSchema = z
       "opportunity.close",
       "opportunity.reschedule",
       "renewal.close",
+      "renewal.market",
       "task.followUp",
       "reminder.deliver",
       "reminder.dismiss",

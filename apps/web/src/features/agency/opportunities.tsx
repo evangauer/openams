@@ -34,6 +34,7 @@ import { MarketActivity } from "./market-activity";
 import { MarketQueue } from "./market-queue";
 import { marketQueue } from "./market-model";
 import { SubmissionPreparation } from "./submission-preparation";
+import { marketingPath } from "./renewal-model";
 import { OpportunityEditor } from "./opportunity-editor";
 import "./opportunities.css";
 import "./submission-preparation.css";
@@ -53,6 +54,7 @@ export interface OpportunityProps {
 type Editor = {
   bindingReview?: boolean;
   preparing?: boolean;
+  comparison?: boolean;
   activity?: {
     market: Opportunity["data"]["markets"][number];
     returnToEditor: boolean;
@@ -88,8 +90,27 @@ export function Opportunities(
   const count = markets.filter((m) => m.group === "due").length;
   const [editor, setEditor] = useState<Editor | null>(() => {
     if (!route) return null;
+    if ((route === "prepare" || route === "compare") && writable) {
+      const record = rows.find(
+        (r) =>
+          r.id === sourceId &&
+          !r.data.closedAt &&
+          !accountFor(r.data.accountId)?.archivedAt,
+      );
+      return record
+        ? { record, preparing: true, comparison: route === "compare" }
+        : null;
+    }
     if (route === "bind") {
-      const record = rows.find((r) => r.id === sourceId && r.data.binding);
+      const record = rows.find(
+        (r) =>
+          r.id === sourceId &&
+          (r.data.binding ||
+            (r.data.renewal &&
+              writable &&
+              !r.data.closedAt &&
+              r.data.markets.some((m) => m.status === "quoted"))),
+      );
       return record ? { record, bindingReview: true } : null;
     }
     const record = rows.find((r) => r.id === route);
@@ -124,7 +145,7 @@ export function Opportunities(
     ((book.tasks || []) as AmsRecord<"tasks">[]).map((r) => [r.id, r.data]),
   );
   const names = new Map(session.members.map((m) => [m.id, m.name]));
-  const filtered = rows.filter(
+  const matching = rows.filter(
     ({ data: d }) =>
       (!producer || d.producerId === producer) &&
       (!year || String(d.targetYear) === year) &&
@@ -140,8 +161,11 @@ export function Opportunities(
         .toLocaleLowerCase()
         .includes(query.toLocaleLowerCase().trim()),
   );
-  const won = filtered.filter((r) => r.data.stage === "won").length;
-  const lost = filtered.filter((r) => r.data.stage === "lost").length;
+  // Market and bind queues span both workflows. Only new business contributes to win rate.
+  const business = matching.filter((r) => !r.data.renewal);
+  const filtered = filter === "binding" ? matching : business;
+  const won = business.filter((r) => r.data.stage === "won").length;
+  const lost = business.filter((r) => r.data.stage === "lost").length;
   const inBinding = ({ data }: Opportunity) =>
     !!currentBinding(data) && accountFor(data.accountId)?.archivedAt === null;
   const bindingDate = ({ data }: Opportunity) =>
@@ -167,6 +191,16 @@ export function Opportunities(
     );
   function close() {
     setEditor(null);
+    const origin = editor?.record?.data.renewal;
+    if (
+      origin &&
+      route &&
+      route !== "markets" &&
+      !(route === "bind" && !sourceId)
+    ) {
+      navigate(marketingPath(origin.caseId, origin.policyId));
+      return;
+    }
     if (route && route !== "markets" && !(route === "bind" && !sourceId))
       navigate(route === "bind" ? "opportunities/bind" : "opportunities");
   }
@@ -237,9 +271,9 @@ export function Opportunities(
           <div className="op-scope">
             {(
               [
-                ["all", "All", filtered.length],
-                ["open", "Open", filtered.length - won - lost],
-                ["binding", "Bind work", filtered.filter(inBinding).length],
+                ["all", "All", business.length],
+                ["open", "Open", business.length - won - lost],
+                ["binding", "Bind work", matching.filter(inBinding).length],
                 ["won", "Won", won],
                 ["lost", "Lost", lost],
               ] as const
@@ -257,7 +291,7 @@ export function Opportunities(
                 <span>{count}</span>
               </button>
             ))}
-            <span title="Won divided by all closed opportunities">
+            <span title="New-business wins divided by closed new-business opportunities">
               Win rate{" "}
               <strong>
                 {won + lost
@@ -437,9 +471,12 @@ export function Opportunities(
         />
       ) : editor?.preparing && editor.record ? (
         <SubmissionPreparation
+          initialComparison={editor.comparison}
           {...props}
           record={editor.record}
-          back={() => setEditor({ ...editor, preparing: false })}
+          back={() =>
+            setEditor({ ...editor, preparing: false, comparison: false })
+          }
           saved={(records) => {
             props.saved(records);
             const next = records.find((r) => r.kind === "opportunities") as

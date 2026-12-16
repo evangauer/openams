@@ -68,6 +68,8 @@ async function select(
   ctx: Context,
 ): Promise<AmsBinding> {
   const d = deal.data;
+  if (d.renewal && d.expirationDate && input.effectiveDate < d.expirationDate)
+    invalid("The replacement cannot overlap the expiring term.");
   if (d.binding && !d.binding.stopped)
     blocked("This opportunity already has a client choice.");
   const market = d.markets.find((m) => m.id === input.marketId);
@@ -308,6 +310,14 @@ export async function applyBinding(
       "The issued term changed. Compare the current version.",
     );
   const p = policy.data;
+  if (
+    d.renewal &&
+    (p.previousPolicyId !== d.renewal.policyId ||
+      p.effectiveDate < d.expirationDate!)
+  )
+    invalid(
+      "Choose an issued replacement linked to the expiring policy without overlap.",
+    );
   if (!relatedTerm(b, p))
     invalid("Neither the carrier nor the line matches. Check the issued term.");
   if (needsBindingResolution(b, p) && !input.resolution)

@@ -2,6 +2,7 @@
 
 import {
   amsSubmissionAnswers,
+  isRenewalItem,
   AmsSubmissionPreparationSchema,
   outstandingRequirements,
   type AmsSubmissionPreparation,
@@ -66,6 +67,9 @@ export function SubmissionApplication({
       ),
     });
   const open = outstandingRequirements(p);
+  const editableRequirements = p.requirements.filter(
+    (item) => !data.renewal || !isRenewalItem(item.id),
+  );
   function add(label = "") {
     patch({
       requirements: [
@@ -92,6 +96,7 @@ export function SubmissionApplication({
           <span>Requested effective date</span>
           <input
             type="date"
+            min={data.renewal ? data.expirationDate || undefined : undefined}
             value={p.effectiveDate || ""}
             onChange={(e) => patch({ effectiveDate: e.target.value || null })}
           />
@@ -211,7 +216,20 @@ export function SubmissionApplication({
           onChange={(e) => update({ ...draft, missingInfo: e.target.value })}
         />
       </label>
-      {p.requirements.map((item, index) => (
+      {data.renewal && (
+        <div className="op-notice">
+          <strong>Shared renewal review</strong>
+          {p.requirements
+            .filter((item) => isRenewalItem(item.id))
+            .map((item) => (
+              <p key={item.id}>
+                {item.label} · {item.status}
+              </p>
+            ))}
+          <p>Manage these items in Renewal marketing.</p>
+        </div>
+      )}
+      {editableRequirements.map((item, index) => (
         <fieldset
           key={item.id}
           className="op-market"

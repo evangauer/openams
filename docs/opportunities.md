@@ -256,6 +256,58 @@ Continue in **Renewals**. Starting a review creates no replacement term.
 All communication in these steps is external. OpenAMS prepares text and records
 staff-confirmed events. It does not send a message or request coverage.
 
+## Market a renewal
+
+Open **Renewals → Renewal marketing** or follow the link from **Post-bind
+servicing**. Use **Assigned to me** to find cases you own or policies where
+you are the producer. **Due now** includes the next case review, outstanding
+requirements, market follow-ups and proposal reviews. Search by account, policy
+number, line or market. Select the expiring policy within a case to work on it.
+
+1. Choose **Start marketing**. Check the producer and review date. Include
+   the incumbent if appropriate and enter other markets one per line. A
+   nonrenewal notice leaves the incumbent unchecked. Each term has its own
+   submission. Planned markets have no recorded contact.
+2. In **Review exposures and loss runs**, compare current operations, schedules
+   and claims with the expiring term. Review open service items and scheduled
+   changes. Copy the loss run request if useful and verify authorization before
+   sending it outside OpenAMS. Set due dates for outstanding items. Document
+   each request, receipt or waiver. **File loss runs** lets you file a claims
+   document and reference it as evidence when received. Internal review notes
+   stay out of the packet. Include a document in a submission only by selecting
+   it explicitly.
+3. Complete both reviews with evidence or a documented waiver before preparing
+   a packet, recording a submission or comparing quotes. If the expiring policy
+   changes, recheck its current revision and any quotes before proceeding.
+   Use **Manage markets**, **Prepare submission** and **Market follow-ups**
+   to track each market. **Prepare comparison** lets you review which quotes
+   appear in the client PDF. Compare the premium difference with changes in
+   limits, deductibles and exclusions.
+4. Use **Proposal to bind** to record the client's decision, satisfy conditions
+   and document the external request and written confirmation. After clearing
+   issuance requirements, open an existing replacement or choose **Create
+   replacement draft**. Check the policy number, billing and dates. The draft
+   takes the line, carrier, dates and premium from the chosen quote. Verify
+   coverage, schedules, taxes, fees and commission against the actual policy
+   before recording issuance. Enter those details on the new term. The
+   expiring term stays unchanged.
+5. Choose **Return to renewal marketing → Proposal to bind**. Reconcile the
+   issued policy with the choice and confirmation. Each retained line requires
+   an active replacement linked to its own expiring policy. Use **Manage
+   markets → Record loss** for a lost line and document the reason and
+   follow-up decision.
+6. After every term has an outcome, review **Ready to finish** and choose
+   **Finish renewal**. Enter the case outcome reason. OpenAMS records a full
+   renewal, partial renewal or loss from the individual results. Continue in
+   **Post-bind servicing** for each retained policy.
+
+Renewals appear in the shared market and bind queues. They are excluded from
+the new-business win rate. Reports count a partially renewed case as completed
+and show it separately. The full retention percentage divides fully renewed
+cases by all completed cases. Cases without linked marketing can still use
+**Close renewal**. All outreach, carrier decisions and issuance happen outside
+OpenAMS. The workflow records the evidence staff provide.
+
 ## Try it locally
 
 In a fresh fictional demo, open **Taproom expansion** to prepare an application
@@ -274,5 +326,8 @@ For a servicing rehearsal, open an issued demo term in **Post-bind servicing**.
 Plan delivery, add a fictional signed schedule as a blocking requirement and
 check that both delivery actions are disabled. Resolve it with a fictional
 reference and review the delivery draft. Start a renewal review and confirm
-the same term appears in **Renewals**. No contact with any outside party is
-needed.
+the same term appears in **Renewals**. Choose **Renewal marketing**, add a
+fictional alternative and set loss runs to **Requested** with a review due
+today. Verify the case appears in **Due now**. Record fictional evidence for
+both items, enter two quotes and review the comparison before saving it. No
+contact with any outside party is needed.

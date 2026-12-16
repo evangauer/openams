@@ -1,5 +1,5 @@
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
-import { amsPolicyStatusAt } from "@openams/contracts";
+import { amsPolicyStatusAt, isRenewalClosed } from "@openams/contracts";
 import {
   human,
   recordAccount,
@@ -97,8 +97,10 @@ export function accountAttention(book: Book, date: string): AccountAttention[] {
   const renewalPolicyIds = new Set<string>();
   for (const record of (book.renewals || []) as AmsRecord<"renewals">[]) {
     const d = record.data;
-    if (["renewed", "lost"].includes(d.stage)) continue;
+    if (record.archivedAt) continue;
+    // A completed case also supersedes the automatic 90-day planning prompt.
     d.policyIds.forEach((id) => renewalPolicyIds.add(id));
+    if (isRenewalClosed(d.stage)) continue;
     items.push({
       record,
       title: d.title,

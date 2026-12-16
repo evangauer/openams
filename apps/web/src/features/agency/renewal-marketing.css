@@ -1,0 +1,351 @@
+.rm,
+.rm-dialog {
+  font-size: 14px;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.rm .agency-page-header,
+.rm-flex,
+.rm-actions,
+.rm-lines,
+.rm h2,
+.rm-row,
+.rm-back,
+.rm-filters,
+.rm-filters label,
+.rm-market button,
+.rm-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rm-actions,
+.rm-flex,
+.rm-lines {
+  flex-wrap: wrap;
+}
+.rm-flex,
+.rm-filters {
+  justify-content: space-between;
+}
+.rm button.op-link {
+  color: var(--color-accent-ink);
+  font-size: 13px;
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.rm .rm-back {
+  width: fit-content;
+  margin-bottom: 14px;
+  gap: 5px;
+}
+.rm-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+.rm-stack,
+.rm-panel,
+.rm-review {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.rm-panel,
+.rm-result {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  padding: 19px 20px;
+}
+.rm h2,
+.rm-review h3 {
+  font-weight: 650;
+  font-size: 17px;
+  line-height: 1.35;
+  letter-spacing: -0.03em;
+  margin: 0;
+}
+.rm h2 svg {
+  color: var(--color-accent-ink);
+}
+.rm small,
+.rm p,
+.rm-dialog p,
+.rm-dialog small,
+.rm-caption {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-ink-muted);
+  margin: 0;
+}
+.rm small,
+.rm-row strong {
+  display: block;
+}
+.rm p.rm-notes,
+.rm-terms {
+  white-space: pre-wrap;
+}
+.rm-lines {
+  gap: 6px;
+  margin: 0 0 18px;
+}
+.rm-lines button,
+.rm-requirements > div,
+.rm-review,
+.rm-filters label,
+.rm-filters select {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+.rm-lines button {
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.rm-lines button[aria-pressed="true"] {
+  border-color: var(--color-ink);
+  background: var(--color-ink);
+  color: var(--color-surface);
+}
+.rm-lines button[aria-pressed="true"] small {
+  color: inherit;
+  opacity: 0.86;
+}
+.rm-lines small {
+  font-size: 12px;
+  font-weight: 450;
+}
+.rm-panel > .agency-button,
+.rm-panel > .op-link,
+.rm-review > .agency-button,
+.rm-fact-list .op-link {
+  width: fit-content;
+  text-align: left;
+}
+.rm-review {
+  background: var(--color-surface-subtle);
+  gap: 10px;
+  padding: 14px;
+}
+.rm-fact-list details,
+.rm-market,
+.rm-row {
+  border-bottom: 1px solid var(--color-border-hairline);
+}
+.rm-fact-list details {
+  padding: 12px 0;
+}
+.rm-fact-list details:first-child {
+  border-top: 1px solid var(--color-border-hairline);
+}
+.rm-fact-list details p,
+.rm-fact-list .op-link {
+  display: block;
+  margin-top: 8px;
+}
+.rm-fact-list summary,
+.rm-disclosure summary {
+  font-weight: 550;
+  cursor: pointer;
+  font-size: 13px;
+}
+.rm-disclosure p {
+  margin: 9px 0;
+}
+.rm-disclosure summary {
+  color: var(--color-accent-ink);
+}
+.rm-premium {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+.rm p.rm-warning,
+.rm-dialog .rm-warning,
+.rm-result {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--color-accent-soft, #fff4d4);
+  color: var(--color-accent-ink);
+}
+.rm-result {
+  margin-bottom: 16px;
+}
+.rm-result p {
+  color: inherit;
+}
+.rm-requirements {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.rm-requirements strong {
+  display: block;
+  font-size: 13px;
+  margin: 7px 0 2px;
+}
+.rm-state {
+  font-size: 12px;
+  display: inline-block;
+  background: var(--color-surface-subtle);
+  border-radius: 20px;
+  padding: 2px 9px;
+  font-weight: 550;
+}
+.rm-state[data-good="true"] {
+  color: var(--color-success, #1d603d);
+  background: var(--color-success-soft, #dff2e5);
+}
+.rm-market,
+.rm-row {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  grid-template-columns: 1.2fr 0.85fr 1.2fr 1fr;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.rm-market button,
+.rm-caption span:last-child {
+  justify-self: end;
+  gap: 2px;
+}
+.rm-market strong,
+.rm-row strong {
+  font-size: 14px;
+}
+.rm-market small,
+.rm-row small {
+  margin-top: 3px;
+  font-size: 12px;
+}
+.rm-market .rm-terms {
+  grid-column: 1/-1;
+  margin-top: 0;
+}
+.rm-caption {
+  padding: 0 0 8px;
+}
+.rm-row {
+  grid-template-columns: 1.25fr 1.5fr 0.8fr 0.75fr 16px;
+  width: 100%;
+  text-align: left;
+  padding: 18px 22px;
+  gap: 16px;
+}
+.rm-row:hover {
+  background: var(--color-surface-subtle);
+}
+.rm-row [data-late="true"] {
+  color: var(--color-danger, #9d3927);
+}
+.rm-filters {
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+.rm-filters label {
+  flex: 1;
+  min-width: 0;
+  max-width: 460px;
+}
+.rm-filters select,
+.rm-filters label {
+  font-size: 13px;
+}
+.rm-filters input {
+  background: none;
+  width: 100%;
+  min-width: 0;
+  outline: none;
+}
+.rm-filters label:focus-within {
+  outline: 2px solid var(--color-ink);
+}
+.rm-check {
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.rm-check input {
+  margin-top: 3px;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-ink);
+}
+.rm-dialog .rm-review h3 {
+  font-size: 15px;
+}
+.rm-dialog fieldset {
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  .rm-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rm aside {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+@media (max-width: 750px) {
+  .rm .agency-page-header,
+  .rm-filters {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rm-filters label {
+    max-width: none;
+  }
+  .rm-layout,
+  .rm aside,
+  .rm-requirements {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rm-row,
+  .rm-market {
+    grid-template-columns: 1fr 1fr;
+    gap: 9px 14px;
+  }
+  .rm-row {
+    padding: 15px;
+  }
+  .rm-row > svg,
+  .rm-caption {
+    display: none;
+  }
+  .rm-market > span:nth-child(2),
+  .rm-row > span:last-of-type {
+    text-align: right;
+  }
+  .rm-market > span:nth-child(3)::before {
+    content: "vs. expiring ";
+    display: block;
+    color: var(--color-ink-muted);
+    font-size: 12px;
+  }
+  .rm-panel {
+    padding: 16px;
+  }
+  .rm .agency-page-header .rm-actions .agency-button,
+  .rm .rm-actions .agency-button {
+    flex: 1 1 auto;
+  }
+  .rm .agency-button {
+    height: auto;
+    white-space: normal;
+  }
+}

@@ -424,6 +424,7 @@ export const actionLabels: Record<string, string> = {
   "opportunity.prepare": "Prepare opportunity document",
   "opportunity.close": "Close opportunity",
   "opportunity.reschedule": "Change opportunity follow-up",
+  "renewal.market": "Renewal marketing",
   "renewal.close": "Close renewal",
   "task.complete": "Complete task",
   "task.reopen": "Reopen task",

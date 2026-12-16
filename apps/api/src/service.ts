@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  guardPlacement,
+  guardRenewal,
+  marketRenewal,
+  requireRenewalReview,
+} from "./renewal-marketing.js";
+import {
   startService,
   progressService,
   checkEndorsement,
@@ -26,6 +32,7 @@ import {
   AmsBindingActionSchema,
   AmsLinkedEndorsementSchema,
   AmsPolicyServiceSchema,
+  AmsRenewalMarketingSchema,
   AmsServiceUpdateSchema,
   AmsCertificatePreparationSchema,
   AmsCertificateDeliverySchema,
@@ -808,7 +815,19 @@ export class AmsService {
             "servicing_required",
             "Use post-bind servicing to preserve the policy, evidence and outcome.",
           );
+        if (kind === "renewals")
+          guardRenewal(
+            data as AmsData<"renewals">,
+            previous as AmsRecord<"renewals"> | undefined,
+            command.action,
+          );
         if (kind === "opportunities") {
+          await guardPlacement(
+            { tx },
+            data as AmsData<"opportunities">,
+            previous as AmsRecord<"opportunities"> | undefined,
+            command.action,
+          );
           const prior = (previous as AmsRecord<"opportunities"> | undefined)
             ?.data.applicationDrafts;
           for (const draft of (data as AmsData<"opportunities">)
@@ -2165,6 +2184,7 @@ export class AmsService {
           command.data.document,
         );
         const output = document.submissionOutput;
+        if (output?.type !== "form") await requireRenewalReview(tx, deal.data);
         if (
           deal.data.closedAt ||
           !output ||
@@ -2216,6 +2236,8 @@ export class AmsService {
         const deal = original as AmsRecord<"opportunities">;
         const account = await canonicalAccount(deal.data.accountId);
         const input = parseAms(AmsBindingActionSchema, command.data);
+        if (["select", "request", "reconcile"].includes(input.type))
+          await requireRenewalReview(tx, deal.data);
         const next = await applyBinding(deal, input, {
           tx,
           today: businessDate,
@@ -2232,6 +2254,8 @@ export class AmsService {
       ) {
         const deal = original as AmsRecord<"opportunities">;
         const action = parseAms(AmsMarketActionSchema, command.data);
+        if (action.type === "submission")
+          await requireRenewalReview(tx, deal.data);
         const activityId = createId();
         const next = recordMarketActivity(
           deal,
@@ -2376,6 +2400,27 @@ export class AmsService {
           { ...deal.data, followUp: input.followUp },
           deal,
         );
+      } else if (
+        command.action === "renewal.market" &&
+        original?.kind === "renewals"
+      ) {
+        const renewal = original as AmsRecord<"renewals">;
+        const result = await marketRenewal(
+          servicing,
+          renewal,
+          parseAms(AmsRenewalMarketingSchema, command.data),
+          command.reason,
+          createId,
+        );
+        if (result.deal)
+          await save("opportunities", result.deal.data, result.deal.previous, {
+            id: result.deal.id,
+          });
+        if (result.draft)
+          await save("policies", result.draft.data, undefined, {
+            id: result.draft.id,
+          });
+        await save("renewals", result.renewal, renewal);
       } else if (
         command.action === "renewal.close" &&
         original?.kind === "renewals"

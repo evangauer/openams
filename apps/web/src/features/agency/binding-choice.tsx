@@ -166,6 +166,11 @@ export function Choice({
             <input
               type="date"
               name="effectiveDate"
+              min={
+                record.data.renewal
+                  ? record.data.expirationDate || undefined
+                  : undefined
+              }
               defaultValue={record.data.preparation?.effectiveDate || ""}
               required
             />

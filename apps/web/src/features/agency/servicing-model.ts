@@ -1,5 +1,6 @@
 import {
   amsCalendarDate,
+  isRenewalClosed,
   amsCanWrite,
   amsPolicyStatusAt,
   opportunityDueDate,
@@ -27,8 +28,7 @@ export type Action =
   | "resolve";
 export const servicingPath = (id?: string) =>
   id ? `services/postbind/${id}` : "services/postbind";
-export const isOpenRenewal = (r: Renewal) =>
-  !["renewed", "lost"].includes(r.data.stage);
+export const isOpenRenewal = (r: Renewal) => !isRenewalClosed(r.data.stage);
 export const reviewDate = (p: Term, day = "") =>
   opportunityDueDate(
     { mode: "expiration", nextExpiration: p.data.expirationDate, leadDays: 90 },

@@ -55,16 +55,23 @@ type Review = AmsSubmissionReviewResult & {
   expectedVersion: string;
   selection: AmsSubmissionReview["selection"];
 };
-type Props = OpportunityProps & { record: Opportunity; back: () => void };
+type Props = OpportunityProps & {
+  initialComparison?: boolean;
+  record: Opportunity;
+  back: () => void;
+};
 
 export function SubmissionPreparation({
   record,
+  initialComparison,
   session,
   book,
   saved,
   back,
 }: Props) {
-  const [step, setStep] = useState<Step>("application");
+  const [step, setStep] = useState<Step>(
+    initialComparison ? "comparison" : "application",
+  );
   const [draft, setDraft] = useState(() => applicationDraft(record));
   const [dirty, setDirty] = useState(false);
   const [packet, setPacket] = useState<ApplicationChoice>({
@@ -74,7 +81,7 @@ export function SubmissionPreparation({
   });
   const [comparison, setComparison] = useState<ComparisonChoice>({
     type: "comparison",
-    includeCurrentPremium: false,
+    includeCurrentPremium: !!record.data.renewal,
     options: [],
   });
   const [managing, setManaging] = useState(false);
@@ -209,7 +216,7 @@ export function SubmissionPreparation({
         setPacket({ type: "application", marketId: null, documentIds: [] });
         setComparison({
           type: "comparison",
-          includeCurrentPremium: false,
+          includeCurrentPremium: !!record.data.renewal,
           options: [],
         });
         setReview(undefined);

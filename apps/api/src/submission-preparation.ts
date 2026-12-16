@@ -1,3 +1,4 @@
+import { checkReviewedSource } from "./renewal-marketing.js";
 import {
   activeApplication,
   formSources,
@@ -70,6 +71,8 @@ export async function reviewSubmission(
       "Open the current opportunity before preparing documents.",
     );
   const d = deal.data;
+  if (d.renewal && selection.type !== "form")
+    checkReviewedSource(d, await get("policies", d.renewal.policyId));
   const scope = await accountScope(repository, tenant, d.accountId);
   const account = await get("accounts", scope[0]);
   if (!account || account.archivedAt || account.data.consolidation)

@@ -3,6 +3,8 @@
 import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
 import dynamic from "next/dynamic";
+import { isRenewalClosed } from "@openams/contracts";
+import { marketingPath } from "./renewal-model";
 import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
 import { MyBindingReviews, Opportunities } from "./opportunities";
@@ -166,6 +168,9 @@ function WorkspaceProviders({
 import "./hosted-identity.css";
 import "./connected-app-layout.css";
 
+const RenewalMarketing = dynamic(() =>
+  import("./renewal-marketing").then((m) => m.RenewalMarketing),
+);
 const Servicing = dynamic(() => import("./servicing").then((m) => m.Servicing));
 
 type View =
@@ -444,7 +449,7 @@ export function AgencyWorkspace({
 }) {
   const hash = useSyncExternalStore(subscribeHash, getHash, () => "#home");
   const [routePath] = hash.replace(/^#\/?/, "").split("?");
-  const [path, accountId, accountTab] = routePath.split("/");
+  const [path, accountId, accountTab, termId] = routePath.split("/");
   const view: View = [
     ...nav.map((item) => item.view),
     "certificateholders",
@@ -1170,6 +1175,18 @@ export function AgencyWorkspace({
                 create={setIntent}
                 saved={saved}
               />
+            ) : view === "renewals" && accountId === "marketing" ? (
+              <RenewalMarketing
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                edit={setIntent}
+                caseId={accountTab}
+                policyId={termId}
+              />
             ) : view === "services" && accountId === "postbind" ? (
               <Servicing
                 key={routePath}
@@ -1325,6 +1342,14 @@ export function AgencyWorkspace({
                               : `Manage your agency’s ${activeKind ? titles[activeKind].toLowerCase() : ""}.`
                     }
                   >
+                    {activeKind === "renewals" && (
+                      <button
+                        className="agency-button"
+                        onClick={() => navigate(marketingPath())}
+                      >
+                        <RefreshCw size={16} /> Renewal marketing
+                      </button>
+                    )}
                     {(activeKind === "services" ||
                       activeKind === "policies") && (
                       <button
@@ -1717,7 +1742,7 @@ function HomeView({
     (r) => statusOf(r, session?.timeZone) !== "done",
   );
   const renewals = (book.renewals || []).filter(
-    (r) => !["renewed", "lost"].includes(statusOf(r, session?.timeZone)),
+    (r) => !isRenewalClosed(statusOf(r, session?.timeZone)),
   );
   const overdue = tasks.filter((r) => String(dataOf(r).dueDate) < date);
   const owned = tasks.filter((r) => dataOf(r).ownerId === session.actor.userId);
@@ -2168,7 +2193,9 @@ function recordActions(
         ? ["policyChange.apply", "policyChange.review", "policyChange.withdraw"]
         : [];
     case "renewals":
-      return ["renewed", "lost"].includes(status) ? [] : ["renewal.close"];
+      return isRenewalClosed(status) || dataOf(record).marketing
+        ? []
+        : ["renewal.close"];
     case "tasks":
       return status === "done" && dataOf(record).nextTaskId
         ? []
@@ -2222,7 +2249,7 @@ function editable(record: AmsRecord, session: AgencySession) {
     !(record.kind === "policies" && status !== "draft") &&
     !(record.kind === "invoices" && status !== "draft") &&
     !(record.kind === "certificates" && ["issued", "void"].includes(status)) &&
-    !(record.kind === "renewals" && ["renewed", "lost"].includes(status)) &&
+    !(record.kind === "renewals" && isRenewalClosed(status)) &&
     !(record.kind === "tasks" && status === "done") &&
     !(record.kind === "services" && status === "completed") &&
     !(
@@ -2266,6 +2293,12 @@ function RecordDetail({
   const archivedAccount =
     record.kind !== "accounts" && relatedAccount?.archivedAt;
   const tracked = record.kind === "services" && !!dataOf(record).postBind;
+  const renewalOrigin =
+    record.kind === "policies" &&
+    (book.renewals as AmsRecord<"renewals">[] | undefined)?.find(
+      (r) =>
+        !r.archivedAt && r.data.marketing?.some((m) => m.draftId === record.id),
+    );
   const writable =
     session.writableKinds.includes(record.kind) && !archivedAccount && !tracked;
   const d = dataOf(record);
@@ -2289,6 +2322,7 @@ function RecordDetail({
         "sha256",
         "policySnapshots",
         "postBind",
+        "marketing",
         "reinstatements",
         "preparation",
         "baseVersion",
@@ -2353,6 +2387,16 @@ function RecordDetail({
           </p>
         )}
         <PortalRenewalStepper record={record} />
+        {record.kind === "renewals" &&
+          !archivedAccount &&
+          !record.archivedAt && (
+            <button
+              className="agency-button primary"
+              onClick={() => navigate(marketingPath(record.id))}
+            >
+              Renewal marketing
+            </button>
+          )}
         {opportunity && (
           <p className="agency-form-note">
             {opportunity.data.followUp?.mode === "do_not_contact"
@@ -2420,6 +2464,18 @@ function RecordDetail({
         )}
 
         <div className="agency-detail-actions">
+          {renewalOrigin && !archivedAccount && (
+            <button
+              className="agency-button"
+              onClick={() =>
+                navigate(
+                  marketingPath(renewalOrigin.id, String(d.previousPolicyId)),
+                )
+              }
+            >
+              Return to renewal marketing
+            </button>
+          )}
           {!archivedAccount &&
             !record.archivedAt &&
             (tracked ||
@@ -2735,6 +2791,9 @@ function Reports({
   const renewed = (book.renewals || []).filter(
     (r) => statusOf(r, session?.timeZone) === "renewed",
   ).length;
+  const partial = (book.renewals || []).filter(
+    (r) => statusOf(r, session?.timeZone) === "partial",
+  ).length;
   const lost = (book.renewals || []).filter(
     (r) => statusOf(r, session?.timeZone) === "lost",
   ).length;
@@ -2754,14 +2813,17 @@ function Reports({
           <small>{policies.length} recorded active terms</small>
         </button>
         <button onClick={() => navigate("renewals")}>
-          <span>Completed-case retention</span>
+          <span>
+            {partial ? "Fully retained cases" : "Completed-case retention"}
+          </span>
           <strong>
-            {renewed + lost
-              ? `${Math.round((100 * renewed) / (renewed + lost))}%`
+            {renewed + lost + partial
+              ? `${Math.round((100 * renewed) / (renewed + lost + partial))}%`
               : "—"}
           </strong>
           <small>
-            {renewed} renewed · {lost} lost
+            {renewed} renewed{partial > 0 && ` · ${partial} partial`} · {lost}{" "}
+            lost
           </small>
         </button>
         {book.invoices && (
@@ -2863,7 +2925,7 @@ function Reports({
           {
             (book.renewals || []).filter(
               (r) =>
-                !["renewed", "lost"].includes(statusOf(r, session?.timeZone)) &&
+                !isRenewalClosed(statusOf(r, session?.timeZone)) &&
                 !dataOf(r).nextAction,
             ).length
           }{" "}
