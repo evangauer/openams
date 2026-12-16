@@ -299,7 +299,8 @@ test("long terms paginate and unrenderable text cannot produce a misleading PDF"
   );
   assert.equal(tooLong.error, "packet_pages");
   assert.equal(
-    (await f.repository.list("fixture", "documents", {})).items.length,
+    (await f.repository.list("fixture", "documents", { limit: 10 })).items
+      .length,
     2,
   );
 });
@@ -361,7 +362,8 @@ test("requirements are market-specific and stale approvals, direct commands and 
   );
   await f.prepare(revised, 409);
   assert.equal(
-    (await f.repository.list("fixture", "documents", {})).items.length,
+    (await f.repository.list("fixture", "documents", { limit: 10 })).items
+      .length,
     2,
   );
 });
@@ -396,7 +398,8 @@ test("the packet fails closed for corrupt originals, incomplete requests and clo
     409,
   );
   assert.equal(
-    (await f.repository.list("fixture", "documents", {})).items.length,
+    (await f.repository.list("fixture", "documents", { limit: 10 })).items
+      .length,
     1,
   );
 });
