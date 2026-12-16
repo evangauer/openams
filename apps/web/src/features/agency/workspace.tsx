@@ -3,6 +3,7 @@
 import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
 import { Opportunities } from "./opportunities";
+import { MyMarketFollowUps } from "./market-queue";
 import { DetailValue, RecordRevisions } from "./record-revisions";
 import { AgencyAvatar } from "./agency-switcher";
 import { ConnectedAppPage } from "./connected-app-page";
@@ -1747,6 +1748,7 @@ function HomeView({
           </button>
         </div>
       )}
+      <MyMarketFollowUps book={book} session={session} navigate={navigate} />
       <ReminderQueue book={book} session={session} saved={saved} open={open} />
       {dueChanges.length > 0 && (
         <div className="agency-alert" role="status">

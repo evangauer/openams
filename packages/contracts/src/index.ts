@@ -416,12 +416,92 @@ export function opportunityDueDate(
   return due < today ? today : due;
 }
 
+const marketAction = {
+  marketId: AmsId,
+  note: z.string().trim().max(2000).default(""),
+};
+const externalAction = {
+  ...marketAction,
+  occurredOn: AmsDate,
+  method: z.enum(["email", "phone", "portal", "other"]),
+  contact: AmsText,
+  confirmed: z.literal(true),
+};
+export const AmsMarketActionSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      ...marketAction,
+      type: z.literal("schedule"),
+      followUpOn: AmsDate,
+    })
+    .strict(),
+  z
+    .object({
+      ...externalAction,
+      type: z.literal("submission"),
+      reference: optionalText,
+      packetId: reference,
+      followUpOn: AmsDate,
+    })
+    .strict(),
+  z
+    .object({
+      ...externalAction,
+      type: z.literal("follow_up"),
+      followUpOn: AmsDate,
+    })
+    .strict(),
+  z
+    .object({
+      ...externalAction,
+      type: z.literal("quoted"),
+      premiumCents: AmsCents,
+      terms: z.string().trim().max(2000).default(""),
+    })
+    .strict(),
+  z
+    .object({
+      ...externalAction,
+      type: z.enum(["declined", "withdrawn"]),
+      note: AmsText,
+    })
+    .strict(),
+]);
+export type AmsMarketAction = z.infer<typeof AmsMarketActionSchema>;
+
+// Immutable evidence lives separately so the opportunity stays bounded.
+export const AmsMarketActivitySchema = z
+  .object({
+    accountId: AmsId,
+    opportunityId: AmsId,
+    opportunityRevision: z.number().int().positive(),
+    carrier: AmsText,
+    action: AmsMarketActionSchema,
+    packet: z
+      .object({
+        name: AmsText,
+        sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        sourceRevision: z.number().int().positive(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
 export const AmsMarketSubmissionSchema = z
   .object({
     id: AmsId,
     carrier: AmsText,
     status: z.enum(["planned", "submitted", "quoted", "declined", "withdrawn"]),
     submittedOn: AmsDate.nullable().default(null),
+    tracking: z
+      .object({
+        activityId: AmsId,
+        followUpOn: AmsDate.nullable(),
+        lastContactOn: AmsDate,
+      })
+      .strict()
+      .optional(),
     reference: optionalText,
     premiumCents: AmsCents.nullable().default(null),
     terms: z.string().trim().max(2000).default(""),
@@ -448,6 +528,21 @@ export const AmsMarketSubmissionSchema = z
         message: "Record premiums on quotes only.",
       });
   });
+
+export function availableMarketActions(
+  status: z.infer<typeof AmsMarketSubmissionSchema>["status"],
+): AmsMarketAction["type"][] {
+  switch (status) {
+    case "planned":
+      return ["submission"];
+    case "submitted":
+      return ["schedule", "follow_up", "quoted", "declined", "withdrawn"];
+    case "quoted":
+      return ["quoted", "withdrawn"];
+    default:
+      return [];
+  }
+}
 
 export const AmsSubmissionRequirementSchema = z
   .object({
@@ -1194,6 +1289,7 @@ export const AMS_KINDS = [
   "policies",
   "policychanges",
   "opportunities",
+  "marketactivities",
   "renewals",
   "tasks",
   "notes",
@@ -1225,6 +1321,7 @@ export const AMS_DATA_SCHEMAS = {
   policies: AmsPolicySchema,
   policychanges: AmsPolicyChangeSchema,
   opportunities: AmsOpportunitySchema,
+  marketactivities: AmsMarketActivitySchema,
   renewals: AmsRenewalSchema,
   tasks: AmsTaskSchema,
   notes: AmsNoteSchema,
@@ -1320,6 +1417,7 @@ export const AmsCommandSchema = z
       "policyChange.withdraw",
       "policy.withdrawNonrenewal",
       "opportunity.prepare",
+      "opportunity.market",
       "opportunity.close",
       "opportunity.reschedule",
       "renewal.close",

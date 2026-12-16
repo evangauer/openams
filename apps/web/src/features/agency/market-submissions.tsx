@@ -6,7 +6,7 @@ import {
   quotedMarkets,
   type Market,
 } from "./opportunity-model";
-import { human, money } from "./model";
+import { dateLabel, human, money } from "./model";
 
 type Props = {
   markets: Market[];
@@ -15,11 +15,17 @@ type Props = {
   today: string;
   readOnly: boolean;
   update: (markets: Market[]) => void;
+  showActivity: (market: Market) => void;
+  locked: boolean;
+  dirty: boolean;
 };
 
 export function MarketSubmissions({
   markets,
   original,
+  showActivity,
+  locked,
+  dirty,
   currentPremium,
   today,
   readOnly,
@@ -39,6 +45,7 @@ export function MarketSubmissions({
           <button
             type="button"
             className="agency-button"
+            disabled={locked}
             onClick={() =>
               update([
                 ...markets,
@@ -87,8 +94,9 @@ export function MarketSubmissions({
         </div>
       )}
       {markets.map((market, index) => {
-        const submitted = !!original.find((m) => m.id === market.id)
-          ?.submittedOn;
+        const saved = original.find((m) => m.id === market.id);
+        const submitted = !!saved?.submittedOn;
+        const tracked = !!saved?.tracking;
         return (
           <fieldset
             key={market.id}
@@ -97,9 +105,27 @@ export function MarketSubmissions({
           >
             <div className="op-heading">
               <strong>Market {index + 1}</strong>
+              {saved && (
+                <button
+                  className="op-link"
+                  type="button"
+                  disabled={locked || dirty}
+                  title={
+                    dirty
+                      ? "Save changes before opening market activity"
+                      : undefined
+                  }
+                  onClick={() => showActivity(saved)}
+                >
+                  {readOnly || ["withdrawn", "declined"].includes(saved.status)
+                    ? "View activity"
+                    : "Market activity"}
+                </button>
+              )}
               {!submitted && !readOnly && (
                 <button
                   className="op-link"
+                  disabled={locked}
                   type="button"
                   onClick={() =>
                     update(markets.filter((m) => m.id !== market.id))
@@ -110,110 +136,126 @@ export function MarketSubmissions({
                 </button>
               )}
             </div>
-            <div className="op-grid">
-              <label className="agency-field">
-                <span>Carrier or market</span>
-                <input
-                  required
-                  maxLength={500}
-                  value={market.carrier}
-                  onChange={(e) =>
-                    change(market.id, { carrier: e.target.value })
-                  }
-                />
-              </label>
-              <label className="agency-field">
-                <span>Market status</span>
-                <select
-                  value={market.status}
-                  onChange={(e) => {
-                    const status = e.target.value as Market["status"];
-                    change(market.id, {
-                      status,
-                      submittedOn:
-                        status === "planned" ? null : market.submittedOn,
-                      premiumCents: ["quoted", "withdrawn"].includes(status)
-                        ? market.premiumCents
-                        : null,
-                    });
-                  }}
-                >
-                  {(
-                    [
-                      "planned",
-                      "submitted",
-                      "quoted",
-                      "declined",
-                      "withdrawn",
-                    ] as const
-                  ).map((status) => (
-                    <option
-                      key={status}
-                      disabled={status === "planned" && submitted}
-                      value={status}
-                    >
-                      {human(status)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {market.status !== "planned" && (
+            {market.tracking?.followUpOn && !readOnly && (
+              <p className="op-hint">
+                Follow up {dateLabel(market.tracking.followUpOn)}
+              </p>
+            )}
+            <fieldset disabled={locked || readOnly}>
+              <div className="op-grid">
                 <label className="agency-field">
-                  <span>Submitted on</span>
+                  <span>Carrier or market</span>
                   <input
-                    type="date"
                     required
-                    max={today}
-                    value={market.submittedOn || ""}
+                    maxLength={500}
+                    disabled={tracked}
+                    value={market.carrier}
                     onChange={(e) =>
-                      change(market.id, { submittedOn: e.target.value || null })
+                      change(market.id, { carrier: e.target.value })
                     }
                   />
                 </label>
-              )}
-              <label className="agency-field">
-                <span>Submission reference</span>
-                <input
-                  maxLength={500}
-                  value={market.reference}
-                  onChange={(e) =>
-                    change(market.id, { reference: e.target.value })
-                  }
-                />
-              </label>
-              {(market.status === "quoted" ||
-                (market.status === "withdrawn" &&
-                  market.premiumCents !== null)) && (
                 <label className="agency-field">
-                  <span>Quoted premium ($)</span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    required
-                    defaultValue={
-                      market.premiumCents === null
-                        ? ""
-                        : market.premiumCents / 100
-                    }
-                    onChange={(e) =>
+                  <span>Market status</span>
+                  <select
+                    disabled={tracked}
+                    value={market.status}
+                    onChange={(e) => {
+                      const status = e.target.value as Market["status"];
                       change(market.id, {
-                        premiumCents: dollarsToCents(e.target.value),
-                      })
+                        status,
+                        submittedOn:
+                          status === "planned" ? null : market.submittedOn,
+                        premiumCents: ["quoted", "withdrawn"].includes(status)
+                          ? market.premiumCents
+                          : null,
+                      });
+                    }}
+                  >
+                    {(
+                      [
+                        "planned",
+                        "submitted",
+                        "quoted",
+                        "declined",
+                        "withdrawn",
+                      ] as const
+                    ).map((status) => (
+                      <option
+                        key={status}
+                        disabled={status === "planned" && submitted}
+                        value={status}
+                      >
+                        {human(status)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {market.status !== "planned" && (
+                  <label className="agency-field">
+                    <span>Submitted on</span>
+                    <input
+                      type="date"
+                      required
+                      max={today}
+                      disabled={tracked}
+                      value={market.submittedOn || ""}
+                      onChange={(e) =>
+                        change(market.id, {
+                          submittedOn: e.target.value || null,
+                        })
+                      }
+                    />
+                  </label>
+                )}
+                <label className="agency-field">
+                  <span>Submission reference</span>
+                  <input
+                    maxLength={500}
+                    value={market.reference}
+                    onChange={(e) =>
+                      change(market.id, { reference: e.target.value })
                     }
                   />
                 </label>
-              )}
-              <label className="agency-field agency-span">
-                <span>Terms, exclusions or reason declined</span>
-                <textarea
-                  rows={2}
-                  maxLength={2000}
-                  value={market.terms}
-                  onChange={(e) => change(market.id, { terms: e.target.value })}
-                />
-              </label>
-            </div>
+                {(market.status === "quoted" ||
+                  (market.status === "withdrawn" &&
+                    market.premiumCents !== null)) && (
+                  <label className="agency-field">
+                    <span>Quoted premium ($)</span>
+                    <input
+                      disabled={tracked}
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      defaultValue={
+                        market.premiumCents === null
+                          ? ""
+                          : market.premiumCents / 100
+                      }
+                      onChange={(e) =>
+                        change(market.id, {
+                          premiumCents: dollarsToCents(e.target.value),
+                        })
+                      }
+                    />
+                  </label>
+                )}
+                <label className="agency-field agency-span">
+                  <span>Terms, exclusions or reason declined</span>
+                  <textarea
+                    rows={2}
+                    maxLength={2000}
+                    disabled={tracked}
+                    value={market.terms}
+                    onChange={(e) =>
+                      change(market.id, { terms: e.target.value })
+                    }
+                  />
+                </label>
+              </div>
+            </fieldset>
           </fieldset>
         );
       })}

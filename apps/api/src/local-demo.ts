@@ -397,7 +397,7 @@ export class LocalAmsDemo {
         ],
       },
     });
-    await create("work:contractor-auto", "opportunities", {
+    const fleet = await create("work:contractor-auto", "opportunities", {
       ...on("kessler-electric"),
       title: "Service fleet",
       line: "Commercial auto",
@@ -415,6 +415,13 @@ export class LocalAmsDemo {
         },
       ],
     });
+    await run(
+      "work:contractor-auto:follow-up",
+      "opportunities",
+      "opportunity.market",
+      { type: "schedule", marketId: "first", followUpOn: date },
+      fleet,
+    );
     for (const [index, task] of DEMO_WORK.tasks.entries()) {
       const created = await create(`work:task:${index}`, "tasks", {
         ...on(task.account, task.line),

@@ -58,6 +58,7 @@ export const titles: Record<AmsKind, string> = {
   policies: "Policy terms",
   policychanges: "Scheduled endorsements",
   opportunities: "Opportunities",
+  marketactivities: "Market activity",
   renewals: "Renewals",
   tasks: "Tasks",
   notes: "Activity notes",
@@ -87,6 +88,7 @@ export const singular: Record<AmsKind, string> = {
   policies: "policy term",
   policychanges: "scheduled endorsement",
   opportunities: "opportunity",
+  marketactivities: "market activity",
   renewals: "renewal",
   tasks: "task",
   notes: "activity note",
@@ -292,8 +294,11 @@ export async function readBook(
   // Load every cursor page, including sparse filtered pages. Never silently
   // turn a partial page into a book total or an incomplete relation picker.
   const pairs = [];
-  for (let start = 0; start < session.readableKinds.length; start += 4) {
-    const batch = session.readableKinds.slice(start, start + 4);
+  // The queue uses opportunity dates. Fetch the activity log for just the
+  // selected account when someone opens a market.
+  const kinds = session.readableKinds.filter((kind) => kind !== "marketactivities");
+  for (let start = 0; start < kinds.length; start += 4) {
+    const batch = kinds.slice(start, start + 4);
     pairs.push(...await Promise.all(batch.map(async (kind) => {
       const records: AmsRecord[] = [];
       let cursor: string | null = null;

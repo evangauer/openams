@@ -59,6 +59,41 @@ edition, save answers and review the resulting PDF. Choose the reviewed
 copies to include under **Market packet**. See the [application setup and
 review guide](application-forms.md) for permissions and supported files.
 
+## Follow up with markets
+
+Open **Opportunities → Market follow-ups**. The queue includes planned markets
+and submissions still awaiting a response on open opportunities. Filter by
+producer, year or reference. **Due now** includes overdue and today’s items in
+the agency calendar. **No date** finds earlier submissions awaiting a schedule.
+**My day** shows the assigned producer’s first five due markets, earliest first.
+Choose a row to open that exact market.
+
+1. After an external submission, choose its planned market. Enter the actual
+   date, channel, contact or destination, reference if available and next review
+   date. If you used an OpenAMS packet, select the exact saved copy and check it
+   before confirming. Choose **No OpenAMS packet** if you used other materials.
+   A linked packet must match the opportunity and destination and cannot postdate
+   the submission. History retains the copy, source revision and file checksum.
+2. **Schedule follow-up** sets or moves the date without recording contact.
+   **Follow-up draft** can copy a message based on the account name, line,
+   submission date and reference. Review the text and recipient before using it
+   outside the application. Copying leaves the history and date unchanged.
+3. After a real follow-up, choose **Log follow-up**, enter the activity and set a
+   new date. Record a quote with its premium and terms, or give a reason for a
+   decline or withdrawal. Each response clears that market from the queue. A
+   revised quote keeps the prior premium and terms in the activity history.
+4. Reopen **Market activity** or **View activity** on the opportunity for the
+   dated history, who recorded each entry and any linked packet. Use this
+   workflow for status changes on tracked submissions. The submission reference
+   can still be corrected in the opportunity editor.
+
+Recording a submission advances an earlier stage to **Submitted**. Recording a
+quote advances it to **Quoted** unless already **Presented**. Withdrawing the
+last current quote returns a quoted or presented opportunity to **Submitted**.
+Reassigning the opportunity moves its due items to the new producer. Closing it
+or archiving the account removes its markets from the active queue. These dates
+are independent of lost-opportunity tasks. No email or reminder is sent.
+
 ## Record market responses
 
 Choose **Add market** for each submission. Leave it **Planned** until the submission
@@ -115,5 +150,9 @@ New business does not affect renewal retention.
 In a fresh fictional demo, open **Taproom expansion** to prepare an application
 and compare two quotes with different event coverage. **Distribution to retailers**
 has two open requirements for the same prospect on a separate line.
-**Service fleet** shows a submission awaiting a response. The demo's filed intake
-path also works from the example forms. No external credentials are required.
+Open **Market follow-ups → Due now** for **Service fleet** in the fresh demo.
+Choose **Schedule follow-up** for tomorrow. Check that the row moves to
+**Upcoming** and its last contact stays the same. Record a fictional quote,
+then reopen the opportunity to check the comparison and the two history entries.
+The demo's filed intake path also works from the example forms. No external
+credentials are required.

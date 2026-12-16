@@ -38,6 +38,7 @@ type Props = OpportunityProps & {
   close: () => void;
   nextAttempt: (record: Opportunity) => void;
   prepare: () => void;
+  showActivity: (market: Opportunity["data"]["markets"][number]) => void;
 };
 
 export function OpportunityEditor(props: Props) {
@@ -500,18 +501,21 @@ export function OpportunityEditor(props: Props) {
                       )}
                     </div>
                   )}
-                  <MarketSubmissions
-                    markets={markets}
-                    original={d?.markets || []}
-                    currentPremium={premium}
-                    today={day}
-                    readOnly={readOnly}
-                    update={(value) => {
-                      setDirty(true);
-                      setMarkets(value);
-                    }}
-                  />
                 </fieldset>
+                <MarketSubmissions
+                  showActivity={props.showActivity}
+                  dirty={dirty}
+                  locked={locked}
+                  markets={markets}
+                  original={d?.markets || []}
+                  currentPremium={premium}
+                  today={day}
+                  readOnly={readOnly}
+                  update={(value) => {
+                    setDirty(true);
+                    setMarkets(value);
+                  }}
+                />
                 {record && (
                   <RecordRevisions
                     record={record}

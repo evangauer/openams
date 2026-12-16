@@ -77,7 +77,9 @@ Nothing is sent to carriers, mailboxes or payment providers.
 [Opportunities and market submissions](docs/opportunities.md) track each line of
 new business from intake through outcomes and follow-up. Track outstanding items,
 prepare a separate packet for each market and compare selected quotes in a client
-PDF. In the fictional demo, open **Tools → Opportunities → Taproom expansion →
+PDF. Use **Market follow-ups** to record activity, link the packet used and set
+the next review date. **My day** shows the producer’s due markets.
+In the fictional demo, open **Tools → Opportunities → Taproom expansion →
 Prepare submission** to try it. Nothing is sent automatically.
 
 [Application form preparation](docs/application-forms.md) fills compatible,

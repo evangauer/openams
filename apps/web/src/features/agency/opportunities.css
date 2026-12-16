@@ -408,3 +408,126 @@
   min-width: 0;
   max-width: 100%;
 }
+
+.op-page-actions,
+.op-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.op-page-actions {
+  flex-wrap: wrap;
+}
+.op-page-actions span,
+.op-stage[data-due="due"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-ink);
+  border-radius: 20px;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+.op-stage[data-due="late"] {
+  color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 9%, transparent);
+}
+.op-my-markets {
+  order: 2;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+.op-activity .agency-field,
+.op-activity .agency-field select {
+  min-width: 0;
+  max-width: 100%;
+}
+.op-activity .ui-dialog-footer .op-hint {
+  margin-right: auto;
+}
+.op-draft,
+.op-events {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.op-draft {
+  margin-bottom: 15px;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 12px;
+}
+.op-draft summary {
+  cursor: pointer;
+  color: var(--color-accent-ink);
+  font-weight: 500;
+}
+.op-draft p,
+.op-events p {
+  white-space: pre-wrap;
+}
+.op-draft p {
+  margin: 10px 0;
+}
+.op-draft small,
+.op-events small {
+  display: block;
+  color: var(--color-ink-muted);
+  margin-top: 5px;
+}
+.op-confirm {
+  font-size: 12px;
+  cursor: pointer;
+  accent-color: var(--color-accent);
+}
+.op-events {
+  list-style: none;
+  padding: 0;
+}
+.op-events li {
+  padding: 4px 0 16px 14px;
+  border-left: 2px solid var(--color-border);
+}
+.op-events li:first-child {
+  border-color: var(--color-accent);
+}
+.op-events p .op-link {
+  margin: 0;
+}
+
+.op-activity .op-notice .op-heading {
+  margin: 0;
+}
+.op-activity-type {
+  margin-bottom: 13px;
+}
+.op-activity .op-confirm {
+  scroll-margin: 18px;
+}
+.op-my-markets .agency-work-list strong {
+  white-space: normal;
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+.op-my-markets .agency-section-heading button {
+  white-space: nowrap;
+}
+@container (max-width: 510px) {
+  .op-follow-ups .op-scope {
+    gap: 0 14px;
+    padding-block: 6px;
+  }
+  .op-follow-ups .op-scope button {
+    padding-block: 9px 7px;
+  }
+  .op-follow-ups .op-filters select:last-child {
+    flex-basis: 128px;
+  }
+  .op-follow-ups .op-row {
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  }
+}
+@media (max-width: 430px) {
+  .op-activity .ui-dialog-footer .op-hint {
+    text-align: left;
+    flex-basis: 0;
+    flex-grow: 1;
+  }
+}

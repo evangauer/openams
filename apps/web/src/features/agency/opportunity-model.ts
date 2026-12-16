@@ -83,6 +83,15 @@ export function nextStep(deal: Opportunity["data"], task?: AmsData<"tasks">) {
       .filter(Boolean)
       .join(" · ");
   }
+  const firstDue = deal.markets
+    .flatMap((m) =>
+      m.status === "submitted" && m.tracking?.followUpOn
+        ? [{ carrier: m.carrier, date: m.tracking.followUpOn }]
+        : [],
+    )
+    .sort((a, b) => a.date.localeCompare(b.date))[0];
+  if (firstDue)
+    return `${firstDue.carrier} · follow up ${dateLabel(firstDue.date)}`;
   const waiting = deal.markets.filter((m) => m.status === "submitted").length;
   if (waiting)
     return `Awaiting ${waiting} ${waiting === 1 ? "response" : "responses"}`;

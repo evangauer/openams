@@ -13,6 +13,7 @@ import {
   AmsDate,
   AmsSignedCents,
   AmsId,
+  AmsMarketActionSchema,
   AmsEndorsementChangeSchema,
   AmsCertificatePreparationSchema,
   AmsCertificateDeliverySchema,
@@ -52,6 +53,11 @@ import {
 } from "./task-follow-up.js";
 
 import {
+  checkTrackedMarkets,
+  recordMarketActivity,
+  verifyMarketPacket,
+} from "./market-activity.js";
+import {
   checkOpportunityEdit,
   closeOpportunity,
   followUpChanges,
@@ -74,6 +80,7 @@ const immutableKinds: AmsKind[] = [
   "reminders",
   "correspondence",
   "formsubmissions",
+  "marketactivities",
 ];
 /** What the public form endpoint hands over once a submission has been checked. */
 const FormReceipt = AmsFormSubmissionSchema.pick({
@@ -786,6 +793,12 @@ export class AmsService {
               draft,
             );
           }
+          if (command.action !== "opportunity.market")
+            checkTrackedMarkets(
+              (data as AmsData<"opportunities">).markets,
+              (previous as AmsRecord<"opportunities"> | undefined)?.data
+                .markets || [],
+            );
           checkOpportunityEdit(
             data as AmsData<"opportunities">,
             previous as AmsRecord<"opportunities"> | undefined,
@@ -2055,6 +2068,45 @@ export class AmsService {
             );
         }
         await save("documents", document);
+      } else if (
+        command.action === "opportunity.market" &&
+        original?.kind === "opportunities"
+      ) {
+        const deal = original as AmsRecord<"opportunities">;
+        const action = parseAms(AmsMarketActionSchema, command.data);
+        const activityId = createId();
+        const next = recordMarketActivity(
+          deal,
+          action,
+          activityId,
+          businessDate,
+        );
+        const packet =
+          action.type === "submission" && action.packetId
+            ? await verifyMarketPacket(
+                tx,
+                deal,
+                action,
+                await requireRecord("documents", action.packetId),
+                workspace?.data.timeZone ?? timeZone,
+                sameAccount,
+              )
+            : null;
+        const updated = await save("opportunities", next, deal);
+        await save(
+          "marketactivities",
+          {
+            accountId: deal.data.accountId,
+            opportunityId: deal.id,
+            opportunityRevision: updated.revision,
+            carrier: next.markets.find((m) => m.id === action.marketId)!
+              .carrier,
+            action,
+            ...(packet && { packet }),
+          },
+          undefined,
+          { id: activityId },
+        );
       } else if (
         command.action === "opportunity.close" &&
         original?.kind === "opportunities"
