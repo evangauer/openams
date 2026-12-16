@@ -1392,7 +1392,7 @@ export function AgencyWorkspace({
                       </select>
                       <div className="agency-toolbar-spacer" />
                       {activeKind === "documents" && !accountId && session.carrierFilesEnabled && (
-                        <CarrierFiles session={session} />
+                        <CarrierFiles key={session.actor.tenantId} session={session} policies={book.policies} />
                       )}
                       <button
                         className="agency-button quiet"

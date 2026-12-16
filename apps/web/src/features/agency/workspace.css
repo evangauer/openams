@@ -1761,3 +1761,35 @@
   gap: 8px;
   margin: 8px 0;
 }
+.carrier-local {
+  display: grid;
+  gap: 14px;
+  margin: 6px 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.carrier-local .agency-field > span {
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+}
+.carrier-local small {
+  font-size: 12px;
+}
+.carrier-local input::file-selector-button {
+  cursor: pointer;
+  margin-right: 10px;
+  font: inherit;
+  font-weight: 600;
+}
+.carrier-local .carrier-row {
+  padding: 0;
+}
+.carrier-local-source {
+  margin: 0 0 10px;
+  font-weight: 600;
+}
+.carrier-discrepancy {
+  color: var(--color-danger, #a12b33);
+  font-weight: 600;
+}
+.carrier-preview time { white-space: nowrap; }

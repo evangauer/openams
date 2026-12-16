@@ -1,7 +1,8 @@
 # Carrier file inbox
 
 Use **Tools → Documents → Carrier files** as an administrator or manager.
-If Documents is pinned, open it directly. Upload a completed export by hand
+If Documents is pinned, open it directly. Start with **Compare locally** for
+a temporary check. To retain an original, use **Upload export → Save to inbox**
 or pair a folder on the computer that receives files. The inbox is separate
 from account documents. It keeps the first filename, original bytes, receipt
 time and source, and records who marked a file reviewed and when.
@@ -16,7 +17,68 @@ Compatibility with any particular download product is unverified.
 untrusted and scan it before opening. There is no automatic expiry or delete
 action for received files. Check retention requirements before use.
 
-## Compare a policy download
+## Compare on this device
+
+Choose **Compare locally** and select a completed AL3, DAT or numbered
+download up to 20 MiB. If you have the SHA-256 recorded independently at
+the source, enter it under **Verify source checksum**. A mismatch stops
+the comparison. An identical digest only confirms identical bytes.
+
+Choose one source for matching.
+
+- **Loaded OpenAMS policies** uses the current workspace snapshot, up to
+  10,000 terms. Reload the workspace before starting if the book changed.
+- **Policy terms CSV** uses only the supplied rows. Include every relevant
+  account, carrier, term and linked successor, including changed numbers.
+  Missing rows can hide conflicts. This list does not represent historical
+  cancellation gaps, reinstatements or nonrenewal notices. Check them separately.
+
+The browser reads the files locally. OpenAMS does not upload these files,
+send the entered comparison fields, import records or create a receipt.
+**Clear comparison**, **Back to inbox** or closing the dialog discards the
+view. The source files remain on the device. The normal app session still
+uses the network. Follow your agency's workstation and data handling rules.
+
+### Local CSV templates
+
+Download header templates in the comparison form. These are comparison
+inputs, separate from agency imports. Use UTF-8, the exact column order,
+plain text identifiers and YYYY-MM-DD dates. Each CSV is limited to
+200,000 bytes. Keep leading zeros and punctuation in policy numbers.
+Use only the required fields and keep all sample data fictional in this repository.
+
+The terms CSV supports 1–1,000 rows. Give each term a unique reference and
+use stable aliases for accounts, lines and carriers. Use 1–60 letters,
+digits, underscores or hyphens for aliases. Reserve `REVIEW` for exceptions.
+Use `active`, `expired`, `draft`, `cancelled` or `nonrenewed` as the status.
+Leave the last field empty when there is no prior term. Otherwise reference
+a listed term on the same account that ends by the next term's start.
+
+```csv
+term_ref,account_ref,policy_number,line,carrier_ref,start,end,status,prior_ref
+T01,A01,TEST-001,GL,C01,2026-01-01,2027-01-01,active,
+```
+
+For a batch check, supply an independent list of expected transactions in
+file order, one per transaction, up to 250 rows. Positions start at one
+and transaction numbering restarts in each message. Type and date come
+from this list. The reader only extracts policy number hints. Use
+`renewal` with the new term start and expected prior term reference,
+or `endorsement` or `cancellation` with the transaction date and expected
+affected term. Use `REVIEW` if no unique eligible term should be found.
+
+```csv
+message,transaction,policy_number,transaction_type,effective_date,expected_term_ref
+1,1,TEST-001,renewal,2027-01-01,T01
+```
+
+An invalid list or mismatched count, position or policy number stops
+the whole batch. **Differences** shows unexpected outcomes. **For review**
+also includes transactions that correctly remained unresolved. Zero
+differences does not mean all rows matched a term. Without the expected
+list, enter the type and date manually and choose **Check terms**.
+
+## Compare a stored policy download
 
 Choose **Compare AL3** on an AL3, DAT or numbered file. The preview checks
 the stored digest, reads message and transaction boundaries, then looks for

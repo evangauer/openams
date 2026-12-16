@@ -10,6 +10,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./al3-preview": {
+      "types": "./dist/al3-preview.d.ts",
+      "import": "./dist/al3-preview.js",
+      "default": "./dist/al3-preview.js"
+    },
     "./connected-app-grant": {
       "types": "./dist/connected-app-grant.d.ts",
       "import": "./dist/connected-app-grant.js",
