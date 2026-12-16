@@ -93,9 +93,8 @@ function SignInProducts({ apps, dark = false }: { apps: SignInApp[]; dark?: bool
     </li>
   );
   return <ul className="auth-products">
-    {apps[0] && product(apps[0])}
-    <li><OpenAmsLogo dark={dark} /><span>Clients and policies</span></li>
-    {apps[1] && product(apps[1])}
+    <li><OpenAmsLogo dark={dark} /><span>Agency management system</span></li>
+    {apps.map(product)}
   </ul>;
 }
 

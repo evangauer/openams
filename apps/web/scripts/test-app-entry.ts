@@ -454,6 +454,36 @@ test("any app registered with entryLinks can be opened by a link, and only it ge
   assert.equal(new URL(location.href).hash, "#app/quoting");
 });
 
+test("sign-in keeps the welcome copy when no products are configured", () => {
+  const page = renderToStaticMarkup(createElement(SignInForm, {
+    suggestion: null, signup: "open", welcomeApps: signInApps([sampleApp], "[]"),
+  }));
+  assert.doesNotMatch(page, /class="auth-products"/);
+  assert.match(page, /Keep clients, policies and renewals together in your open-source agency management system\./);
+});
+
+const directory = { id: sampleApp.id, summary: "Find team contacts" };
+const notebook = { id: "notebook", summary: "Collect meeting notes" };
+for (const rows of [[directory], [directory, notebook], [notebook, directory]]) {
+  test(`both sign-in lists show OpenAMS first, then ${rows.map(row => row.id).join(", ")}`, () => {
+    const apps = [sampleApp, { ...sampleApp, id: notebook.id, label: "Sample Notebook" }];
+    const page = renderToStaticMarkup(createElement(SignInForm, {
+      suggestion: null, signup: "open", welcomeApps: signInApps(apps, JSON.stringify(rows)),
+    }));
+    const lists = [...page.matchAll(/<ul class="auth-products">([\s\S]*?)<\/ul>/g)];
+    assert.equal(lists.length, 2);
+    for (const [, list] of lists) {
+      const items = [...list!.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(([, item]) => item!);
+      assert.equal(items.length, rows.length + 1);
+      assert.match(items[0]!, /alt="OpenAMS"[^>]*><span>Agency management system<\/span>$/);
+      rows.forEach((row, index) => {
+        const label = row.id === directory.id ? "Sample Directory" : "Sample Notebook";
+        assert.ok(items[index + 1]!.endsWith(`>${label}</span></strong><span>${row.summary}</span>`));
+      });
+    }
+  });
+}
+
 test("a welcome message follows only a registered entry and never grants access", () => {
   const copy = { id: sampleApp.id, summary: "Profiles and contacts", title: "Open your directory", lead: "Use your directory email." };
   const entries = signInApps([sampleApp], JSON.stringify([copy]));
