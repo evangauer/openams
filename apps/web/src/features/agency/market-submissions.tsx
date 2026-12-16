@@ -10,6 +10,7 @@ import { dateLabel, human, money } from "./model";
 
 type Props = {
   markets: Market[];
+  chosen?: string;
   original: Market[];
   currentPremium: number | null;
   today: string;
@@ -22,6 +23,7 @@ type Props = {
 
 export function MarketSubmissions({
   markets,
+  chosen,
   original,
   showActivity,
   locked,
@@ -117,7 +119,9 @@ export function MarketSubmissions({
                   }
                   onClick={() => showActivity(saved)}
                 >
-                  {readOnly || ["withdrawn", "declined"].includes(saved.status)
+                  {readOnly ||
+                  market.id === chosen ||
+                  ["withdrawn", "declined"].includes(saved.status)
                     ? "View activity"
                     : "Market activity"}
                 </button>
@@ -141,7 +145,12 @@ export function MarketSubmissions({
                 Follow up {dateLabel(market.tracking.followUpOn)}
               </p>
             )}
-            <fieldset disabled={locked || readOnly}>
+            {market.id === chosen && (
+              <p className="op-hint">
+                Selected by the client. Review this quote in Proposal to bind.
+              </p>
+            )}
+            <fieldset disabled={locked || readOnly || market.id === chosen}>
               <div className="op-grid">
                 <label className="agency-field">
                   <span>Carrier or market</span>

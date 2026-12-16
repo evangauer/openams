@@ -78,7 +78,9 @@ Nothing is sent to carriers, mailboxes or payment providers.
 new business from intake through outcomes and follow-up. Track outstanding items,
 prepare a separate packet for each market and compare selected quotes in a client
 PDF. Use **Market follow-ups** to record activity, link the packet used and set
-the next review date. **My day** shows the producer’s due markets.
+the next review date. **Proposal to bind** tracks the client’s choice, conditions,
+request and written confirmation through review of the issued policy. **My day**
+shows the producer’s due market and bind reviews.
 In the fictional demo, open **Tools → Opportunities → Taproom expansion →
 Prepare submission** to try it. Nothing is sent automatically.
 

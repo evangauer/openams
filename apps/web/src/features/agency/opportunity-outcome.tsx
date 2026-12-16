@@ -75,7 +75,7 @@ export function OutcomeFields({ record, book, session, today, task }: Props) {
             onChange={(e) => setStage(e.target.value)}
           >
             <option value="">Choose outcome</option>
-            <option value="won">Won</option>
+            {!record.data.binding && <option value="won">Won</option>}
             <option value="lost">Lost</option>
           </select>
         </label>

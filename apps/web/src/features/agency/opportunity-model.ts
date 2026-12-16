@@ -4,6 +4,7 @@ import {
   outstandingRequirements,
   type AmsData,
 } from "@openams/contracts";
+import { bindingTask, currentBinding } from "./binding-model";
 import { dateLabel, money, type AmsRecord } from "./model";
 
 export type Opportunity = AmsRecord<"opportunities">;
@@ -69,6 +70,8 @@ export function nextStep(deal: Opportunity["data"], task?: AmsData<"tasks">) {
       ? "Follow-up completed"
       : `Review ${dateLabel(task.dueDate)}`;
   }
+  const binding = currentBinding(deal);
+  if (binding) return bindingTask(binding);
   if (deal.missingInfo) return deal.missingInfo;
   const open = outstandingRequirements(deal.preparation);
   if (open.length) {

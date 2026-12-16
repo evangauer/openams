@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import {
   CalendarClock,
   BriefcaseBusiness,
@@ -23,6 +24,12 @@ import {
   type Intake,
   type Opportunity,
 } from "./opportunity-model";
+import {
+  bindingDue,
+  bindingTask,
+  dueBindingReviews,
+  currentBinding,
+} from "./binding-model";
 import { MarketActivity } from "./market-activity";
 import { MarketQueue } from "./market-queue";
 import { marketQueue } from "./market-model";
@@ -30,6 +37,10 @@ import { SubmissionPreparation } from "./submission-preparation";
 import { OpportunityEditor } from "./opportunity-editor";
 import "./opportunities.css";
 import "./submission-preparation.css";
+
+const BindingDialog = dynamic(() =>
+  import("./binding-dialog").then((m) => m.BindingDialog),
+);
 
 export interface OpportunityProps {
   book: Book;
@@ -40,6 +51,7 @@ export interface OpportunityProps {
   accountId?: string;
 }
 type Editor = {
+  bindingReview?: boolean;
   preparing?: boolean;
   activity?: {
     market: Opportunity["data"]["markets"][number];
@@ -76,6 +88,10 @@ export function Opportunities(
   const count = markets.filter((m) => m.group === "due").length;
   const [editor, setEditor] = useState<Editor | null>(() => {
     if (!route) return null;
+    if (route === "bind") {
+      const record = rows.find((r) => r.id === sourceId && r.data.binding);
+      return record ? { record, bindingReview: true } : null;
+    }
     const record = rows.find((r) => r.id === route);
     if (record && sourceId) {
       const market = record.data.markets.find((m) => m.id === sourceId);
@@ -103,7 +119,7 @@ export function Opportunities(
   const [producer, setProducer] = useState("");
   const [stage, setStage] = useState("");
   const [year, setYear] = useState("");
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState(route === "bind" ? "binding" : "all");
   const tasks = new Map(
     ((book.tasks || []) as AmsRecord<"tasks">[]).map((r) => [r.id, r.data]),
   );
@@ -126,22 +142,33 @@ export function Opportunities(
   );
   const won = filtered.filter((r) => r.data.stage === "won").length;
   const lost = filtered.filter((r) => r.data.stage === "lost").length;
+  const inBinding = ({ data }: Opportunity) =>
+    !!currentBinding(data) && accountFor(data.accountId)?.archivedAt === null;
+  const bindingDate = ({ data }: Opportunity) =>
+    (data.binding && bindingDue(data.binding)) || "9999";
   const visible = filtered
-    .filter(
-      ({ data: d }) =>
+    .filter((record) => {
+      if (filter === "binding") return inBinding(record);
+      const d = record.data;
+      return (
         filter === "all" ||
         (filter === "open"
           ? !d.closedAt && (!stage || d.stage === stage)
-          : d.stage === filter),
-    )
+          : d.stage === filter)
+      );
+    })
     .sort(
       (a, b) =>
+        (filter === "binding"
+          ? bindingDate(a).localeCompare(bindingDate(b))
+          : 0) ||
         Number(!!a.data.closedAt) - Number(!!b.data.closedAt) ||
         b.updatedAt.localeCompare(a.updatedAt),
     );
   function close() {
     setEditor(null);
-    if (route && route !== "markets") navigate("opportunities");
+    if (route && route !== "markets" && !(route === "bind" && !sourceId))
+      navigate(route === "bind" ? "opportunities/bind" : "opportunities");
   }
   return (
     <section className="op-pipeline" aria-label="Opportunity pipeline">
@@ -186,14 +213,17 @@ export function Opportunities(
           )}
         </div>
       </header>
-      {route && route !== "markets" && !editor && (
-        <p role="alert">
-          That opportunity or intake is unavailable.{" "}
-          <button type="button" onClick={() => navigate("opportunities")}>
-            Return to pipeline
-          </button>
-        </p>
-      )}
+      {route &&
+        route !== "markets" &&
+        !(route === "bind" && !sourceId) &&
+        !editor && (
+          <p role="alert">
+            That opportunity or intake is unavailable.{" "}
+            <button type="button" onClick={() => navigate("opportunities")}>
+              Return to pipeline
+            </button>
+          </p>
+        )}
       {queue ? (
         <MarketQueue
           rows={markets}
@@ -209,6 +239,7 @@ export function Opportunities(
               [
                 ["all", "All", filtered.length],
                 ["open", "Open", filtered.length - won - lost],
+                ["binding", "Bind work", filtered.filter(inBinding).length],
                 ["won", "Won", won],
                 ["lost", "Lost", lost],
               ] as const
@@ -286,6 +317,7 @@ export function Opportunities(
             >
               <option value="all">All stages</option>
               <option value="open">Open stages</option>
+              <option value="binding">Bind work</option>
               {Object.entries(stageLabels).map(([key, label]) => (
                 <option value={key} key={key}>
                   {label}
@@ -313,7 +345,9 @@ export function Opportunities(
                     type="button"
                     className="op-columns op-row"
                     key={record.id}
-                    onClick={() => setEditor({ record })}
+                    onClick={() =>
+                      setEditor({ record, bindingReview: filter === "binding" })
+                    }
                   >
                     <span>
                       <strong>{d.title}</strong>
@@ -367,7 +401,21 @@ export function Opportunities(
           )}
         </div>
       )}
-      {editor?.activity && editor.record ? (
+      {editor?.bindingReview && editor.record ? (
+        <BindingDialog
+          {...props}
+          key={editor.record.version}
+          record={editor.record}
+          back={() => setEditor({ record: editor.record })}
+          saved={(records) => {
+            props.saved(records);
+            const record = records.find(
+              (r) => r.kind === "opportunities",
+            ) as Opportunity;
+            setEditor({ record, bindingReview: true });
+          }}
+        />
+      ) : editor?.activity && editor.record ? (
         <MarketActivity
           {...props}
           record={editor.record}
@@ -408,6 +456,7 @@ export function Opportunities(
                 activity: { market, returnToEditor: true },
               })
             }
+            showBinding={() => setEditor({ ...editor, bindingReview: true })}
             prepare={() => setEditor({ ...editor, preparing: true })}
             {...props}
             {...editor}
@@ -428,6 +477,50 @@ export function Opportunities(
           />
         )
       )}
+    </section>
+  );
+}
+
+export function MyBindingReviews({
+  book,
+  session,
+  navigate,
+}: Pick<OpportunityProps, "book" | "session" | "navigate">) {
+  const day = today(session.timeZone);
+  const rows = dueBindingReviews(book, session.actor.userId, day);
+  if (!rows.length) return null;
+  return (
+    <section
+      className="agency-panel op-my-markets"
+      aria-label="My bind reviews"
+    >
+      <div className="agency-section-heading">
+        <h2>
+          Bind reviews <span>{rows.length}</span>
+        </h2>
+        <button onClick={() => navigate("opportunities/bind")}>
+          View all <ChevronRight size={14} />
+        </button>
+      </div>
+      <div className="agency-work-list">
+        {rows.slice(0, 5).map(({ binding: b, id, due, account }) => (
+          <button key={id} onClick={() => navigate(`opportunities/bind/${id}`)}>
+            <CalendarClock size={16} />
+            <div>
+              <strong>
+                {account} · {b.carrier}
+              </strong>
+              <small>
+                {b.line} · {bindingTask(b)}
+              </small>
+            </div>
+            <span className={due < day ? "agency-overdue" : ""}>
+              {due < day ? "Overdue" : "Today"}
+            </span>
+            <ChevronRight size={15} />
+          </button>
+        ))}
+      </div>
     </section>
   );
 }

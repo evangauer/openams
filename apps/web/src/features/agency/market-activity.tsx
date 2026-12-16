@@ -28,6 +28,7 @@ import {
   type AgencySession,
   type AmsRecord,
 } from "./model";
+import { currentBinding } from "./binding-model";
 import { actionLabels, followUpDraft } from "./market-model";
 import {
   dollarsToCents,
@@ -373,6 +374,7 @@ export function MarketActivity({
   const [dirty, setDirty] = useState(false);
   const writable =
     actions.length > 0 &&
+    currentBinding(d)?.marketId !== market.id &&
     !d.closedAt &&
     account?.archivedAt === null &&
     session.writableKinds.includes("opportunities");

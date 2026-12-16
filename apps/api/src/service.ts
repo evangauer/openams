@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { applyBinding, guardBinding } from "./binding.js";
 import {
   amsBasisPoints,
   amsPolicyStatusAt,
@@ -14,6 +15,7 @@ import {
   AmsSignedCents,
   AmsId,
   AmsMarketActionSchema,
+  AmsBindingActionSchema,
   AmsEndorsementChangeSchema,
   AmsCertificatePreparationSchema,
   AmsCertificateDeliverySchema,
@@ -793,6 +795,11 @@ export class AmsService {
               draft,
             );
           }
+          guardBinding(
+            data as AmsData<"opportunities">,
+            previous as AmsRecord<"opportunities"> | undefined,
+            command.action,
+          );
           if (command.action !== "opportunity.market")
             checkTrackedMarkets(
               (data as AmsData<"opportunities">).markets,
@@ -2068,6 +2075,23 @@ export class AmsService {
             );
         }
         await save("documents", document);
+      } else if (
+        command.action === "opportunity.binding" &&
+        original?.kind === "opportunities"
+      ) {
+        const deal = original as AmsRecord<"opportunities">;
+        const account = await canonicalAccount(deal.data.accountId);
+        const input = parseAms(AmsBindingActionSchema, command.data);
+        const next = await applyBinding(deal, input, {
+          tx,
+          today: businessDate,
+          timeZone: workspace?.data.timeZone ?? timeZone,
+          applicant: account.data.legalName || account.data.name,
+          by: actor.userId,
+          at: now,
+          sameAccount,
+        });
+        await save("opportunities", next, deal);
       } else if (
         command.action === "opportunity.market" &&
         original?.kind === "opportunities"

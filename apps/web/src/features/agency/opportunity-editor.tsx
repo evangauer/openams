@@ -23,6 +23,7 @@ import {
 } from "./opportunity-model";
 import { PreparedFiles } from "./submission-review";
 import { RecordRevisions } from "./record-revisions";
+import { bindingTask, currentBinding } from "./binding-model";
 import { MarketSubmissions } from "./market-submissions";
 import {
   OutcomeFields,
@@ -38,6 +39,7 @@ type Props = OpportunityProps & {
   close: () => void;
   nextAttempt: (record: Opportunity) => void;
   prepare: () => void;
+  showBinding: () => void;
   showActivity: (market: Opportunity["data"]["markets"][number]) => void;
 };
 
@@ -57,6 +59,7 @@ export function OpportunityEditor(props: Props) {
   } = props;
   const mutation = useAccountCommand(saved);
   const d = record?.data;
+  const binding = d && currentBinding(d);
   const day = today(session.timeZone);
   const [account, setAccount] = useState(d?.accountId || accountId || "");
   const root = canonicalAccountId(book, account);
@@ -224,6 +227,33 @@ export function OpportunityEditor(props: Props) {
                     </button>
                   </div>
                 )}
+                {record &&
+                  (d?.binding ||
+                    (!readOnly &&
+                      d?.markets.some((m) => m.status === "quoted"))) && (
+                    <div className="sp-entry">
+                      <div>
+                        <strong>
+                          {d?.binding
+                            ? bindingTask(d.binding)
+                            : "Client decision"}
+                        </strong>
+                        <p>
+                          {d?.binding
+                            ? d.binding.carrier
+                            : "Choose a quote and track it through issuance."}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="agency-button"
+                        disabled={locked || dirty}
+                        onClick={props.showBinding}
+                      >
+                        Proposal to bind
+                      </button>
+                    </div>
+                  )}
                 {record && <PreparedFiles book={book} record={record} />}
                 {d?.closedAt && record && (
                   <OutcomeHistory
@@ -337,6 +367,7 @@ export function OpportunityEditor(props: Props) {
                       <span>Stage</span>
                       <select
                         name="stage"
+                        disabled={!!binding}
                         defaultValue={d?.stage || "received"}
                       >
                         {d?.closedAt ? (
@@ -357,6 +388,7 @@ export function OpportunityEditor(props: Props) {
                       <input
                         required
                         name="line"
+                        readOnly={!!binding}
                         maxLength={500}
                         defaultValue={
                           d?.line || previous?.data.line || prefill.line
@@ -368,6 +400,7 @@ export function OpportunityEditor(props: Props) {
                       <input
                         required
                         name="targetYear"
+                        readOnly={!!binding}
                         min={1900}
                         max={9999}
                         type="number"
@@ -503,6 +536,7 @@ export function OpportunityEditor(props: Props) {
                   )}
                 </fieldset>
                 <MarketSubmissions
+                  chosen={binding?.marketId}
                   showActivity={props.showActivity}
                   dirty={dirty}
                   locked={locked}
@@ -543,7 +577,7 @@ export function OpportunityEditor(props: Props) {
               </button>
             ) : (
               <>
-                {!outcome && record && !readOnly && !dirty && (
+                {!outcome && record && !readOnly && !dirty && !binding && (
                   <button
                     type="button"
                     className="agency-button"

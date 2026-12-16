@@ -121,13 +121,62 @@ or in the account's **Files** tab. Each copy retains its source revision. Review
 again after changes and save a new copy. If the PDF font cannot reproduce a
 character, preparation stops. Verify the source wording before trying again.
 
+## Track a proposal through issuance
+
+Open a saved opportunity with a current quote and choose **Proposal to bind**.
+This is a record of the team's work. Staff contact the client and carrier,
+obtain any required signatures and verify coverage outside OpenAMS.
+
+1. **Client choice**. Select the quote and the exact comparison the client
+   reviewed. Open the PDF and verify the wording. If the quote has changed,
+   prepare a new comparison and verify the client's decision again. For a
+   proposal prepared elsewhere or a copy saved before wording was retained,
+   choose **Other proposal or earlier copy** and enter the reference and
+   agreed wording. Record who authorized the choice, when, where to find the
+   instructions and the requested term dates.
+2. **Bind request**. Save a destination, optional instructions and the next
+   review date. Add conditions with due dates. Decide which must be cleared
+   before the request and which can wait until issued term review. Record
+   evidence for each satisfied item or who authorized a waiver and why.
+   Resolve missing information, shared requirements and the chosen market's
+   requirements before proceeding. Review the saved draft before copying it.
+   The draft includes the agreed terms and underwriter instructions. Internal
+   conditions, other quotes and authorization references stay out of the draft.
+3. **Confirmation**. Copying does not send anything. After sending the reviewed
+   request externally, record its date, reference and next follow-up. Verify
+   that the saved wording and destination match what was sent. Record the
+   carrier's written confirmation separately, with its reference and a date to
+   check for issuance. A receipt alone does not confirm coverage. Compare
+   the written confirmation with the request and flag any different terms or
+   open questions. These require a recorded resolution even when the premium
+   and dates match.
+4. **Issued term**. Record issuance separately in **Policy terms**. Choose
+   the active term on the same account. At least the carrier or line must
+   match. Compare the dates, premium, taxes and fees, then check limits,
+   deductibles, exclusions and endorsements against the original documents.
+   Document the review and resolve any differences before choosing **Reconcile
+   and record win**. This links the reviewed policy version and closes the
+   opportunity. It leaves the policy unchanged.
+
+Use **Opportunities → Bind work** for open choices, earliest reviews first.
+**My day → Bind reviews** shows the assigned producer items due today or
+overdue, including unresolved conditions. The opportunity stays **Presented**
+until the outcome is recorded.
+
+To change a selected quote, choose **End tracking** and explain why. If a
+request was sent, first resolve it directly with the carrier and record that
+reference. Ending tracking does not withdraw a request or cancel coverage.
+Record a new choice or record a loss. **Saved history** retains the earlier
+decision even after a new choice.
+
 ## Record the decision
 
 Save pending edits, reopen the opportunity and choose **Record outcome**. Include
 the reason for the decision.
 
-- **Won** links the matching issued policy term on this account. Record issuance
-  separately in **Policy terms**. Closing the opportunity leaves the policy unchanged.
+- **Won** links an issued policy term on this account for an opportunity that
+  never used **Proposal to bind**. For a tracked choice, record the win through
+  issued term review. Record issuance separately in **Policy terms**.
 - **Lost** can create one producer task with a reminder on its due date. Confirm the
   next expiration and choose a lead time (90 days by default). If the review window
   has started, the task is due today in the agency calendar. For an unknown expiration,
@@ -148,7 +197,9 @@ New business does not affect renewal retention.
 ## Try it locally
 
 In a fresh fictional demo, open **Taproom expansion** to prepare an application
-and compare two quotes with different event coverage. **Distribution to retailers**
+and compare two quotes with different event coverage. Save a comparison,
+open **Proposal to bind** and try a fictional decision. Add a condition due
+today, save the plan and look for it in **My day**. **Distribution to retailers**
 has two open requirements for the same prospect on a separate line.
 Open **Market follow-ups → Due now** for **Service fleet** in the fresh demo.
 Choose **Schedule follow-up** for tomorrow. Check that the row moves to

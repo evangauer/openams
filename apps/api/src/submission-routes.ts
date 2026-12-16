@@ -198,6 +198,12 @@ export function mountSubmissionRoutes(
                 opportunityId: id,
                 sourceRevision: deal.revision,
                 ...(form && { form: form.origin }),
+                ...(selection.type === "comparison" && {
+                  comparison: {
+                    applicant: preview.applicant,
+                    options: selection.options,
+                  },
+                }),
                 type: selection.type,
                 marketIds,
                 attachmentIds: files.map((f) => f.id),
