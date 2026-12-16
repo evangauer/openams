@@ -103,6 +103,11 @@ checks selected change files against recorded events. Managers can review
 premium differences, scheduled changes, reinstatements and duplicates in
 one queue. Policy changes remain separate servicing actions.
 
+[Download exceptions](docs/carrier-files.md#manage-download-exceptions)
+brings unresolved changes and issuance holds into one daily queue. OpenAMS
+assigns policy checks to eligible staff. Managers see overdue work and staff
+replies, then resolve each item in its original review.
+
 [Application form preparation](docs/application-forms.md) fills compatible,
 agency-supplied PDFs using mappings approved for each edition. Producers can
 save answers, review the filled PDF and include it in a market packet. OpenAMS

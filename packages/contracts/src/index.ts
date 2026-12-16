@@ -11,6 +11,8 @@ export * from "./form-catalog.js";
 export type { AmsMailboxProvider, AmsMailboxMessageStatus, AmsMailboxError, AmsMailbox, AmsIncomingMessage, AmsMailboxList, AmsMailboxFolderPage } from "./mailbox.js";
 
 export * from "./csv.js";
+export * from "./carrier-work.js";
+import { carrierWork } from "./carrier-work.js";
 export * from "./carrier-changes.js";
 import { carrierBatch } from "./carrier-changes.js";
 
@@ -1799,6 +1801,7 @@ export const AMS_KINDS = [
   "policies",
   "policychanges",
   "opportunities",
+  "carrierwork",
   "carrierchanges",
   "downloadreviews",
   "marketactivities",
@@ -1833,6 +1836,7 @@ export const AMS_DATA_SCHEMAS = {
   policies: AmsPolicySchema,
   policychanges: AmsPolicyChangeSchema,
   opportunities: AmsOpportunitySchema,
+  carrierwork: carrierWork,
   carrierchanges: carrierBatch,
   downloadreviews: downloadReview,
   marketactivities: AmsMarketActivitySchema,
@@ -1934,6 +1938,8 @@ export const AmsCommandSchema = z
       "policy.withdrawNonrenewal",
       "opportunity.prepare",
       "opportunity.market",
+      "carrier.assign",
+      "carrier.respond",
       "carrier.reconcile",
       "opportunity.download",
       "opportunity.binding",
@@ -2007,7 +2013,7 @@ export const AMS_FINANCIAL_KINDS: readonly AmsKind[] = [
   "statements",
 ];
 export function amsCanWrite(role: AmsRole, kind: AmsKind) {
-  if (kind === "downloadreviews" || kind === "carrierchanges") return false;
+  if (kind === "downloadreviews" || kind === "carrierchanges" || kind === "carrierwork") return false;
   // Agency setup, approved templates and what the agency publishes to the public.
   if (
     kind === "workspace" ||
@@ -2029,7 +2035,7 @@ export function amsCanWrite(role: AmsRole, kind: AmsKind) {
   );
 }
 export function amsCanRead(role: AmsRole, kind: AmsKind) {
-  if (kind === "downloadreviews" || kind === "carrierchanges")
+  if (kind === "downloadreviews" || kind === "carrierchanges" || kind === "carrierwork")
     return role === "admin" || role === "manager";
   return (
     !AMS_FINANCIAL_KINDS.includes(kind) ||

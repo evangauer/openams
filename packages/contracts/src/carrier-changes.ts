@@ -71,6 +71,7 @@ export type ChangeInput = z.infer<typeof reconcileChangesInput>;
 const result = z
   .object({
     fact,
+    duplicate: z.literal(true).optional(),
     matchedPolicyId: z.string().optional(),
     policyId: z.string().optional(),
     policyVersion: hash.optional(),

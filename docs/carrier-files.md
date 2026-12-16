@@ -331,6 +331,72 @@ exceptions, including the missing policy UNKNOWN-9. Open [the $25
 difference](screenshots/changes-comparison.png), place it on hold and recheck.
 Confirm the hold persists and all three policies remain unchanged.
 
+## Manage download exceptions
+
+With the carrier inbox enabled, managers and administrators can open
+**Documents → Download reconciliation → Download exceptions**. **My day**
+also shows a summary when work is open. Use **Refresh queue** to pick up
+other staff's changes.
+
+### Start the day
+
+1. Check **Overdue** and **Due today**. Open **Manager review** for overdue
+   items, missing or inactive owners, staff replies and cases that need a
+   fresh comparison. These counts overlap. **Open** counts each case once.
+2. Filter by owner or transaction type, or search for a policy, account,
+   carrier or reference. Expand a row to see the issue, deadline, assignment
+   history and any staff reply.
+3. Choose **Review source** to examine the original comparison. A new match
+   on recheck or a documented dismissal closes a change exception. Resolve
+   holds explicitly. Clearing an issuance review or releasing a mistaken link
+   closes that follow-up. Reopening preserves earlier revisions.
+
+Saving a reconciliation creates one follow-up for each unresolved change,
+including duplicates and scheduled endorsements. Placing new business or a
+renewal on hold also creates a follow-up. Files awaiting their first check
+and proposals awaiting their first review stay in the intake and reconciliation
+queues. An older exception without an assignment, or a previously cleared
+comparison invalidated by an edit, appears as **Recheck required**. Revisit
+the source to create a current assignment if the exception still exists.
+
+### Assign and return a check
+
+OpenAMS tries the account service owner, then the proposal, policy and account
+producers, then the agency default owner, the reviewer and another active
+manager or administrator. Only eligible active people qualify. An unresolved
+identity, conflicting carrier or line, or a duplicate requires management.
+If no one qualifies, the case appears under **Needs owner**.
+
+A manager can change the owner or due date with a reason. Only managers and
+administrators see that reason. An unchanged recheck preserves the assignment,
+deadline and any reply. Replacing the issuance transaction or changing its
+reported facts starts a fresh check. Previous replies remain in history.
+
+A hold sets the follow-up deadline. To extend it, edit the original hold
+first. Otherwise cancellations are due the day of the check,
+scheduled endorsements on their effective date or today if already past, and
+other exceptions the next calendar day. Managers can adjust these defaults.
+The queue checks the agency date every minute while open and when the tab
+becomes visible. Overdue cases stay with their owner and appear in **Manager
+review**. Escalation happens in the app. It sends no email.
+
+Assigned members see **My day → My download follow-ups**. They can start the
+check, open the policy, then choose **Request help** or **Ready for review**
+and leave a note. Both actions return the issue to management. Staff receive
+a specific check and due date without access to the download or manager notes.
+Returning a check leaves the exception open and any issuance block in place.
+A manager can assign another check or finish the source review. These actions
+do not change a policy, contact a carrier or acknowledge a file.
+
+### Rehearse a handoff
+
+In the [fictional change batch](#rehearse-a-change-batch), set **Local member**
+as the account service owner before running the file. The two exceptions on
+FX-702 and FX-704 should go to that member. UNKNOWN-9 stays with management.
+As the member, request help with the reinstatement. As the manager, refresh
+the queue, inspect the note in **Manager review** and reassign the check.
+Open an earlier **Assignment revision** to confirm that the note is retained.
+
 ## Try it with fictional data
 
 1. Use a test workspace. Public demos, hosted previews and fictional demo

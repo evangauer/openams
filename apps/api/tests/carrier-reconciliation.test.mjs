@@ -33,8 +33,8 @@ const request = (sha256, prior, decision) => ({
   action: "carrier.reconcile",
   data: { sha256, decision },
 });
-async function fixture(t) {
-  const f = await setup(t, { carrierInbox: true });
+async function fixture(t, staff) {
+  const f = await setup(t, { carrierInbox: true, staff });
   const upload = async (text, name = "weekly.changes.csv") => {
     const response = await fetch(f.url + "carrier-files", {
       method: "POST",
@@ -136,7 +136,14 @@ test("automatic change matching uses the actual endorsement revision, cancellati
   const command = request(hash);
   const result = await f.post("commands", command, 200, manager);
   const batch = result.records[0];
-  assert.equal(result.records.length, 1);
+  assert.deepEqual(
+    result.records.map((r) => r.kind),
+    ["carrierchanges", "carrierwork", "carrierwork", "carrierwork"],
+  );
+  assert.deepEqual(
+    result.records.slice(1).map((r) => r.data.row),
+    [2, 3, 4],
+  );
   const rows = batch.data.rows;
   assert.deepEqual(
     rows.map((r) => r.status),
@@ -159,6 +166,11 @@ test("automatic change matching uses the actual endorsement revision, cancellati
   assert.equal(duplicate.data.rows[0].status, "duplicate");
   const held = await f.run(duplicate.data.sha256, duplicate, decision("hold"));
   assert.equal(held.data.rows[0].status, "held");
+  assert.equal(held.data.rows[0].duplicate, true);
+  const duplicateWork = (
+    await f.repository.list("fixture", "carrierwork", { limit: 20 })
+  ).items.find((w) => w.data.sourceId === held.id);
+  assert.equal(duplicateWork.data.task, "check_duplicate");
   assert.match(held.data.rows[0].issues[0], /already linked/);
   await f.run(held.data.sha256, held, decision("resolve"), 422);
   const repeat = await f.run(hash, batch);
@@ -308,6 +320,11 @@ test("a scheduled endorsement stays pending until applied and a withdrawal reope
   const first = await f.run(hash);
   assert.equal(first.data.rows[0].status, "scheduled");
   assert.equal(first.data.rows[0].recorded.scheduleId, schedule.id);
+  const [scheduled] = (
+    await f.repository.list("fixture", "carrierwork", { limit: 10 })
+  ).items;
+  assert.equal(scheduled.data.task, "check_schedule");
+  assert.equal(scheduled.data.dueDate, future);
   await f.update(schedule, "policyChange.withdraw", {});
   const second = await f.run(hash, first);
   assert.equal(second.data.rows[0].status, "exception");
@@ -492,4 +509,311 @@ test("a partial policy search stops the file and truncated history keeps an othe
   truncated.mock.restore();
   const complete = await f.run(hash, result);
   assert.equal(complete.data.rows[0].status, "matched");
+});
+
+function roster() {
+  return [
+    ["desk", "member"],
+    ["other", "member"],
+    ["lead", "manager"],
+    ["read", "viewer"],
+    ["books", "accountant"],
+    ["gone", "member"],
+  ].map(([id, role]) => ({
+    id,
+    role,
+    name: id,
+    email: id + "@example.test",
+    active: id !== "gone",
+  }));
+}
+const who = (user, role = "member") => ({ "fixture-user": user, role });
+const taskCommand = (work, action, data) => ({
+  id: randomUUID(),
+  action,
+  kind: "carrierwork",
+  recordId: work.id,
+  expectedVersion: work.version,
+  data,
+  reason: "Private assignment rationale",
+});
+async function assignedFixture(t) {
+  const staff = roster();
+  const f = await fixture(t, staff);
+  await f.command(
+    "accounts",
+    { serviceOwnerId: "desk", producerId: "member-1" },
+    f.account,
+  );
+  const policy = await f.issue("FX-702", { producerId: "other" });
+  const hash = await f.upload(
+    csv(item(), item("UNKNOWN-7", "cancellation", day, "CAN-1", "")),
+  );
+  const result = await f.post(
+    "commands",
+    request(hash),
+    200,
+    who("lead", "manager"),
+  );
+  const [batch, work, unknown] = result.records;
+  const read = async (id = work.id) =>
+    f.repository.get("fixture", "carrierwork", id);
+  const list = async (user, role = "member", status = 200, extra = {}) => {
+    const res = await fetch(f.url + "carrier-work", {
+      headers: { ...who(user, role), ...extra },
+    });
+    assert.equal(res.status, status);
+    return (await res.json()).items;
+  };
+  const send = (record, data, status = 200, user = "desk") =>
+    f.post(
+      "commands",
+      taskCommand(record, "carrier.respond", data),
+      status,
+      who(user),
+    );
+  const route = (
+    record,
+    ownerId,
+    dueDate = record.data.dueDate,
+    status = 200,
+  ) =>
+    f.post(
+      "commands",
+      taskCommand(record, "carrier.assign", {
+        ownerId,
+        dueDate,
+        note: "Private manager reason",
+      }),
+      status,
+      who("lead", "manager"),
+    );
+  return {
+    ...f,
+    staff,
+    policy,
+    hash,
+    batch,
+    work,
+    unknown,
+    read,
+    list,
+    route,
+    send,
+  };
+}
+
+test("download exceptions select eligible owners, protect unknown policies and only disclose assigned checks", async (t) => {
+  const f = await assignedFixture(t);
+  const { batch, work, unknown } = f;
+  assert.equal(work.data.ownerId, "desk");
+  assert.equal(work.data.route, "service");
+  assert.equal(work.data.sourceId, batch.id);
+  assert.equal(work.data.link.policyId, f.policy.id);
+  assert.equal(work.data.openedOn, today);
+  assert.ok(work.data.dueDate > today);
+  assert.equal(unknown.data.ownerId, "lead");
+  assert.equal(unknown.data.task, "check_identity");
+  assert.equal(unknown.data.dueDate, today);
+  await f.route(unknown, "desk", today, 422);
+  for (const owner of ["read", "books", "gone", "foreign"])
+    await f.route(work, owner, today, 422);
+  await f.route(work, "other", "2022-01-03", 422);
+  const items = await f.list("desk");
+  assert.deepEqual(items, [
+    {
+      id: work.id,
+      version: work.version,
+      task: "check_endorsement",
+      status: "open",
+      accountId: f.account.id,
+      policyId: f.policy.id,
+      dueDate: work.data.dueDate,
+    },
+  ]);
+  assert.deepEqual(await f.list("other"), []);
+  assert.deepEqual(
+    await f.list("desk", "member", 200, { tenant: "different" }),
+    [],
+  );
+  await f.list("gone", "member", 403);
+  await f.list("books", "accountant", 403);
+  await f.list("read", "viewer", 403);
+  for (const suffix of ["", "/" + work.id, "/" + work.id + "/revisions/1"])
+    assert.equal(
+      (
+        await fetch(f.url + "records/carrierwork" + suffix, {
+          headers: who("desk"),
+        })
+      ).status,
+      403,
+    );
+  for (const action of ["create", "archive", "restore", "update"])
+    await f.post(
+      "commands",
+      taskCommand(work, action, work.data),
+      403,
+      manager,
+    );
+  await f.post(
+    "commands",
+    taskCommand(work, "carrier.assign", {
+      ownerId: "other",
+      dueDate: today,
+      note: "Try",
+    }),
+    403,
+    who("desk"),
+  );
+  await f.send(work, { type: "start" }, 403, "other");
+  await f.send(work, { type: "ready", note: " " }, 400);
+  await f.send(work, { type: "close" }, 400);
+  await f.post(
+    "commands",
+    taskCommand(work, "carrier.respond", { type: "start" }),
+    404,
+    { ...who("desk"), tenant: "other" },
+  );
+});
+
+test("a private staff handoff survives rechecks, cannot clear a hold and closes only on source resolution", async (t) => {
+  const f = await assignedFixture(t);
+  const held = await f.run(f.hash, f.batch, decision("hold"));
+  const current = await f.read();
+  assert.equal(current.data.dueDate, today);
+  await f.route(current, "other", "2099-01-01", 422);
+  const command = taskCommand(current, "carrier.respond", { type: "start" });
+  const started = await f.post("commands", command, 200, who("desk"));
+  const replay = await f.post("commands", command, 200, who("desk"));
+  assert.equal(replay.replayed, true);
+  for (const r of [started, replay]) {
+    assert.deepEqual(r.records, []);
+    assert.deepEqual(r.audit.records, []);
+    assert.equal(r.audit.reason, "");
+    assert.deepEqual(r.audit.details, {});
+  }
+  const working = await f.read();
+  assert.equal(working.data.status, "working");
+  await f.route(current, "other", today, 409);
+  await f.send(working, {
+    type: "help",
+    note: "Need confirmation from reviewer",
+  });
+  const review = await f.read();
+  assert.equal(review.data.status, "review");
+  assert.equal(review.data.response.by, "desk");
+  assert.deepEqual(await f.list("desk"), []);
+  await f.send(review, { type: "start" }, 403);
+  await f.run(f.hash, held, decision("resolve"), 422);
+  const recheck = await f.run(f.hash, held);
+  assert.deepEqual(await f.read(), review);
+  await f.route(review, "other");
+  const transferred = await f.read();
+  assert.equal(transferred.data.route, "manual");
+  assert.equal(transferred.data.response, undefined);
+  assert.equal((await f.list("other")).length, 1);
+  assert.doesNotMatch(
+    JSON.stringify(await f.list("other")),
+    /Private|reason|END-17/,
+  );
+  await f.send(working, { type: "start" }, 403);
+  await f.send(transferred, { type: "start" }, 403);
+  await f.send(
+    transferred,
+    { type: "ready", note: "Checked the record" },
+    200,
+    "other",
+  );
+  await f.endorse(f.policy);
+  const exact = await f.run(f.hash, recheck);
+  assert.equal((await f.read()).data.status, "review");
+  const resolved = await f.run(f.hash, exact, decision("resolve"));
+  const closed = await f.read();
+  assert.equal(closed.data.status, "closed");
+  assert.equal(closed.data.outcome, "matched");
+  await f.route(closed, "desk", today, 409);
+  const audit = await (
+    await fetch(f.url + "audit", { headers: who("desk") })
+  ).text();
+  assert.doesNotMatch(
+    audit,
+    /Private manager reason|Private assignment|Need confirmation|Checked the record|carrierwork/,
+  );
+  const again = await f.run(f.hash, resolved, decision("hold"));
+  assert.equal(again.data.rows[0].status, "held");
+  const reopened = await f.read();
+  assert.equal(reopened.id, closed.id);
+  assert.equal(reopened.data.status, "open");
+  assert.equal(reopened.data.response, undefined);
+  assert.equal(reopened.data.ownerId, "desk");
+  const history = await f.repository.revision(
+    "fixture",
+    "carrierwork",
+    closed.id,
+    review.revision,
+  );
+  assert.equal(history.data.response.note, "Need confirmation from reviewer");
+});
+
+test("inactive owners fall back to a policy producer and concurrent assignments cannot both win", async (t) => {
+  const f = await assignedFixture(t);
+  f.staff.find((m) => m.id === "desk").active = false;
+  await f.list("desk", "member", 403);
+  await f.send(f.work, { type: "start" }, 403);
+  await f.run(f.hash, f.batch);
+  const next = await f.read();
+  assert.equal(next.data.route, "producer");
+  assert.equal(next.data.ownerId, "other");
+  const responses = await Promise.all(
+    ["lead", "member-1"].map((ownerId) =>
+      fetch(f.url + "commands", {
+        method: "POST",
+        headers: {
+          ...who("lead", "manager"),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(
+          taskCommand(next, "carrier.assign", {
+            ownerId,
+            dueDate: today,
+            note: "Transfer",
+          }),
+        ),
+      }),
+    ),
+  );
+  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409]);
+  assert.equal((await f.read()).revision, next.revision + 1);
+});
+
+test("a full change file creates one check per row and paged handoffs exclude earlier returns", async (t) => {
+  const f = await assignedFixture(t);
+  const seen = new Set([f.work.id]);
+  for (const prefix of ["A", "B"]) {
+    const rows = Array.from({ length: 50 }, (_, i) =>
+      item("FX-702", "endorsement", day, prefix + i),
+    );
+    const hash = await f.upload(csv(...rows));
+    const { records } = await f.post("commands", request(hash), 200, manager);
+    assert.equal(records.length, 51);
+    for (const [index, work] of records.slice(1).entries()) {
+      assert.equal(work.data.row, index);
+      assert.equal(work.data.ownerId, "desk");
+      seen.add(work.id);
+    }
+    const recheck = await f.post(
+      "commands",
+      request(hash, records[0]),
+      200,
+      manager,
+    );
+    assert.equal(recheck.records.length, 1);
+  }
+  assert.equal(seen.size, 101);
+  assert.deepEqual(new Set((await f.list("desk")).map((r) => r.id)), seen);
+  await f.send(f.work, { type: "ready", note: "Policy checked" });
+  seen.delete(f.work.id);
+  const remaining = await f.list("desk");
+  assert.equal(remaining.length, 100);
+  assert.deepEqual(new Set(remaining.map((r) => r.id)), seen);
 });

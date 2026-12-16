@@ -169,6 +169,12 @@ function WorkspaceProviders({
 import "./hosted-identity.css";
 import "./connected-app-layout.css";
 
+const DownloadExceptions = dynamic(() =>
+  import("./download-exceptions").then((m) => m.DownloadExceptions),
+);
+const ExceptionHome = dynamic(() =>
+  import("./exception-home").then((m) => m.ExceptionHome),
+);
 const CarrierChanges = dynamic(() =>
   import("./carrier-changes").then((m) => m.CarrierChanges),
 );
@@ -1183,7 +1189,7 @@ export function AgencyWorkspace({
                 saved={saved}
               />
             ) : view === "documents" &&
-              (accountId === "changes" || accountId === "reconcile") &&
+              (accountId === "changes" || accountId === "reconcile" || accountId === "exceptions") &&
               !session.carrierFilesEnabled ? (
               <section>
                 <p role="alert">A manager or administrator can review carrier files when the inbox is enabled.</p>
@@ -1191,6 +1197,19 @@ export function AgencyWorkspace({
                   Back to documents
                 </button>
               </section>
+            ) : view === "documents" &&
+              accountId === "exceptions" &&
+              session.carrierFilesEnabled ? (
+              <DownloadExceptions
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                refresh={refresh}
+                initial={accountTab}
+              />
             ) : view === "documents" &&
               accountId === "changes" &&
               session.carrierFilesEnabled ? (
@@ -1860,6 +1879,9 @@ function HomeView({
             Open settings <ArrowRight size={14} />
           </button>
         </div>
+      )}
+      {(session.carrierFilesEnabled || session.carrierAssignmentsEnabled) && (
+        <ExceptionHome book={book} session={session} open={open} navigate={navigate} />
       )}
       <MyServiceReviews book={book} session={session} navigate={navigate} />
       <MyBindingReviews book={book} session={session} navigate={navigate} />

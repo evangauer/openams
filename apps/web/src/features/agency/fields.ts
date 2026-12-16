@@ -124,6 +124,7 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
     more(f("exposureIds", "Covered exposures", "exposures")),
     moreNotes,
   ],
+  carrierwork: [], // Created and closed by carrier reconciliation.
   carrierchanges: [], // Only reconciled against the verified carrier file.
   downloadreviews: [], // Managers review the verified original in Carrier files.
   marketactivities: [], // Recorded through the opportunity workflow.

@@ -149,6 +149,8 @@ export async function reconcileChanges(
     // A held exact result must still flag an existing reservation. It cannot
     // claim a previously unowned event until the hold has been resolved.
     await reserve(tx, row, `change:${sha256}:${index}`, onHold);
+    // A hold must not turn a duplicate into a delegable policy check.
+    if (onHold && row.status === "duplicate") row.duplicate = true;
     if (onHold) row.status = "held";
     if (row.status === "matched") row.matchedPolicyId = row.policyId;
     if (action?.type === "resolve" && row.status !== "matched")

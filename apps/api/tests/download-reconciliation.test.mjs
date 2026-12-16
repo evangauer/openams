@@ -286,6 +286,21 @@ test("a held difference requires a dated follow-up, blocks issue and needs docum
     facts: variant,
     followUpOn: today,
   });
+  const [assignment] = (
+    await f.repository.list("fixture", "carrierwork", { limit: 10 })
+  ).items;
+  assert.equal(assignment.data.category, "new_business");
+  assert.equal(assignment.data.ownerId, d.data.producerId);
+  assert.equal(assignment.data.dueDate, today);
+  assert.equal(assignment.data.sourceId, held.data.binding.download.reviewId);
+  const progress = await f.post(
+    "commands",
+    record(assignment, "carrier.respond", {
+      type: "ready",
+      note: "Compare the issued declarations",
+    }),
+  );
+  assert.deepEqual(progress.records, []);
   await f.write(p, "policy.issue", issue, 409);
   await f.bind(
     held,
@@ -305,6 +320,13 @@ test("a held difference requires a dated follow-up, blocks issue and needs docum
     facts: variant,
     resolution: "Corrected draft after authorization",
   });
+  const closed = await f.repository.get(
+    "fixture",
+    "carrierwork",
+    assignment.id,
+  );
+  assert.equal(closed.data.status, "closed");
+  assert.equal(closed.data.outcome, "cleared");
   const issued = await f.write(changed, "policy.issue", issue);
   assert.equal(issued.data.premiumCents, variant.premiumCents);
   assert.equal((await f.bind(cleared, reconcile(issued))).data.stage, "won");
@@ -415,6 +437,10 @@ test("withdrawal corrects a wrong draft selection without freeing an issued tran
     422,
   );
   const canceled = await f.next(held, withdrawal);
+  const [released] = (
+    await f.repository.list("fixture", "carrierwork", { limit: 10 })
+  ).items;
+  assert.equal(released.data.outcome, "released");
   const corrected = await f.next(canceled, {
     ...key(second),
     facts: { ...facts, effectiveDate: second.data.effectiveDate },
@@ -484,4 +510,66 @@ test("a transaction cannot be claimed twice, even by separate simultaneous propo
       .length,
     1,
   );
+});
+
+test("missing or conflicting issuance identities stay with management and replacement evidence needs a fresh check", async (t) => {
+  const f = await fixture(t);
+  const hold = { status: "held", followUpOn: today };
+  const read = async () =>
+    (await f.repository.list("fixture", "carrierwork", { limit: 10 })).items[0];
+  let deal = f.d;
+  for (const change of [
+    { carrier: "" },
+    { line: "Equipment" },
+    { carrier: "Fixture West" },
+  ]) {
+    deal = await f.next(deal, { ...hold, facts: { ...facts, ...change } });
+    const task = await read();
+    assert.equal(task.data.link, null);
+    assert.equal(task.data.task, "check_identity");
+    // The fixture roster contains only a member. No eligible fallback exists.
+    assert.equal(task.data.ownerId, null);
+    assert.equal(task.data.route, "unassigned");
+    await f.post(
+      "commands",
+      record(task, "carrier.assign", {
+        ownerId: "member-1",
+        dueDate: today,
+        note: "Check policy",
+      }),
+      422,
+      manager,
+    );
+  }
+  deal = await f.next(deal, hold);
+  const task = await read();
+  assert.equal(task.data.ownerId, "member-1");
+  assert.equal(task.data.task, "check_terms");
+  await f.post(
+    "commands",
+    record(task, "carrier.respond", {
+      type: "ready",
+      note: "Verified the original",
+    }),
+  );
+  const reply = await read();
+  assert.equal(reply.data.status, "review");
+  deal = await f.next(deal, hold);
+  assert.equal((await read()).version, reply.version);
+  await f.next(deal, {
+    ...hold,
+    sha256: await f.upload(synthetic()),
+    resolution: "Received corrected transaction",
+  });
+  const replacement = await read();
+  assert.equal(replacement.id, task.id);
+  assert.equal(replacement.data.status, "open");
+  assert.equal(replacement.data.response, undefined);
+  const history = await f.repository.revision(
+    "fixture",
+    "carrierwork",
+    task.id,
+    reply.revision,
+  );
+  assert.equal(history.data.response.note, "Verified the original");
 });

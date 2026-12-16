@@ -23,6 +23,7 @@ import {
   reconcileChanges,
   type ChangeFile,
 } from "./carrier-reconciliation.js";
+import { assignCarrierWork, respondCarrierWork, syncCarrierWork } from "./carrier-work.js";
 import { applyBinding, guardBinding } from "./binding.js";
 import {
   amsBasisPoints,
@@ -38,6 +39,8 @@ import {
   AmsSignedCents,
   AmsId,
   AmsMarketActionSchema,
+  carrierHandoff,
+  carrierResponse,
   reconcileChangesInput,
   AmsDownloadReviewInputSchema,
   type AmsDownloadReviewInput,
@@ -111,6 +114,7 @@ const immutableKinds: AmsKind[] = [
   "reminders",
   "correspondence",
   "formsubmissions",
+  "carrierwork",
   "carrierchanges",
   "downloadreviews",
   "marketactivities",
@@ -174,6 +178,7 @@ const text = z.string().trim().min(1).max(2000);
 export interface AmsServiceDependencies {
   repository: AmsRepository;
   members: (tenantId: string) => Promise<AmsMember[]>;
+  carrierWorkEnabled?: (tenantId: string) => boolean;
   changeFile?: (actor: AmsActor, sha256: string) => Promise<ChangeFile>;
   downloadNumber?: (
     actor: AmsActor,
@@ -382,7 +387,13 @@ export class AmsService {
   ): Promise<AmsCommandResult> {
     const command = parseAms(AmsCommandSchema, input);
     let changes: Awaited<ReturnType<typeof prepareChanges>> | undefined;
-    if (command.action === "carrier.reconcile") {
+    const assignment = command.action === "carrier.assign";
+    const response = command.action === "carrier.respond";
+    if (assignment || response) {
+      if (command.kind !== "carrierwork" || !this.deps.carrierWorkEnabled?.(actor.tenantId) ||
+          (assignment ? !amsCanRead(actor.role, "carrierwork") : actor.role !== "member"))
+        throw new AmsError(403, "permission_denied", "You cannot update this download assignment.");
+    } else if (command.action === "carrier.reconcile") {
       if (
         command.kind !== "carrierchanges" ||
         !this.deps.changeFile ||
@@ -583,6 +594,8 @@ export class AmsService {
         for (const field of ["ownerId", "producerId", "serviceOwnerId"])
           if (
             kind !== "reminders" &&
+            // Closed exceptions retain former owners. Routing validates new assignments.
+            kind !== "carrierwork" &&
             // A lost opportunity retains its original producer after reassignment.
             !(
               kind === "opportunities" &&
@@ -1143,6 +1156,9 @@ export class AmsService {
             "record_required",
             "Select the record to change.",
           );
+        // Former assignees must not learn whether the manager has edited the case.
+        if (response && (original as AmsRecord<"carrierwork">).data.ownerId !== actor.userId)
+          throw new AmsError(403, "permission_denied", "This assignment is no longer available to you.");
         if (!command.expectedVersion)
           throw new AmsError(
             428,
@@ -1175,7 +1191,14 @@ export class AmsService {
         return command.reason;
       };
 
-      if (changes) {
+      const work = { ...servicing, defaultOwnerId: workspace?.data.defaultOwnerId };
+      if ((assignment || response) && original?.kind === "carrierwork") {
+        const record = original as AmsRecord<"carrierwork">;
+        const data = assignment
+          ? assignCarrierWork(work, record.data, parseAms(carrierHandoff, command.data))
+          : respondCarrierWork(work, record, parseAms(carrierResponse, command.data), now);
+        await save("carrierwork", data, record);
+      } else if (changes) {
         const id = "changes_" + digest(changes.input.sha256);
         const prior = await tx.get("carrierchanges", id);
         if (prior?.id !== command.recordId || prior?.version !== command.expectedVersion)
@@ -1183,7 +1206,8 @@ export class AmsService {
         const batch = await reconcileChanges(
           tx, changes, prior, businessDate, now, actor.userId,
         );
-        await save("carrierchanges", batch, prior ?? undefined, { id });
+        const checked = await save("carrierchanges", batch, prior ?? undefined, { id });
+        await syncCarrierWork(work, save, checked);
       } else if (
         command.action === "workspace.configure" &&
         command.kind === "workspace"
@@ -2303,7 +2327,7 @@ export class AmsService {
           download.number,
           account.data.legalName || account.data.name,
         );
-        await save(
+        const checked = await save(
           "downloadreviews",
           result.review,
           result.previous ?? undefined,
@@ -2314,6 +2338,7 @@ export class AmsService {
           { ...deal.data, binding: result.binding },
           deal,
         );
+        await syncCarrierWork(work, save, checked, result.assignment);
       } else if (
         command.action === "opportunity.binding" &&
         original?.kind === "opportunities"
@@ -4076,8 +4101,8 @@ export class AmsService {
         accountId: accountOf(records[0]),
         accountIds: [...accountIds],
         // Download evidence belongs only in the restricted review revision.
-        reason: download || changes ? "" : command.reason,
-        details: changes
+        reason: download || changes || assignment || response ? "" : command.reason,
+        details: assignment || response ? {} : changes
           ? { action: changes.input.decision?.type ?? "scan" }
           : download
             ? { status: download.input.status, policyId: download.input.policyId }
@@ -4092,7 +4117,11 @@ export class AmsService {
         })),
       };
       tx.audit(audit);
-      const result = { records, audit };
+      // A staff receipt and any idempotent replay must never include the
+      // manager-only case, even in the response to a successful command.
+      const result = response
+        ? { records: [], audit: { ...audit, records: [] } }
+        : { records, audit };
       tx.saveReceipt(command.id, {
         actorId: actor.userId,
         hash: fingerprint,

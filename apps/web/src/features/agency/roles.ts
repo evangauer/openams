@@ -15,7 +15,7 @@ export const ROLE_GUIDE: Record<AmsRole, { label: string; summary: string }> = {
   },
   member: {
     label: "Member",
-    summary: "Handles day-to-day service work on accounts.",
+    summary: "Handles account service and assigned policy checks. Carrier files and review notes stay with managers and administrators.",
   },
   accountant: {
     label: "Accountant",

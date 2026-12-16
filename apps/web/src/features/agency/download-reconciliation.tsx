@@ -103,6 +103,12 @@ function Queue({ props, rows }: { props: Props; rows: Placement[] }) {
           >
             Endorsements &amp; cancellations
           </button>
+          <button
+            className="agency-button primary"
+            onClick={() => navigate("documents/exceptions")}
+          >
+            Download exceptions
+          </button>
           <Picker props={props} />
         </div>
       </header>

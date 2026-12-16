@@ -97,6 +97,18 @@ ordinary audit entry excludes the file digest, change details and review notes.
 Upload keys cannot run a reconciliation. The source, policy and file-level
 review status are independent of the reconciliation.
 
+[Download exceptions](carrier-files.md#manage-download-exceptions) use a
+restricted `carrierwork` record keyed by source kind, review ID and row.
+Reconciliation writes the review and its assignment revisions in the same
+agency transaction. The source controls closure and reopening. Only managers
+and administrators can read full records and revisions or use `carrier.assign`.
+An active member can use `GET /ams/carrier-work` to list their own open policy
+checks. The server returns only the assignment ID and version, status, account
+and policy IDs, check type and deadline. `carrier.respond` verifies the current
+assignee and version. Its response and stored replay omit the case and the audit
+record references. Notes stay in restricted revisions. The dashboard derives
+overdue status from the agency calendar without a scheduled job.
+
 ## Not built yet
 
 - Outbound invitation email (invitations are recorded; the inviter tells the person)

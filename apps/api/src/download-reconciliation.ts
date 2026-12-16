@@ -94,7 +94,7 @@ export async function reviewDownload(
       followUpOn: null,
       resolution: input.resolution,
     };
-    return { id, previous, review, binding };
+    return { id, previous, review, binding, assignment: undefined };
   }
   if (
     p.data.number !== number ||
@@ -175,7 +175,24 @@ export async function reviewDownload(
     number,
     differences: result.differences,
   };
-  return { id, previous, review, binding: { ...b, download: link } };
+  // A manager may hold an incomplete comparison. Delegate a policy check
+  // only when the proposal, selected term and reported identity all agree.
+  const verified = result.rows
+    .filter(({ key }) => key === "carrier" || key === "line")
+    .every((r) => !r.missing && !r.termDifference && !r.proposalDifference);
+  const assignment = {
+    policyId: verified ? p.id : undefined,
+    producerId: d.producerId,
+    replaced:
+      !!current && (!sameSource || digest(old.facts) !== digest(input.facts)),
+  };
+  return {
+    id,
+    previous,
+    review,
+    binding: { ...b, download: link },
+    assignment,
+  };
 }
 
 // A hold belongs to the term as well as the proposal. Enforce it even on

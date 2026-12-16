@@ -364,6 +364,12 @@ export function CarrierChanges(props: Props) {
                 <RefreshCw size={15} /> Refresh files
               </button>
             )}
+            <button
+              className="agency-button"
+              onClick={() => navigate("documents/exceptions")}
+            >
+              Download exceptions
+            </button>
             {picker}
           </div>
         )}
