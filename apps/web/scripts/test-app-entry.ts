@@ -454,6 +454,23 @@ test("any app registered with entryLinks can be opened by a link, and only it ge
   assert.equal(new URL(location.href).hash, "#app/quoting");
 });
 
+test("desktop and mobile sign-in lists keep each product with its mark and description", () => {
+  const welcomeApps = signInApps([sampleApp, { ...sampleApp, id: "assistant", label: "Scout", icon: "sparkles" }], JSON.stringify([
+    { id: sampleApp.id, brandName: "Find Independent Insurance", lettering: "dm-serif-display", summary: "Old directory copy" },
+    { id: "assistant", lettering: "dm-sans", summary: "Old assistant copy" },
+  ]));
+  const page = renderToStaticMarkup(createElement(SignInForm, { suggestion: null, signup: "open", welcomeApps }));
+  const lists = [...page.matchAll(/<ul class="auth-products">(.*?)<\/ul>/g)];
+  assert.equal(lists.length, 2);
+  for (const [, list] of lists) {
+    const rows = [...list.matchAll(/<li>(.*?)<\/li>/g)].map(match => match[1]);
+    assert.equal(rows.length, 3);
+    assert.match(rows[0], /alt="OpenAMS".*<span>Agency management system<\/span>$/);
+    assert.match(rows[1], /data-lettering="dm-sans".*lucide-sparkles.*>Scout<\/span><\/strong><span>Your agency’s AI assistant<\/span>$/);
+    assert.match(rows[2], /data-lettering="dm-serif-display".*lucide-store.*>Find Independent Insurance<\/span><\/strong><span>Free listing &amp; quote requests<\/span>$/);
+  }
+});
+
 test("a welcome message follows only a registered entry and never grants access", () => {
   const copy = { id: sampleApp.id, summary: "Profiles and contacts", title: "Open your directory", lead: "Use your directory email." };
   const entries = signInApps([sampleApp], JSON.stringify([copy]));

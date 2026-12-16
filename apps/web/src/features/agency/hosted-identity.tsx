@@ -86,16 +86,24 @@ function OpenAmsLogo({ dark = false }: { dark?: boolean }) {
 }
 
 function SignInProducts({ apps, dark = false }: { apps: SignInApp[]; dark?: boolean }) {
-  const product = (app: SignInApp) => (
-    <li key={app.id}>
-      <ProductName app={app} dark={dark} />
-      <span>{app.summary}</span>
-    </li>
-  );
+  const products = apps.map(app => {
+    switch (app.brandName ?? app.label) {
+      case "Scout":
+        return { app, order: 0, summary: "Your agency’s AI assistant" };
+      case "Find Independent Insurance":
+        return { app, order: 1, summary: "Free listing & quote requests" };
+      default:
+        return { app, order: 2, summary: app.summary };
+    }
+  });
   return <ul className="auth-products">
-    {apps[0] && product(apps[0])}
-    <li><OpenAmsLogo dark={dark} /><span>Clients and policies</span></li>
-    {apps[1] && product(apps[1])}
+    <li><OpenAmsLogo dark={dark} /><span>Agency management system</span></li>
+    {products.sort((a, b) => a.order - b.order).map(({ app, summary }) => (
+      <li key={app.id}>
+        <ProductName app={app} dark={dark} />
+        <span>{summary}</span>
+      </li>
+    ))}
   </ul>;
 }
 
