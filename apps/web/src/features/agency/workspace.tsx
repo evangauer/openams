@@ -2,6 +2,9 @@
 
 import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
+import dynamic from "next/dynamic";
+import { MyServiceReviews } from "./servicing-queue";
+import { servicingPath } from "./servicing-model";
 import { MyBindingReviews, Opportunities } from "./opportunities";
 import { MyMarketFollowUps } from "./market-queue";
 import { DetailValue, RecordRevisions } from "./record-revisions";
@@ -162,6 +165,8 @@ function WorkspaceProviders({
 }
 import "./hosted-identity.css";
 import "./connected-app-layout.css";
+
+const Servicing = dynamic(() => import("./servicing").then((m) => m.Servicing));
 
 type View =
   | AmsKind
@@ -1165,6 +1170,17 @@ export function AgencyWorkspace({
                 create={setIntent}
                 saved={saved}
               />
+            ) : view === "services" && accountId === "postbind" ? (
+              <Servicing
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                edit={setIntent}
+                policyId={accountTab}
+              />
             ) : view === "opportunities" ? (
               <Opportunities key={routePath} book={book} session={session} saved={saved}
                 navigate={navigate} open={openRecord} route={accountId} sourceId={accountTab} />
@@ -1308,7 +1324,17 @@ export function AgencyWorkspace({
                               ? "Agency-bill invoicing and a traceable record of receipts and remittances."
                               : `Manage your agency’s ${activeKind ? titles[activeKind].toLowerCase() : ""}.`
                     }
-                  />
+                  >
+                    {(activeKind === "services" ||
+                      activeKind === "policies") && (
+                      <button
+                        className="agency-button"
+                        onClick={() => navigate(servicingPath())}
+                      >
+                        <ClipboardList size={16} /> Post-bind servicing
+                      </button>
+                    )}
+                  </PageHeader>
                 )}
                 {financeKinds.includes(activeKind!) && !accountId && (
                   <div className="agency-tabs" aria-label="Financial sections">
@@ -1459,6 +1485,7 @@ export function AgencyWorkspace({
         {selected && (
           <RecordDetail
             key={`${selected.kind}:${selected.id}`}
+            navigate={navigate}
             drawer={view === "accounts" && Boolean(account)}
             record={selected}
             book={book}
@@ -1748,6 +1775,7 @@ function HomeView({
           </button>
         </div>
       )}
+      <MyServiceReviews book={book} session={session} navigate={navigate} />
       <MyBindingReviews book={book} session={session} navigate={navigate} />
       <MyMarketFollowUps book={book} session={session} navigate={navigate} />
       <ReminderQueue book={book} session={session} saved={saved} open={open} />
@@ -2205,6 +2233,7 @@ function editable(record: AmsRecord, session: AgencySession) {
   );
 }
 function RecordDetail({
+  navigate,
   drawer = false,
   record,
   book,
@@ -2214,6 +2243,7 @@ function RecordDetail({
   saved,
   open,
 }: {
+  navigate: (path: string) => void;
   drawer?: boolean;
   record: AmsRecord;
   book: Book;
@@ -2235,8 +2265,9 @@ function RecordDetail({
   );
   const archivedAccount =
     record.kind !== "accounts" && relatedAccount?.archivedAt;
+  const tracked = record.kind === "services" && !!dataOf(record).postBind;
   const writable =
-    session.writableKinds.includes(record.kind) && !archivedAccount;
+    session.writableKinds.includes(record.kind) && !archivedAccount && !tracked;
   const d = dataOf(record);
   const actions = writable
     ? recordActions(record, session).filter(
@@ -2257,6 +2288,7 @@ function RecordDetail({
         "storageKey",
         "sha256",
         "policySnapshots",
+        "postBind",
         "reinstatements",
         "preparation",
         "baseVersion",
@@ -2388,6 +2420,26 @@ function RecordDetail({
         )}
 
         <div className="agency-detail-actions">
+          {!archivedAccount &&
+            !record.archivedAt &&
+            (tracked ||
+              (record.kind === "policies" && d.status !== "draft") ||
+              (record.kind === "policychanges" && !!d.serviceId)) && (
+              <button
+                className="agency-button"
+                onClick={() =>
+                  navigate(
+                    servicingPath(
+                      record.kind === "policies"
+                        ? record.id
+                        : String(d.policyId),
+                    ),
+                  )
+                }
+              >
+                Post-bind servicing
+              </button>
+            )}
           {writable &&
             record.kind === "services" &&
             d.type === "certificate" &&

@@ -1,5 +1,6 @@
 "use client";
 
+import { servicingPath } from "./servicing-model";
 import { useState } from "react";
 import {
   AmsOpportunityFollowUpSchema,
@@ -214,6 +215,7 @@ export function OutcomeHistory({
   task,
   open,
   session,
+  navigate,
   close,
 }: Props & { close: () => void }) {
   const d = record.data;
@@ -237,6 +239,15 @@ export function OutcomeHistory({
           }}
         >
           Open policy {policy.data.number} · {policy.data.carrier}
+        </button>
+      )}
+      {policy && (
+        <button
+          type="button"
+          className="op-link"
+          onClick={() => navigate(servicingPath(policy.id))}
+        >
+          Post-bind servicing
         </button>
       )}
       {plan?.mode === "do_not_contact" ? (

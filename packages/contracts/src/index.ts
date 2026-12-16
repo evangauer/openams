@@ -370,6 +370,7 @@ export const AmsEndorsementChangeSchema = z
   .strict();
 export const AmsPolicyChangeSchema = z
   .object({
+    serviceId: AmsId.optional(),
     accountId: AmsId,
     policyId: AmsId,
     name: AmsText,
@@ -1042,8 +1043,180 @@ export const AmsNoteSchema = z
     occurredAt: z.string().datetime(),
   })
   .strict();
+// Service work belongs to the issued term. External events must be recorded
+// separately from plans, and through the dedicated commands below.
+const serviceAssignment = {
+  ownerId: AmsId,
+  dueDate: AmsDate,
+};
+const requestDetails = {
+  requestedBy: AmsText,
+  receivedOn: AmsDate,
+  effectiveDate: AmsDate,
+  reference: AmsText,
+};
+const serviceLink = z
+  .object({ id: AmsId, version: submissionVersion })
+  .strict();
+const serviceEvidence = {
+  occurredOn: AmsDate,
+  reference: AmsText,
+};
+const serviceHandOff = {
+  ...serviceEvidence,
+  recipient: AmsText,
+  method: z.enum(["email", "portal", "mail", "in_person", "other"]),
+};
+const serviceCopy = z.discriminatedUnion("source", [
+  z
+    .object({
+      source: z.literal("document"),
+      documentId: AmsId,
+      sha256: submissionVersion,
+    })
+    .strict(),
+  z.object({ source: z.literal("external"), reference: AmsText }).strict(),
+]);
+const serviceProof = {
+  ...serviceEvidence,
+  confirmed: z.literal(true),
+};
+export const AmsPolicyServiceSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("delivery"),
+      ...serviceAssignment,
+      previous: serviceLink.optional(),
+      prerequisites: z.array(serviceLink).max(10).default([]),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("requirement"),
+      ...serviceAssignment,
+      title: AmsText,
+      details: note,
+      blocks: serviceLink.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("endorsement"),
+      ...serviceAssignment,
+      ...requestDetails,
+      change: bindingText,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("renewal"),
+      ...serviceAssignment,
+      nextAction: AmsText,
+      notes: note,
+    })
+    .strict(),
+]);
+export const AmsServiceProgressSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("followUp"),
+      ...serviceAssignment,
+      status: z.enum(["open", "in_progress", "waiting"]),
+      nextAction: AmsText,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("submit"),
+      ...serviceHandOff,
+      confirmed: z.literal(true),
+      followUpOn: AmsDate,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("deliver"),
+      ...serviceHandOff,
+      confirmed: z.literal(true),
+      copy: serviceCopy,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("resolve"),
+      ...serviceProof,
+      outcome: z.enum([
+        "satisfied",
+        "waived",
+        "declined",
+        "withdrawn",
+        "not_required",
+      ]),
+      explanation: bindingText,
+    })
+    .strict(),
+]);
+export const AmsServiceUpdateSchema = z
+  .object({
+    policyVersion: submissionVersion,
+    event: AmsServiceProgressSchema,
+  })
+  .strict();
+export const AmsLinkedEndorsementSchema = AmsEndorsementChangeSchema.extend({
+  serviceRequest: serviceLink
+    .extend({
+      reviewed: z.literal(true),
+      discrepancy: optionalText,
+    })
+    .optional(),
+});
+const postBind = z
+  .object({
+    kind: z.enum(["delivery", "requirement", "endorsement"]),
+    openedRevision: z.number().int().positive(),
+    nextAction: AmsText,
+    previousId: AmsId.optional(),
+    blockingIds: z.array(AmsId).max(50).optional(),
+    blocksId: AmsId.optional(),
+    request: z.object(requestDetails).strict().optional(),
+    submitted: bindingStamp.extend(serviceHandOff).optional(),
+    issuance: bindingStamp
+      .extend({
+        reference: AmsText,
+        effectiveDate: AmsDate,
+        premiumDeltaCents: AmsSignedCents,
+        discrepancy: optionalText,
+        scheduledId: AmsId.optional(),
+        appliedRevision: z.number().int().positive().optional(),
+      })
+      .optional(),
+    closure: bindingStamp
+      .extend({
+        ...serviceEvidence,
+        policyRevision: z.number().int().positive(),
+        policyVersion: submissionVersion,
+        outcome: z.enum([
+          "delivered",
+          "satisfied",
+          "waived",
+          "declined",
+          "withdrawn",
+          "not_required",
+        ]),
+        recipient: AmsText.optional(),
+        method: serviceHandOff.method.optional(),
+        copy: serviceCopy.optional(),
+      })
+      .optional(),
+  })
+  .strict();
+export type AmsPostBind = z.infer<typeof postBind>;
+export type AmsPolicyService = z.infer<typeof AmsPolicyServiceSchema>;
+export type AmsServiceProgress = z.infer<typeof AmsServiceProgressSchema>;
+
 export const AmsServiceSchema = z
   .object({
+    postBind: postBind.optional(),
     accountId: AmsId,
     policyId: reference,
     type: z.enum([
@@ -1576,6 +1749,8 @@ export const AmsCommandSchema = z
       "account.consolidate",
       "account.undoConsolidation",
       "policy.issue",
+      "policy.service",
+      "service.progress",
       "policy.endorse",
       "policy.cancel",
       "policy.reinstate",

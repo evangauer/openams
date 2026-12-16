@@ -1,5 +1,6 @@
 "use client";
 
+import { servicingPath } from "./servicing-model";
 import { useState } from "react";
 import { Check as Tick } from "lucide-react";
 import type { AmsBindingAction } from "@openams/contracts";
@@ -177,6 +178,17 @@ export function BindingDialog({
                           ? "Request recorded · Awaiting written confirmation"
                           : "Client choice recorded · No request recorded"}
                 </p>
+                {b.reconciliation && (
+                  <button
+                    type="button"
+                    className="agency-button primary"
+                    onClick={() =>
+                      navigate(servicingPath(b.reconciliation?.policyId))
+                    }
+                  >
+                    Post-bind servicing
+                  </button>
+                )}
               </div>
             )}
             {mode !== "select" && mode !== "stop" && editable && active && (

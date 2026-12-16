@@ -411,6 +411,8 @@ export const actionLabels: Record<string, string> = {
   "policy.withdrawNonrenewal": "Withdraw nonrenewal notice",
   "commission.adjust": "Create linked adjustment",
   "journal.reverseCommission": "Reverse commission receipt",
+  "policy.service": "Start policy servicing",
+  "service.progress": "Record service activity",
   "policy.issue": "Record issued policy",
   "policy.endorse": "Record endorsement",
   "policy.cancel": "Record cancellation",

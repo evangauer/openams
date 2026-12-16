@@ -194,6 +194,68 @@ The pipeline's win rate is wins divided by wins plus losses for the selected acc
 search, year and producer. Open opportunities and carrier declines are excluded.
 New business does not affect renewal retention.
 
+## Service an issued policy
+
+Open **Post-bind servicing** from a win, **Service requests** or **Policy terms**.
+**New wins** shows current and upcoming issued terms that still need a delivery
+plan. For an existing policy without an opportunity, find it under **Policy terms**.
+Search by account, line, carrier or policy number. Use **Due now** with
+**Assigned to me** to work your list. **My day** also links to your due reviews.
+
+### Deliver the policy
+
+1. Choose **Plan policy delivery**. Check the owner and due date. The account’s
+   service owner is suggested first, followed by the producer if available.
+   Select any existing requirements that must be cleared before delivery.
+2. Use **Add requirement** for each outstanding item. Give it an owner, date
+   and instructions. To hold an open delivery, check **Require clearance before
+   this policy delivery**. Independent items can stay open after delivery.
+3. **Update follow-up** changes the next action, owner, status and date.
+   **Resolve requirement** records satisfaction or an authorized waiver with
+   a date, evidence reference and explanation. Clear each hold before recording
+   delivery or a delivery exemption.
+4. Check the issued term and any revision warning. **File policy or endorsement**
+   lets you upload the original under the correct document category. Open
+   **Record delivery** to review the copyable draft. Copying leaves the work open.
+   Check recipients, wording and attachments and deliver outside OpenAMS.
+5. After delivery, select the exact filed copy or identify the copy held
+   elsewhere. Record the recipient, method, date and receipt reference and
+   confirm the event. A filed copy retains its SHA-256 in the record. If no
+   delivery is needed, document the authority under **Delivery not required**.
+   **Completed work** retains the outcome when you plan another delivery.
+
+### Track a change through issuance
+
+Choose **Log endorsement request** and record who asked, when, the requested
+effective date, instructions and source reference. The change description appears
+in the carrier draft. Keep internal comments out of that field. After sending
+the request externally, choose **Record sent request** and set the follow-up date.
+A withdrawal or carrier decline needs an explanation and evidence.
+
+Compare the written response against the instructions before choosing **Record
+carrier endorsement**. Enter the carrier reference, effective date and premium
+change. Explain any date difference. Leave **Update recorded coverages** unchecked
+for a premium-only change. If selected, supply the entire replacement list.
+
+The policy action records an effective change and calculates any expected
+commission. A future change stays scheduled until staff apply it on or after
+its effective date. Review against the latest policy if it changed. Withdrawing
+the scheduled change returns the request for follow-up. Once applied, record
+delivery of the endorsement separately. Logging or sending a request alone
+leaves the policy unchanged.
+
+### Start renewal preparation
+
+Open the linked renewal if one exists. Otherwise choose **Start renewal review**
+and check the owner, date and next action. The suggested date is 90 days before
+expiration, or today if the review window has started. Edit the snapshot of
+premium, coverage details, linked exposures, claims on file, open service items
+and scheduled changes. Verify loss history and current exposures independently.
+Continue in **Renewals**. Starting a review creates no replacement term.
+
+All communication in these steps is external. OpenAMS prepares text and records
+staff-confirmed events. It does not send a message or request coverage.
+
 ## Try it locally
 
 In a fresh fictional demo, open **Taproom expansion** to prepare an application
@@ -207,3 +269,10 @@ Choose **Schedule follow-up** for tomorrow. Check that the row moves to
 then reopen the opportunity to check the comparison and the two history entries.
 The demo's filed intake path also works from the example forms. No external
 credentials are required.
+
+For a servicing rehearsal, open an issued demo term in **Post-bind servicing**.
+Plan delivery, add a fictional signed schedule as a blocking requirement and
+check that both delivery actions are disabled. Resolve it with a fictional
+reference and review the delivery draft. Start a renewal review and confirm
+the same term appears in **Renewals**. No contact with any outside party is
+needed.

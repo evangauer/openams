@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import {
+  startService,
+  progressService,
+  checkEndorsement,
+  awaitingDelivery,
+  scheduleResult,
+  reviewId,
+} from "./policy-servicing.js";
 import { applyBinding, guardBinding } from "./binding.js";
 import {
   amsBasisPoints,
@@ -16,7 +24,9 @@ import {
   AmsId,
   AmsMarketActionSchema,
   AmsBindingActionSchema,
-  AmsEndorsementChangeSchema,
+  AmsLinkedEndorsementSchema,
+  AmsPolicyServiceSchema,
+  AmsServiceUpdateSchema,
   AmsCertificatePreparationSchema,
   AmsCertificateDeliverySchema,
   AmsFormFilingSchema,
@@ -781,6 +791,23 @@ export class AmsService {
             "Keep each record under 128 KB; attach supporting files as documents.",
           );
         const id = previous?.id ?? options.id ?? createId();
+        if (
+          kind === "services" &&
+          ((data as AmsData<"services">).postBind ||
+            (previous?.data as AmsData<"services"> | undefined)?.postBind) &&
+          ![
+            "policy.service",
+            "service.progress",
+            "policy.endorse",
+            "policyChange.apply",
+            "policyChange.withdraw",
+          ].includes(command.action)
+        )
+          throw new AmsError(
+            409,
+            "servicing_required",
+            "Use post-bind servicing to preserve the policy, evidence and outcome.",
+          );
         if (kind === "opportunities") {
           const prior = (previous as AmsRecord<"opportunities"> | undefined)
             ?.data.applicationDrafts;
@@ -1057,6 +1084,14 @@ export class AmsService {
             "Someone changed this record. Refresh it and review your changes before saving again.",
           );
       }
+      const servicing = {
+        tx,
+        today: businessDate,
+        by: actor.userId,
+        at: now,
+        members,
+        sameAccount,
+      };
       const reason = () => {
         if (!command.reason.trim())
           throw new AmsError(
@@ -1605,6 +1640,71 @@ export class AmsService {
           archivedAt: command.action === "archive" ? now : null,
         });
       } else if (
+        command.action === "policy.service" &&
+        original?.kind === "policies"
+      ) {
+        const input = parseAms(AmsPolicyServiceSchema, command.data);
+        const result = await startService(
+          servicing,
+          original as AmsRecord<"policies">,
+          input,
+        );
+        const created = await save(
+          result.kind,
+          result.data,
+          undefined,
+          result.id ? { id: result.id } : {},
+        );
+        for (const item of result.requirements || []) {
+          await save(
+            "services",
+            {
+              ...item.data,
+              postBind: { ...item.data.postBind!, blocksId: created.id },
+            },
+            item,
+          );
+        }
+        if (result.parent) {
+          const parent = result.parent;
+          const work = parent.data.postBind!;
+          await save(
+            "services",
+            {
+              ...parent.data,
+              postBind: {
+                ...work,
+                blockingIds: [...(work.blockingIds || []), created.id],
+              },
+            },
+            parent,
+          );
+        }
+      } else if (
+        command.action === "service.progress" &&
+        original?.kind === "services"
+      ) {
+        const service = original as AmsRecord<"services">;
+        if (!service.data.postBind || !service.data.policyId)
+          throw new AmsError(
+            409,
+            "servicing_required",
+            "Choose a post-bind request.",
+          );
+        const { policyVersion, event } = parseAms(
+          AmsServiceUpdateSchema,
+          command.data,
+        );
+        const term = await requireRecord("policies", service.data.policyId);
+        const next = await progressService(
+          servicing,
+          service,
+          term,
+          policyVersion,
+          event,
+        );
+        await save("services", next, service);
+      } else if (
         command.action.startsWith("policy.") &&
         original?.kind === "policies"
       ) {
@@ -1643,7 +1743,9 @@ export class AmsService {
               "invalid_policy_state",
               "Only an active policy can be endorsed.",
             );
-          const change = parseAms(AmsEndorsementChangeSchema, command.data);
+          const input = parseAms(AmsLinkedEndorsementSchema, command.data);
+          const linked = await checkEndorsement(servicing, policy, input);
+          const { serviceRequest, ...change } = input;
           if (
             change.effectiveDate < policy.data.effectiveDate ||
             change.effectiveDate >= policy.data.expirationDate
@@ -1686,16 +1788,28 @@ export class AmsService {
                   "The endorsement evidence must belong to this account.",
                 );
             }
-            await save("policychanges", {
+            const scheduled = await save("policychanges", {
+              ...(serviceRequest && { serviceId: serviceRequest.id }),
               accountId: policy.data.accountId,
               policyId: policy.id,
               name: `${policy.data.number} · endorsement ${change.effectiveDate}`,
               baseVersion: policy.version,
               change,
             });
+            if (linked)
+              await save(
+                "services",
+                awaitingDelivery(
+                  linked.service,
+                  linked.work,
+                  { ...linked.issuance, scheduledId: scheduled.id },
+                  businessDate,
+                ),
+                linked.service,
+              );
           } else {
             reason();
-            await save(
+            const endorsed = await save(
               "policies",
               {
                 ...policy.data,
@@ -1709,6 +1823,17 @@ export class AmsService {
               },
               policy,
             );
+            if (linked)
+              await save(
+                "services",
+                awaitingDelivery(
+                  linked.service,
+                  linked.work,
+                  { ...linked.issuance, appliedRevision: endorsed.revision },
+                  businessDate,
+                ),
+                linked.service,
+              );
             await expectedCommission(
               policy,
               change.premiumDeltaCents,
@@ -1925,6 +2050,8 @@ export class AmsService {
             { ...scheduled.data, status: "withdrawn" },
             scheduled,
           );
+          const linked = await scheduleResult(servicing, policy, scheduled);
+          if (linked) await save("services", linked.data, linked.service);
         } else {
           if (policy.data.status !== "active")
             throw new AmsError(
@@ -1988,7 +2115,7 @@ export class AmsService {
                 "The endorsement date falls within a recorded cancellation. Review the carrier evidence first.",
               );
             reason();
-            await save(
+            const endorsed = await save(
               "policies",
               {
                 ...policy.data,
@@ -2002,6 +2129,13 @@ export class AmsService {
               },
               policy,
             );
+            const linked = await scheduleResult(
+              servicing,
+              policy,
+              scheduled,
+              endorsed.revision,
+            );
+            if (linked) await save("services", linked.data, linked.service);
             await expectedCommission(
               policy,
               change.premiumDeltaCents,
@@ -4043,6 +4177,19 @@ export class AmsService {
         409,
         "renewal_closed",
         "Preserve the outcome; create a new renewal case for further work.",
+      );
+    if (
+      record.kind === "renewals" &&
+      record.id.startsWith("review_") &&
+      Array.isArray(patch.policyIds) &&
+      !patch.policyIds.some(
+        (id) => typeof id === "string" && reviewId(id) === record.id,
+      )
+    )
+      throw new AmsError(
+        422,
+        "invalid_servicing",
+        "Keep the original policy on this renewal review. Other terms can be added.",
       );
     if (
       record.kind === "renewals" &&

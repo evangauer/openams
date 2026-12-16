@@ -79,8 +79,10 @@ new business from intake through outcomes and follow-up. Track outstanding items
 prepare a separate packet for each market and compare selected quotes in a client
 PDF. Use **Market follow-ups** to record activity, link the packet used and set
 the next review date. **Proposal to bind** tracks the client’s choice, conditions,
-request and written confirmation through review of the issued policy. **My day**
-shows the producer’s due market and bind reviews.
+request and written confirmation through review of the issued policy.
+[Post-bind servicing](docs/opportunities.md#service-an-issued-policy) connects
+the issued term to delivery, outstanding requirements, endorsement requests and
+renewal preparation. **My day** shows each person their due reviews.
 In the fictional demo, open **Tools → Opportunities → Taproom expansion →
 Prepare submission** to try it. Nothing is sent automatically.
 
