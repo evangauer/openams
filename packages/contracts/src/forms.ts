@@ -414,6 +414,28 @@ export const AmsFormSubmissionSchema = z
   .strict();
 export type AmsFormSubmission = z.infer<typeof AmsFormSubmissionSchema>;
 
+/** A filed form's sections, items and answers are immutable. Keep only opt-in
+ * answer positions in the opportunity, never a second copy of the entire form. */
+export function amsSubmissionAnswers(intake: AmsFormSubmission) {
+  return intake.sections
+    .flatMap((section, s) =>
+      section.items.flatMap((item, i) =>
+        item.answers.map((answer, a) => ({
+          key: `${s}_${i}_${a}`,
+          label: [
+            section.title,
+            section.items.length > 1 ? `Item ${i + 1}` : "",
+            answer.label,
+          ]
+            .filter(Boolean)
+            .join(" / "),
+          value: amsFormValueText(answer.value, answer.type),
+        })),
+      ),
+    )
+    .filter((answer) => answer.value.trim());
+}
+
 /** How a person at the agency files a submission to the book. */
 export const AmsFormFilingSchema = z
   .object({

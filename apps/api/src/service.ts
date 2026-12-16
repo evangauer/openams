@@ -20,6 +20,7 @@ import {
   AmsFormLinkId,
   AmsFormSubmissionSchema,
   amsFormValueText,
+  amsSubmissionAnswers,
   amsCanRead,
   amsCanWrite,
   type AmsActor,
@@ -152,6 +153,19 @@ export class AmsService {
   ): Promise<AmsCommandResult> {
     if (input.action !== "create" || input.kind !== "documents")
       throw new AmsError(400, "invalid_upload", "Invalid document operation.");
+    return this.run(actor, input, true);
+  }
+  /** Only a reviewed, rendered submission can create an opportunity output. */
+  async fileOpportunityOutput(actor: AmsActor, input: AmsCommand) {
+    if (
+      input.action !== "opportunity.prepare" ||
+      input.kind !== "opportunities"
+    )
+      throw new AmsError(
+        400,
+        "invalid_output",
+        "Invalid submission operation.",
+      );
     return this.run(actor, input, true);
   }
   /** Only the PDF ingestion/rendering routes may attest to template bytes or a generated draft. */
@@ -321,6 +335,12 @@ export class AmsService {
         403,
         "permission_denied",
         "Your role cannot change these records.",
+      );
+    if (command.action === "opportunity.prepare" && !verifiedDocument)
+      throw new AmsError(
+        403,
+        "renderer_required",
+        "Review the submission before filing it.",
       );
     if (command.action === "reminder.deliver" && !verifiedWorker)
       throw new AmsError(
@@ -533,6 +553,17 @@ export class AmsService {
               "unfiled_intake",
               "File the intake to this account first.",
             );
+          if (intake && deal.preparation?.answerKeys.length) {
+            const answers = new Set(
+              amsSubmissionAnswers(intake.data).map((a) => a.key),
+            );
+            if (deal.preparation.answerKeys.some((key) => !answers.has(key)))
+              throw new AmsError(
+                422,
+                "invalid_answer",
+                "Select answers from the linked intake.",
+              );
+          }
           const prior = await checkReference(
             "opportunities",
             deal.previousOpportunityId,
@@ -1940,6 +1971,45 @@ export class AmsService {
             );
           }
         }
+      } else if (
+        command.action === "opportunity.prepare" &&
+        original?.kind === "opportunities"
+      ) {
+        const deal = original as AmsRecord<"opportunities">;
+        const account = await canonicalAccount(deal.data.accountId);
+        const document = parseAms(
+          AMS_DATA_SCHEMAS.documents,
+          command.data.document,
+        );
+        const output = document.submissionOutput;
+        if (
+          deal.data.closedAt ||
+          !output ||
+          output.opportunityId !== deal.id ||
+          output.sourceRevision !== deal.revision ||
+          document.accountId !== account.id ||
+          account.version !== command.data.accountVersion ||
+          (workspace?.version ?? null) !== command.data.workspaceVersion
+        )
+          throw new AmsError(
+            409,
+            "stale_record",
+            "Review the current account and opportunity again.",
+          );
+        // Recheck the selected, immutable documents inside the write transaction.
+        for (const id of output.attachmentIds) {
+          const file = await requireRecord("documents", id);
+          if (
+            !deal.data.documentIds.includes(id) ||
+            !(await sameAccount(file.data.accountId, account.id))
+          )
+            throw new AmsError(
+              409,
+              "stale_record",
+              "Review the attached files again.",
+            );
+        }
+        await save("documents", document);
       } else if (
         command.action === "opportunity.close" &&
         original?.kind === "opportunities"

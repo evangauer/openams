@@ -4,6 +4,7 @@ import {
   AmsOpportunitySchema,
   AmsTaskSchema,
   opportunityDueDate,
+  outstandingRequirements,
 } from "@openams/contracts";
 import {
   currentCoverage,
@@ -121,6 +122,37 @@ assert.equal(nextStep(opportunity), "2 quotes from $850.00");
 assert.equal(
   nextStep({ ...opportunity, missingInfo: "Driver list" }),
   "Driver list",
+);
+const checklist = AmsOpportunitySchema.parse({
+  ...opportunity,
+  preparation: {
+    requirements: [
+      { id: "driver", label: "Driver list" },
+      {
+        id: "losses",
+        label: "Loss runs",
+        marketId: "one",
+        status: "requested",
+        dueDate: "2027-01-08",
+      },
+      { id: "vin", label: "Vehicle schedule", status: "received" },
+    ],
+  },
+});
+assert.equal(nextStep(checklist), "Loss runs · due Jan 8, 2027 · +1 more");
+assert.deepEqual(
+  outstandingRequirements(checklist.preparation, "three").map((r) => r.id),
+  ["driver"],
+);
+assert.equal(outstandingRequirements(checklist.preparation, null).length, 2);
+assert.equal(
+  AmsOpportunitySchema.safeParse({
+    ...opportunity,
+    preparation: {
+      requirements: [{ id: "waiver", label: "Loss runs", status: "waived" }],
+    },
+  }).success,
+  false,
 );
 const plan = {
   mode: "expiration",

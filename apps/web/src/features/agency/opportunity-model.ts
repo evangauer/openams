@@ -1,4 +1,9 @@
-import { AmsDate, AmsCents, type AmsData } from "@openams/contracts";
+import {
+  AmsDate,
+  AmsCents,
+  outstandingRequirements,
+  type AmsData,
+} from "@openams/contracts";
 import { dateLabel, money, type AmsRecord } from "./model";
 
 export type Opportunity = AmsRecord<"opportunities">;
@@ -65,6 +70,19 @@ export function nextStep(deal: Opportunity["data"], task?: AmsData<"tasks">) {
       : `Review ${dateLabel(task.dueDate)}`;
   }
   if (deal.missingInfo) return deal.missingInfo;
+  const open = outstandingRequirements(deal.preparation);
+  if (open.length) {
+    const first = open.sort((a, b) =>
+      (a.dueDate || "9999").localeCompare(b.dueDate || "9999"),
+    )[0];
+    return [
+      first.label,
+      first.dueDate && `due ${dateLabel(first.dueDate)}`,
+      open.length > 1 && `+${open.length - 1} more`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   const waiting = deal.markets.filter((m) => m.status === "submitted").length;
   if (waiting)
     return `Awaiting ${waiting} ${waiting === 1 ? "response" : "responses"}`;

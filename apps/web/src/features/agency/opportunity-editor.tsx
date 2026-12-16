@@ -21,6 +21,7 @@ import {
   type Intake,
   type Opportunity,
 } from "./opportunity-model";
+import { PreparedFiles } from "./submission-review";
 import { RecordRevisions } from "./record-revisions";
 import { MarketSubmissions } from "./market-submissions";
 import {
@@ -36,6 +37,7 @@ type Props = OpportunityProps & {
   intake?: Intake;
   close: () => void;
   nextAttempt: (record: Opportunity) => void;
+  prepare: () => void;
 };
 
 export function OpportunityEditor(props: Props) {
@@ -87,7 +89,8 @@ export function OpportunityEditor(props: Props) {
       ? assigned
       : session.actor.userId);
   const documents = ((book.documents || []) as AmsRecord<"documents">[]).filter(
-    (r) => sameAccount(book, r.data.accountId, account),
+    (r) =>
+      !r.data.submissionOutput && sameAccount(book, r.data.accountId, account),
   );
   const linked =
     d?.documentIds || intake?.data.files.map((f) => f.documentId) || [];
@@ -200,6 +203,27 @@ export function OpportunityEditor(props: Props) {
               </fieldset>
             ) : (
               <>
+                {record && !readOnly && (
+                  <div className="sp-entry">
+                    <div>
+                      <strong>Submission preparation</strong>
+                      <p>
+                        {dirty
+                          ? "Save your changes before preparing documents."
+                          : "Track requirements, assemble a packet or compare quotes."}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={locked || dirty}
+                      className="agency-button primary"
+                      onClick={props.prepare}
+                    >
+                      Prepare submission
+                    </button>
+                  </div>
+                )}
+                {record && <PreparedFiles book={book} record={record} />}
                 {d?.closedAt && record && (
                   <OutcomeHistory
                     {...props}

@@ -1,0 +1,300 @@
+.sp-entry,
+.sp-nav,
+.sp-suggestions,
+.sp-history a,
+.sp-check,
+.sp-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sp-entry,
+.sp-callout,
+.sp-warning {
+  padding: 15px 16px;
+  border-radius: 10px;
+  margin: 0 0 14px;
+  background: var(--color-surface-subtle);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sp-entry {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.sp-entry p,
+.sp-callout p,
+.sp-result p,
+.sp-history small,
+.sp-check small,
+.sp-dialog .ui-dialog-footer > small {
+  color: var(--color-ink-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  font-weight: 400;
+}
+.sp-nav {
+  border-bottom: 1px solid var(--color-border);
+  padding: 0 22px;
+  gap: 23px;
+}
+.sp-dialog .sp-nav button {
+  font-size: 13px;
+  color: var(--color-ink-muted);
+  padding: 14px 0 12px;
+  border-bottom: 3px solid transparent;
+  align-self: stretch;
+}
+.sp-dialog button[aria-current="step"] {
+  border-color: var(--color-accent);
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.sp-dialog .ui-dialog-footer > small {
+  margin-right: auto;
+}
+.sp-dialog .ui-dialog-body {
+  overflow-wrap: anywhere;
+}
+.sp-dialog h3,
+.sp-history h3 {
+  margin: 0 0 6px;
+  padding: 0;
+  border: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.sp-dialog .op-heading h3 {
+  margin: 0;
+}
+.sp-original {
+  color: var(--color-accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sp-original svg {
+  display: inline;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.sp-disclosure {
+  margin-top: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  padding: 12px 14px;
+  font-size: 13px;
+}
+.sp-disclosure summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.sp-disclosure[open] summary {
+  margin-bottom: 12px;
+}
+.sp-separator {
+  border-top: 1px solid var(--color-border-hairline);
+  padding-top: 18px;
+  margin-top: 20px;
+}
+.sp-check {
+  padding: 13px 0;
+  cursor: pointer;
+  align-items: flex-start;
+  font-size: 13px;
+}
+.sp-check input {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--color-accent);
+  flex-shrink: 0;
+}
+.sp-check small,
+.sp-history small {
+  display: block;
+  margin-top: 3px;
+  white-space: pre-wrap;
+}
+.sp-suggestions {
+  flex-wrap: wrap;
+  margin: 14px 0;
+  gap: 6px;
+}
+.sp-dialog .sp-suggestions button {
+  font-size: 12px;
+  min-height: 32px;
+  padding: 6px 10px;
+}
+.sp-missing {
+  margin-top: 14px;
+}
+.sp-overdue {
+  font-size: 12px;
+  color: var(--color-danger);
+  margin-left: 8px;
+}
+.sp-status {
+  font-size: 13px;
+  padding: 10px 20px;
+  color: var(--color-accent-ink);
+  background: var(--color-accent-soft);
+}
+.sp-callout,
+.sp-warning {
+  margin: 18px 0;
+  line-height: 1.6;
+}
+.sp-warning {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-ink);
+}
+.sp-warning ul {
+  margin: 6px 0 10px;
+  list-style: disc;
+  padding-left: 20px;
+}
+.sp-dialog .sp-warning .op-link {
+  margin: 0;
+}
+.sp-dialog .sp-inline {
+  margin: 11px 0 0;
+}
+.sp-quote {
+  border: 1px solid var(--color-border);
+  margin: 12px 0;
+  border-radius: 9px;
+  padding: 0 14px;
+}
+.sp-quote .agency-field {
+  padding-bottom: 14px;
+}
+.sp-quote .sp-check > span {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.sp-quote .sp-check strong {
+  min-width: 0;
+}
+.sp-paper {
+  padding: 20px;
+  border: 1px solid var(--color-border);
+  border-top: 4px solid #09625f;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.sp-paper header > small,
+.sp-paper h4 {
+  font-size: 12px;
+  font-weight: 600;
+  color: #12635e;
+}
+.sp-paper header h3 {
+  font-size: 21px;
+  margin: 8px 0 3px;
+}
+.sp-paper p,
+.sp-paper dd {
+  white-space: pre-wrap;
+  margin: 5px 0 0;
+}
+.sp-paper header {
+  margin-bottom: 19px;
+}
+.sp-paper section,
+.sp-paper footer {
+  padding-top: 13px;
+  border-top: 1px solid var(--color-border);
+  margin-top: 15px;
+}
+.sp-paper dl > div {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 13px;
+  margin-top: 10px;
+}
+.sp-paper dt,
+.sp-paper footer,
+.sp-paper small {
+  font-size: 12px;
+  color: var(--color-ink-muted);
+}
+.sp-paper dd {
+  margin: 0;
+}
+.sp-paper .op-heading {
+  margin: 0;
+}
+.sp-paper .op-heading strong:last-child {
+  white-space: nowrap;
+}
+.sp-approval {
+  font-weight: 500;
+  padding: 17px 0 2px;
+}
+.sp-result {
+  padding: 26px 8px;
+  flex-direction: column;
+  text-align: center;
+}
+.sp-result > svg {
+  color: var(--color-accent);
+}
+.sp-result p {
+  max-width: 365px;
+  margin-bottom: 8px;
+}
+.sp-result a {
+  text-decoration: none;
+}
+.sp-history {
+  margin: 6px 0 15px;
+}
+.sp-history a {
+  border-bottom: 1px solid var(--color-border);
+  padding: 11px 0;
+  text-decoration: none;
+  font-size: 13px;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.sp-history a:hover {
+  text-decoration: underline;
+}
+.sp-history a span {
+  flex: 1;
+}
+.sp-history svg {
+  flex-shrink: 0;
+}
+@media (max-width: 570px) {
+  .sp-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    padding: 0 11px;
+  }
+  .sp-dialog .sp-nav button {
+    font-size: 12px;
+    line-height: 1.3;
+    padding-block: 10px;
+  }
+  .sp-dialog .ui-dialog-footer > small {
+    width: 100%;
+  }
+  .sp-dialog .ui-dialog-footer {
+    gap: 5px;
+  }
+  .sp-paper {
+    padding: 13px;
+  }
+  .sp-paper dl > div {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .sp-entry {
+    padding: 12px;
+  }
+  .sp-entry .agency-button {
+    width: 100%;
+  }
+}

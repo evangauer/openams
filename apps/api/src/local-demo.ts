@@ -353,6 +353,14 @@ export class LocalAmsDemo {
       stage: "quoted",
       currentPremiumCents: 420000,
       requestedCoverage: "Include off-site tastings and special events.",
+      preparation: {
+        effectiveDate: prospect.expirationDate,
+        operations:
+          "Taproom with weekly tastings and six off-site events each year.",
+        requirements: [
+          { id: "events", label: "Event schedule", status: "received" },
+        ],
+      },
       markets: [
         {
           id: "first",
@@ -377,7 +385,17 @@ export class LocalAmsDemo {
       title: "Distribution to retailers",
       line: "Product recall",
       stage: "gathering",
-      missingInfo: "Annual production and distribution territory",
+      preparation: {
+        requirements: [
+          {
+            id: "volume",
+            label: "Annual production",
+            status: "requested",
+            dueDate: calendarDays(date, 3),
+          },
+          { id: "territory", label: "Distribution territory" },
+        ],
+      },
     });
     await create("work:contractor-auto", "opportunities", {
       ...on("kessler-electric"),

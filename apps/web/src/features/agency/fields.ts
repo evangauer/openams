@@ -414,6 +414,7 @@ export const actionLabels: Record<string, string> = {
   "policy.cancel": "Record cancellation",
   "policy.reinstate": "Record reinstatement",
   "policy.renew": "Create next term",
+  "opportunity.prepare": "Prepare opportunity document",
   "opportunity.close": "Close opportunity",
   "opportunity.reschedule": "Change opportunity follow-up",
   "renewal.close": "Close renewal",

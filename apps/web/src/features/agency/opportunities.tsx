@@ -16,8 +16,10 @@ import {
   type Intake,
   type Opportunity,
 } from "./opportunity-model";
+import { SubmissionPreparation } from "./submission-preparation";
 import { OpportunityEditor } from "./opportunity-editor";
 import "./opportunities.css";
+import "./submission-preparation.css";
 
 export interface OpportunityProps {
   book: Book;
@@ -28,6 +30,7 @@ export interface OpportunityProps {
   accountId?: string;
 }
 type Editor = {
+  preparing?: boolean;
   record?: Opportunity;
   previous?: Opportunity;
   intake?: Intake;
@@ -306,25 +309,40 @@ export function Opportunities(
           </div>
         )}
       </div>
-      {editor && (
-        <OpportunityEditor
+      {editor?.preparing && editor.record ? (
+        <SubmissionPreparation
           {...props}
-          {...editor}
-          key={editor.record?.id || `new-${editor.previous?.id || ""}`}
-          close={close}
-          nextAttempt={(previous) =>
-            setEditor({ previous, accountId: previous.data.accountId })
-          }
+          record={editor.record}
+          back={() => setEditor({ ...editor, preparing: false })}
           saved={(records) => {
             props.saved(records);
-            setStage("");
-            setFilter("all");
-            setProducer("");
-            setYear("");
-            setQuery("");
-            close();
+            const next = records.find((r) => r.kind === "opportunities") as
+              Opportunity | undefined;
+            if (next) setEditor({ ...editor, record: next });
           }}
         />
+      ) : (
+        editor && (
+          <OpportunityEditor
+            prepare={() => setEditor({ ...editor, preparing: true })}
+            {...props}
+            {...editor}
+            key={editor.record?.id || `new-${editor.previous?.id || ""}`}
+            close={close}
+            nextAttempt={(previous) =>
+              setEditor({ previous, accountId: previous.data.accountId })
+            }
+            saved={(records) => {
+              props.saved(records);
+              setStage("");
+              setFilter("all");
+              setProducer("");
+              setYear("");
+              setQuery("");
+              close();
+            }}
+          />
+        )
       )}
     </section>
   );

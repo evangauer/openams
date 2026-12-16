@@ -18,6 +18,40 @@ policy to enter the pipeline.
 4. Set the stage as the opportunity moves from **Received** to **Gathering information**
    and **Ready to market**. Stages are recorded by the team.
 
+## Prepare a submission
+
+Save the opportunity and reopen it. Choose **Prepare submission** on the open
+opportunity. You can add a market in **Planned** status before you start.
+
+1. Under **Application**, enter the requested effective date, coverage and
+   limits. Describe operations if relevant. The summary uses the current account
+   name, mailing address, trade name and industry when available. Review those
+   details on the account.
+2. Expand **Filed intake** to select individual answers to reuse across markets.
+   For a multi-line intake, leave unrelated answers unchecked. **Supporting
+   documents** links originals from the account for later selection. Linking a
+   file does not include it in a packet.
+3. Choose **Add requirement** for each outstanding item, assign it to all markets
+   or one market and set a due date. **Needed** and **Requested** stay open.
+   Mark an item **Received** or mark it **Waived** with a reason. Marking an item
+   requested records the team's status without sending a request. The pipeline
+   shows the earliest outstanding item when the missing information field is clear.
+4. **Save preparation**, then choose **Market packet**. Resolve shared missing
+   information and open requirements for the destination. An unaddressed packet
+   checks every requirement. Switching markets clears the attachment selection.
+5. Select each original to include, then choose **Review packet**. Inspect the
+   application and download each selected original from the preview. The
+   checklist, internal notes and other market records stay out of the summary.
+   Selected answers and original files can contain sensitive information.
+6. Confirm your review and choose **Save to account**. Download the PDF, or the
+   ZIP containing the PDF and selected originals. Keep the packet under 20 MB.
+   Supported originals include PDF, JPG, PNG, DOCX, XLSX, TXT and CSV. Email
+   originals stay on the account.
+
+The summary is for underwriting review. Obtain any required carrier forms and
+signatures separately. The team handles delivery and records what actually
+happened. Preparing a file leaves opportunity stages and market statuses unchanged.
+
 ## Record market responses
 
 Choose **Add market** for each submission. Leave it **Planned** until the submission
@@ -30,6 +64,20 @@ at least one current quote with a premium. The comparison lists current quotes i
 price order, with the difference from the incumbent and the terms the team recorded.
 Check limits, deductibles and exclusions before presenting anything. OpenAMS does
 not transmit submissions, contact carriers or bind coverage in this workflow.
+
+## Prepare a client comparison
+
+Open **Prepare submission → Client comparison**. Select current quotes and review
+each premium. Edit the client-facing terms to explain limits, deductibles,
+conditions and exclusions. Remove internal comments. These edits apply only to
+this copy. Including the current premium and the price difference is optional.
+The PDF omits other markets, submission references, attachments and intake answers.
+
+Choose **Review comparison**, confirm the wording and **Save to account**.
+Find saved packets and comparisons under **Prepared files** on the opportunity
+or in the account's **Files** tab. Each copy retains its source revision. Review
+again after changes and save a new copy. If the PDF font cannot reproduce a
+character, preparation stops. Verify the source wording before trying again.
 
 ## Record the decision
 
@@ -57,7 +105,8 @@ New business does not affect renewal retention.
 
 ## Try it locally
 
-In a fresh fictional demo, open **Taproom expansion** to compare two quotes with
-different event coverage. The same prospect has a separate product recall opportunity.
+In a fresh fictional demo, open **Taproom expansion** to prepare an application
+and compare two quotes with different event coverage. **Distribution to retailers**
+has two open requirements for the same prospect on a separate line.
 **Service fleet** shows a submission awaiting a response. The demo's filed intake
 path also works from the example forms. No external credentials are required.

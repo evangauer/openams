@@ -443,6 +443,102 @@ export const AmsMarketSubmissionSchema = z
       });
   });
 
+export const AmsSubmissionRequirementSchema = z
+  .object({
+    id: AmsId,
+    label: AmsText,
+    marketId: reference,
+    dueDate: AmsDate.nullable().default(null),
+    status: z
+      .enum(["needed", "requested", "received", "waived"])
+      .default("needed"),
+    note: optionalText,
+  })
+  .strict()
+  .refine((item) => item.status !== "waived" || item.note.length > 0, {
+    message: "Explain why the requirement is waived.",
+  });
+
+export const AmsSubmissionPreparationSchema = z
+  .object({
+    effectiveDate: AmsDate.nullable().default(null),
+    operations: note,
+    answerKeys: z.array(AmsId).max(60).default([]),
+    requirements: z.array(AmsSubmissionRequirementSchema).max(40).default([]),
+  })
+  .strict();
+export type AmsSubmissionPreparation = z.infer<
+  typeof AmsSubmissionPreparationSchema
+>;
+
+export function outstandingRequirements(
+  preparation?: AmsSubmissionPreparation,
+  marketId?: string | null,
+) {
+  return (preparation?.requirements || []).filter(
+    (item) =>
+      (!marketId || !item.marketId || item.marketId === marketId) &&
+      (item.status === "needed" || item.status === "requested"),
+  );
+}
+
+const submissionVersion = z.string().regex(/^[a-f0-9]{64}$/);
+export const AmsSubmissionReviewSchema = z
+  .object({
+    expectedVersion: submissionVersion,
+    selection: z.discriminatedUnion("type", [
+      z
+        .object({
+          type: z.literal("application"),
+          marketId: AmsId.nullable(),
+          documentIds: z.array(AmsId).max(30),
+        })
+        .strict(),
+      z
+        .object({
+          type: z.literal("comparison"),
+          includeCurrentPremium: z.boolean(),
+          options: z
+            .array(
+              z
+                .object({
+                  marketId: AmsId,
+                  terms: z.string().trim().min(1).max(2000),
+                })
+                .strict(),
+            )
+            .min(1)
+            .max(30),
+        })
+        .strict(),
+    ]),
+  })
+  .strict();
+export type AmsSubmissionReview = z.infer<typeof AmsSubmissionReviewSchema>;
+export const AmsPrepareSubmissionSchema = AmsSubmissionReviewSchema.extend({
+  commandId: z.string().uuid(),
+  reviewHash: submissionVersion,
+  reviewed: z.literal(true),
+});
+export interface AmsSubmissionPreview {
+  type: "application" | "comparison";
+  agency: string;
+  contact: string;
+  applicant: string;
+  line: string;
+  year: number;
+  market: string;
+  sections: { heading: string; fields: { label: string; value: string }[] }[];
+  attachments: { name: string; bytes: number }[];
+  options: { carrier: string; premiumCents: number; terms: string }[];
+  currentPremiumCents: number | null;
+  notice: string;
+}
+export interface AmsSubmissionReviewResult {
+  preview: AmsSubmissionPreview;
+  reviewHash: string;
+}
+
 export const AmsOpportunitySchema = z
   .object({
     accountId: AmsId,
@@ -463,6 +559,7 @@ export const AmsOpportunitySchema = z
     documentIds: z.array(AmsId).max(30).default([]),
     formSubmissionId: reference,
     previousOpportunityId: reference,
+    preparation: AmsSubmissionPreparationSchema.optional(),
     markets: z.array(AmsMarketSubmissionSchema).max(30).default([]),
     policyId: reference,
     outcomeReason: z.string().trim().max(2000).default(""),
@@ -473,6 +570,33 @@ export const AmsOpportunitySchema = z
   .strict()
   .superRefine((opportunity, ctx) => {
     const { stage, markets } = opportunity;
+    const prep = opportunity.preparation;
+    if (prep) {
+      if (
+        new Set(prep.requirements.map((r) => r.id)).size !==
+          prep.requirements.length ||
+        new Set(prep.answerKeys).size !== prep.answerKeys.length
+      )
+        ctx.addIssue({
+          code: "custom",
+          message: "Select each requirement and intake answer once.",
+        });
+      if (
+        prep.requirements.some(
+          (r) => r.marketId && !markets.some((m) => m.id === r.marketId),
+        )
+      )
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Reassign outstanding requirements before removing a market.",
+        });
+      if (prep.answerKeys.length && !opportunity.formSubmissionId)
+        ctx.addIssue({
+          code: "custom",
+          message: "Link a filed intake before selecting answers.",
+        });
+    }
     if (new Set(markets.map((m) => m.id)).size !== markets.length)
       ctx.addIssue({
         code: "custom",
@@ -688,6 +812,17 @@ export const AmsClaimSchema = z
   .strict();
 export const AmsDocumentSchema = z
   .object({
+    submissionOutput: z
+      .object({
+        opportunityId: AmsId,
+        sourceRevision: z.number().int().positive(),
+        type: z.enum(["application", "comparison"]),
+        marketIds: z.array(AmsId).max(30),
+        attachmentIds: z.array(AmsId).max(30),
+        reviewHash: submissionVersion,
+      })
+      .strict()
+      .optional(),
     accountId: AmsId,
     policyId: reference,
     name: AmsText,
@@ -1158,6 +1293,7 @@ export const AmsCommandSchema = z
       "policyChange.review",
       "policyChange.withdraw",
       "policy.withdrawNonrenewal",
+      "opportunity.prepare",
       "opportunity.close",
       "opportunity.reschedule",
       "renewal.close",
