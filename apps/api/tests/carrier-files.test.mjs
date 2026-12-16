@@ -44,6 +44,7 @@ async function fixture(t) {
   };
   const state = { blocked: false, enabled: true, demo: false };
   const app = express();
+  app.use(express.json());
   app.use(
     "/api",
     createAmsRouter({
@@ -138,6 +139,7 @@ test("real connector to inbox preserves bytes, review, tenant boundaries and ret
     hash,
   } = await fixture(t);
   await writeFile(join(folder, "Sample file.AL3"), data);
+  await writeFile(join(folder, "Sample file.AL3.ready"), hash);
   const client = await connector({
     folder,
     state: join(root, "state"),
@@ -182,6 +184,14 @@ test("real connector to inbox preserves bytes, review, tenant boundaries and ret
 test("upload requires a valid grant, active issuer, access, safe name and matching bytes", async (t) => {
   const { send, manage, member, state, config, store, tenantId } =
     await fixture(t);
+  for (const json of [[1, 2, 3], { length: 5, byteLength: 5 }]) {
+    const fake = await send(
+      { "content-type": "application/json" },
+      JSON.stringify(json),
+    );
+    assert.equal(fake.status, 415);
+    assert.equal((await fake.json()).error, "binary_required");
+  }
   assert.equal((await send({ authorization: "Bearer fake" })).status, 401);
   assert.equal(
     (
@@ -286,4 +296,45 @@ test("paging keeps all receipts when timestamps tie", async (t) => {
     hashes.sort().reverse(),
   );
   assert.equal((await manage("?before=bad")).status, 400);
+});
+
+test("preview is tenant scoped, read only and unavailable to connector keys", async (t) => {
+  const { manage, send, store, tenantId, other, member, config } =
+    await fixture(t);
+  const bytes = Buffer.from(
+    "1MHG176   ".padEnd(176) +
+      "2TRG212   ".padEnd(212) +
+      "5BPI285   F100015BISB10001    TEST-123".padEnd(285) +
+      "3MTG060   ".padEnd(60),
+  );
+  const hash = fileHash(bytes);
+  assert.equal((await send({ "x-file-sha256": hash }, bytes)).status, 200);
+  const path = "/" + hash + "/preview";
+  assert.equal((await manage(path, "GET", other)).status, 404);
+  const response = await manage(path);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  const { rows } = await response.json();
+  assert.equal(rows[0].number, "TEST-123");
+  assert.equal(rows[0].candidate, null);
+  assert.equal((await store.get(tenantId, hash)).reviewedAt, null);
+  assert.equal(
+    (
+      await fetch(config.server + "/api/ams/carrier-files" + path, {
+        headers: { authorization: "Bearer " + config.key },
+      })
+    ).status,
+    401,
+  );
+  assert.equal((await send()).status, 200);
+  assert.equal(
+    (
+      await manage(
+        "/" + fileHash(Buffer.from([255, 1, 0, 13, 10])) + "/preview",
+      )
+    ).status,
+    422,
+  );
+  member.role = "viewer";
+  assert.equal((await manage(path)).status, 403);
 });

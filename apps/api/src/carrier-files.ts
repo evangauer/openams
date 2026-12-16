@@ -1,3 +1,4 @@
+import { previewAl3 } from "./al3-preview.js";
 import { randomBytes } from "node:crypto";
 import express, {
   type Router,
@@ -17,8 +18,8 @@ const manager = (role: string) => role === "admin" || role === "manager";
 export function canManageFiles(deps: AmsRouterDependencies, actor: AmsActor) {
   return Boolean(
     deps.carrierFiles &&
-      manager(actor.role) &&
-      !deps.demo?.info(actor.tenantId),
+    manager(actor.role) &&
+    !deps.demo?.info(actor.tenantId),
   );
 }
 const keyHash = (key: string) => fileHash(Buffer.from(key));
@@ -95,17 +96,28 @@ export function mountCarrierFiles(
     if (!file) throw new AmsError(404, "not_found", "Carrier file not found.");
     return file;
   }
+  async function original(tenantId: string, id: unknown) {
+    const file = await lookup(tenantId, id);
+    const bytes = await deps.files.get(pathFor(tenantId, file.sha256));
+    if (fileHash(bytes) !== file.sha256 || bytes.length !== file.bytes)
+      throw new AmsError(
+        409,
+        "invalid_content",
+        "Original file failed integrity verification.",
+      );
+    return { file, bytes };
+  }
+  router.get(
+    base + "/:id/preview",
+    handle(async (req, res, { tenantId }) => {
+      const { bytes } = await original(tenantId, req.params.id);
+      res.json(await previewAl3(bytes, deps.repository(), tenantId));
+    }),
+  );
   router.get(
     base + "/:id/content",
     handle(async (req, res, { tenantId }) => {
-      const file = await lookup(tenantId, req.params.id);
-      const bytes = await deps.files.get(pathFor(tenantId, file.sha256));
-      if (fileHash(bytes) !== file.sha256 || bytes.length !== file.bytes)
-        throw new AmsError(
-          409,
-          "invalid_content",
-          "Original file failed integrity verification.",
-        );
+      const { file, bytes } = await original(tenantId, req.params.id);
       res
         .attachment(
           "carrier-" +
@@ -130,7 +142,15 @@ export function mountCarrierFiles(
   const raw = express.raw({ type: media, limit: "20mb", inflate: false });
   const receive = (source: "manual" | "connector") =>
     handle(async (req, res, actor) => {
-      if (!Buffer.isBuffer(req.body) || !req.body.length)
+      const body: unknown = req.body;
+      if (!Buffer.isBuffer(body))
+        throw new AmsError(
+          415,
+          "binary_required",
+          "Upload an application/octet-stream file.",
+        );
+      const bytes = Buffer.byteLength(body);
+      if (!bytes)
         throw new AmsError(400, "empty", "Upload a nonempty binary file.");
       let name = "";
       try {
@@ -149,21 +169,21 @@ export function mountCarrierFiles(
           "invalid_file",
           "Choose an AL3, DAT, PDF, XML or three-digit extension file with a simple filename.",
         );
-      const sha256 = fileHash(req.body);
+      const sha256 = fileHash(body);
       if (source === "connector" && req.get("x-file-sha256") !== sha256)
         throw new AmsError(422, "checksum", "File digest mismatch.");
-      await deps.files.put(pathFor(actor.tenantId, sha256), req.body, media);
+      await deps.files.put(pathFor(actor.tenantId, sha256), body, media);
       await store.put(actor.tenantId, {
         sha256,
         name,
-        bytes: req.body.length,
+        bytes,
         source,
         receivedAt: new Date().toISOString(),
         receivedBy: actor.userId,
         reviewedAt: null,
         reviewedBy: null,
       });
-      res.json({ sha256, bytes: req.body.length });
+      res.json({ sha256, bytes });
     });
   router.post(base, raw, receive("manual"));
 

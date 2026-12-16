@@ -13,9 +13,10 @@ import {
   opendir,
   readFile,
   realpath,
+  writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -23,7 +24,8 @@ import { parseArgs } from "node:util";
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const maxBytes = 20 * 1024 * 1024;
 const formats = /\.(al3|dat|xml|pdf|[0-9]{3})$/i;
-const safeName = /^[^\x00-\x1f\x7f\\/:*?"<>|]{1,200}$/u;
+const safeName =
+  /^[^\u202a-\u202e\u2066-\u2069\x00-\x1f\x7f\\/:*?"<>|]{1,200}$/u;
 
 function destination({ server, key }) {
   const url = new URL(server);
@@ -40,8 +42,7 @@ function destination({ server, key }) {
   return new URL("/api/carrier-files", url);
 }
 
-// The producer should rename a completed file into the folder. For older
-// exporters, require an unchanged regular file across two scans and the read.
+// Stability detects concurrent writes. Only the producer knows when a file is complete.
 function stamp(info) {
   return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join("/");
 }
@@ -109,11 +110,69 @@ async function readStable(path, expected) {
   }
 }
 
+// A paused writer can appear stable for minutes. For unattended intake, the
+// producer must publish the digest of the closed file in a sibling marker.
+async function completionDigest(path) {
+  const marker = path + ".ready";
+  try {
+    const info = await lstat(marker, { bigint: true });
+    if (
+      !info.isFile() ||
+      info.nlink !== 1n ||
+      info.size < 64n ||
+      info.size > 66n
+    )
+      return;
+    const data = await readStable(marker, stamp(info));
+    return (
+      data && /^([a-f0-9]{64})(?:\r?\n)?$/.exec(data.toString("latin1"))?.[1]
+    );
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+// Called only after the exporting process reports completion. Create a new
+// copy first and publish its digest last. Never replace another delivery.
+export async function stageCompleted(source, folder) {
+  const name = basename(source);
+  const info = await lstat(source, { bigint: true });
+  if (
+    !formats.test(name) ||
+    !safeName.test(name) ||
+    name.startsWith(".") ||
+    name.trim() !== name ||
+    !info.isFile() ||
+    info.nlink !== 1n ||
+    info.size === 0n ||
+    info.size > maxBytes ||
+    !(await lstat(resolve(folder))).isDirectory()
+  )
+    throw new Error(
+      "Choose a completed regular file and a dedicated pickup folder.",
+    );
+  const bytes = await readStable(source, stamp(info));
+  if (!bytes) throw new Error("The source changed during staging.");
+  const target = join(await realpath(folder), name);
+  const marker = target + ".ready";
+  // A stale marker must never authorize a partial write to a reused path.
+  try {
+    await lstat(marker);
+    throw new Error("A completion marker already exists.");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  const options = { flag: "wx", mode: 0o600, flush: true };
+  await writeFile(target, bytes, options);
+  await writeFile(marker, sha(bytes), options);
+}
+
 // Keep pending copies even if the producer later reuses a filename. After
 // confirmation only the digest and receipt time are needed for deduplication.
 export async function connector({
   folder,
   config,
+  requireReady = true,
   state = join(homedir(), ".openams", "connector"),
 }) {
   const url = destination(config);
@@ -127,7 +186,8 @@ export async function connector({
   const db = new DatabaseSync(
     join(
       state,
-      sha(JSON.stringify([root, url.origin, config.key])) + ".sqlite",
+      sha(JSON.stringify([root, url.origin, config.key])) +
+        (requireReady ? ".ready.sqlite" : ".sqlite"),
     ),
   );
   db.exec(
@@ -224,12 +284,25 @@ export async function connector({
           continue;
         }
         try {
-          const bytes = await readStable(join(root, name), version);
+          const path = join(root, name);
+          const expected = requireReady ? await completionDigest(path) : null;
+          if (requireReady && !expected) {
+            result.deferred++;
+            continue;
+          }
+          const bytes = await readStable(path, version);
           if (!bytes) {
             result.deferred++;
             continue;
           }
           const hash = sha(bytes);
+          if (
+            requireReady &&
+            (hash !== expected || hash !== (await completionDigest(path)))
+          ) {
+            result.deferred++;
+            continue;
+          }
           if (known.get(hash)) {
             staged.set(name, version);
             result.known++;
@@ -269,29 +342,42 @@ if (import.meta.main) {
     const { values } = parseArgs({
       options: {
         config: { type: "string" },
+        stage: { type: "string" },
         folder: { type: "string" },
         once: { type: "boolean" },
+        "require-ready": { type: "boolean" },
       },
     });
-    const config = JSON.parse(await readFile(values.config, "utf8"));
-    const client = await connector({ folder: values.folder, config });
-    try {
-      do {
-        const result = await client.scan();
-        console.log(new Date().toISOString(), JSON.stringify(result));
-        if (values.once || result.status === 401 || result.status === 403) {
-          if (result.errors || result.pending || result.deferred)
-            process.exitCode = 1;
-          break;
-        }
-        await wait(result.status || result.errors ? 60000 : 25000);
-      } while (true);
-    } finally {
-      client.close();
+    if (values.stage !== undefined) {
+      if (values.config !== undefined || values.once || values["require-ready"])
+        throw new Error("Stage and upload separately.");
+      await stageCompleted(values.stage, values.folder);
+      console.log("Staged a completed copy and checksum. No upload requested.");
+    } else {
+      const config = JSON.parse(await readFile(values.config, "utf8"));
+      const client = await connector({
+        folder: values.folder,
+        config,
+        requireReady: !values.once || Boolean(values["require-ready"]),
+      });
+      try {
+        do {
+          const result = await client.scan();
+          console.log(new Date().toISOString(), JSON.stringify(result));
+          if (values.once || result.status === 401 || result.status === 403) {
+            if (result.errors || result.pending || result.deferred)
+              process.exitCode = 1;
+            break;
+          }
+          await wait(result.status || result.errors ? 60000 : 25000);
+        } while (true);
+      } finally {
+        client.close();
+      }
     }
   } catch {
     console.error(
-      "Check the configuration, folder and local storage. Usage: node carrier-connector.mjs --config <file.json> --folder <directory> [--once]",
+      "Check the paths, permissions and configuration. Staging requires unused filenames. Usage: node carrier-connector.mjs --stage <completed-file> --folder <directory> OR node carrier-connector.mjs --config <file.json> --folder <directory> [--once [--require-ready]]",
     );
     process.exitCode = 1;
   }

@@ -12,11 +12,33 @@ to its sender, or require a carrier password. No download software is bundled.
 Confirm that your software and agreements allow the export and its use here.
 Compatibility with any particular download product is unverified.
 
-**Review is manual.** The inbox does not parse AL3, match clients, file
-documents against accounts, or change coverage, policy or financial records.
-A receipt only confirms storage. No file is executed or previewed. Treat each
-original as untrusted and scan it before opening. There is no automatic expiry
-or delete action for received files. Check retention requirements before use.
+**Review is manual.** A receipt confirms storage. Treat each original as
+untrusted and scan it before opening. There is no automatic expiry or delete
+action for received files. Check retention requirements before use.
+
+## Compare a policy download
+
+Choose **Compare AL3** on an AL3, DAT or numbered file. The preview checks
+the stored digest, reads message and transaction boundaries, then looks for
+existing policy terms in this agency with the exact same number. It excludes
+archived records. Even a single candidate needs a person to verify the carrier,
+account and dates. A duplicate number, unsupported policy group, missing term
+or incomplete search stays unresolved. **Mark reviewed** records a file-level
+review. Neither action files a document against an account, updates a policy,
+posts a payment or acknowledges anything to a sender.
+
+This experimental reader supports a narrow fixed-width layout. It accepts
+printable ASCII groups with a four-character identifier and three decimal
+length digits, optionally separated by CR or LF. Messages use 1MHG and 3MTG
+with transactions beginning at 2TRG. Only one 285-byte 5BPI group with the
+supported F1 and parent header is eligible for a number hint (bytes 31–55,
+one-based). This is a pilot assumption tested with synthetic data. Confirm
+the layout against authorized specifications and representative exports
+before relying on it. No transaction actions, coverage or amounts are decoded.
+The reader cannot certify the completeness of a delivery or validate a whole
+standard. It rejects broken framing, more than 50,000 groups or more than 250
+transactions. Policy lookup stops at ten pages of up to 100 records and
+withholds all candidates if another page remains.
 
 ## Try it with fictional data
 
@@ -53,13 +75,44 @@ or delete action for received files. Check retention requirements before use.
 
 ## Folder operation
 
-Omit `--once` to keep scanning until stopped with Ctrl+C. Use one process
-per folder. All existing eligible files are included on first run. Choose a
-dedicated, access-controlled folder of completed copies. Avoid shared writable
-locations, general Downloads folders and active application data directories.
-Keep originals until you reconcile the inbox. Use unique filenames and atomic
-renames into the folder where possible. A five-second stability check reduces
-partial reads but cannot distinguish a paused writer from a completed file.
+Use one process per dedicated, access-controlled pickup folder. Do not watch
+a mailbox database, an active output directory or general Downloads folder.
+A five-second stability check alone cannot distinguish a paused writer from
+a completed file. Use `--once` alone only for a manual pass through already
+completed copies. For scheduling, use `--once --require-ready` or omit
+`--once` to poll until Ctrl+C. Both unattended modes require a matching
+checksum marker before a new copy enters the queue.
+
+After the exporting program reports success and closes its file, run
+`--stage` once for that completed export. This local operation needs no key.
+It preserves the original, creates a new file with the same name in the pickup
+folder and writes a sibling `.ready` marker last. Both names must be unused.
+The marker contains the file's lowercase SHA-256 in ASCII, optionally followed
+by LF or CRLF. A marker identifies bytes. It cannot establish who supplied
+them or whether the exporting program succeeded. Never generate markers by
+periodically hashing an active directory.
+
+Try this in the private directory from step 3 before revoking the test key.
+
+```powershell
+$pickup = Join-Path $PWD ("ready-" + [guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $pickup | Out-Null
+$finished = Join-Path $PWD ("fictional-" + [guid]::NewGuid().ToString() + ".001")
+Set-Content -LiteralPath $finished -Value "Fictional completed batch"
+node .\carrier-connector.mjs --stage $finished --folder $pickup
+node .\carrier-connector.mjs --config .\openams-connector.json --folder $pickup --once --require-ready
+```
+
+Expect one confirmation. A repeat should report one known file. A missing,
+invalid or stale marker defers a new file. If staging was interrupted, keep
+the original and reconcile any partial copy before trying a fresh path.
+Confirmed or queued bytes never depend on the continued presence of a marker.
+
+**Upgrade** — Continuous pickup now requires markers. Manual and marked
+scans use separate queues. Before switching, finish or reconcile pending work
+under the previous mode. An older unmarked queue is accessible with the
+original key, folder and server using a manual `--once` pass. That pass also
+reads other eligible files, so verify all copies are complete first.
 
 - The scan is nonrecursive. It accepts regular files of 1 byte through 20 MiB
   ending in .al3, .dat, .xml, .pdf or three digits such as .001. Extension
@@ -90,3 +143,15 @@ partial reads but cannot distinguish a paused writer from a completed file.
   preserve and verify originals and omit grants. Pair again after restoring.
   For hosted recovery, include tenant metadata and document objects, exclude
   or invalidate restored grants, and reconcile exports since the snapshot.
+
+
+## Parallel pilot
+
+Keep a single authorized receiver while comparing deliveries. Start with
+fictional exports in an isolated workspace. Use completed copies only, and
+keep a separate delivery log. Compare filenames, digests, transaction counts,
+unmatched numbers, repeated deliveries and revisions with the expected batch.
+A repeated digest creates just one inbox entry, so counting entries alone
+cannot reconcile a batch. Verify the agency can retain its receiver, download
+configuration, file access and completion signal independently after a switch.
+Do not retire the existing process on the strength of a file receipt.

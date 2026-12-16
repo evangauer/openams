@@ -31,6 +31,20 @@ type Original = {
   reviewedBy: string | null;
   source: "manual" | "connector";
 };
+type Preview = {
+  rows: {
+    message: number;
+    transaction: number;
+    number: string | null;
+    issue: string | null;
+    candidate: {
+      carrier: string;
+      effectiveDate: string;
+      expirationDate: string;
+      status: string;
+    } | null;
+  }[];
+};
 type Page = {
   connector: { expiresAt: string; issuedBy: string } | null;
   files: Original[];
@@ -53,6 +67,7 @@ export function CarrierFiles({ session }: { session: AgencySession }) {
   const input = useRef<HTMLInputElement>(null);
   const [page, setPage] = useState<Page>();
   const [open, setOpen] = useState(false);
+  const [preview, setPreview] = useState<Preview & { hash: string }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -77,7 +92,16 @@ export function CarrierFiles({ session }: { session: AgencySession }) {
       setBusy(false);
     }
   }
+  async function compare(file: Original) {
+    setPreview(undefined);
+    if (preview?.hash === file.sha256) return;
+    const result = await request<Preview>(
+      path + "/" + file.sha256 + "/preview",
+    );
+    setPreview({ hash: file.sha256, rows: result.rows });
+  }
   async function load(more = false) {
+    if (!more) setPreview(undefined);
     const before = more && page?.next;
     const data = await request<Page>(
       path + (before ? "?before=" + encodeURIComponent(before) : ""),
@@ -162,6 +186,7 @@ export function CarrierFiles({ session }: { session: AgencySession }) {
       onOpenChange={(value) => {
         if (busy) return;
         setOpen(value);
+        setPreview(undefined);
         setConfirm(false);
         if (value) {
           setPage(undefined);
@@ -258,6 +283,18 @@ export function CarrierFiles({ session }: { session: AgencySession }) {
                     <Download size={14} />
                     Original
                   </button>
+                  {/\.(al3|dat|[0-9]{3})$/i.test(file.name) && (
+                    <button
+                      className="agency-button"
+                      disabled={busy}
+                      aria-expanded={preview?.hash === file.sha256}
+                      onClick={() => void run(() => compare(file))}
+                    >
+                      {preview?.hash === file.sha256
+                        ? "Hide comparison"
+                        : "Compare AL3"}
+                    </button>
+                  )}
                   {!file.reviewedAt && (
                     <button
                       className="agency-button"
@@ -267,6 +304,51 @@ export function CarrierFiles({ session }: { session: AgencySession }) {
                       <Check size={14} />
                       Mark reviewed
                     </button>
+                  )}
+                  {preview?.hash === file.sha256 && (
+                    <section
+                      className="carrier-preview"
+                      aria-label="AL3 comparison"
+                    >
+                      <strong>
+                        {preview.rows.length}{" "}
+                        {preview.rows.length === 1
+                          ? "transaction"
+                          : "transactions"}
+                        {" · "}
+                        {
+                          preview.rows.filter((row) => row.candidate).length
+                        }{" "}
+                        with a possible match
+                      </strong>
+                      <p>
+                        Preview by policy number only. Verify the carrier and
+                        term against the original. No policy changes will be
+                        applied.
+                      </p>
+                      <ol>
+                        {preview.rows.map((row) => (
+                          <li key={row.message + "-" + row.transaction}>
+                            <small>
+                              Message {row.message} · Transaction{" "}
+                              {row.transaction}
+                            </small>
+                            <strong>{row.number ?? "Manual review"}</strong>
+                            {row.candidate ? (
+                              <div>
+                                {row.candidate.carrier} · {row.candidate.status}
+                                <small>
+                                  {row.candidate.effectiveDate} to{" "}
+                                  {row.candidate.expirationDate}
+                                </small>
+                              </div>
+                            ) : (
+                              <div>{row.issue}</div>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    </section>
                   )}
                 </div>
               ))}
@@ -285,8 +367,9 @@ export function CarrierFiles({ session }: { session: AgencySession }) {
                 </summary>
                 <p>
                   Run scripts/carrier-connector.mjs with Node 24 on the computer
-                  holding your completed exports. Use a dedicated folder. The
-                  configuration contains a private upload key for this agency.
+                  holding your completed exports. Continuous pickup requires a
+                  matching .ready checksum for each file. The configuration
+                  contains a private upload key for this agency.
                 </p>
                 {grant ? (
                   <>

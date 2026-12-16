@@ -14,7 +14,10 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { connector } from "../../../scripts/carrier-connector.mjs";
+import {
+  connector,
+  stageCompleted,
+} from "../../../scripts/carrier-connector.mjs";
 
 const key = () => "oacf_" + randomBytes(32).toString("hex");
 async function fixture(t) {
@@ -52,7 +55,8 @@ async function fixture(t) {
     server: "http://127.0.0.1:" + server.address().port,
     key: key(),
   };
-  const open = () => connector({ folder, state, config });
+  const open = (requireReady = false) =>
+    connector({ folder, state, config, requireReady });
   t.after(async () => {
     server.close();
     await rm(root, { recursive: true, force: true });
@@ -171,5 +175,90 @@ test("unsettled and empty files wait for a later scan", async (t) => {
     assert.equal((await client.scan(1)).confirmed, 1);
   } finally {
     client.close();
+  }
+});
+
+test("unattended pickup requires a matching digest from the completed export", async (t) => {
+  const { folder, root, open, requests, responses } = await fixture(t);
+  const source = join(folder, "Delivery.002");
+  const marker = source + ".ready";
+  const full = Buffer.from("fictional delivery");
+  const hash = createHash("sha256").update(full).digest("hex");
+  const client = await open(true);
+  try {
+    await writeFile(source, "fictional");
+    assert.equal((await client.scan(1)).deferred, 1);
+    await writeFile(marker, hash);
+    assert.equal((await client.scan(1)).deferred, 1);
+    await writeFile(source, full);
+    await writeFile(marker, hash + "extra");
+    assert.equal((await client.scan(1)).deferred, 1);
+    await writeFile(marker, hash + "\r\n");
+    await link(marker, join(root, "second-link"));
+    assert.equal((await client.scan(1)).deferred, 1);
+    assert.equal(requests.length, 0);
+    await rm(join(root, "second-link"));
+    responses.push(503);
+    assert.equal((await client.scan(1)).pending, 1);
+  } finally {
+    client.close();
+  }
+  await writeFile(source, "new incomplete data");
+  const retry = await open(true);
+  try {
+    const result = await retry.scan(1);
+    assert.equal(result.confirmed, 1);
+    assert.equal(result.deferred, 1);
+    assert.equal(requests.length, 2);
+    assert.ok(requests.every((r) => r.bytes.equals(full)));
+  } finally {
+    retry.close();
+  }
+});
+
+test("manual pending data cannot leak into unattended pickup", async (t) => {
+  const { folder, open, responses, requests } = await fixture(t);
+  await writeFile(join(folder, "file.001"), "fictional bytes");
+  const manual = await open();
+  responses.push(503);
+  try {
+    assert.equal((await manual.scan(1)).pending, 1);
+  } finally {
+    manual.close();
+  }
+  const automatic = await open(true);
+  try {
+    const result = await automatic.scan(1);
+    assert.equal(result.deferred, 1);
+    assert.equal(result.pending, 0);
+    assert.equal(requests.length, 1);
+  } finally {
+    automatic.close();
+  }
+});
+
+test("explicit staging preserves the original, refuses collisions and supports numbered files", async (t) => {
+  const { root, folder, open, requests } = await fixture(t);
+  const name = "Fictional.003",
+    source = join(root, name);
+  const target = join(folder, name);
+  await writeFile(source, "finished");
+  await writeFile(target + ".ready", "stale");
+  await assert.rejects(stageCompleted(source, folder));
+  await assert.rejects(readFile(target), { code: "ENOENT" });
+  await rm(target + ".ready");
+  await stageCompleted(source, folder);
+  assert.equal(await readFile(source, "utf8"), "finished");
+  assert.equal(await readFile(target, "utf8"), "finished");
+  const reader = await open(true);
+  try {
+    assert.equal((await reader.scan(1)).confirmed, 1);
+    assert.equal(requests[0].bytes.toString(), "finished");
+    await rm(target + ".ready");
+    await writeFile(source, "different delivery");
+    await assert.rejects(stageCompleted(source, folder), { code: "EEXIST" });
+    assert.equal(await readFile(target, "utf8"), "finished");
+  } finally {
+    reader.close();
   }
 });

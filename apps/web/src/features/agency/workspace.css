@@ -1735,3 +1735,23 @@
 .carrier-inbox [role="alert"] {
   color: var(--color-danger, #a12b33);
 }
+.carrier-inbox .carrier-preview {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--agency-line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.carrier-preview p {
+  margin: 4px 0 12px;
+}
+.carrier-preview ol {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.carrier-preview li {
+  border-top: 1px solid var(--agency-line);
+  padding: 8px 0;
+}
