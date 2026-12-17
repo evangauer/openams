@@ -27,8 +27,9 @@
 >   client data.
 >
 > The [carrier file inbox](docs/carrier-files.md) accepts completed exports for manual review.
+> [Access keys](docs/access-keys.md) let an AI assistant read records and do everyday data entry.
 > Direct carrier downloads, automatic policy updates from files, agency-bill accounting, a bundled ACORD catalog, a
-> public API and webhooks, and self-hosting on Docker Compose with PostgreSQL are still planned.
+> versioned REST API and webhooks, and self-hosting on Docker Compose with PostgreSQL are still planned.
 > The [roadmap](ROADMAP.md) separates what exists from what is planned.
 
 <p>
@@ -50,7 +51,7 @@ is built to be:
 - **Simple to use.** A new CSR should be productive in their first day, not after weeks of training.
 - **Open.** Licensed under AGPLv3. Read the code, run it yourself and keep a full copy of your data.
 - **Low cost.** Self-hosting has no license fee. [OpenAMS Cloud](https://openams.com/pricing) is the hosted version run by the maintainers, for agencies that don't want to run servers.
-- **Built to connect.** It will have a documented API and webhooks, so carriers, raters and AI tools can work with your book without a partner program.
+- **Built to connect.** An AI assistant can work in your book today with an [access key](docs/access-keys.md). A documented REST API and webhooks are planned, so carriers and raters can connect without a partner program.
 
 ## Try it locally
 

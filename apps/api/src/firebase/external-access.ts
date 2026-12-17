@@ -19,6 +19,7 @@ import { z } from "zod";
 import { Timestamp, type Firestore } from "firebase-admin/firestore";
 import { ConnectedAppAccessRulesSchema, type AmsActor, type ConnectedAppAccessRule } from "@openams/contracts";
 import { ConnectedAppCoreAccessSchema } from "@openams/contracts/connected-apps";
+import { AmsError } from "../repository.js";
 import { IDENTITY_COLLECTIONS } from "./identity.js";
 import { MAX_INVITATION_TTL_HOURS } from "./invitation-policy.js";
 
@@ -85,6 +86,8 @@ function storedApps(tenantId: string, raw: unknown): Pick<AccessView, "apps" | "
 const ExpectedRevision = z.number().int().min(0).optional();
 const ACCESS_CACHE_MS = 30_000;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+// Ending an access key only takes access away, so a read-only agency may still do it.
+const ENDS_ACCESS_KEY = /^\/ams\/access-keys\/[^/]+\/revoke$/;
 
 const refusals: Record<Exclude<AccessState, "active">, { code: string; message: string }> = {
   pending: {
@@ -123,26 +126,41 @@ export function createAccessControl(deps: { db: Firestore; enabled: boolean; act
     return entry;
   }
   const view = async (tenantId: string): Promise<AccessView> => (await read(tenantId)).value;
+  /** Why the agency may not do this now, or null: read-only agencies may still read. */
+  const refusal = async (tenantId: string, write: boolean) => {
+    if (!deps.enabled) return null;
+    const { state } = await view(tenantId);
+    return state === "active" || (state === "read_only" && !write) ? null : refusals[state];
+  };
   const gate: RequestHandler = async (request, response, next) => {
     const actor = deps.actor(response);
-    if (!deps.enabled || !actor) {
+    if (!actor) {
       next();
       return;
     }
     try {
-      const { state } = await view(actor.tenantId);
-      if (state === "active" || (state === "read_only" && SAFE_METHODS.has(request.method))) {
+      const path = request.originalUrl.split("?")[0] ?? "";
+      const write = !SAFE_METHODS.has(request.method) && !ENDS_ACCESS_KEY.test(path);
+      const refused = await refusal(actor.tenantId, write);
+      if (!refused) {
         next();
         return;
       }
-      const refusal = refusals[state];
-      response.status(402).json({ error: refusal.code, message: refusal.message });
+      response.status(402).json({ error: refused.code, message: refused.message });
     } catch (error) {
       next(error);
     }
   };
   return {
     gate,
+    /**
+     * The same decision as `gate` where the HTTP method does not say whether a request
+     * changes anything (the MCP endpoint, where every call is a POST). Throws when refused.
+     */
+    admit: async (tenantId: string, write: boolean) => {
+      const refused = await refusal(tenantId, write);
+      if (refused) throw new AmsError(402, refused.code, refused.message);
+    },
     /** The agency's access for /identity/me, or null when access control is off. */
     access: async (tenantId: string, fresh = false) =>
       deps.enabled ? (await read(tenantId, fresh)).value : null,

@@ -76,6 +76,12 @@ The [carrier file connector](carrier-files.md) sends completed files to a separa
 upload-only endpoint at `/api/carrier-files`. Its key determines the agency. The
 review inbox uses the normal authenticated workspace routes.
 
+[Access keys](access-keys.md) open one more machine endpoint, `/api/mcp`, which the API
+serves at `/mcp` (`mcp.ts`, `mcp-tools.ts`, `access-keys.ts`). A key determines the agency
+and the person it acts as; no cookie or workspace header crosses that path. Its tools call
+the same repository, command service and import code as the workspace routes. Keys are
+created and revoked through the normal authenticated routes under `/ams/access-keys`.
+
 [Download reconciliation](carrier-files.md#reconcile-an-issuance-download)
 checks the stored byte count and SHA-256 digest and reads the exact message and
 transaction before accepting an `opportunity.download` command. Within one

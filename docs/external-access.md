@@ -28,6 +28,10 @@ so it can't be used to reach records. Uploads are checked against the state befo
 file is read (`POST /ams/upload-check`), so a restricted agency can't make the server
 buffer an upload it would refuse.
 
+[Access keys](access-keys.md) follow the agency's state: a `read_only` agency's keys can
+read and cannot change anything, and a `pending` or `suspended` agency's keys are refused.
+A `read_only` agency may still revoke a key, because that only takes access away.
+
 Endpoints only an outside system calls (this one, the status API, the reminder run)
 answer 404 to any caller that isn't the configured service account, the same as when the
 feature is off, so their presence isn't disclosed.

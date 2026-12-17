@@ -144,10 +144,11 @@ export async function createLocalBackup(source, output) {
     try {
       await backup(db, join(dest, "agency.sqlite"));
       await chmod(join(dest, "agency.sqlite"), 0o600);
-      // Restoring an old snapshot must never reactivate a revoked upload key.
+      // Restoring an old snapshot must never reactivate a revoked upload or access key.
       const snapshot = new DatabaseSync(join(dest, "agency.sqlite"));
       try {
         snapshot.exec("DROP TABLE IF EXISTS ams_carrier_keys");
+        snapshot.exec("DROP TABLE IF EXISTS ams_access_keys");
       } finally {
         snapshot.close();
       }

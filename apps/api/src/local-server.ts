@@ -1,4 +1,5 @@
 import { SqliteCarrierStore } from "./carrier-store.js";
+import { SqliteAccessKeyStore } from "./access-key-store.js";
 import express from "express";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -175,6 +176,8 @@ if (sandboxes)
 app.use(
   createAmsRouter({
     ...(!hostedPreview ? { carrierFiles: { store: new SqliteCarrierStore(repository) } } : {}),
+    // No access keys where anyone can walk in: the preview and the public demo.
+    ...(!hostedPreview ? { accessKeys: { store: new SqliteAccessKeyStore(repository) } } : {}),
     authenticate: (request, response, next) => {
       const bearer =
         request.header("authorization")?.replace(/^Bearer /, "") ?? "";
