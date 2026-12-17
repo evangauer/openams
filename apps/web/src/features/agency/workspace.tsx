@@ -73,6 +73,7 @@ import {
 } from "./certificates";
 import { PolicyHistory } from "./policy-history";
 import { StatementImport, StatementReview } from "./statements";
+import { CarrierFiles } from "./carrier-files";
 import { ImportDialog } from "./import-dialog";
 import { TaskFollowUp, ReminderQueue } from "./task-follow-up";
 import { CorrespondenceDetail } from "./account-correspondence";
@@ -1390,6 +1391,9 @@ export function AgencyWorkspace({
                           ))}
                       </select>
                       <div className="agency-toolbar-spacer" />
+                      {activeKind === "documents" && !accountId && session.carrierFilesEnabled && (
+                        <CarrierFiles key={session.actor.tenantId} session={session} policies={book.policies} />
+                      )}
                       <button
                         className="agency-button quiet"
                         onClick={() => downloadCsv(records, book)}
