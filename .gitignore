@@ -47,3 +47,6 @@ apphosting.emulator.yaml
 
 # Claude Code worktrees
 .claude/worktrees/
+
+# Private connector pairing files
+openams-connector*.json

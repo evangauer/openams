@@ -665,6 +665,16 @@ export function createFirebaseAuthenticate(deps: {
 
 // ---------------------------------------------------------------------------
 // Router dependency helpers matching routes.ts signatures.
+/** Check the issuer of an upload key without scanning the agency directory. */
+export function firestoreMember(db: Firestore) {
+  const r = refs(db);
+  return async (tenantId: string, id: string): Promise<AmsMember | null> => {
+    const entry = await membershipFor(r, id, tenantId);
+    if (!entry) return null;
+    const { name, email, role, active } = entry.member;
+    return { id, name, email, role, active };
+  };
+}
 export function firestoreMembers(
   db: Firestore,
 ): (tenantId: string) => Promise<AmsMember[]> {

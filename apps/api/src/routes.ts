@@ -1,5 +1,7 @@
 import { mountSubmissionRoutes } from "./submission-routes.js";
 import { mountApplicationTemplates } from "./application-templates.js";
+import { mountCarrierFiles, canManageFiles } from "./carrier-files.js";
+import type { CarrierStore } from "./carrier-store.js";
 import { mountCertificateRoutes } from "./certificate-routes.js";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
@@ -53,6 +55,11 @@ export interface AmsRouterDependencies {
   authorizeScheduler?: (request: Request, tenantId: string) => Promise<boolean>;
   /** Team chat and presence. Without it the workspace hides chat. */
   chat?: AmsChatStore;
+  carrierFiles?: {
+    store: CarrierStore;
+    issuer?: (tenant: string, id: string) => Promise<AmsMember | null>;
+    guard?: RequestHandler;
+  };
   mailboxes?: {
     store: MailboxStore;
     vault?: MailboxVault;
@@ -125,6 +132,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       certificateTemplates: deps.certificateTemplates,
       timeZone: deps.timeZone,
     });
+  mountCarrierFiles(router, deps, handle);
   if (deps.mailboxes)
     mountMailboxRoutes(
       router,
@@ -205,6 +213,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         demoAvailable: Boolean(deps.demo),
         demo: deps.demo?.info(actor.tenantId) ?? null,
         chatEnabled: Boolean(deps.chat),
+        carrierFilesEnabled: canManageFiles(deps, actor),
         mailboxReviewEnabled: Boolean(deps.mailboxes),
         formsEnabled: Boolean(deps.forms),
         formPublishingEnabled: Boolean(deps.forms && deps.forms.publishing !== false),

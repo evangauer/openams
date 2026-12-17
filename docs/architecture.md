@@ -72,9 +72,13 @@ One deployment serves one agency. In hosted mode the administrator named at inst
 sets the agency up on first sign-in and invites the team from the Team page; see
 [hosted identity](hosted-identity.md).
 
+The [carrier file connector](carrier-files.md) sends completed files to a separate
+upload-only endpoint at `/api/carrier-files`. Its key determines the agency. The
+review inbox uses the normal authenticated workspace routes.
+
 ## Not built yet
 
 - Outbound invitation email (invitations are recorded; the inviter tells the person)
 - PostgreSQL storage with row-level security
 - Licensed certificate forms. The [certificate workflow](certificates.md) and [application workflow](application-forms.md) use separate libraries of authorized PDFs. OpenAMS does not ship ACORD assets.
-- Outbound email, carrier downloads, payments
+- Outbound email, direct carrier downloads, payments

@@ -1,0 +1,291 @@
+# Carrier file inbox
+
+Use **Tools → Documents → Carrier files** as an administrator or manager.
+If Documents is pinned, open it directly. Start with **Compare locally** for
+a temporary check. To retain an original, use **Upload export → Save to inbox**
+or pair a folder on the computer that receives files. The inbox is separate
+from account documents. It keeps the first filename, original bytes, receipt
+time and source, and records who marked a file reviewed and when.
+
+This is a pilot for files your agency is authorized to handle. The connector
+does not log in to a download network, poll a mailbox, acknowledge a transaction
+to its sender, or require a carrier password. No download software is bundled.
+Confirm that your software and agreements allow the export and its use here.
+Compatibility with any particular download product is unverified.
+
+**Review is manual.** A receipt confirms storage. Treat each original as
+untrusted and scan it before opening. There is no automatic expiry or delete
+action for received files. Check retention requirements before use.
+
+## Check the handoff before pairing
+
+Have the download operator trace a delivery already processed by the current
+AMS. Identify the receiving software and version, schedule, completion signal,
+and whether the agency can keep receiving closed originals after changing
+systems. Trace one exception as well. A manual copy tests format only. Confirm
+a supported, independent recurring delivery path before planning a switch.
+Leave routing, acknowledgements, holds and resend settings alone.
+
+For a portable, offline count check, build from a trusted checkout with
+dependencies installed. Choose an unused output path outside the repository.
+
+```sh
+npm run build:carrier-check -- ../OpenAMS-File-Check.html
+```
+
+Open the saved HTML file directly in a browser. Try the fictional example
+(three transactions, two policy number hints), then change a count to see a
+discrepancy. On an approved workstation, the operator can select one authorized,
+completed original. Keep it under agency control. Compare the exact original
+byte size (not a compressed size) and transaction count independently reported
+for the same delivery. Leave unknown values blank. Clear between checks.
+
+The page uses the inbox's limited AL3 reader and displays aggregate counts.
+It does not upload or persist selections, query accounts or check policy terms.
+Browser and OS file pickers may remember recent locations. If counts differ or
+the layout is unsupported, investigate with the operator. Even equal counts
+cannot prove byte identity, successful processing or freedom from duplicates.
+Use a source checksum and reconcile each transaction before relying on a copy.
+
+## Compare on this device
+
+Choose **Compare locally** and select a completed AL3, DAT or numbered
+download up to 20 MiB. If you have the SHA-256 recorded independently at
+the source, enter it under **Verify source checksum**. A mismatch stops
+the comparison. An identical digest only confirms identical bytes.
+
+Choose one source for matching.
+
+- **Loaded OpenAMS policies** uses the current workspace snapshot, up to
+  10,000 terms. Reload the workspace before starting if the book changed.
+- **Policy terms CSV** uses only the supplied rows. Include every relevant
+  account, carrier, term and linked successor, including changed numbers.
+  Missing rows can hide conflicts. This list does not represent historical
+  cancellation gaps, reinstatements or nonrenewal notices. Check them separately.
+
+The browser reads the files locally. OpenAMS does not upload these files,
+send the entered comparison fields, import records or create a receipt.
+**Clear comparison**, **Back to inbox** or closing the dialog discards the
+view. The source files remain on the device. The normal app session still
+uses the network. Follow your agency's workstation and data handling rules.
+
+### Local CSV templates
+
+Download header templates in the comparison form. These are comparison
+inputs, separate from agency imports. Use UTF-8, the exact column order,
+plain text identifiers and YYYY-MM-DD dates. Each CSV is limited to
+200,000 bytes. Keep leading zeros and punctuation in policy numbers.
+Use only the required fields and keep all sample data fictional in this repository.
+
+The terms CSV supports 1–1,000 rows. Give each term a unique reference and
+use stable aliases for accounts, lines and carriers. Use 1–60 letters,
+digits, underscores or hyphens for aliases. Reserve `REVIEW` for exceptions.
+Use `active`, `expired`, `draft`, `cancelled` or `nonrenewed` as the status.
+Leave the last field empty when there is no prior term. Otherwise reference
+a listed term on the same account that ends by the next term's start.
+
+```csv
+term_ref,account_ref,policy_number,line,carrier_ref,start,end,status,prior_ref
+T01,A01,TEST-001,GL,C01,2026-01-01,2027-01-01,active,
+```
+
+For a batch check, supply an independent list of expected transactions in
+file order, one per transaction, up to 250 rows. Positions start at one
+and transaction numbering restarts in each message. Type and date come
+from this list. The reader only extracts policy number hints. Use
+`renewal` with the new term start and expected prior term reference,
+or `endorsement` or `cancellation` with the transaction date and expected
+affected term. Use `REVIEW` if no unique eligible term should be found.
+
+```csv
+message,transaction,policy_number,transaction_type,effective_date,expected_term_ref
+1,1,TEST-001,renewal,2027-01-01,T01
+```
+
+An invalid list or mismatched count, position or policy number stops
+the whole batch. **Differences** shows unexpected outcomes. **For review**
+also includes transactions that correctly remained unresolved. Zero
+differences does not mean all rows matched a term. Without the expected
+list, enter the type and date manually and choose **Check terms**.
+
+## Compare a stored policy download
+
+Choose **Compare AL3** on an AL3, DAT or numbered file. The preview checks
+the stored digest, reads message and transaction boundaries, then looks for
+existing policy terms in this agency with the exact same number. It excludes
+archived records. Even a single candidate needs a person to verify the carrier,
+account and dates. An unsupported policy group, missing term or
+incomplete search stays unresolved.
+
+For supported rows with matching numbers, use the original to choose a
+transaction type and date, then choose **Check terms**. Leave uncertain rows
+on **Number only**. OpenAMS rechecks the original and current agency records
+in one batch. It will not choose between different accounts, carriers or
+lines sharing a number.
+
+- **Renewal** uses the new term start to find an active or expired prior
+  term ending that day. Check existing successors (including linked terms
+  with changed numbers), nonrenewal notices, gaps and overlaps separately.
+- **Endorsement** uses the transaction effective date. The start of an active
+  term is included and its expiration is excluded.
+- **Cancellation** can also fall on expiration. A date shared by two terms
+  requires manual review. Check existing cancellations and reinstatements
+  before acting on a notice.
+
+These are possible matches only. The count covers the selected transactions.
+The comparison does not reconcile changes between rows or verify coverage.
+Closing or refreshing the comparison discards the entries. **Mark reviewed**
+records a file-level review only. Neither action files a document against
+an account, updates a policy, posts a payment or acknowledges a delivery.
+
+This experimental reader supports a narrow fixed-width layout. It accepts
+printable ASCII groups with a four-character identifier and three decimal
+length digits, optionally separated by CR or LF. Messages use 1MHG and 3MTG
+with transactions beginning at 2TRG. Only one 285-byte 5BPI group with the
+supported F1 and parent header is eligible for a number hint (bytes 31–55,
+one-based). This is a pilot assumption tested with synthetic data. Confirm
+the layout against authorized specifications and representative exports
+before relying on it. No transaction actions, coverage or amounts are decoded.
+The reader cannot certify the completeness of a delivery or validate a whole
+standard. It rejects broken framing, more than 50,000 groups or more than 250
+transactions. Policy lookup stops at ten pages of up to 100 records and
+withholds all candidates if another page remains.
+
+## Try it with fictional data
+
+1. Use a test workspace. Public demos, hosted previews and fictional demo
+   workspaces have the connector disabled. With local evaluation (`npm run dev`),
+   select the local admin role in the ordinary workspace. A local pairing works
+   only on the same machine. Remote use requires HTTPS.
+2. From **Carrier files → Folder connector**, confirm the workspace name and
+   server. On the receiving computer, use Node.js 24.22.1 or a later 24.x
+   release. Select **Download connector**. It provides the standalone
+   [script](../scripts/carrier-connector.mjs) from this build. No package
+   install, administrator access or service registration is needed.
+3. Choose **Create and download 90-day key** once. Store
+   `openams-connector.json` beside `carrier-connector.mjs` where only the
+   receiving user has access, outside synced folders, the pickup folder and
+   any repository. Keep the filenames unchanged. Protect the browser download
+   location too. If a key already exists, coordinate with its owner. Reconcile
+   pending deliveries before replacing a key. Revoke a compromised key promptly.
+4. Open PowerShell or a terminal in that private directory. Copy the displayed
+   test command. The server and pairing identifier are public checks against
+   a wrong configuration. The secret stays in the JSON file. Verify the
+   server independently before running any command. In test mode, the script
+   creates and stages one fictional DAT file in a temporary directory, checks
+   the upload receipt, repeats the scan locally and removes its temporary state.
+   It refuses a supplied folder. It does not scan your exports.
+5. Select **Check receipt** and compare the 12 checksum characters against
+   the terminal. Each key uses a different sample. Rerunning the command with
+   the same key sends the same bytes, leaving one retained inbox entry with
+   the first receipt time. The page checks the recorded source, name, length
+   and digest for that key even if the entry is on an older page. This
+   historical receipt does not report current connectivity. If the command
+   failed or the receipt is missing, stop and verify the configuration,
+   access and inbox before proceeding.
+6. Open **Next step for completed exports** to try one marked fictional file.
+   The generated pickup command keeps the server and pairing checks. Confirm
+   every expected file arrived, then **Revoke key** when finished testing.
+   Revoke does not delete stored originals.
+
+For a recurring pilot, assign an operator to reconcile source deliveries
+against inbox receipts and an exception owner to verify transaction outcomes.
+Keep the incumbent receiver responsible for acknowledgements. Confirm a
+supported export that survives an AMS change before relying on unattended
+delivery. If only a manual copy is available, stay with file evaluation.
+The connector does not create an export, schedule a background service or
+notify you when an expected delivery never arrives.
+
+## Folder operation
+
+Use one process per dedicated, access-controlled pickup folder. Do not watch
+a mailbox database, an active output directory or general Downloads folder.
+A five-second stability check alone cannot distinguish a paused writer from
+a completed file. Use `--once` alone only for a manual pass through already
+completed copies. For scheduling, use `--once --require-ready` or omit
+`--once` to poll until Ctrl+C. Both unattended modes require a matching
+checksum marker before a new copy enters the queue.
+
+After the exporting program reports success and closes its file, run
+`--stage` once for that completed export. This local operation needs no key.
+It preserves the original, creates a new file with the same name in the pickup
+folder and writes a sibling `.ready` marker last. Both names must be unused.
+The marker contains the file's lowercase SHA-256 in ASCII, optionally followed
+by LF or CRLF. A marker identifies bytes. It cannot establish who supplied
+them or whether the exporting program succeeded. Never generate markers by
+periodically hashing an active directory.
+
+Try this in the private directory from step 3 before revoking the test key.
+Use the generated pickup command from the setup screen for the last line.
+The legacy command below still works with a manually verified configuration.
+On the command line, `--server` and `--pairing` must be supplied together.
+They are required with `--test` and optional for an ordinary scan.
+
+```powershell
+$pickup = Join-Path $PWD ("ready-" + [guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $pickup | Out-Null
+$finished = Join-Path $PWD ("fictional-" + [guid]::NewGuid().ToString() + ".001")
+Set-Content -LiteralPath $finished -Value "Fictional completed batch"
+node .\carrier-connector.mjs --stage $finished --folder $pickup
+node .\carrier-connector.mjs --config .\openams-connector.json --folder $pickup --once --require-ready
+```
+
+Expect one confirmation. A repeat should report one known file. A missing,
+invalid or stale marker defers a new file. If staging was interrupted, keep
+the original and reconcile any partial copy before trying a fresh path.
+Confirmed or queued bytes never depend on the continued presence of a marker.
+
+**Upgrade** — Continuous pickup now requires markers. Manual and marked
+scans use separate queues. Before switching, finish or reconcile pending work
+under the previous mode. An older unmarked queue is accessible with the
+original key, folder and server using a manual `--once` pass. That pass also
+reads other eligible files, so verify all copies are complete first.
+
+- The scan is nonrecursive. It accepts regular files of 1 byte through 20 MiB
+  ending in .al3, .dat, .xml, .pdf or three digits such as .001. Extension
+  checks do not establish format or safety. Dot-prefixed names, symlinks,
+  subdirectories and other extensions are skipped. Avoid hard links and
+  filenames longer than 200 characters.
+- Each pass checks for stable files, then sends pending copies. The normal
+  pause between passes is 25 seconds, increasing to 60 seconds on errors.
+  `confirmed` counts matching SHA-256 and byte-count receipts. `known` includes
+  files already queued. `deferred` includes changing files, empty files and
+  files that would exceed the roughly 256 MiB pending budget. Check `pending`,
+  `errors` and `status` as well. A one-shot pass exits nonzero for incomplete work.
+- If a running connector loses its pickup directory, `sourceUnavailable`
+  and an error flag the affected pass. It can still send previously queued
+  copies. Pickup resumes when the original directory returns. A replacement
+  with a different filesystem identity is ignored. If the identity changed
+  permanently, verify the source before restarting. The directory must exist
+  at startup. Use a private directory on a trusted filesystem with stable
+  file identifiers. This check cannot secure an adversary-controlled path.
+- A retry may send the same bytes again. Identical bytes share a single inbox
+  entry within an agency even across renamed files, repeated manual uploads or
+  a new pairing. Changed bytes under an old name create a separate entry.
+- State lives under `~/.openams/connector` in SQLite, scoped to the server,
+  key and folder. Pending names and bytes are encrypted with AES-256-GCM using
+  a key derived from the pairing secret. Receipt hashes and times remain on
+  disk. Protect the profile and configuration, including backups. Reuse the
+  same folder and key after an outage. A new key cannot read the old queue.
+- A 401 or 403 stops polling. Check expiry, revocation and the issuing
+  member's active manager or admin role. Check access and storage limits for
+  402 or 413, and wait after 429. A rejected file stays pending. Resolve errors
+  before rotating the key, or recover missing files from saved originals.
+  After rotation the connector scans the originals again.
+- One upload-only key is permitted per agency. The server stores its hash,
+  issuer and expiry. Only the machine upload route accepts it. Local backups
+  preserve and verify originals and omit grants. Pair again after restoring.
+  For hosted recovery, include tenant metadata and document objects, exclude
+  or invalidate restored grants, and reconcile exports since the snapshot.
+
+
+## Parallel pilot
+
+Keep a single authorized receiver while comparing deliveries. Start with
+fictional exports in an isolated workspace. Use completed copies only, and
+keep a separate delivery log. Compare filenames, digests, transaction counts,
+unmatched numbers, repeated deliveries and revisions with the expected batch.
+A repeated digest creates just one inbox entry, so counting entries alone
+cannot reconcile a batch. Verify the agency can retain its receiver, download
+configuration, file access and completion signal independently after a switch.
+Do not retire the existing process on the strength of a file receipt.

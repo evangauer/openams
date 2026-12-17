@@ -26,8 +26,9 @@
 >   [launch checklist](docs/firebase.md#launch-checklist) before you store real
 >   client data.
 >
-> Not supported yet: agency-bill accounting, carrier downloads, a bundled ACORD catalog, a
-> public API and webhooks, and self-hosting on Docker Compose with PostgreSQL.
+> The [carrier file inbox](docs/carrier-files.md) accepts completed exports for manual review.
+> Direct carrier downloads, automatic policy updates from files, agency-bill accounting, a bundled ACORD catalog, a
+> public API and webhooks, and self-hosting on Docker Compose with PostgreSQL are still planned.
 > The [roadmap](ROADMAP.md) separates what exists from what is planned.
 
 <p>
