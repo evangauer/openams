@@ -20,7 +20,7 @@ import {
   Settings2,
   X,
 } from "lucide-react";
-import { amsChatDirectThread, amsPolicyStatusAt } from "@openams/contracts";
+import { amsChatDirectThread, amsPolicyStatusAt, isRenewalClosed } from "@openams/contracts";
 import { useAgencyTheme } from "../theme";
 import { useTeamChat } from "../team-chat";
 import { sameAccount } from "../account-identity-model";
@@ -238,7 +238,7 @@ export function PortalHome({
       })),
     ...(book.renewals || [])
       .filter(
-        (record) => !["renewed", "lost"].includes(String(dataOf(record).stage)),
+        (record) => !isRenewalClosed(String(dataOf(record).stage)),
       )
       .map((record) => ({
         record,
@@ -278,7 +278,9 @@ export function PortalHome({
   const mineLate = mine.filter((item) => item.due && item.due < date).length;
   const renewals = items.filter((item) => item.type === "Renewal");
   const nextRenewal = (book.renewals || [])
-    .filter((record) => !["renewed", "lost"].includes(String(dataOf(record).stage)))
+    .filter(
+      (record) => !isRenewalClosed(String(dataOf(record).stage)),
+    )
     .map((record) => String(dataOf(record).expirationDate || ""))
     .filter(Boolean)
     .sort()[0];
@@ -636,7 +638,7 @@ export function PortalRenewalStepper({
   const index =
     stage === "waiting"
       ? 3
-      : stage === "lost"
+      : stage === "lost" || stage === "partial"
         ? 4
         : renewalSteps.findIndex(([id]) => id === stage);
   return (
@@ -647,7 +649,7 @@ export function PortalRenewalStepper({
     >
       {renewalSteps.map(([id, label], position) => {
         const state =
-          stage === "renewed" || position < index
+          stage === "renewed" || stage === "partial" || position < index
             ? stage === "lost"
               ? "skipped"
               : "done"
@@ -657,11 +659,15 @@ export function PortalRenewalStepper({
                 : "current"
               : "todo";
         const shownLabel =
-          position === 4 && stage === "lost"
-            ? "Lost"
-            : position === 3 && stage === "waiting"
-              ? "Waiting on client"
-              : label;
+          position === 4 && stage === "partial"
+            ? "Partial"
+            : position === 4 && stage === "lost"
+              ? "Lost"
+              : position === 3 && stage === "waiting"
+                ? dataOf(record).marketing
+                  ? "Waiting"
+                  : "Waiting on client"
+                : label;
         return (
           <li
             key={id}
@@ -705,7 +711,9 @@ export function PortalAccountTrack({
   const portal = usePortal();
   if (!portal) return null;
   const renewal = (book.renewals || [])
-    .filter((record) => !["renewed", "lost"].includes(String(dataOf(record).stage)))
+    .filter(
+      (record) => !isRenewalClosed(String(dataOf(record).stage)),
+    )
     .sort((a, b) =>
       String(dataOf(a).expirationDate).localeCompare(
         String(dataOf(b).expirationDate),

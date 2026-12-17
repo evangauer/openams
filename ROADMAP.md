@@ -18,6 +18,8 @@ _Last reviewed: November 17, 2026._
 - CSV import with a dry run before anything is saved, and full export
 - [Hosted forms](docs/forms.md): public intake forms for 15 lines of business, with
   file uploads, a review queue and one-step filing to an account
+- [Application preparation](docs/application-forms.md) for compatible, authorized
+  agency-supplied PDFs, including reviewed ACORD applications in market packets
 - Certificates with agency-supplied authorized templates, holder management,
   reviewed PDFs, issuance snapshots, external-delivery records and linked reissue
   requests. OpenAMS distributes no licensed forms and does not send the certificate
@@ -48,7 +50,7 @@ These aren't supported yet.
 
 - Agency-bill accounting (invoices, receipts, payables, reconciliation)
 - Direct carrier downloads, which depend on authorized carrier and IVANS connections
-- ACORD forms, which depend on form licensing
+- A bundled ACORD catalog, subject to licensing
 - Claims tracking
 - Reporting: expirations, retention, production and commissions
 

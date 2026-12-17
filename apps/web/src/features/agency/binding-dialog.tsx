@@ -1,0 +1,415 @@
+"use client";
+
+import { marketingPath } from "./renewal-model";
+import { servicingPath } from "./servicing-model";
+import { useState } from "react";
+import { Check as Tick } from "lucide-react";
+import type { AmsBindingAction } from "@openams/contracts";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { useAccountCommand } from "./account-command";
+import { canonicalAccountId, sameAccount } from "./account-identity-model";
+import { dateLabel, findAccount, money, today, type AmsRecord } from "./model";
+import type { OpportunityProps } from "./opportunities";
+import type { Opportunity } from "./opportunity-model";
+import { Choice, Plan, Check } from "./binding-choice";
+import { BindingHistory, RecordEvent, Reconcile } from "./binding-review";
+import { bindingCommand, blockers } from "./binding-model";
+import "./binding.css";
+
+type Mode = AmsBindingAction["type"] | "history";
+const actions: Record<Mode, string> = {
+  select: "Record client choice",
+  plan: "Save plan",
+  request: "Record sent request",
+  confirm: "Record confirmation",
+  reconcile: "Reconcile and record win",
+  stop: "End tracking",
+  history: "Done",
+};
+
+export function BindingDialog({
+  record,
+  book,
+  session,
+  saved,
+  back,
+  navigate,
+}: OpportunityProps & { record: Opportunity; back: () => void }) {
+  const d = record.data;
+  const b = d.binding;
+  const account = findAccount(book, canonicalAccountId(book, d.accountId));
+  const editable =
+    !d.closedAt &&
+    account?.archivedAt === null &&
+    session.writableKinds.includes("opportunities");
+  const active = !!b && !b.stopped && !b.reconciliation;
+  const applicant = account?.data.legalName || account?.data.name || "";
+  const waiting = b ? blockers(record, b, applicant) : [];
+  const initial: Mode =
+    !editable || b?.stopped
+      ? "history"
+      : !b
+        ? "select"
+        : b.confirmation
+          ? "reconcile"
+          : b.request
+            ? "confirm"
+            : !b.recipient || waiting.length
+              ? "plan"
+              : "request";
+  const [mode, setMode] = useState<Mode>(initial);
+  const [conditions, setConditions] = useState(b?.conditions || []);
+  const [dirty, setDirty] = useState(false);
+  const mutation = useAccountCommand(saved);
+  const locked = mutation.busy || mutation.uncertain;
+  const day = today(session.timeZone);
+  const files = ((book.documents || []) as AmsRecord<"documents">[])
+    .filter(
+      (f) =>
+        !f.archivedAt &&
+        f.data.submissionOutput?.opportunityId === record.id &&
+        sameAccount(book, d.accountId, f.data.accountId),
+    )
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const policies = ((book.policies || []) as AmsRecord<"policies">[]).filter(
+    (p) =>
+      !p.archivedAt &&
+      p.data.status === "active" &&
+      (!d.renewal || p.data.previousPolicyId === d.renewal.policyId) &&
+      sameAccount(book, d.accountId, p.data.accountId),
+  );
+  const step =
+    mode === "select" || !active ? 0 : b?.confirmation ? 3 : b?.request ? 2 : 1;
+  function go(next?: Mode) {
+    if (
+      locked ||
+      (dirty && !window.confirm("Discard unsaved changes to this review?"))
+    )
+      return;
+    if (!next) {
+      back();
+      return;
+    }
+    setDirty(false);
+    setConditions(b?.conditions || []);
+    setMode(next);
+  }
+  const blocked =
+    waiting.length > 0 && (mode === "request" || mode === "reconcile");
+  function submit(form: FormData) {
+    if (locked || !editable || mode === "history" || blocked) return;
+    void mutation.run(() => ({
+      kind: "opportunities",
+      action: "opportunity.binding",
+      id: crypto.randomUUID(),
+      recordId: record.id,
+      expectedVersion: record.version,
+      data: bindingCommand(mode, form, conditions, policies),
+      reason: "",
+    }));
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) go();
+      }}
+    >
+      <DialogContent
+        className="agency-dialog op-editor bind-dialog"
+        showClose={!locked}
+        onPointerDownOutside={(e) => e.preventDefault()}
+      >
+        <DialogHeader>
+          <DialogTitle>Proposal to bind</DialogTitle>
+          <DialogDescription>
+            {applicant} · {d.line} · {d.title}
+          </DialogDescription>
+        </DialogHeader>
+        {d.renewal && (
+          <button
+            className="op-link"
+            type="button"
+            disabled={dirty || locked}
+            onClick={() =>
+              navigate(marketingPath(d.renewal?.caseId, d.renewal?.policyId))
+            }
+          >
+            {b?.confirmation && !b.reconciliation
+              ? "Review replacement in renewal marketing"
+              : "Back to renewal marketing"}
+          </button>
+        )}
+        <ol className="bind-steps">
+          {["Client choice", "Bind request", "Confirmation", "Issued term"].map(
+            (label, i) => {
+              const done = !!b?.reconciliation || i < step;
+              return (
+                <li
+                  key={label}
+                  data-done={done}
+                  aria-current={i === step && !done ? "step" : undefined}
+                >
+                  <span>{done ? <Tick size={13} /> : i + 1}</span>
+                  {label}
+                </li>
+              );
+            },
+          )}
+        </ol>
+        <form
+          key={mode}
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit(new FormData(e.currentTarget));
+          }}
+        >
+          <DialogBody>
+            {b && mode !== "select" && (
+              <div className="op-notice">
+                <div className="op-heading">
+                  <strong>
+                    {b.carrier} · {money(b.premiumCents)}
+                  </strong>
+                  <span>
+                    {dateLabel(b.effectiveDate)} – {dateLabel(b.expirationDate)}
+                  </span>
+                </div>
+                <p>
+                  {b.stopped
+                    ? "Tracking ended"
+                    : b.reconciliation
+                      ? `Won · ${b.reconciliation.number} reconciled`
+                      : b.confirmation
+                        ? `Carrier confirmation recorded · ${b.confirmation.reference}`
+                        : b.request
+                          ? "Request recorded · Awaiting written confirmation"
+                          : "Client choice recorded · No request recorded"}
+                </p>
+                {b.reconciliation && (
+                  <button
+                    type="button"
+                    className="agency-button primary"
+                    onClick={() =>
+                      navigate(servicingPath(b.reconciliation?.policyId))
+                    }
+                  >
+                    Post-bind servicing
+                  </button>
+                )}
+              </div>
+            )}
+            {mode !== "select" && mode !== "stop" && editable && active && (
+              <>
+                <div className="bind-tools">
+                  {mode !== "plan" && (
+                    <button
+                      className="op-link"
+                      type="button"
+                      disabled={locked}
+                      onClick={() => go("plan")}
+                    >
+                      {b?.request
+                        ? "Manage conditions"
+                        : "Edit plan and conditions"}
+                    </button>
+                  )}
+                  {mode === "plan" && initial !== "plan" && (
+                    <button
+                      type="button"
+                      disabled={locked}
+                      className="op-link"
+                      onClick={() => go(initial)}
+                    >
+                      Back to review
+                    </button>
+                  )}
+                  {b?.confirmation && (
+                    <button
+                      className="op-link"
+                      type="button"
+                      disabled={locked || dirty}
+                      onClick={() => navigate("policies")}
+                    >
+                      Open Policy terms
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={locked}
+                    className="op-link"
+                    onClick={() => go("stop")}
+                  >
+                    End tracking
+                  </button>
+                </div>
+                {waiting.length > 0 && mode !== "confirm" && (
+                  <div className="bind-block">
+                    <strong>
+                      Resolve before{" "}
+                      {b?.request ? "recording a win" : "requesting a bind"}
+                    </strong>
+                    <ul>
+                      {waiting.map((s, i) => (
+                        <li key={i}>{s}</li>
+                      ))}
+                    </ul>
+                    <p>
+                      Update conditions here. Resolve missing information and
+                      submission requirements on the opportunity.
+                    </p>
+                  </div>
+                )}
+              </>
+            )}
+            {mode === "history" &&
+              editable &&
+              b?.stopped &&
+              d.markets.some((m) => m.status === "quoted") && (
+                <button
+                  type="button"
+                  className="agency-button primary"
+                  onClick={() => go("select")}
+                >
+                  Record new choice
+                </button>
+              )}
+            <fieldset disabled={locked} onChange={() => setDirty(true)}>
+              {mode === "select" && (
+                <Choice
+                  record={record}
+                  files={files}
+                  day={day}
+                  timeZone={session.timeZone || "UTC"}
+                />
+              )}
+              {mode === "plan" && b && (
+                <Plan
+                  binding={b}
+                  conditions={conditions}
+                  update={(rows) => {
+                    setDirty(true);
+                    setConditions(rows);
+                  }}
+                />
+              )}
+              {(mode === "request" || mode === "confirm") && !blocked && b && (
+                <RecordEvent binding={b} day={day} />
+              )}
+              {mode === "reconcile" && b && (
+                <Reconcile binding={b} policies={policies} />
+              )}
+              {mode === "stop" && b && (
+                <>
+                  <h3>End tracking for this choice</h3>
+                  <p className="op-hint">
+                    The history is retained. This does not withdraw a request or
+                    cancel coverage. Resolve any outstanding instructions
+                    directly with the carrier first.
+                  </p>
+                  <div className="op-grid">
+                    <label className="agency-field agency-span">
+                      <span>Reason for ending tracking</span>
+                      <textarea
+                        name="reason"
+                        rows={2}
+                        required
+                        maxLength={2000}
+                      />
+                    </label>
+                    {b.request && (
+                      <label className="agency-field agency-span">
+                        <span>Carrier resolution reference</span>
+                        <input name="reference" required maxLength={500} />
+                      </label>
+                    )}
+                    <div className="agency-span">
+                      <Check>
+                        I verified the client’s direction and resolved any
+                        outstanding carrier request.
+                      </Check>
+                    </div>
+                  </div>
+                </>
+              )}
+            </fieldset>
+            {b && mode !== "select" && (
+              <BindingHistory
+                binding={b}
+                session={session}
+                expanded={mode === "history"}
+              />
+            )}
+          </DialogBody>
+          {mutation.error && (
+            <p role="alert" className="op-error">
+              {mutation.error}
+            </p>
+          )}
+          <DialogFooter>
+            {mutation.uncertain ? (
+              <button
+                type="button"
+                className="agency-button primary"
+                disabled={mutation.busy}
+                onClick={() => void mutation.retry()}
+              >
+                Retry same save
+              </button>
+            ) : (
+              <>
+                <small className="op-hint">
+                  Internal record only. Nothing is sent or bound here.
+                </small>
+                <button
+                  className="agency-button"
+                  type="button"
+                  disabled={locked}
+                  aria-label={
+                    mode === "stop" ? "Cancel" : "Back to opportunity"
+                  }
+                  onClick={() => go(mode === "stop" ? initial : undefined)}
+                >
+                  {mode === "stop" ? (
+                    "Cancel"
+                  ) : (
+                    <>
+                      <span className="bind-back-short" aria-hidden="true">
+                        Back
+                      </span>
+                      <span className="bind-back-long">
+                        Back to opportunity
+                      </span>
+                    </>
+                  )}
+                </button>
+                {mode !== "history" && (
+                  <button
+                    type="submit"
+                    className="agency-button primary"
+                    disabled={
+                      locked ||
+                      blocked ||
+                      (mode === "reconcile" && !policies.length) ||
+                      (mode === "plan" && !dirty)
+                    }
+                  >
+                    {mutation.busy ? "Saving…" : actions[mode]}
+                  </button>
+                )}
+              </>
+            )}
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

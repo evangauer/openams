@@ -1,3 +1,5 @@
+import { mountSubmissionRoutes } from "./submission-routes.js";
+import { mountApplicationTemplates } from "./application-templates.js";
 import { mountCarrierFiles, canManageFiles } from "./carrier-files.js";
 import type { CarrierStore } from "./carrier-store.js";
 import { mountCertificateRoutes } from "./certificate-routes.js";
@@ -144,6 +146,8 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       handle,
     );
   mountCertificateRoutes(router, deps, handle, service);
+  mountApplicationTemplates(router, deps, handle, service);
+  mountSubmissionRoutes(router, deps, handle, service);
   mountFormRoutes(router, deps, handle, service);
   router.post(
     "/internal/ams/reminders/process",

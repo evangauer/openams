@@ -80,5 +80,5 @@ review inbox uses the normal authenticated workspace routes.
 
 - Outbound invitation email (invitations are recorded; the inviter tells the person)
 - PostgreSQL storage with row-level security
-- Licensed certificate forms. The [certificate workflow](certificates.md) renders agency-supplied authorized PDFs; OpenAMS does not ship ACORD assets.
+- Licensed certificate forms. The [certificate workflow](certificates.md) and [application workflow](application-forms.md) use separate libraries of authorized PDFs. OpenAMS does not ship ACORD assets.
 - Outbound email, direct carrier downloads, payments

@@ -2,6 +2,14 @@
 
 import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
+import dynamic from "next/dynamic";
+import { isRenewalClosed } from "@openams/contracts";
+import { marketingPath } from "./renewal-model";
+import { MyServiceReviews } from "./servicing-queue";
+import { servicingPath } from "./servicing-model";
+import { MyBindingReviews, Opportunities } from "./opportunities";
+import { MyMarketFollowUps } from "./market-queue";
+import { DetailValue, RecordRevisions } from "./record-revisions";
 import { AgencyAvatar } from "./agency-switcher";
 import { ConnectedAppPage } from "./connected-app-page";
 import { AppPreview, FeaturePreview, OpenAmsPreview, ToolPreview } from "./feature-preview";
@@ -21,6 +29,7 @@ import {
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
+  BriefcaseBusiness,
   Building2,
   Check,
   CheckCheck,
@@ -160,6 +169,11 @@ function WorkspaceProviders({
 import "./hosted-identity.css";
 import "./connected-app-layout.css";
 
+const RenewalMarketing = dynamic(() =>
+  import("./renewal-marketing").then((m) => m.RenewalMarketing),
+);
+const Servicing = dynamic(() => import("./servicing").then((m) => m.Servicing));
+
 type View =
   | AmsKind
   | "home"
@@ -174,6 +188,7 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "accounts", label: "Accounts", icon: UsersRound },
   { view: "inbox", label: "Incoming mail", icon: Inbox },
   { view: "forms", label: "Forms", icon: ClipboardPen },
+  { view: "opportunities", label: "Opportunities", icon: BriefcaseBusiness },
   { view: "renewals", label: "Renewals", icon: RefreshCw },
   { view: "tasks", label: "Tasks", icon: CheckCheck },
   { view: "services", label: "Service requests", icon: ClipboardList },
@@ -435,7 +450,7 @@ export function AgencyWorkspace({
 }) {
   const hash = useSyncExternalStore(subscribeHash, getHash, () => "#home");
   const [routePath] = hash.replace(/^#\/?/, "").split("?");
-  const [path, accountId, accountTab] = routePath.split("/");
+  const [path, accountId, accountTab, termId] = routePath.split("/");
   const view: View = [
     ...nav.map((item) => item.view),
     "certificateholders",
@@ -687,6 +702,7 @@ export function AgencyWorkspace({
   function openRecord(record: AmsRecord) {
     if (record.kind === "accounts" && !record.archivedAt)
       navigate(`accounts/${record.id}`);
+    else if (record.kind === "opportunities") navigate(`opportunities/${record.id}`);
     else setSelected(record);
   }
   async function localSignIn(
@@ -1160,6 +1176,32 @@ export function AgencyWorkspace({
                 create={setIntent}
                 saved={saved}
               />
+            ) : view === "renewals" && accountId === "marketing" ? (
+              <RenewalMarketing
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                edit={setIntent}
+                caseId={accountTab}
+                policyId={termId}
+              />
+            ) : view === "services" && accountId === "postbind" ? (
+              <Servicing
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                edit={setIntent}
+                policyId={accountTab}
+              />
+            ) : view === "opportunities" ? (
+              <Opportunities key={routePath} book={book} session={session} saved={saved}
+                navigate={navigate} open={openRecord} route={accountId} sourceId={accountTab} />
             ) : view === "inbox" ? (
               <MailboxInbox session={session} book={book} refreshBook={() => void refresh()} openAccount={(id) => navigate(`accounts/${id}`)} />
             ) : view === "reports" ? (
@@ -1210,6 +1252,7 @@ export function AgencyWorkspace({
                 book={book}
                 session={session}
                 edit={setIntent}
+                navigate={navigate}
                 open={openRecord}
                 saved={saved}
               />
@@ -1299,7 +1342,25 @@ export function AgencyWorkspace({
                               ? "Agency-bill invoicing and a traceable record of receipts and remittances."
                               : `Manage your agency’s ${activeKind ? titles[activeKind].toLowerCase() : ""}.`
                     }
-                  />
+                  >
+                    {activeKind === "renewals" && (
+                      <button
+                        className="agency-button"
+                        onClick={() => navigate(marketingPath())}
+                      >
+                        <RefreshCw size={16} /> Renewal marketing
+                      </button>
+                    )}
+                    {(activeKind === "services" ||
+                      activeKind === "policies") && (
+                      <button
+                        className="agency-button"
+                        onClick={() => navigate(servicingPath())}
+                      >
+                        <ClipboardList size={16} /> Post-bind servicing
+                      </button>
+                    )}
+                  </PageHeader>
                 )}
                 {financeKinds.includes(activeKind!) && !accountId && (
                   <div className="agency-tabs" aria-label="Financial sections">
@@ -1453,6 +1514,7 @@ export function AgencyWorkspace({
         {selected && (
           <RecordDetail
             key={`${selected.kind}:${selected.id}`}
+            navigate={navigate}
             drawer={view === "accounts" && Boolean(account)}
             record={selected}
             book={book}
@@ -1684,7 +1746,7 @@ function HomeView({
     (r) => statusOf(r, session?.timeZone) !== "done",
   );
   const renewals = (book.renewals || []).filter(
-    (r) => !["renewed", "lost"].includes(statusOf(r, session?.timeZone)),
+    (r) => !isRenewalClosed(statusOf(r, session?.timeZone)),
   );
   const overdue = tasks.filter((r) => String(dataOf(r).dueDate) < date);
   const owned = tasks.filter((r) => dataOf(r).ownerId === session.actor.userId);
@@ -1742,6 +1804,9 @@ function HomeView({
           </button>
         </div>
       )}
+      <MyServiceReviews book={book} session={session} navigate={navigate} />
+      <MyBindingReviews book={book} session={session} navigate={navigate} />
+      <MyMarketFollowUps book={book} session={session} navigate={navigate} />
       <ReminderQueue book={book} session={session} saved={saved} open={open} />
       {dueChanges.length > 0 && (
         <div className="agency-alert" role="status">
@@ -2132,7 +2197,9 @@ function recordActions(
         ? ["policyChange.apply", "policyChange.review", "policyChange.withdraw"]
         : [];
     case "renewals":
-      return ["renewed", "lost"].includes(status) ? [] : ["renewal.close"];
+      return isRenewalClosed(status) || dataOf(record).marketing
+        ? []
+        : ["renewal.close"];
     case "tasks":
       return status === "done" && dataOf(record).nextTaskId
         ? []
@@ -2186,7 +2253,7 @@ function editable(record: AmsRecord, session: AgencySession) {
     !(record.kind === "policies" && status !== "draft") &&
     !(record.kind === "invoices" && status !== "draft") &&
     !(record.kind === "certificates" && ["issued", "void"].includes(status)) &&
-    !(record.kind === "renewals" && ["renewed", "lost"].includes(status)) &&
+    !(record.kind === "renewals" && isRenewalClosed(status)) &&
     !(record.kind === "tasks" && status === "done") &&
     !(record.kind === "services" && status === "completed") &&
     !(
@@ -2197,6 +2264,7 @@ function editable(record: AmsRecord, session: AgencySession) {
   );
 }
 function RecordDetail({
+  navigate,
   drawer = false,
   record,
   book,
@@ -2206,6 +2274,7 @@ function RecordDetail({
   saved,
   open,
 }: {
+  navigate: (path: string) => void;
   drawer?: boolean;
   record: AmsRecord;
   book: Book;
@@ -2227,8 +2296,15 @@ function RecordDetail({
   );
   const archivedAccount =
     record.kind !== "accounts" && relatedAccount?.archivedAt;
+  const tracked = record.kind === "services" && !!dataOf(record).postBind;
+  const renewalOrigin =
+    record.kind === "policies" &&
+    (book.renewals as AmsRecord<"renewals">[] | undefined)?.find(
+      (r) =>
+        !r.archivedAt && r.data.marketing?.some((m) => m.draftId === record.id),
+    );
   const writable =
-    session.writableKinds.includes(record.kind) && !archivedAccount;
+    session.writableKinds.includes(record.kind) && !archivedAccount && !tracked;
   const d = dataOf(record);
   const actions = writable
     ? recordActions(record, session).filter(
@@ -2249,6 +2325,8 @@ function RecordDetail({
         "storageKey",
         "sha256",
         "policySnapshots",
+        "postBind",
+        "marketing",
         "reinstatements",
         "preparation",
         "baseVersion",
@@ -2271,7 +2349,13 @@ function RecordDetail({
       value !== "" &&
       (!Array.isArray(value) || value.length),
   );
-  // A follow-up task leads back to the form submission that opened it.
+  // A follow-up task leads back to the record that opened it.
+  const opportunity =
+    record.kind === "tasks"
+      ? ((book.opportunities || []) as AmsRecord<"opportunities">[]).find(
+          (item) => item.data.followUpTaskId === record.id,
+        )
+      : undefined;
   const formSubmission =
     record.kind === "tasks"
       ? ((book.formsubmissions || []) as AmsRecord<"formsubmissions">[]).find(
@@ -2307,6 +2391,26 @@ function RecordDetail({
           </p>
         )}
         <PortalRenewalStepper record={record} />
+        {record.kind === "renewals" &&
+          !archivedAccount &&
+          !record.archivedAt && (
+            <button
+              className="agency-button primary"
+              onClick={() => navigate(marketingPath(record.id))}
+            >
+              Renewal marketing
+            </button>
+          )}
+        {opportunity && (
+          <p className="agency-form-note">
+            {opportunity.data.followUp?.mode === "do_not_contact"
+              ? "Do not contact for this opportunity."
+              : "Follow-up for a lost opportunity."}{" "}
+            <button type="button" className="account-text-button" onClick={() => open(opportunity)}>
+              Open opportunity
+            </button>
+          </p>
+        )}
         {formSubmission && (
           <p className="agency-form-note">
             A client sent this through the form “{formSubmission.data.formName}”.{" "}
@@ -2364,6 +2468,38 @@ function RecordDetail({
         )}
 
         <div className="agency-detail-actions">
+          {renewalOrigin && !archivedAccount && (
+            <button
+              className="agency-button"
+              onClick={() =>
+                navigate(
+                  marketingPath(renewalOrigin.id, String(d.previousPolicyId)),
+                )
+              }
+            >
+              Return to renewal marketing
+            </button>
+          )}
+          {!archivedAccount &&
+            !record.archivedAt &&
+            (tracked ||
+              (record.kind === "policies" && d.status !== "draft") ||
+              (record.kind === "policychanges" && !!d.serviceId)) && (
+              <button
+                className="agency-button"
+                onClick={() =>
+                  navigate(
+                    servicingPath(
+                      record.kind === "policies"
+                        ? record.id
+                        : String(d.policyId),
+                    ),
+                  )
+                }
+              >
+                Post-bind servicing
+              </button>
+            )}
           {writable &&
             record.kind === "services" &&
             d.type === "certificate" &&
@@ -2525,136 +2661,6 @@ function RecordDetail({
     </Dialog>
   );
 }
-function DetailValue({
-  field,
-  value,
-  book,
-  session,
-}: {
-  field: string;
-  value: unknown;
-  book: Book;
-  session: AgencySession;
-}): ReactNode {
-  if (field.endsWith("Cents")) return money(Number(value));
-  if (field.endsWith("Bps")) return `${Number(value) / 100}%`;
-  if (field.endsWith("Date") || field.endsWith("At")) return dateLabel(value);
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "string" && field.endsWith("Id")) {
-    const member = session.members.find((m) => m.id === value);
-    const related = Object.values(book)
-      .flat()
-      .find((r) => r.id === value);
-    return member?.name || (related ? recordTitle(related) : value);
-  }
-  if (Array.isArray(value))
-    return (
-      <ul className="agency-value-list">
-        {value.map((item, index) => (
-          <li key={index}>
-            <DetailValue
-              field={field.endsWith("Ids") ? field.slice(0, -1) : field}
-              value={item}
-              book={book}
-              session={session}
-            />
-          </li>
-        ))}
-      </ul>
-    );
-  if (value && typeof value === "object")
-    return (
-      <span className="agency-nested-values">
-        {Object.entries(value)
-          .filter(([, v]) => v !== "" && v !== null)
-          .map(([key, v]) => (
-            <span key={key}>
-              <small>{human(key.replace(/Cents$/, ""))}</small>
-              <DetailValue
-                field={key}
-                value={v}
-                book={book}
-                session={session}
-              />
-            </span>
-          ))}
-      </span>
-    );
-  return typeof value === "string"
-    ? ["status", "stage", "billing", "priority", "kind", "method"].includes(
-        field,
-      )
-      ? human(value)
-      : value
-    : String(value ?? "—");
-}
-function RecordRevisions({
-  record,
-  book,
-  session,
-}: {
-  record: AmsRecord;
-  book: Book;
-  session: AgencySession;
-}) {
-  const [revision, setRevision] = useState<AmsRecord | null>(null);
-  const [error, setError] = useState("");
-  async function load(value: string) {
-    if (!value) {
-      setRevision(null);
-      return;
-    }
-    try {
-      const result = await request<{ record: AmsRecord }>(
-        `records/${record.kind}/${record.id}/revisions/${value}`,
-      );
-      setRevision(result.record);
-      setError("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load revision.");
-    }
-  }
-  return (
-    <section className="agency-revisions">
-      <h3>Saved history</h3>
-      <p>
-        Revisions preserve the record as it was saved. Audit history adds the
-        actor, action, and reason.
-      </p>
-      <select
-        aria-label="View saved revision"
-        value={revision?.revision || ""}
-        onChange={(e) => void load(e.target.value)}
-      >
-        <option value="">Choose a revision</option>
-        {Array.from(
-          { length: Math.min(record.revision, 200) },
-          (_, i) => record.revision - i,
-        ).map((number) => (
-          <option key={number} value={number}>
-            Revision {number}
-          </option>
-        ))}
-      </select>
-      {error && <p role="alert">{error}</p>}
-      {revision && (
-        <>
-          <p>
-            Saved {dateLabel(revision.updatedAt)} by{" "}
-            {session.members.find((m) => m.id === revision.updatedBy)?.name ||
-              revision.updatedBy}
-          </p>
-          <DetailValue
-            field="revision"
-            value={revision.data}
-            book={book}
-            session={session}
-          />
-        </>
-      )}
-    </section>
-  );
-}
 function AuditView({ book }: { book: Book }) {
   const [items, setItems] = useState<AmsAudit[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -2789,6 +2795,9 @@ function Reports({
   const renewed = (book.renewals || []).filter(
     (r) => statusOf(r, session?.timeZone) === "renewed",
   ).length;
+  const partial = (book.renewals || []).filter(
+    (r) => statusOf(r, session?.timeZone) === "partial",
+  ).length;
   const lost = (book.renewals || []).filter(
     (r) => statusOf(r, session?.timeZone) === "lost",
   ).length;
@@ -2808,14 +2817,17 @@ function Reports({
           <small>{policies.length} recorded active terms</small>
         </button>
         <button onClick={() => navigate("renewals")}>
-          <span>Completed-case retention</span>
+          <span>
+            {partial ? "Fully retained cases" : "Completed-case retention"}
+          </span>
           <strong>
-            {renewed + lost
-              ? `${Math.round((100 * renewed) / (renewed + lost))}%`
+            {renewed + lost + partial
+              ? `${Math.round((100 * renewed) / (renewed + lost + partial))}%`
               : "—"}
           </strong>
           <small>
-            {renewed} renewed · {lost} lost
+            {renewed} renewed{partial > 0 && ` · ${partial} partial`} · {lost}{" "}
+            lost
           </small>
         </button>
         {book.invoices && (
@@ -2917,7 +2929,7 @@ function Reports({
           {
             (book.renewals || []).filter(
               (r) =>
-                !["renewed", "lost"].includes(statusOf(r, session?.timeZone)) &&
+                !isRenewalClosed(statusOf(r, session?.timeZone)) &&
                 !dataOf(r).nextAction,
             ).length
           }{" "}

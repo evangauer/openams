@@ -1,0 +1,236 @@
+import {
+  isRenewalClosed,
+  isRenewalItem,
+  outstandingRequirements,
+  type AmsRenewalMarketing,
+} from "@openams/contracts";
+import { dateLabel, money, type AmsRecord, type Book } from "./model";
+import { bindingDue, currentBinding } from "./binding-model";
+import { quotedMarkets, type Opportunity } from "./opportunity-model";
+
+export type Renewal = AmsRecord<"renewals">;
+export type Policy = AmsRecord<"policies">;
+export type Line = {
+  id: string;
+  policy?: Policy;
+  deal?: Opportunity;
+  draft?: Policy;
+  replacement?: Policy;
+  issued: Policy[];
+};
+export type Case = {
+  record: Renewal;
+  account: AmsRecord<"accounts">;
+  lines: Line[];
+  due: string;
+  quotes: number;
+  premium: number;
+  closed: boolean;
+  outcome?: "renewed" | "lost" | "partial";
+};
+export const marketingPath = (caseId?: string, policyId?: string) =>
+  "renewals/marketing" +
+  (caseId ? "/" + caseId : "") +
+  (caseId && policyId ? "/" + policyId : "");
+
+export function outcomeLabel(value: string) {
+  return value === "partial"
+    ? "Partially renewed"
+    : value === "renewed"
+      ? "Renewed"
+      : "Lost";
+}
+
+export function sourceWarning(d: Opportunity["data"], policy?: Policy) {
+  if (!d.renewal || d.closedAt) return "";
+  if (policy?.version !== d.renewal.policyVersion)
+    return "The expiring policy has changed. Review the new revision before proceeding.";
+  return outstandingRequirements(d.preparation).some((r) => isRenewalItem(r.id))
+    ? "Complete the exposure and loss run review before marketing."
+    : "";
+}
+
+export function premiumChange(quote: number, current: number) {
+  const delta = quote - current;
+  if (!delta) return "Unchanged";
+  const direction = delta < 0 ? "−" : "+";
+  const percent =
+    current > 0
+      ? " (" + direction + ((100 * Math.abs(delta)) / current).toFixed(1) + "%)"
+      : "";
+  return direction + money(Math.abs(delta)) + percent;
+}
+
+export function renewalCases(book: Book) {
+  const accounts = new Map(
+    (
+      [
+        ...(book.archivedAccounts || []),
+        ...(book.accounts || []),
+      ] as AmsRecord<"accounts">[]
+    ).map((a) => [a.id, a]),
+  );
+  const root = (id: string) =>
+    accounts.get(id)?.data.consolidation?.targetId || id;
+  const policies = new Map<string, Policy>();
+  const issued = new Map<string, Policy[]>();
+  for (const p of (book.policies || []) as Policy[]) {
+    if (p.archivedAt) continue;
+    policies.set(p.id, p);
+    const id = p.data.previousPolicyId;
+    if (id && p.data.status === "active") {
+      const rows = issued.get(id) || [];
+      rows.push(p);
+      issued.set(id, rows);
+    }
+  }
+  const deals = new Map(
+    ((book.opportunities || []) as Opportunity[])
+      .filter((d) => !d.archivedAt)
+      .map((d) => [d.id, d]),
+  );
+  const results: Case[] = [];
+  for (const record of (book.renewals || []) as Renewal[]) {
+    const d = record.data;
+    const account = accounts.get(root(d.accountId));
+    if (!account || account.archivedAt || record.archivedAt) continue;
+    const closed = isRenewalClosed(d.stage);
+    const dates = [d.followUpDate || d.expirationDate];
+    const placements = new Map(d.marketing?.map((m) => [m.policyId, m]));
+    let quotes = 0,
+      premium = 0;
+    const policyFor = (id?: string | null) => {
+      const p = id ? policies.get(id) : undefined;
+      return p && root(p.data.accountId) === account.id ? p : undefined;
+    };
+    const lines = d.policyIds.map((id): Line => {
+      const policy = policyFor(id);
+      premium += policy?.data.premiumCents || 0;
+      const ref = placements.get(id);
+      const candidate = ref && deals.get(ref.opportunityId);
+      const deal =
+        candidate?.data.renewal?.caseId === record.id &&
+        candidate.data.renewal.policyId === id &&
+        root(candidate.data.accountId) === account.id
+          ? candidate
+          : undefined;
+      if (deal && !deal.data.closedAt) {
+        quotes += quotedMarkets(deal.data.markets).length;
+        for (const item of outstandingRequirements(deal.data.preparation))
+          if (item.dueDate) dates.push(item.dueDate);
+        for (const m of deal.data.markets)
+          if (m.tracking?.followUpOn && m.status === "submitted")
+            dates.push(m.tracking.followUpOn);
+        const binding = currentBinding(deal.data);
+        const due = binding && bindingDue(binding);
+        if (due) dates.push(due);
+      }
+      const candidates = (issued.get(id) || []).filter(
+        (p) => root(p.data.accountId) === account.id,
+      );
+      return {
+        id,
+        policy,
+        deal,
+        draft: policyFor(ref?.draftId),
+        issued: candidates,
+        replacement: policyFor(
+          deal?.data.policyId ||
+            candidates.find((p) => d.replacementPolicyIds.includes(p.id))?.id,
+        ),
+      };
+    });
+    const complete =
+      lines.length > 0 &&
+      lines.every(
+        (l) =>
+          l.deal?.data.stage === "lost" ||
+          (l.deal?.data.stage === "won" &&
+            l.replacement?.data.status === "active" &&
+            l.replacement.data.previousPolicyId === l.id),
+      );
+    const won = lines.filter((l) => l.deal?.data.stage === "won").length;
+    results.push({
+      record,
+      account,
+      closed,
+      due: dates.sort()[0],
+      premium,
+      quotes,
+      lines,
+      outcome: complete
+        ? won === 0
+          ? "lost"
+          : won === lines.length
+            ? "renewed"
+            : "partial"
+        : undefined,
+    });
+  }
+  return results.sort(
+    (a, b) =>
+      Number(a.closed) - Number(b.closed) ||
+      a.due.localeCompare(b.due) ||
+      a.account.data.name.localeCompare(b.account.data.name),
+  );
+}
+
+export function lossRunRequest(account: Case["account"], p: Policy) {
+  const d = p.data;
+  return `Please provide currently valued loss runs for ${account.data.legalName || account.data.name}, ${d.line} policy ${d.number}, for the term ${dateLabel(d.effectiveDate)} to ${dateLabel(d.expirationDate)}. Please include the valuation date and let us know if you need additional authorization. Use the agreed secure delivery method.`;
+}
+
+export function marketingData(
+  mode: AmsRenewalMarketing["type"],
+  form: FormData,
+  c: Case,
+  l: Line,
+) {
+  const value = (key: string) => String(form.get(key) || "").trim();
+  const reviewed = form.has("reviewed");
+  if (mode === "finish")
+    return {
+      type: mode,
+      reviewed,
+      terms: c.lines.map((row) => ({
+        policyId: row.id,
+        opportunityVersion: row.deal?.version,
+        replacementVersion: row.replacement?.version ?? null,
+      })),
+    };
+  const common = { policyId: l.id, policyVersion: l.policy?.version };
+  if (mode === "start")
+    return {
+      type: mode,
+      ...common,
+      producerId: value("producerId"),
+      dueDate: value("dueDate"),
+      markets: [
+        ...(form.has("incumbent") ? [l.policy?.data.carrier] : []),
+        ...value("markets")
+          .split(/\r?\n/)
+          .map((m) => m.trim())
+          .filter(Boolean),
+      ],
+    };
+  const evidence = { ...common, opportunityVersion: l.deal?.version, reviewed };
+  if (mode === "draft")
+    return {
+      type: mode,
+      ...evidence,
+      number: value("number"),
+      billing: value("billing"),
+    };
+  const item = (name: string) => ({
+    status: value(name),
+    note: value(name + "Note"),
+    dueDate: value(name + "Due") || null,
+  });
+  return {
+    type: mode,
+    ...evidence,
+    exposures: item("exposures"),
+    losses: item("losses"),
+    lossDocumentId: value("lossDocumentId") || null,
+  };
+}
