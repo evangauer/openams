@@ -4,6 +4,7 @@ import { marketingPath } from "./renewal-model";
 import { servicingPath } from "./servicing-model";
 import { useState } from "react";
 import { Check as Tick } from "lucide-react";
+import { downloadCurrent } from "@openams/contracts";
 import type { AmsBindingAction } from "@openams/contracts";
 import {
   Dialog,
@@ -53,6 +54,19 @@ export function BindingDialog({
   const active = !!b && !b.stopped && !b.reconciliation;
   const applicant = account?.data.legalName || account?.data.name || "";
   const waiting = b ? blockers(record, b, applicant) : [];
+  if (b?.download) {
+    const reviewed = book.policies?.find(
+      (p) => p.id === b.download?.policyId,
+    ) as AmsRecord<"policies"> | undefined;
+    if (
+      b.applicant !== applicant ||
+      b.download.status !== "cleared" ||
+      !downloadCurrent(b.download, reviewed)
+    )
+      waiting.push(
+        "A manager must clear the current carrier download for this policy first.",
+      );
+  }
   const initial: Mode =
     !editable || b?.stopped
       ? "history"
@@ -83,6 +97,7 @@ export function BindingDialog({
     (p) =>
       !p.archivedAt &&
       p.data.status === "active" &&
+      (!b?.download || p.id === b.download.policyId) &&
       (!d.renewal || p.data.previousPolicyId === d.renewal.policyId) &&
       sameAccount(book, d.accountId, p.data.accountId),
   );
@@ -194,6 +209,23 @@ export function BindingDialog({
                           ? "Request recorded · Awaiting written confirmation"
                           : "Client choice recorded · No request recorded"}
                 </p>
+                {b.confirmation &&
+                  !b.stopped &&
+                  session.carrierFilesEnabled &&
+                  (!b.reconciliation || b.download) && (
+                    <button
+                      type="button"
+                      className="op-link"
+                      disabled={dirty || locked}
+                      onClick={() =>
+                        navigate("documents/reconcile/" + record.id)
+                      }
+                    >
+                      {b.download
+                        ? "Open download review"
+                        : "Reconcile carrier download"}
+                    </button>
+                  )}
                 {b.reconciliation && (
                   <button
                     type="button"
@@ -244,7 +276,12 @@ export function BindingDialog({
                   )}
                   <button
                     type="button"
-                    disabled={locked}
+                    disabled={locked || !!b?.download}
+                    title={
+                      b?.download
+                        ? "Withdraw the download review before ending tracking."
+                        : undefined
+                    }
                     className="op-link"
                     onClick={() => go("stop")}
                   >

@@ -7,19 +7,19 @@ import type { AmsRole } from "@openams/contracts";
 export const ROLE_GUIDE: Record<AmsRole, { label: string; summary: string }> = {
   admin: {
     label: "Administrator",
-    summary: "Runs the workspace: agency setup, the whole team and every record.",
+    summary: "Manages agency setup, the whole team and all records, including carrier download reviews.",
   },
   manager: {
     label: "Manager",
-    summary: "Keeps the book and the team running, except administrators.",
+    summary: "Manages agency records, carrier download reviews and team members below administrator level.",
   },
   member: {
     label: "Member",
-    summary: "Handles day-to-day service work on accounts.",
+    summary: "Handles account service and assigned policy checks. Carrier files and review notes stay with managers and administrators.",
   },
   accountant: {
     label: "Accountant",
-    summary: "Works the money: commissions, statements, invoices and payments.",
+    summary: "Handles commissions, statements, invoices and payments. Carrier download evidence stays with managers and administrators.",
   },
   viewer: {
     label: "Viewer",

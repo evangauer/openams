@@ -24,8 +24,9 @@ import { setTimeout as wait } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const maxBytes = 20 * 1024 * 1024;
-const formats = /\.(al3|dat|xml|pdf|[0-9]{3})$/i;
+const maxBytes = (name) =>
+  /\.changes\.csv$/i.test(name) ? 200_000 : 20 * 1024 * 1024;
+const formats = /\.(al3|dat|xml|pdf|changes\.csv|[0-9]{3})$/i;
 const safeName =
   /^[^\u202a-\u202e\u2066-\u2069\x00-\x1f\x7f\\/:*?"<>|]{1,200}$/u;
 
@@ -60,7 +61,7 @@ async function inspect(folder) {
       if (
         !info.isFile() ||
         info.nlink !== 1n ||
-        info.size > maxBytes ||
+        info.size > maxBytes(name) ||
         !safeName.test(name) ||
         name !== name.trim()
       ) {
@@ -147,7 +148,7 @@ export async function stageCompleted(source, folder) {
     !info.isFile() ||
     info.nlink !== 1n ||
     info.size === 0n ||
-    info.size > maxBytes ||
+    info.size > maxBytes(name) ||
     !(await lstat(resolve(folder))).isDirectory()
   )
     throw new Error(

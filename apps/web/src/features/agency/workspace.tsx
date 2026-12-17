@@ -169,6 +169,18 @@ function WorkspaceProviders({
 import "./hosted-identity.css";
 import "./connected-app-layout.css";
 
+const DownloadExceptions = dynamic(() =>
+  import("./download-exceptions").then((m) => m.DownloadExceptions),
+);
+const ExceptionHome = dynamic(() =>
+  import("./exception-home").then((m) => m.ExceptionHome),
+);
+const CarrierChanges = dynamic(() =>
+  import("./carrier-changes").then((m) => m.CarrierChanges),
+);
+const DownloadReconciliation = dynamic(() =>
+  import("./download-reconciliation").then((m) => m.DownloadReconciliation),
+);
 const RenewalMarketing = dynamic(() =>
   import("./renewal-marketing").then((m) => m.RenewalMarketing),
 );
@@ -1176,6 +1188,54 @@ export function AgencyWorkspace({
                 create={setIntent}
                 saved={saved}
               />
+            ) : view === "documents" &&
+              (accountId === "changes" || accountId === "reconcile" || accountId === "exceptions") &&
+              !session.carrierFilesEnabled ? (
+              <section>
+                <p role="alert">A manager or administrator can review carrier files when the inbox is enabled.</p>
+                <button className="agency-button" onClick={() => navigate("documents")}>
+                  Back to documents
+                </button>
+              </section>
+            ) : view === "documents" &&
+              accountId === "exceptions" &&
+              session.carrierFilesEnabled ? (
+              <DownloadExceptions
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                refresh={refresh}
+                initial={accountTab}
+              />
+            ) : view === "documents" &&
+              accountId === "changes" &&
+              session.carrierFilesEnabled ? (
+              <CarrierChanges
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                target={accountTab}
+                file={termId}
+              />
+            ) : view === "documents" &&
+              accountId === "reconcile" &&
+              session.carrierFilesEnabled ? (
+              <DownloadReconciliation
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                target={accountTab}
+                file={termId}
+              />
             ) : view === "renewals" && accountId === "marketing" ? (
               <RenewalMarketing
                 key={routePath}
@@ -1343,6 +1403,16 @@ export function AgencyWorkspace({
                               : `Manage your agency’s ${activeKind ? titles[activeKind].toLowerCase() : ""}.`
                     }
                   >
+                    {activeKind === "documents" &&
+                      !accountId &&
+                      session.carrierFilesEnabled && (
+                        <button
+                          className="agency-button"
+                          onClick={() => navigate("documents/reconcile")}
+                        >
+                          <ClipboardList size={16} /> Download reconciliation
+                        </button>
+                      )}
                     {activeKind === "renewals" && (
                       <button
                         className="agency-button"
@@ -1453,7 +1523,13 @@ export function AgencyWorkspace({
                       </select>
                       <div className="agency-toolbar-spacer" />
                       {activeKind === "documents" && !accountId && session.carrierFilesEnabled && (
-                        <CarrierFiles key={session.actor.tenantId} session={session} policies={book.policies} />
+                        <CarrierFiles
+                          key={session.actor.tenantId}
+                          session={session}
+                          policies={book.policies}
+                          changes={navigate}
+                          reconcile={(hash) => navigate("documents/reconcile/file/" + hash)}
+                        />
                       )}
                       <button
                         className="agency-button quiet"
@@ -1803,6 +1879,9 @@ function HomeView({
             Open settings <ArrowRight size={14} />
           </button>
         </div>
+      )}
+      {(session.carrierFilesEnabled || session.carrierAssignmentsEnabled) && (
+        <ExceptionHome book={book} session={session} open={open} navigate={navigate} />
       )}
       <MyServiceReviews book={book} session={session} navigate={navigate} />
       <MyBindingReviews book={book} session={session} navigate={navigate} />
@@ -2297,6 +2376,18 @@ function RecordDetail({
   const archivedAccount =
     record.kind !== "accounts" && relatedAccount?.archivedAt;
   const tracked = record.kind === "services" && !!dataOf(record).postBind;
+  const downloadDeal =
+    record.kind === "policies" &&
+    (book.opportunities as AmsRecord<"opportunities">[] | undefined)?.find(
+      (r) => !r.archivedAt && r.data.binding?.download?.policyId === record.id,
+    );
+  const link = downloadDeal && downloadDeal.data.binding?.download;
+  const issueHeld =
+    link &&
+    (link.status !== "cleared" ||
+      link.policyVersion !== record.version ||
+      downloadDeal.data.binding?.applicant !==
+        (relatedAccount?.data.legalName || relatedAccount?.data.name));
   const renewalOrigin =
     record.kind === "policies" &&
     (book.renewals as AmsRecord<"renewals">[] | undefined)?.find(
@@ -2309,6 +2400,7 @@ function RecordDetail({
   const actions = writable
     ? recordActions(record, session).filter(
         (action) =>
+          (action !== "policy.issue" || !issueHeld) &&
           (action !== "restore" ||
             ["admin", "manager"].includes(session.actor.role)) &&
           (action !== "journal.reverseCommission" ||
@@ -2388,6 +2480,26 @@ function RecordDetail({
           <p className="agency-form-note">
             This account is archived. Restore it from Accounts before changing
             its records. Saved history and documents remain available.
+          </p>
+        )}
+        {downloadDeal && !archivedAccount && (
+          <p className="agency-form-note">
+            {issueHeld && d.status === "draft"
+              ? "Issuance is on hold until a manager clears this policy revision."
+              : link && link.status === "held"
+                ? "Carrier download on hold."
+                : "Carrier download review on file."}{" "}
+            {session.carrierFilesEnabled && (
+              <button
+                className="account-text-button"
+                type="button"
+                onClick={() =>
+                  navigate("documents/reconcile/" + downloadDeal.id)
+                }
+              >
+                Open download review
+              </button>
+            )}
           </p>
         )}
         <PortalRenewalStepper record={record} />
@@ -3024,8 +3136,8 @@ function Settings({
         )}
         <h2>Replacement readiness</h2>
         <p>
-          Core records and the workflows shown here are implemented. Carrier
-          downloads, native licensed certificate forms, mailbox synchronization,
+          Core records and the workflows shown here are implemented. Direct
+          carrier connections, native licensed certificate forms, mailbox synchronization,
           migration reconciliation, full agency accounting, and recovery
           operations need completion and an agency pilot before cutover.
         </p>

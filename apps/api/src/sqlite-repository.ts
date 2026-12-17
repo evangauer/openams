@@ -220,6 +220,12 @@ export class SqliteAmsRepository implements AmsRepository {
                 )
                 .get(tenant)!.next,
             ),
+          keyOwner: async (key) => {
+            const row = this.db
+              .prepare("SELECT record_id FROM ams_keys WHERE tenant=? AND key=?")
+              .get(tenant, key);
+            return row ? String(row.record_id) : null;
+          },
           unique: async (key, recordId) => {
             const row = this.db
               .prepare(
@@ -237,6 +243,19 @@ export class SqliteAmsRepository implements AmsRepository {
                 "INSERT INTO ams_keys VALUES(?,?,?) ON CONFLICT(tenant,key) DO NOTHING",
               )
               .run(tenant, key, recordId);
+          },
+          releaseDraftDownload: async (key, policyId) => {
+            const { changes } = this.db
+              .prepare(
+                "DELETE FROM ams_keys WHERE tenant=? AND key=? AND record_id=?",
+              )
+              .run(tenant, key, policyId);
+            if (changes !== 1)
+              throw new AmsError(
+                409,
+                "download_state",
+                "The original is no longer reserved for this draft.",
+              );
           },
           audit: (audit) => {
             this.db

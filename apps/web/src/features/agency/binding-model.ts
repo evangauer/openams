@@ -18,6 +18,7 @@ export function bindingDue(b: AmsBinding) {
   const dates = b.conditions
     .filter((c) => c.status === "open")
     .map((c) => c.dueDate);
+  if (b.download?.followUpOn) dates.push(b.download.followUpOn);
   if (b.reviewOn) dates.push(b.reviewOn);
   return dates.sort()[0] || null;
 }
@@ -30,7 +31,8 @@ export function bindingTask(b: AmsBinding) {
   if (phase === "stopped") return "Tracking ended";
   if (phase === "reconciled") return "Term reconciled";
   let action: string;
-  if (b.confirmation?.assessment.status === "review")
+  if (b.download?.status === "held") action = "Carrier download on hold";
+  else if (b.confirmation?.assessment.status === "review")
     action = "Review confirmation differences";
   else if (open.length && (phase !== "requested" || conditionDue))
     action = `${open.length} open condition${open.length === 1 ? "" : "s"}`;

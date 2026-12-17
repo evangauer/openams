@@ -6,7 +6,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
 import { createAmsRouter } from "../../dist/routes.js";
-import { openRepository, openFiles } from "./backend.mjs";
+import {
+  SqliteCarrierStore,
+  FirestoreCarrierStore,
+} from "../../dist/carrier-store.js";
+import {
+  backend,
+  firebaseServices,
+  openRepository,
+  openFiles,
+} from "./backend.mjs";
 
 const application = { type: "application", marketId: "alpha", documentIds: [] };
 const comparison = {
@@ -15,7 +24,7 @@ const comparison = {
   options: [{ marketId: "beta", terms: "$1,000 deductible" }],
 };
 const source = Buffer.from("%PDF-1.4\n% Fictional attachment\n");
-async function setup(t) {
+async function setup(t, { carrierInbox = false, staff = [] } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "ams-packets-"));
   const repository = openRepository(join(dir, "agency.sqlite"));
   const files = openFiles(join(dir, "files"));
@@ -28,12 +37,23 @@ async function setup(t) {
         tenantId: req.header("tenant") || "fixture",
         role: req.header("role") || "member",
         name: "Fixture Producer",
-        userId: "member-1",
+        userId: req.header("fixture-user") || "member-1",
       }),
       enabled: async () => true,
+      carrierFiles: carrierInbox
+        ? {
+            store:
+              backend === "sqlite"
+                ? new SqliteCarrierStore(repository)
+                : new FirestoreCarrierStore(
+                    (await firebaseServices()).firestore,
+                  ),
+          }
+        : undefined,
       repository: () => repository,
       files,
       members: async () => [
+        ...staff,
         {
           id: "member-1",
           role: "member",

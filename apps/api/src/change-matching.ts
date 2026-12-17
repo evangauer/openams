@@ -1,0 +1,294 @@
+import {
+  amsPolicyStatusAt,
+  type AmsRecord,
+  type ChangeFact,
+  type ChangeEvent,
+  type ChangeResult,
+} from "@openams/contracts";
+import { AmsError, type AmsRepository } from "./repository.js";
+
+type Policy = AmsRecord<"policies">;
+type Scheduled = AmsRecord<"policychanges">;
+const norm = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+export const eventKey = (fact: ChangeFact) =>
+  JSON.stringify([fact.number, fact.kind, norm(fact.reference)]);
+
+// Keep the search bounded, but never select a term from an incomplete book.
+async function collect<K extends "policies" | "policychanges">(
+  repository: AmsRepository,
+  tenant: string,
+  kind: K,
+  keep: (r: AmsRecord<K>) => boolean,
+) {
+  const selected: AmsRecord<K>[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const result = await repository.list(tenant, kind, {
+      limit: 100,
+      cursor,
+      includeArchived: "false",
+    });
+    for (const item of result.items)
+      if (!item.archivedAt && keep(item)) selected.push(item);
+    if (!result.nextCursor) return selected;
+    cursor = result.nextCursor;
+  }
+  throw new AmsError(
+    409,
+    "incomplete_book",
+    "The policy or schedule search is incomplete. No changes were reconciled.",
+  );
+}
+
+export async function matchChanges(
+  repository: AmsRepository,
+  tenant: string,
+  facts: ChangeFact[],
+) {
+  const endorsements = facts.some((f) => f.kind === "endorsement");
+  const numbers = new Set(facts.map((f) => f.number));
+  // Capture the audit boundary before reading other collections. Check it
+  // again under the write lock so even a newly added competing term counts.
+  let page = await repository.history(
+    tenant,
+    undefined,
+    undefined,
+    endorsements ? 100 : 1,
+  );
+  const sequence = page.items[0]?.sequence ?? 0;
+  const terms = await collect(repository, tenant, "policies", (p) =>
+    numbers.has(p.data.number),
+  );
+  const ids = new Set(terms.map((p) => p.id));
+  const schedules =
+    endorsements && ids.size
+      ? await collect(repository, tenant, "policychanges", (p) =>
+          ids.has(p.data.policyId),
+        )
+      : [];
+  const events = new Map<string, ChangeEvent[]>();
+  const firstSeen = new Set<string>();
+  const applied = new Map<string, number>();
+  if (endorsements && ids.size) {
+    for (let i = 0; i < 10; i++) {
+      for (const row of page.items) {
+        const term = row.records.find(
+          (r) => r.kind === "policies" && ids.has(r.id),
+        );
+        if (!term) continue;
+        if (term.revision === 1) firstSeen.add(term.id);
+        if (row.action === "policyChange.apply") {
+          const schedule = row.records.find((r) => r.kind === "policychanges");
+          if (schedule) applied.set(schedule.id, term.revision);
+        }
+        // Scheduling creates a policychanges record only. Count an immediate
+        // endorsement only when that command wrote the policy itself.
+        if (row.action !== "policy.endorse") continue;
+        const { sourceReference, effectiveDate, premiumDeltaCents } =
+          row.details;
+        if (
+          typeof sourceReference !== "string" ||
+          typeof effectiveDate !== "string" ||
+          typeof premiumDeltaCents !== "number"
+        )
+          continue;
+        const list = events.get(term.id) ?? [];
+        list.push({
+          kind: "endorsement",
+          status: "applied",
+          effectiveDate,
+          reference: sourceReference,
+          delta: premiumDeltaCents,
+          revision: term.revision,
+        });
+        events.set(term.id, list);
+      }
+      if (!page.nextCursor || firstSeen.size === ids.size || i === 9) break;
+      page = await repository.history(
+        tenant,
+        undefined,
+        Number(page.nextCursor),
+        100,
+      );
+    }
+  }
+  const keys = new Set<string>(),
+    duplicates = new Set<string>();
+  for (const fact of facts) {
+    const key = eventKey(fact);
+    if (keys.has(key)) duplicates.add(key);
+    keys.add(key);
+  }
+  const results = facts.map((fact) => {
+    const candidates = terms.filter((p) => p.data.number === fact.number);
+    const result = compare(
+      fact,
+      candidates,
+      schedules,
+      events,
+      applied,
+      !!page.nextCursor,
+      firstSeen,
+    );
+    if (duplicates.has(eventKey(fact))) {
+      result.status = "duplicate";
+      result.issues.unshift(
+        "Repeated reference in this file. Check each occurrence.",
+      );
+    }
+    return result;
+  });
+  return { sequence, results };
+}
+
+function compare(
+  fact: ChangeFact,
+  terms: Policy[],
+  schedules: Scheduled[],
+  events: Map<string, ChangeEvent[]>,
+  applied: Map<string, number>,
+  truncated: boolean,
+  firstSeen: Set<string>,
+): ChangeResult {
+  const issues: string[] = [];
+  const row: ChangeResult = { fact, status: "exception", issues };
+  const exception = (issue: string) => {
+    issues.push(issue);
+    return row;
+  };
+  if (!terms.length) return exception("No policy with this exact number.");
+  const identities = new Set(
+    terms.map(({ data: p }) =>
+      JSON.stringify([
+        p.accountId,
+        norm(p.line),
+        norm(p.carrier),
+        p.carrierId,
+        p.carrierNaic,
+      ]),
+    ),
+  );
+  if (identities.size !== 1)
+    return exception(
+      "Number shared across accounts, lines or carriers. Verify the insured.",
+    );
+  const date = fact.effectiveDate;
+  const possible = terms.filter(
+    ({ data: p }) =>
+      p.effectiveDate <= date &&
+      (date < p.expirationDate ||
+        (fact.kind === "cancellation" && date === p.expirationDate)),
+  );
+  if (!possible.length)
+    return exception("Effective date falls outside the policy terms.");
+  if (possible.length !== 1)
+    return exception(
+      "Multiple terms include this date. Check the term boundary.",
+    );
+  const policy = possible[0],
+    p = policy.data;
+  if (p.status === "draft")
+    return exception("Only a draft exists. Verify issuance first.");
+  row.policyId = policy.id;
+  row.policyVersion = policy.version;
+  row.accountId = p.accountId;
+  if (norm(p.carrier) !== norm(fact.carrier)) {
+    row.policyCarrier = p.carrier;
+    issues.push("Carrier differs from the policy.");
+  }
+  if (norm(p.line) !== norm(fact.line)) {
+    row.policyLine = p.line;
+    issues.push("Line differs from the policy.");
+  }
+  let candidates: ChangeEvent[] = [];
+  if (fact.kind === "cancellation") {
+    if (p.status === "cancelled" && p.cancellationDate)
+      candidates.push({
+        kind: fact.kind,
+        status: "cancelled",
+        reference: p.sourceReference,
+        effectiveDate: p.cancellationDate,
+        delta: null,
+      });
+    for (const r of p.reinstatements)
+      candidates.push({
+        kind: fact.kind,
+        status: "reinstated",
+        reference: r.cancellationReference,
+        effectiveDate: r.cancellationDate,
+        delta: null,
+        reinstatedOn: r.effectiveDate,
+      });
+    if (fact.delta !== null && fact.delta !== 0)
+      issues.push(
+        "Check the cancellation premium separately. The cancellation record has no premium adjustment.",
+      );
+    if (!candidates.length)
+      return exception(
+        "No recorded cancellation. Verify the notice and carrier confirmation.",
+      );
+  } else {
+    if (amsPolicyStatusAt(p, date) === "cancelled")
+      issues.push("The effective date is in a recorded cancellation interval.");
+    if (truncated && !firstSeen.has(policy.id))
+      issues.push(
+        "Endorsement history is incomplete. Check the original policy history.",
+      );
+    candidates = [...(events.get(policy.id) ?? [])];
+    for (const { id, data } of schedules) {
+      if (data.policyId !== policy.id) continue;
+      candidates.push({
+        kind: fact.kind,
+        status: data.status,
+        reference: data.change.sourceReference,
+        effectiveDate: data.change.effectiveDate,
+        delta: data.change.premiumDeltaCents,
+        scheduleId: id,
+        revision: applied.get(id),
+      });
+    }
+  }
+  const references = candidates.filter(
+    (c) => norm(c.reference) === norm(fact.reference),
+  );
+  const dated = candidates.filter((c) => c.effectiveDate === date);
+  const choices = references.length ? references : dated;
+  if (choices.length > 1)
+    return exception("Multiple recorded changes share this reference or date.");
+  const event =
+    choices[0] ??
+    (fact.kind === "cancellation" && candidates.length === 1
+      ? candidates[0]
+      : undefined);
+  if (!event)
+    return exception(
+      fact.kind === "cancellation"
+        ? "No cancellation recorded with this reference or effective date."
+        : "No endorsement recorded with this reference or effective date.",
+    );
+  row.recorded = event;
+  if (!references.length) issues.push("Carrier reference differs.");
+  if (event.effectiveDate !== date) issues.push("Effective date differs.");
+  if (event.status === "reinstated")
+    issues.push(
+      "Coverage was recorded as reinstated. Check the timeline before acting.",
+    );
+  if (fact.kind === "endorsement") {
+    if (event.delta !== fact.delta) issues.push("Premium change differs.");
+    if (event.status === "withdrawn")
+      issues.push("This scheduled endorsement was withdrawn.");
+    if (event.status === "scheduled") {
+      if (
+        schedules.find((s) => s.id === event.scheduleId)?.data.baseVersion !==
+        policy.version
+      )
+        issues.push("The policy changed after scheduling.");
+      if (!issues.length) row.status = "scheduled";
+      return exception(
+        "Scheduled endorsement awaits application. Recheck after it is applied.",
+      );
+    }
+  }
+  if (!issues.length) row.status = "matched";
+  return row;
+}

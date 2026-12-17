@@ -76,6 +76,39 @@ The [carrier file connector](carrier-files.md) sends completed files to a separa
 upload-only endpoint at `/api/carrier-files`. Its key determines the agency. The
 review inbox uses the normal authenticated workspace routes.
 
+[Download reconciliation](carrier-files.md#reconcile-an-issuance-download)
+checks the stored byte count and SHA-256 digest and reads the exact message and
+transaction before accepting an `opportunity.download` command. Within one
+agency transaction the server checks the proposal and policy versions, reserves
+the source position, saves a restricted `downloadreviews` revision and updates
+the proposal's review status. Only administrators and managers can read the
+original or the detailed review. Ordinary issuance and win commands enforce
+current clearance for linked records. Reviewing a download never writes a
+policy or changes the file-level receipt.
+
+[Change reconciliation](carrier-files.md#reconcile-endorsements-and-cancellations)
+runs one `carrier.reconcile` command per selected file. The server reads
+the stored change file and any paired original within the agency. It compares
+policy terms, cancellations, reinstatements, scheduled endorsements and
+applied endorsement history. An agency audit sequence check rejects competing
+writes during the scan. The transaction reserves exact events and any paired
+AL3 positions, then saves a manager-only `carrierchanges` revision. The
+ordinary audit entry excludes the file digest, change details and review notes.
+Upload keys cannot run a reconciliation. The source, policy and file-level
+review status are independent of the reconciliation.
+
+[Download exceptions](carrier-files.md#manage-download-exceptions) use a
+restricted `carrierwork` record keyed by source kind, review ID and row.
+Reconciliation writes the review and its assignment revisions in the same
+agency transaction. The source controls closure and reopening. Only managers
+and administrators can read full records and revisions or use `carrier.assign`.
+An active member can use `GET /ams/carrier-work` to list their own open policy
+checks. The server returns only the assignment ID and version, status, account
+and policy IDs, check type and deadline. `carrier.respond` verifies the current
+assignee and version. Its response and stored replay omit the case and the audit
+record references. Notes stay in restricted revisions. The dashboard derives
+overdue status from the agency calendar without a scheduled job.
+
 ## Not built yet
 
 - Outbound invitation email (invitations are recorded; the inviter tells the person)

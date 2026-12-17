@@ -92,6 +92,22 @@ or on a serviced policy. Review exposures and loss runs, compare the incumbent
 and other markets against the expiring premium, then track each line through an
 issued replacement or a documented loss. A single case can have both outcomes.
 
+[Download reconciliation](docs/carrier-files.md#reconcile-an-issuance-download)
+connects a stored carrier transaction to a confirmed new-business proposal or
+renewal. Managers can compare terms, place discrepancies on hold and record
+a resolution before staff record issuance. Only the policy number and position
+come from the supported AL3 layout. Staff verify terms against the original.
+
+[Endorsement and cancellation reconciliation](docs/carrier-files.md#reconcile-endorsements-and-cancellations)
+checks selected change files against recorded events. Managers can review
+premium differences, scheduled changes, reinstatements and duplicates in
+one queue. Policy changes remain separate servicing actions.
+
+[Download exceptions](docs/carrier-files.md#manage-download-exceptions)
+brings unresolved changes and issuance holds into one daily queue. OpenAMS
+assigns policy checks to eligible staff. Managers see overdue work and staff
+replies, then resolve each item in its original review.
+
 [Application form preparation](docs/application-forms.md) fills compatible,
 agency-supplied PDFs using mappings approved for each edition. Producers can
 save answers, review the filled PDF and include it in a market packet. OpenAMS

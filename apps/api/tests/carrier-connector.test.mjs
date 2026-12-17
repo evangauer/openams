@@ -301,3 +301,38 @@ test("a missing or replaced pickup folder cannot strand the queue or feed it new
   assert.equal(requests.length, 3);
   assert.equal(requests[2].bytes.toString(), "next delivery");
 });
+
+test("oversized change files stay out of staging and the transfer queue", async (t) => {
+  const { folder, root, requests, open } = await fixture(t);
+  const file = join(root, "large.changes.csv");
+  const bytes = Buffer.alloc(200_001, 65);
+  await writeFile(file, bytes);
+  await assert.rejects(stageCompleted(file, folder), /completed regular file/);
+  await writeFile(join(folder, "large.CHANGES.CSV"), bytes);
+  const client = await open();
+  try {
+    const scan = await client.scan(1);
+    assert.equal(scan.errors, 1);
+    assert.equal(requests.length, 0);
+  } finally {
+    client.close();
+  }
+});
+
+test("only the named change format enters the pickup queue alongside existing formats", async (t) => {
+  const { folder, open, requests } = await fixture(t);
+  await writeFile(join(folder, "weekly.changes.csv"), "fictional changes");
+  await writeFile(join(folder, "ordinary.csv"), "unrelated");
+  await writeFile(join(folder, "writing.changes.csv.part"), "incomplete");
+  const client = await open();
+  try {
+    assert.equal((await client.scan(1)).confirmed, 1);
+    assert.deepEqual(
+      requests.map((item) => item.name),
+      ["weekly.changes.csv"],
+    );
+    assert.equal((await client.scan(1)).known, 1);
+  } finally {
+    client.close();
+  }
+});

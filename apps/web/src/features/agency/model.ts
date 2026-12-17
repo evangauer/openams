@@ -15,6 +15,7 @@ export interface AgencySession {
   workspaceName: string;
   timeZone?: string;
   certificateTemplateHashes?: string[];
+  carrierAssignmentsEnabled?: boolean;
   carrierFilesEnabled?: boolean;
   mailboxReviewEnabled?: boolean;
   /** Hosted forms are available; publishing may still be off (the public demo). */
@@ -59,6 +60,9 @@ export const titles: Record<AmsKind, string> = {
   policies: "Policy terms",
   policychanges: "Scheduled endorsements",
   opportunities: "Opportunities",
+  carrierwork: "Download exceptions",
+  carrierchanges: "Carrier changes",
+  downloadreviews: "Download reviews",
   marketactivities: "Market activity",
   renewals: "Renewals",
   tasks: "Tasks",
@@ -89,6 +93,9 @@ export const singular: Record<AmsKind, string> = {
   policies: "policy term",
   policychanges: "scheduled endorsement",
   opportunities: "opportunity",
+  carrierwork: "download exception",
+  carrierchanges: "carrier change batch",
+  downloadreviews: "download review",
   marketactivities: "market activity",
   renewals: "renewal",
   tasks: "task",

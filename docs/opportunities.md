@@ -150,7 +150,12 @@ obtain any required signatures and verify coverage outside OpenAMS.
    the written confirmation with the request and flag any different terms or
    open questions. These require a recorded resolution even when the premium
    and dates match.
-4. **Issued term**. Record issuance separately in **Policy terms**. Choose
+4. **Carrier download**. If you have an issuance file, an administrator or
+   manager can choose **Reconcile carrier download** to [compare the original
+   against the proposal and policy](carrier-files.md#reconcile-an-issuance-download).
+   A hold or outdated review blocks issuance and the final win until resolved.
+   The producer sees dated holds in bind work.
+5. **Issued term**. Record issuance separately in **Policy terms**. Choose
    the active term on the same account. At least the carrier or line must
    match. Compare the dates, premium, taxes and fees, then check limits,
    deductibles, exclusions and endorsements against the original documents.

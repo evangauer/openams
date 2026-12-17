@@ -124,6 +124,9 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
     more(f("exposureIds", "Covered exposures", "exposures")),
     moreNotes,
   ],
+  carrierwork: [], // Created and closed by carrier reconciliation.
+  carrierchanges: [], // Only reconciled against the verified carrier file.
+  downloadreviews: [], // Managers review the verified original in Carrier files.
   marketactivities: [], // Recorded through the opportunity workflow.
   opportunities: [], // Dedicated editor with market submissions and outcomes.
   renewals: [
@@ -419,6 +422,7 @@ export const actionLabels: Record<string, string> = {
   "policy.reinstate": "Record reinstatement",
   "policy.renew": "Create next term",
   "template.approve": "Approved application template",
+  "opportunity.download": "Review carrier download",
   "opportunity.binding": "Record proposal or binding review",
   "opportunity.market": "Record market activity",
   "opportunity.prepare": "Prepare opportunity document",

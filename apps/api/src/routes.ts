@@ -1,6 +1,7 @@
 import { mountSubmissionRoutes } from "./submission-routes.js";
 import { mountApplicationTemplates } from "./application-templates.js";
-import { mountCarrierFiles, canManageFiles } from "./carrier-files.js";
+import { mountCarrierFiles, canManageFiles, downloadNumber, changeFile } from "./carrier-files.js";
+import { myCarrierWork } from "./carrier-work.js";
 import type { CarrierStore } from "./carrier-store.js";
 import { mountCertificateRoutes } from "./certificate-routes.js";
 import { rateLimit } from "express-rate-limit";
@@ -125,8 +126,13 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         next(error);
       }
     };
+  const carrierWorkEnabled = (tenant: string) =>
+    Boolean(deps.carrierFiles && !deps.demo?.info(tenant));
   const service = () =>
     new AmsService({
+      carrierWorkEnabled,
+      changeFile: (actor, sha256) => changeFile(deps, actor, sha256),
+      downloadNumber: (actor, input) => downloadNumber(deps, actor, input),
       repository: deps.repository(),
       members: deps.members,
       certificateTemplates: deps.certificateTemplates,
@@ -213,6 +219,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         demoAvailable: Boolean(deps.demo),
         demo: deps.demo?.info(actor.tenantId) ?? null,
         chatEnabled: Boolean(deps.chat),
+        carrierAssignmentsEnabled: actor.role === "member" && carrierWorkEnabled(actor.tenantId),
         carrierFilesEnabled: canManageFiles(deps, actor),
         mailboxReviewEnabled: Boolean(deps.mailboxes),
         formsEnabled: Boolean(deps.forms),
@@ -314,6 +321,14 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         service: service(),
       });
       response.status(result.replayed ? 200 : 201).json(result);
+    }),
+  );
+  router.get(
+    "/ams/carrier-work",
+    handle(async (_request, response, actor) => {
+      if (!carrierWorkEnabled(actor.tenantId) || actor.role !== "member")
+        throw new AmsError(403, "permission_denied", "Staff follow-ups are unavailable.");
+      response.json(await myCarrierWork(deps.repository(), actor, await deps.members(actor.tenantId)));
     }),
   );
   router.get(
