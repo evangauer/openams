@@ -13,3 +13,11 @@ Open **Opportunities → Cross-sell suggestions**. Search by account or line. Se
 The suggestions use familiar line names for personal auto, homeowners, condo, renters, personal umbrella, business owners, cyber, commercial auto and commercial umbrella. They consider active terms, future policies and open opportunities in this workspace. Custom names, policies elsewhere, combined coverage and closed opportunities can change what makes sense. Confirm the client's situation before acting.
 
 For carrier exports, see [Carrier file inbox](carrier-files.md). Validate the actual delivery path and format for each market separately.
+
+## Connected quoting assistants
+
+An administrator or manager with access keys enabled can select **Shop renewal** after completing the exposure and loss review. A compatible assistant must be configured separately with that person's write key. The public demo has no access keys. Choose an optional policy document (PDF, JPEG, PNG, text or RTF up to 10 MB). The button creates a task for the signed-in person and does not submit to a carrier. Only planned markets are requested. Check the resulting draft before launch.
+
+A compatible client watches its own new open tasks titled `Shop renewal`. The first description line is `Renewal quote v1 <opportunityId> <version>`. The optional second line is `Document <id> <version>`. Check the task owner, creator, revision, account, renewal, term, placement and policy version. Read the selected file with `get_record` using `kind: documents`, its id and `renewalTaskId`. Close the task after preparing the draft. Closing a task cannot cancel a run that already started.
+
+Use **Refresh results** to check for approved quotes. If a request remains open, check the connection, planned carrier names and review status. Close a stale task and review the current term before requesting again. A price suggestion compares recorded premiums only. Review coverage, deductibles, exclusions, and fees before recommending an option to a client.

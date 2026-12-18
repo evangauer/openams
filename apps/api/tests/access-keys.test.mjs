@@ -740,3 +740,124 @@ test(
     }
   },
 );
+
+test("only an explicit renewal request shares the selected document with a write key", async (t) => {
+  const f = await fixture(t);
+  const { secret } = await f.issue();
+  const day = new Date().toISOString().slice(0, 10);
+  const write = async (kind, data, r, action = "create") => {
+    const res = await f.session("/commands", {
+      method: "POST",
+      body: {
+        kind,
+        data,
+        id: randomUUID(),
+        recordId: r?.id,
+        expectedVersion: r?.version,
+        action,
+        reason: "Fixture",
+      },
+    });
+    const result = await res.json();
+    if (!res.ok) throw Error(JSON.stringify(result));
+    return result.records;
+  };
+  const [a] = await write("accounts", { name: "Fictional Workshop" });
+  const [p0] = await write("policies", {
+    accountId: a.id,
+    carrier: "Fixture East",
+    number: "Demo-001",
+    line: "Equipment",
+    premiumCents: 100000,
+    effectiveDate: "2026-01-01",
+    expirationDate: "2028-01-01",
+  });
+  const [p] = await write(
+    "policies",
+    { sourceReference: "Fixture" },
+    p0,
+    "policy.issue",
+  );
+  const [r] = await write("renewals", {
+    accountId: a.id,
+    title: "Annual renewal",
+    policyIds: [p.id],
+    expirationDate: p.data.expirationDate,
+  });
+  const term = { policyId: p.id, policyVersion: p.version };
+  const pair = async (r, data) => {
+    const rows = await write(
+      "renewals",
+      { ...term, ...data },
+      r,
+      "renewal.market",
+    );
+    return ["renewals", "opportunities"].map((k) =>
+      rows.find((x) => x.kind === k),
+    );
+  };
+  const [r1, d1] = await pair(r, {
+    type: "start",
+    producerId: "lead",
+    markets: ["Fixture East", "Fixture West"],
+    dueDate: day,
+  });
+  const [r2, d] = await pair(r1, {
+    type: "review",
+    opportunityVersion: d1.version,
+    reviewed: true,
+    exposures: { status: "received", note: "Fixture" },
+    losses: { status: "waived", note: "Fixture" },
+  });
+  const bytes = Buffer.from("%PDF-1.4\n% Fictional attachment\n");
+  const upload = await fetch(
+    f.url +
+      "/ams/accounts/" +
+      a.id +
+      "/documents?commandId=" +
+      randomUUID() +
+      "&policyId=" +
+      p.id,
+    {
+      method: "POST",
+      headers: {
+        "x-test-user": "lead",
+        "Content-Type": "application/octet-stream",
+        "x-file-name": "Prior.pdf",
+      },
+      body: bytes,
+    },
+  );
+  assert.equal(upload.status, 201);
+  const doc = (await upload.json()).records[0];
+  const [task] = await write("tasks", {
+    title: "Shop renewal",
+    description:
+      "Renewal quote v1 " +
+      d.id +
+      " " +
+      d.version +
+      "\nDocument " +
+      doc.id +
+      " " +
+      doc.version,
+    accountId: a.id,
+    renewalId: r2.id,
+    policyId: p.id,
+    ownerId: "lead",
+    dueDate: day,
+  });
+
+  const args = { kind: "documents", id: doc.id, renewalTaskId: task.id };
+  const reader = await f.issue("read");
+  assert.equal((await f.call(reader.secret, "get_record", args)).value, null);
+  const result = await f.call(secret, "get_record", args);
+  assert.deepEqual(Buffer.from(result.value.content, "base64"), bytes);
+  const create = await f.call(secret, "create_record", {
+    kind: "tasks",
+    data: task.data,
+  });
+  assert.equal(create.value, null);
+  await write("tasks", {}, task, "task.complete");
+  assert.equal((await f.call(secret, "get_record", args)).value, null);
+});

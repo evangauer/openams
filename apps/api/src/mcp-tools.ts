@@ -3,6 +3,7 @@
 // Each tool runs the same code as the workspace, as the person the key acts as: the same
 // role checks, the same command service and the same reviewed import. Nothing here reads
 // or writes records another way. Tools marked `write` need a `write` key.
+import { fileHash } from "./files.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -60,6 +61,7 @@ export const MCP_RECORD_ACTIONS = [
   "task.complete",
   "task.reopen",
   "opportunity.close",
+  "opportunity.market",
 ] as const;
 
 const kind = z
@@ -101,7 +103,14 @@ const importRows = {
     .describe(
       "A stable name for where the rows come from, for example the previous system. Reusing it makes a repeated import skip rows already brought in.",
     ),
-  kind: z.enum(["accounts", "policies", "contacts", "exposures", "notes", "tasks"]),
+  kind: z.enum([
+    "accounts",
+    "policies",
+    "contacts",
+    "exposures",
+    "notes",
+    "tasks",
+  ]),
   rows: z
     .array(fields)
     .min(1)
@@ -165,9 +174,9 @@ export function mcpTools(
         ]);
         const timeZone =
           setup?.data.timeZone ??
-          (await (deps.timeZone?.(actor.tenantId) ?? Promise.resolve("UTC")).catch(
-            () => "UTC",
-          ));
+          (await (
+            deps.timeZone?.(actor.tenantId) ?? Promise.resolve("UTC")
+          ).catch(() => "UTC"));
         const member = members.find((m) => m.id === actor.userId);
         return {
           agency: setup?.data.name ?? workspaceName,
@@ -259,8 +268,10 @@ export function mcpTools(
       description:
         "Returns one record by type and id, with its current `version` (needed to change it).",
       write: false,
-      input: z.object({ kind, id: AmsId }).strict(),
-      async run(args, { actor }) {
+      input: z
+        .object({ kind, id: AmsId, renewalTaskId: AmsId.optional() })
+        .strict(),
+      async run(args, { actor, key }) {
         readable(actor, args.kind);
         const record = await repository().get(
           actor.tenantId,
@@ -268,6 +279,58 @@ export function mcpTools(
           args.id,
         );
         if (!record) throw new AmsError(404, "not_found", "Record not found.");
+        if (args.renewalTaskId) {
+          readable(actor, "tasks");
+          const task = await repository().get(
+            actor.tenantId,
+            "tasks",
+            args.renewalTaskId,
+          );
+          const doc =
+            args.kind === "documents"
+              ? await repository().get(actor.tenantId, "documents", args.id)
+              : null;
+          if (
+            key.scope !== "write" ||
+            !task ||
+            task.data.importOrigin ||
+            task.archivedAt ||
+            task.revision !== 1 ||
+            task.createdBy !== actor.userId ||
+            task.data.ownerId !== actor.userId ||
+            task.data.status !== "open" ||
+            !task.data.renewalId ||
+            task.data.title !== "Shop renewal" ||
+            !task.data.policyId ||
+            !doc ||
+            doc.archivedAt ||
+            doc.data.policyId !== task.data.policyId ||
+            doc.data.accountId !== task.data.accountId ||
+            !task.data.description.endsWith(
+              "\nDocument " + doc.id + " " + doc.version,
+            ) ||
+            doc.data.bytes > 10 * 1024 * 1024 ||
+            !doc.data.storageKey.startsWith(
+              "ams-documents/" + actor.tenantId + "/",
+            )
+          )
+            throw new AmsError(
+              403,
+              "renewal_document",
+              "Select the current policy document on your own open renewal request.",
+            );
+          const bytes = await deps.files.get(doc.data.storageKey);
+          if (
+            bytes.length !== doc.data.bytes ||
+            fileHash(bytes) !== doc.data.sha256
+          )
+            throw new AmsError(
+              409,
+              "document_integrity_failure",
+              "The stored document changed.",
+            );
+          return { record: doc, content: bytes.toString("base64") };
+        }
         return { record };
       },
     }),
@@ -315,14 +378,24 @@ export function mcpTools(
       input: z
         .object({ kind: writableKind, data: fields, reason, commandId })
         .strict(),
-      run: (args, { actor }) =>
-        changed(actor, {
+      run: (args, { actor }) => {
+        if (
+          args.kind === "tasks" &&
+          String(args.data.title).trim() === "Shop renewal"
+        )
+          throw new AmsError(
+            403,
+            "workspace_request",
+            "Start renewal shopping from the workspace.",
+          );
+        return changed(actor, {
           id: args.commandId ?? randomUUID(),
           action: "create",
           kind: args.kind,
           data: args.data,
           reason: args.reason,
-        }),
+        });
+      },
     }),
     tool({
       name: "update_record",
@@ -357,6 +430,7 @@ export function mcpTools(
       title: "Complete, close, archive or restore",
       description: [
         "Runs one everyday action on a record:",
+        "- opportunity.market (kind opportunities) records confirmed submission or quoted activity for a market. Use the current record version.",
         "- task.complete (kind tasks): no data. task.reopen: needs a reason.",
         '- opportunity.close (kind opportunities): needs a reason (why it was won or lost) and data {"stage":"won","policyId":"…"} or {"stage":"lost","followUp":F}, where F is {"mode":"expiration","nextExpiration":"YYYY-MM-DD","leadDays":1-365}, {"mode":"manual","dueDate":"YYYY-MM-DD"} or {"mode":"do_not_contact"}.',
         "- archive and restore (kind accounts, contacts, exposures, tasks or notes): need a reason.",
@@ -375,8 +449,18 @@ export function mcpTools(
           commandId,
         })
         .strict(),
-      run: (args, { actor }) =>
-        changed(actor, {
+      run: (args, { actor }) => {
+        if (
+          args.action === "opportunity.market" &&
+          (args.kind !== "opportunities" ||
+            !["submission", "quoted"].includes(String(args.data.type)))
+        )
+          throw new AmsError(
+            403,
+            "market_action",
+            "Only submissions and quotes can be recorded.",
+          );
+        return changed(actor, {
           id: args.commandId ?? randomUUID(),
           action: args.action,
           kind: args.kind,
@@ -384,7 +468,8 @@ export function mcpTools(
           expectedVersion: args.expectedVersion,
           data: args.data,
           reason: args.reason,
-        }),
+        });
+      },
     }),
   ];
 }

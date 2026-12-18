@@ -33,6 +33,7 @@ import {
 import { servicingPath } from "./servicing-model";
 import "./renewal-marketing.css";
 import { caseAlerts, flaggedQuotes } from "./renewal-review";
+import { ShoppingRequest } from "./shopping-request";
 import { useIncrease, IncreaseSetting, ShoppingBrief } from "./review-tools";
 
 type Mode = AmsRenewalMarketing["type"];
@@ -472,7 +473,21 @@ function Placement({
             {ready ? "Manage markets" : "View submission"}
           </button>
         </div>
+        {ready && !warning && !b && (
+          <ShoppingRequest key={deal.id} deal={deal} {...props} />
+        )}
         {ready && !warning && !b && <ShoppingBrief key={line.id} line={line} />}
+        {proposals.length > 1 &&
+          proposals[0].premiumCents <
+            proposals[proposals.length - 1].premiumCents && (
+            <p className="rm-review">
+              Review {proposals[0].carrier} first for price. Its quote is{" "}
+              {money(proposals[0].premiumCents)},{" "}
+              {premiumChange(proposals[0].premiumCents, d.currentPremiumCents!)}{" "}
+              vs. expiring. Compare coverage, exclusions and fees before
+              choosing.
+            </p>
+          )}
         <div className="rm-markets">
           <div className="rm-market rm-caption">
             <span>Market</span>

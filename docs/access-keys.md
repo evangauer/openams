@@ -301,3 +301,7 @@ workspace, where a person reviews it:
 - The web app forwards only a well-formed key, the client's address for admission limits,
   and the protocol's own headers (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`). No
   cookie or workspace header reaches the API on this path.
+
+### Reviewed renewal quotes
+
+A write key can use `record_action` with `opportunity.market` for confirmed submission and quoted activity. The same version and activity checks as the workspace apply. This records external activity and never contacts or binds a carrier. For the optional, versioned document handoff via `get_record`, see [Connected quoting assistants](renewal-review.md#connected-quoting-assistants). The document must be selected in an open, unedited request created by and assigned to the user of the write key. Access keys cannot create these requests through `create_record`.
