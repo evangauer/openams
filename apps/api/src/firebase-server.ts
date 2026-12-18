@@ -1,3 +1,4 @@
+import { renewalService } from "./renewal-service.js";
 import { FirestoreCarrierStore } from "./carrier-store.js";
 import { FirestoreAccessKeyStore } from "./access-key-store.js";
 import express from "express";
@@ -535,6 +536,23 @@ app.use(
     // POST, the access state and the daily change quota per tool call, by whether the
     // tool changes anything.
     accessKeys: {
+      renewalService: inSequence(
+        createSchedulerAuthorization({
+          serviceAccount: process.env.AMS_RENEWAL_SERVICE_ACCOUNT?.trim(),
+          audience: process.env.AMS_RENEWAL_AUDIENCE?.trim(),
+        }),
+        renewalService({
+          members,
+          repository: () => repository,
+          permitted: async (tenant, member) => {
+            const access = await accessControl.access(tenant, true);
+            if (access && (access.state !== "active" || access.appsUnavailable ||
+              !access.apps?.some(rule=>rule.id===process.env.AMS_RENEWAL_APP_ID && rule.roles.includes(member.role)))) return false;
+            const user = await auth.getUser(member.id);
+            return !user.disabled && user.emailVerified && user.email?.toLowerCase()===member.email.toLowerCase();
+          },
+        }),
+      ),
       store: new FirestoreAccessKeyStore(db),
       issuer: firestoreMember(db),
       guard: agencyRequests,

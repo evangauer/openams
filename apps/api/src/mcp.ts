@@ -71,7 +71,13 @@ export function mountMcp(
   support: McpToolSupport,
 ) {
   if (!deps.accessKeys) return;
-  const { guard, admit } = deps.accessKeys;
+  const { guard, admit, renewalService } = deps.accessKeys;
+  const authorizeKey = accessKeyAuthorizer(deps);
+  const authorize: RequestHandler = (req,res,next) => {
+    if (!req.get("x-renewal-agency")) return authorizeKey(req,res,next);
+    if (!renewalService) { res.sendStatus(404); return; }
+    return renewalService(req,res,next);
+  };
   const tools = mcpTools(deps, support);
   // Two requests a second with bursts of 120: well under an agency's own request limit
   // (docs/limits.md), so an assistant in a loop cannot use up what the agency's people share.
@@ -289,7 +295,7 @@ export function mountMcp(
     // hosted assistant calls from its provider's network), so this is not per agency.
     rateLimit(requestLimitOptions(2400)),
     admitted,
-    accessKeyAuthorizer(deps),
+    authorize,
     ...(guard ? [guard] : []),
     limited,
     serve,

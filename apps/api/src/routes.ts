@@ -72,6 +72,7 @@ export interface AmsRouterDependencies {
   };
   /** Access keys and the MCP endpoint they open (docs/access-keys.md). Without it both are off. */
   accessKeys?: {
+    renewalService?: RequestHandler;
     store: AccessKeyStore;
     issuer?: (tenant: string, id: string) => Promise<AmsMember | null>;
     /** Runs once a key is accepted, e.g. the agency's request limit. */

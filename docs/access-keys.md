@@ -305,3 +305,9 @@ workspace, where a person reviews it:
 ### Reviewed renewal quotes
 
 A write key can use `record_action` with `opportunity.market` for confirmed submission and quoted activity. The same version and activity checks as the workspace apply. This records external activity and never contacts or binds a carrier. For the optional, versioned document handoff via `get_record`, see [Connected quoting assistants](renewal-review.md#connected-quoting-assistants). The document must be selected in an open, unedited request created by and assigned to the user of the write key. Access keys cannot create these requests through `create_record`.
+
+### Hosted renewal service
+
+A deployment can authorize a quoting service without distributing personal keys. Set `AMS_RENEWAL_SERVICE_ACCOUNT` to its Google service account and `AMS_RENEWAL_AUDIENCE` to the deployment-specific audience for the API's `/mcp` endpoint. Leave these unset to keep this path off. Where external access is enabled, `AMS_RENEWAL_APP_ID` must identify an app explicitly allowed for the role by the active agency's rules.
+
+The trusted service verifies its own signed-in producer and existing agency link. It sends a Google ID token and the linked tenant and URL-encoded verified email using `x-renewal-agency` and `x-renewal-member`. The API verifies the workload identity before reading these headers, checks a unique active manager or administrator and their current verified login, and applies normal agency limits and write checks. Only renewal lookups, selected documents, closing the member's own shopping request and recording submissions and quotes on open renewals are available. Access-key clients continue to use the existing interface.

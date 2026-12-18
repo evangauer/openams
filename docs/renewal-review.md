@@ -16,7 +16,7 @@ For carrier exports, see [Carrier file inbox](carrier-files.md). Validate the ac
 
 ## Connected quoting assistants
 
-An administrator or manager with access keys enabled can select **Shop renewal** after completing the exposure and loss review. A compatible assistant must be configured separately with that person's write key. The public demo has no access keys. Choose an optional policy document (PDF, JPEG, PNG, text or RTF up to 10 MB). The button creates a task for the signed-in person and does not submit to a carrier. Only planned markets are requested. Check the resulting draft before launch.
+An administrator or manager with access keys enabled can select **Shop renewal** after completing the exposure and loss review. A compatible hosted assistant can connect through the deployment’s authorized renewal service. Standalone assistants use the person's write key. The public demo has no access keys. Choose an optional policy document (PDF, JPEG, PNG, text or RTF up to 10 MB). The button creates a task for the signed-in person and does not submit to a carrier. Only planned markets are requested. Check the resulting draft before launch.
 
 A compatible client watches its own new open tasks titled `Shop renewal`. The first description line is `Renewal quote v1 <opportunityId> <version>`. The optional second line is `Document <id> <version>`. Check the task owner, creator, revision, account, renewal, term, placement and policy version. Read the selected file with `get_record` using `kind: documents`, its id and `renewalTaskId`. Close the task after preparing the draft. Closing a task cannot cancel a run that already started.
 
