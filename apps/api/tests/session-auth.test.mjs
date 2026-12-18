@@ -195,3 +195,49 @@ test("a remembered session skips verification until it lapses, is forgotten, or 
   await call(createFirebaseAuthenticate({ auth: fakeAuth(() => decoded), db: fakeDb({ member: null }), requireMfa: false, allowSms: false, sessions: refusing }));
   assert.equal(refusing.get(cookie), null);
 });
+
+test("a selected agency is verified once, then remembered apart from the stored selection", async () => {
+  const sessions = new SessionCache(60);
+  const casey = { name: "Casey Lane", email: "casey@harbor-test.example", role: "admin", active: true };
+  const members = new Map([["tenant_harbor", casey], ["tenant_cove", { ...casey, role: "member" }], ["tenant_paused", { ...casey, active: false }]]);
+  const doc = (path) => ({
+    collection: (name) => collection(`${path}/${name}`),
+    get: async () => {
+      if (path === "identity_users/uid_casey") return { exists: true, get: (field) => (field === "tenantId" ? "tenant_harbor" : undefined) };
+      const member = members.get(/^identity_agencies\/([^/]+)\/members\/uid_casey$/.exec(path)?.[1]);
+      return { exists: Boolean(member), data: () => member, get: (field) => member?.[field] };
+    },
+  });
+  const collection = (path) => ({ doc: (id) => doc(`${path}/${id}`), limit: () => collection(path) });
+  let verified = 0;
+  const authenticate = createFirebaseAuthenticate({
+    auth: fakeAuth(() => (verified++, decoded)), db: { collection }, requireMfa: false, allowSms: false, sessions,
+  });
+  const as = (tenant, workspace) => call(authenticate, {
+    authorization: `Bearer ${cookie}`,
+    ...(tenant ? { "x-openams-tenant": tenant } : {}),
+    ...(workspace ? { "x-openams-workspace": workspace } : {}),
+  });
+
+  assert.equal((await as()).actor.tenantId, "tenant_harbor");
+  const cove = await as("tenant_cove");
+  assert.deepEqual([cove.actor.tenantId, cove.actor.role, verified], ["tenant_cove", "member", 2]);
+  // Each selection is served from its own entry; neither borrows the other's actor.
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await as("tenant_cove")).actor.tenantId, "tenant_cove");
+    assert.equal((await as()).actor.tenantId, "tenant_harbor");
+  }
+  assert.equal(verified, 2);
+  // A tab displaying another agency is refused even from the remembered entry.
+  assert.equal((await as("tenant_cove", "tenant_harbor")).status, 409);
+  // An agency without an active membership is refused and never remembered.
+  for (const tenant of ["tenant_paused", "tenant_unknown", "not a tenant!"]) {
+    const refused = await as(tenant);
+    assert.deepEqual([refused.status, refused.body.error, refused.passed], [403, "tenant_not_allowed", false], tenant);
+    assert.equal(sessions.get(cookie, tenant), null, tenant);
+  }
+  // Forgetting the person drops every selection at once.
+  sessions.forgetUser("uid_casey");
+  assert.equal(sessions.get(cookie, "tenant_cove"), null);
+  assert.equal(sessions.get(cookie), null);
+});

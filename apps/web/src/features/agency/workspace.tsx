@@ -1,17 +1,35 @@
 "use client";
-import Link from "next/link";
+
+import type { PreviewApp } from "@/lib/server/preview-pages";
+import type { ConnectedApp } from "@/lib/connected-apps";
+import dynamic from "next/dynamic";
+import { isRenewalClosed } from "@openams/contracts";
+import { marketingPath } from "./renewal-model";
+import { MyServiceReviews } from "./servicing-queue";
+import { servicingPath } from "./servicing-model";
+import { MyBindingReviews, Opportunities } from "./opportunities";
+import { MyMarketFollowUps } from "./market-queue";
+import { DetailValue, RecordRevisions } from "./record-revisions";
+import { AgencyAvatar } from "./agency-switcher";
+import { ConnectedAppPage } from "./connected-app-page";
+import { AppPreview, FeaturePreview, OpenAmsPreview, ToolPreview } from "./feature-preview";
+import { OPENAMS_PREVIEW } from "./tool-previews";
+import { inkOn } from "@/features/forms/form-color";
+import { TOOL_PREVIEWS, type PreviewTool } from "./tool-previews";
 import {
   useCallback,
   useEffect,
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import {
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
+  BriefcaseBusiness,
   Building2,
   Check,
   CheckCheck,
@@ -30,13 +48,15 @@ import {
   Layers3,
   Loader2,
   LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   Search,
   Settings2,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Lightbulb,
   Users,
   UsersRound,
@@ -63,6 +83,8 @@ import {
 } from "./certificates";
 import { PolicyHistory } from "./policy-history";
 import { StatementImport, StatementReview } from "./statements";
+import { CarrierFiles } from "./carrier-files";
+import { AccessKeys } from "./access-keys";
 import { ImportDialog } from "./import-dialog";
 import { TaskFollowUp, ReminderQueue } from "./task-follow-up";
 import { CorrespondenceDetail } from "./account-correspondence";
@@ -76,7 +98,10 @@ import { AgencyProfileForm, workspaceRecord } from "./agency-profile";
 import { AgencyEditor, type EditIntent } from "./editor";
 import { TeamChatProvider } from "./team-chat";
 import { SessionGuard } from "./session-guard";
-import { TeamPage } from "./team";
+import { TeamManagement, TeamPage } from "./team";
+import type { IdentityMe, IdentityMembership } from "./identity-model";
+import { freeWorkspaceRoute } from "./free-workspace-model";
+import { useWorkspaceMenu } from "./workspace-menu";
 import { PageHeader } from "./page-header";
 import { SuggestionBox } from "./suggestions";
 import { FormsView } from "./forms";
@@ -89,12 +114,8 @@ import {
   PortalStatusTabs,
   PortalTopActions,
 } from "./themes/portal-parts";
-import {
-  RelayAgents,
-  RelayAssistantCard,
-  RelayTopbar,
-} from "./themes/relay-shell";
-import { BrandNav, BrandSchemePicker } from "./themes/brand-parts";
+import { appIcon } from "./app-icon";
+import { BrandNav, BrandSchemePicker, BrandSidebarSettings, type NavItem } from "./themes/brand-parts";
 import { actionLabels } from "./fields";
 import {
   AgencyRequestError,
@@ -120,7 +141,6 @@ import "./workspace.css";
 import "./account-workspace.css";
 // Design takes load last so they override the base styles they are scoped over.
 import "./themes/portal.css";
-import "./themes/relay.css";
 import "./themes/brand.css";
 import "./picker.css";
 import "./team-chat.css";
@@ -150,6 +170,24 @@ function WorkspaceProviders({
   );
 }
 import "./hosted-identity.css";
+import "./connected-app-layout.css";
+
+const DownloadExceptions = dynamic(() =>
+  import("./download-exceptions").then((m) => m.DownloadExceptions),
+);
+const ExceptionHome = dynamic(() =>
+  import("./exception-home").then((m) => m.ExceptionHome),
+);
+const CarrierChanges = dynamic(() =>
+  import("./carrier-changes").then((m) => m.CarrierChanges),
+);
+const DownloadReconciliation = dynamic(() =>
+  import("./download-reconciliation").then((m) => m.DownloadReconciliation),
+);
+const RenewalMarketing = dynamic(() =>
+  import("./renewal-marketing").then((m) => m.RenewalMarketing),
+);
+const Servicing = dynamic(() => import("./servicing").then((m) => m.Servicing));
 
 type View =
   | AmsKind
@@ -166,12 +204,13 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "accounts", label: "Accounts", icon: UsersRound },
   { view: "inbox", label: "Incoming mail", icon: Inbox },
   { view: "forms", label: "Forms", icon: ClipboardPen },
+  { view: "opportunities", label: "Opportunities", icon: BriefcaseBusiness },
   { view: "renewals", label: "Renewals", icon: RefreshCw },
   { view: "tasks", label: "Tasks", icon: CheckCheck },
   { view: "services", label: "Service requests", icon: ClipboardList },
   { view: "portal", label: "Client portal", icon: DoorOpen },
   { view: "policies", label: "Policy terms", icon: Layers3 },
-  { view: "policychanges", label: "Scheduled changes", icon: ClipboardList },
+  { view: "policychanges", label: "Scheduled endorsements", icon: ClipboardList },
   { view: "certificates", label: "Certificates", icon: FileCheck2 },
   { view: "claims", label: "Claims", icon: ShieldCheck },
   { view: "documents", label: "Documents", icon: FolderOpen },
@@ -181,6 +220,161 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "team", label: "Team", icon: Users },
   { view: "suggestions", label: "Suggestion box", icon: Lightbulb },
 ];
+const isPreviewTool = (view: View): view is PreviewTool => view in TOOL_PREVIEWS;
+const previewNav = nav.flatMap(({ view, ...item }) => isPreviewTool(view) ? [{ ...item, view }] : []);
+/** The OpenAMS overview a pending agency's OpenAMS card opens; each tool's preview opens from it. */
+const OPENAMS_ROUTE = "openams";
+const previewRoutes = [OPENAMS_ROUTE, ...previewNav.map(({ view }) => view)];
+
+/** An overview, with a registered mark on the left and a tool glyph on the right. */
+function PreviewCard({ label, line, icon: Icon, logo, mark, accent, current, onClick }: {
+  label: string;
+  line: string;
+  icon: typeof Home;
+  /** The app's registered logo, filling the tile in place of the icon. */
+  logo?: string;
+  /** Show the OpenAMS mark (the theme's logo) in place of the icon tile. */
+  mark?: boolean;
+  /** The card's color (#rrggbb); without one it takes the sidebar's own. */
+  accent?: string;
+  current: boolean;
+  onClick: () => void;
+}) {
+  const Glyph = mark || logo ? Icon : ChevronRight;
+  const style = accent ? { "--preview-card-accent": accent, "--preview-card-ink": inkOn(accent) } as CSSProperties : undefined;
+  return (
+    <button type="button" className="agency-preview-card" style={style} data-accent={accent ? "" : undefined}
+      data-mark={mark ? "" : undefined} aria-current={current ? "page" : undefined} onClick={onClick}>
+      {mark
+        ? <span className="agency-mark agency-preview-card-icon" aria-hidden="true"><Layers3 size={17} /></span>
+        : logo
+          ? <img className="agency-preview-card-icon agency-preview-card-logo" src={logo} alt="" aria-hidden="true" width={36} height={36} />
+          : <span className="agency-preview-card-icon" aria-hidden="true"><Icon size={17} /></span>}
+      <span className="agency-preview-card-text">
+        <strong>{label}</strong>
+        <small>{line}</small>
+      </span>
+      <span className="agency-preview-card-glyph" aria-hidden="true"><Glyph size={17} /></span>
+    </button>
+  );
+}
+
+export { AgencySwitcher } from "./agency-switcher";
+
+export { FeaturePreview };
+
+export function FreeAgencyWorkspace({
+  me, membership, apps, lockedApps = [], switcher, activate, signOut, banner, demoUrl, tourUrl,
+}: {
+  me: IdentityMe;
+  membership: IdentityMembership;
+  apps: ConnectedApp[];
+  /** Registered apps this person can't open that asked to be previewed. */
+  lockedApps?: PreviewApp[];
+  switcher: ReactNode;
+  activate?: () => Promise<void>;
+  signOut: () => Promise<void>;
+  banner?: ReactNode;
+  demoUrl?: string;
+  tourUrl?: string;
+}) {
+  const hash = useSyncExternalStore(subscribeHash, getHash, () => "");
+  const routes = [...lockedApps.map(({ id }) => `preview/${id}`), ...previewRoutes];
+  const route = freeWorkspaceRoute(hash, apps, routes);
+  const app = apps.find(({ id }) => route === `app/${id}`);
+  const lockedApp = lockedApps.find(({ id }) => route === `preview/${id}`);
+  const preview = previewNav.find(({ view }) => view === route);
+  const [notice, setNotice] = useState("");
+  const menu = useWorkspaceMenu();
+  useEffect(() => {
+    const current = getHash();
+    const destination = freeWorkspaceRoute(current, apps, [...lockedApps.map(({ id }) => `preview/${id}`), ...previewRoutes]);
+    if (current !== `#${destination}`) {
+      window.history.replaceState(window.history.state, "", `#${destination}`);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    }
+  }, [apps, lockedApps, hash]);
+
+  return (
+    <div className="agency-app agency-free-workspace" data-connected-app={app ? "" : undefined}>
+      {/* Narrow screens only: the content comes first, the sidebar opens from here as a drawer. */}
+      <header className="agency-free-topbar" inert={menu.open}>
+        <AgencyAvatar agency={membership} />
+        <strong className="agency-free-topbar-name">{membership.agencyName}</strong>
+        <button ref={menu.button} type="button" className="agency-menu-button" aria-label="Open menu"
+          aria-controls="agency-free-sidebar" aria-expanded={menu.open} onClick={menu.toggle}>
+          <Menu size={22} aria-hidden="true" />
+        </button>
+      </header>
+      {menu.open && <div className="agency-menu-scrim" aria-hidden="true" onClick={menu.close} />}
+      <aside id="agency-free-sidebar" ref={menu.drawer} className="agency-sidebar"
+        data-open={menu.open ? "" : undefined} role={menu.open ? "dialog" : undefined}
+        aria-modal={menu.open || undefined} aria-label={menu.open ? "Menu" : undefined}>
+        <div className="agency-free-identity">
+          {switcher}
+          <button type="button" className="agency-menu-close" aria-label="Close menu" onClick={menu.close}>
+            <X size={20} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="agency-free-nav">
+          <h2 id="agency-available">Available</h2>
+          <nav aria-labelledby="agency-available">
+            {apps.map((entry) => {
+              const Icon = appIcon(entry);
+              return (
+                <button key={entry.id} aria-current={app?.id === entry.id ? "page" : undefined} onClick={() => openWorkspacePage(`app/${entry.id}`)}>
+                  <Icon size={17} /> {entry.label}
+                </button>
+              );
+            })}
+            <button aria-current={route === "team" ? "page" : undefined} onClick={() => openWorkspacePage("team")}>
+              <Users size={17} /> Team
+            </button>
+          </nav>
+          {/* Locked apps and OpenAMS itself: one card each, opening its preview. */}
+          <h2 id="agency-other-tools">Our Other Tools</h2>
+          <div className="agency-preview-cards" role="group" aria-labelledby="agency-other-tools">
+            {lockedApps.map((entry) => (
+              <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "Explore this app"}
+                icon={appIcon({ icon: entry.icon })} logo={entry.logo} accent={entry.preview?.accent} current={lockedApp?.id === entry.id}
+                onClick={() => openWorkspacePage(`preview/${entry.id}`)} />
+            ))}
+            <PreviewCard label="OpenAMS" line={OPENAMS_PREVIEW.tagline} icon={Layers3} mark
+              current={route === OPENAMS_ROUTE || Boolean(preview)} onClick={() => openWorkspacePage(OPENAMS_ROUTE)} />
+          </div>
+        </div>
+        <button className="agency-button quiet agency-free-signout" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button>
+      </aside>
+      <div className="agency-body" inert={menu.open}>
+        {banner}
+        {notice && <div className="agency-alert" role="status">{notice}<button onClick={() => setNotice("")}>Dismiss</button></div>}
+        <main id="agency-main" className={app ? "agency-connected-app-main" : "agency-main"}>
+          {app ? (
+            <ConnectedAppPage key={`${membership.tenantId}:${app.id}`} app={app} handoffEmail={me.email} tenantId={membership.tenantId}
+              onOpenAccount={() => openWorkspacePage("accounts")} onToast={setNotice} />
+          ) : route === "team" ? (
+            <section className="agency-panel agency-team-panel">
+              <h1>Team</h1>
+              <TeamManagement session={{
+                actor: { userId: me.uid, tenantId: membership.tenantId, name: membership.name, role: membership.role },
+                members: [],
+                workspaceName: membership.agencyName,
+              }} />
+            </section>
+          ) : lockedApp ? (
+            <AppPreview key={lockedApp.id} app={lockedApp} activate={activate} />
+          ) : preview ? (
+            <ToolPreview key={preview.view} view={preview.view} label={preview.label} icon={preview.icon}
+              activate={activate} demoUrl={demoUrl} back={() => openWorkspacePage(OPENAMS_ROUTE)} />
+          ) : route === OPENAMS_ROUTE ? (
+            <OpenAmsPreview tourUrl={tourUrl} tools={previewNav} openTool={go} activate={activate} demoUrl={demoUrl} />
+          ) : null}
+        </main>
+      </div>
+    </div>
+  );
+}
+
 const financeKinds: AmsKind[] = [
   "commissions",
   "statements",
@@ -212,12 +406,20 @@ const subscribeHash = (callback: () => void) => {
   return () => window.removeEventListener("hashchange", callback);
 };
 const getHash = () => window.location.hash;
+/** A link to one page of the workspace (`#accounts`), not to a record in it. */
+export const isPageLink = (hash: string) => /^#[a-z]+$/.test(hash);
 const go = (view: string) => {
   // Use Next's integrated native-history path. Direct hash assignment can leave
   // its canonical URL behind and restore an older view on refresh.
   window.history.pushState(null, "", `#${view}`);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 };
+// pushState keeps the old scroll position. Start explicit page visits at the heading
+// while leaving the browser's Back/Forward scroll restoration alone.
+function openWorkspacePage(view: string) {
+  go(view);
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
 const dataOf = (record: AmsRecord) => record.data as Record<string, unknown>;
 const accountName = (book: Book, id: string | null) => {
   const account = findAccount(book, id);
@@ -242,7 +444,11 @@ export function AgencyWorkspace({
   local,
   hosted,
   publicDemo,
+  connectedApps = [],
+  previewApps = [],
 }: {
+  connectedApps?: ConnectedApp[];
+  previewApps?: PreviewApp[];
   local: boolean;
   /**
    * The public demo (AMS_PREVIEW=public): no roles to choose; each browser gets a private
@@ -253,13 +459,15 @@ export function AgencyWorkspace({
   hosted?: {
     signOut: () => Promise<void>;
     manageAccount?: () => Promise<void>;
+    agencySwitcher?: ReactNode;
+    handoffEmail?: string;
     /** Called once the workspace has loaded, so notices can wait for it. */
     onReady?: () => void;
   };
 }) {
   const hash = useSyncExternalStore(subscribeHash, getHash, () => "#home");
   const [routePath] = hash.replace(/^#\/?/, "").split("?");
-  const [path, accountId, accountTab] = routePath.split("/");
+  const [path, accountId, accountTab, termId] = routePath.split("/");
   const view: View = [
     ...nav.map((item) => item.view),
     "certificateholders",
@@ -271,6 +479,49 @@ export function AgencyWorkspace({
     ? (path as View)
     : "home";
   const [session, setSession] = useState<AgencySession | null>(null);
+  // Hosted: already narrowed by the agency's own rules (external access control).
+  const allowedApps = connectedApps.filter(app => session && app.roles.includes(session.actor.role));
+  const visibleNavigation = nav.filter(
+                (item) =>
+                  (item.view !== "financials" || session?.readableKinds.includes("invoices")) &&
+                  (item.view !== "inbox" || Boolean(session?.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
+                  (item.view !== "forms" || Boolean(session?.formsEnabled)) &&
+                  (item.view !== "portal" || Boolean(session?.portalEnabled)),
+              );
+  const placedApps = allowedApps.filter(app => app.position !== undefined);
+  const sidebarItems = visibleNavigation.map(({view, label, icon}) => ({view: String(view), label, icon}));
+  let lastIndex = -1;
+  for (const app of placedApps.sort((a, b) => a.position! - b.position!)) {
+    const index = Math.min(sidebarItems.length, Math.max(lastIndex + 1, app.position! - 1));
+    sidebarItems.splice(index, 0, {view: `app/${app.id}`, label: app.label, icon: appIcon(app)});
+    lastIndex = index;
+  }
+  // Everything this person can open, for the sidebar they arrange themselves (Settings).
+  const sidebarChoices: NavItem[] = [
+    ...visibleNavigation.map(({view, label, icon}) => ({view: String(view), label, icon})),
+    ...allowedApps.map(app => ({view: `app/${app.id}`, label: app.label, icon: appIcon(app), app: true, position: app.position})),
+  ];
+  const activeApp = path === "app" ? allowedApps.find(app => app.id === accountId) : undefined;
+  const previews = previewApps.filter(app => session && app.roles.includes(session.actor.role) && app.preview);
+  const activePreview = path === "preview" ? previews.find(app => app.id === accountId) : undefined;
+  const [navigationCollapsed, setNavigationCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      setNavigationCollapsed(localStorage.getItem("openams.connected-app.navigation") === "collapsed");
+    } catch {
+      // Navigation remains usable when browser storage is unavailable.
+    }
+  }, []);
+  function toggleConnectedAppNavigation() {
+    const collapsed = !navigationCollapsed;
+    setNavigationCollapsed(collapsed);
+    try {
+      localStorage.setItem("openams.connected-app.navigation", collapsed ? "collapsed" : "expanded");
+    } catch {
+      // Keep the selection for the current workspace.
+    }
+  }
+  const navigationLabel = navigationCollapsed ? "Expand navigation" : "Collapse navigation";
   const onReady = hosted?.onReady;
   useEffect(() => {
     if (session) onReady?.();
@@ -285,9 +536,7 @@ export function AgencyWorkspace({
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
-  // The Relay design take reuses the built-in Relay skin; every other take is OpenAMS.
   const theme = useAgencyTheme();
-  const brand: "openams" | "relay" = theme === "relay" ? "relay" : "openams";
   const [intent, setIntent] = useState<EditIntent | null>(null);
   const [selected, setSelected] = useState<AmsRecord | null>(null);
   const [message, setMessage] = useState("");
@@ -406,8 +655,7 @@ export function AgencyWorkspace({
     setQuery("");
     setStatus("all");
     setSelected(null);
-    go(next);
-    window.scrollTo({ top: 0, behavior: "instant" });
+    openWorkspacePage(next);
   }
   function saved(records: AmsRecord[]) {
     const setup = records.find((r) => r.kind === "workspace") as
@@ -475,6 +723,7 @@ export function AgencyWorkspace({
   function openRecord(record: AmsRecord) {
     if (record.kind === "accounts" && !record.archivedAt)
       navigate(`accounts/${record.id}`);
+    else if (record.kind === "opportunities") navigate(`opportunities/${record.id}`);
     else setSelected(record);
   }
   async function localSignIn(
@@ -498,9 +747,13 @@ export function AgencyWorkspace({
       setError(failure instanceof Error ? failure.message : "Sign-in failed.");
     }
   }
-  /** Public demo: opens a private sandbox for this browser, or a fresh one in its place. */
+  /**
+   * Public demo: opens a private sandbox for this browser, or a fresh one in its place. A
+   * fresh one starts on My day; the first one opens the page its link names (a preview's
+   * "Try it live" link, `#accounts`).
+   */
   const sandboxFlight = useRef(false);
-  async function openSandbox() {
+  async function openSandbox(keepView = false) {
     if (sandboxFlight.current) return;
     sandboxFlight.current = true;
     setDemoBusy(true);
@@ -517,7 +770,7 @@ export function AgencyWorkspace({
       setIntent(null);
       setResetDemo(false);
       setLoading(true);
-      go("home");
+      if (!keepView || !isPageLink(window.location.hash)) go("home");
       await refresh();
     } catch (failure) {
       setDemoError(
@@ -535,7 +788,7 @@ export function AgencyWorkspace({
   useEffect(() => {
     if (!publicDemo || !login || session || sandboxOpened.current) return;
     sandboxOpened.current = true;
-    void openSandbox();
+    void openSandbox(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [publicDemo, login, session]);
   async function startDemo(restart = false) {
@@ -702,28 +955,40 @@ export function AgencyWorkspace({
       hosted={Boolean(hosted)}
       onResume={() => void refresh()}
     >
-      <div className="agency-app" data-brand={brand}>
+      <div
+        className="agency-app"
+        data-brand="openams"
+        data-connected-app={activeApp ? "" : undefined}
+        data-navigation-collapsed={activeApp && navigationCollapsed ? "" : undefined}
+      >
         <a href="#agency-main" className="agency-skip">
           Skip to workspace
         </a>
-        <aside className="agency-sidebar">
-          <button className="agency-brand" onClick={() => navigate("home")}>
+        <aside id="agency-sidebar" className="agency-sidebar">
+          <button className="agency-brand" title="OpenAMS" onClick={() => navigate("home")}>
             <span className="agency-mark">
               <Layers3 size={21} />
             </span>
             <span>
-              OpenAMS
-              <small>
-                {brand === "openams"
-                  ? "Agency management"
-                  : session.relayWorkspaceEnabled
-                    ? "in Relay"
-                    : "Agency workspace"}
-              </small>
+              <img className="agency-brand-name" src="/brand/openams-wordmark.svg" width={128} height={26} alt="OpenAMS" />
+              <small>Agency management</small>
             </span>
           </button>
+          {activeApp && (
+            <button
+              type="button"
+              className="agency-navigation-toggle"
+              aria-controls="agency-sidebar"
+              aria-expanded={!navigationCollapsed}
+              aria-label={navigationLabel}
+              title={navigationLabel}
+              onClick={toggleConnectedAppNavigation}
+            >
+              {navigationCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+            </button>
+          )}
           <PortalMenuButton />
-          <div className="agency-org">
+          {hosted?.agencySwitcher ?? <div className="agency-org">
             <Building2 size={17} />
             <span>
               {session.workspaceName}
@@ -735,26 +1000,12 @@ export function AgencyWorkspace({
                     : human(session.actor.role)}
               </small>
             </span>
-          </div>
+          </div>}
           {theme === "brand" ? (
             <BrandNav
-              items={nav.filter(
-                (item) =>
-                  (item.view !== "financials" ||
-                    session.readableKinds.includes("invoices")) &&
-                  (item.view !== "inbox" ||
-                    Boolean(
-                      session.mailboxReviewEnabled &&
-                      session.writableKinds.includes("correspondence"),
-                    )) &&
-                  (item.view !== "forms" || Boolean(session.formsEnabled)) &&
-                  (item.view !== "portal" || Boolean(session.portalEnabled)),
-              )}
-              isCurrent={(target) =>
-                view === target ||
-                (target === "financials" &&
-                  financeKinds.includes(view as AmsKind))
-              }
+              items={sidebarChoices}
+              isCurrent={(target) => activePreview ? false : activeApp ? target === `app/${activeApp.id}` :
+                view === target || (target === "financials" && financeKinds.includes(view as AmsKind))}
               navigate={navigate}
               taskCount={
                 (book.tasks || []).filter(
@@ -765,29 +1016,16 @@ export function AgencyWorkspace({
             />
           ) : (
             <nav aria-label="Agency navigation">
-              {nav
-                .filter(
-                  (item) =>
-                    (item.view !== "financials" ||
-                      session.readableKinds.includes("invoices")) &&
-                    (item.view !== "inbox" ||
-                      Boolean(
-                        session.mailboxReviewEnabled &&
-                        session.writableKinds.includes("correspondence"),
-                      )) &&
-                    (item.view !== "forms" || Boolean(session.formsEnabled)) &&
-                    (item.view !== "portal" || Boolean(session.portalEnabled)),
-                )
-                .map(({ view: target, label, icon: Icon }) => (
+              {sidebarItems.map(({ view: target, label, icon: Icon }) => (
                   <button
                     key={target}
                     aria-current={
-                      view === target ||
-                      (target === "financials" &&
-                        financeKinds.includes(view as AmsKind))
+                      (activePreview ? false : activeApp ? target === `app/${activeApp.id}` : view === target ||
+                        (target === "financials" && financeKinds.includes(view as AmsKind)))
                         ? "page"
                         : undefined
                     }
+                    title={label}
                     onClick={() => navigate(target)}
                   >
                     <Icon size={17} />
@@ -805,28 +1043,29 @@ export function AgencyWorkspace({
                 ))}
             </nav>
           )}
-          {brand === "relay" && <RelayAgents session={session} />}
+          {theme !== "brand" && allowedApps.some(app => app.position === undefined) && (
+            <nav aria-label="Connected apps">
+              {allowedApps.filter(app => app.position === undefined).map(app => {
+                const Icon = appIcon(app);
+                return (
+                  <button key={app.id} aria-current={activeApp?.id === app.id ? "page" : undefined}
+                    title={app.label} onClick={() => navigate(`app/${app.id}`)}>
+                    <Icon size={17} />
+                    <span>{app.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+          {previews.length > 0 && <div className="agency-preview-cards" role="group" aria-label="Explore tools">
+            {previews.map(entry => <PreviewCard key={entry.id} label={entry.label} line={entry.preview?.tagline ?? "Explore this app"}
+              icon={appIcon({ icon: entry.icon })} logo={entry.logo} accent={entry.preview?.accent} current={activePreview?.id === entry.id}
+              onClick={() => navigate(`preview/${entry.id}`)} />)}
+          </div>}
           <div className="agency-sidebar-bottom">
-            {brand === "relay" && (
-              <div className="agency-connection">
-                <Sparkles size={16} />
-                <span>
-                  Relay quoting
-                  <small>
-                    {local
-                      ? "Connect in your live workspace"
-                      : "Your existing quoting workspace"}
-                  </small>
-                </span>
-                {session.relayWorkspaceEnabled && (
-                  <Link href="/" aria-label="Open Relay quoting">
-                    <ArrowRight size={16} />
-                  </Link>
-                )}
-              </div>
-            )}
             <button
               className="agency-person"
+              title={session.actor.name}
               onClick={() => navigate("settings")}
             >
               <span className="agency-avatar" aria-hidden="true">
@@ -848,19 +1087,21 @@ export function AgencyWorkspace({
             {hosted?.manageAccount && (
               <button
                 className="agency-signout"
+                title="Manage account"
                 onClick={() => void hosted.manageAccount?.()}
               >
                 <Settings2 size={15} />
-                Manage account
+                <span>Manage account</span>
               </button>
             )}
             {hosted && (
               <button
                 className="agency-signout"
+                title="Sign out"
                 onClick={() => void hosted.signOut()}
               >
                 <LogOut size={15} />
-                Sign out
+                <span>Sign out</span>
               </button>
             )}
           </div>
@@ -875,28 +1116,8 @@ export function AgencyWorkspace({
           )}
           {/* The OpenAMS take has no top bar: pages open on their own heading and the
               person sits at the foot of the sidebar. */}
-          {theme !== "brand" && (
+          {theme !== "brand" && !activeApp && (
             <header className="agency-topbar">
-              {brand === "relay" && (
-                <RelayTopbar
-                  view={view}
-                  title={
-                    nav.find((item) => item.view === view)?.label ||
-                    (view === "settings" ? "Settings" : titles[view as AmsKind])
-                  }
-                  inAccount={Boolean(account)}
-                  session={session}
-                  book={book}
-                  loading={loading}
-                  navigate={navigate}
-                  refresh={() => void refresh()}
-                  addAccount={
-                    session.writableKinds.includes("accounts")
-                      ? () => setIntent({ kind: "accounts" })
-                      : undefined
-                  }
-                />
-              )}
               <div>
                 {account ? (
                   <button
@@ -951,7 +1172,7 @@ export function AgencyWorkspace({
               </div>
             </header>
           )}
-          <main id="agency-main" className="agency-main">
+          <main id="agency-main" className={activeApp ? "agency-connected-app-main" : "agency-main"}>
             {error && (
               <div className="agency-alert" role="alert">
                 {error}
@@ -978,7 +1199,20 @@ export function AgencyWorkspace({
                 </button>
               </div>
             )}
-            {!portalView && !bookReady ? (
+            {activePreview ? (
+              <AppPreview key={activePreview.id} app={activePreview} />
+            ) : activeApp ? (
+              <ConnectedAppPage
+                key={`${session.actor.tenantId}:${activeApp.id}`}
+                app={activeApp}
+                tenantId={session.actor.tenantId}
+                handoffEmail={hosted?.handoffEmail}
+                onOpenAccount={id => {
+                  if (findAccount(book, id)) navigate(`accounts/${id}`);
+                }}
+                onToast={setMessage}
+              />
+            ) : !portalView && !bookReady ? (
               loading && <p role="status">Opening agency records…</p>
             ) : view === "home" ? (
               <HomeView
@@ -989,6 +1223,80 @@ export function AgencyWorkspace({
                 create={setIntent}
                 saved={saved}
               />
+            ) : view === "documents" &&
+              (accountId === "changes" || accountId === "reconcile" || accountId === "exceptions") &&
+              !session.carrierFilesEnabled ? (
+              <section>
+                <p role="alert">A manager or administrator can review carrier files when the inbox is enabled.</p>
+                <button className="agency-button" onClick={() => navigate("documents")}>
+                  Back to documents
+                </button>
+              </section>
+            ) : view === "documents" &&
+              accountId === "exceptions" &&
+              session.carrierFilesEnabled ? (
+              <DownloadExceptions
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                refresh={refresh}
+                initial={accountTab}
+              />
+            ) : view === "documents" &&
+              accountId === "changes" &&
+              session.carrierFilesEnabled ? (
+              <CarrierChanges
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                target={accountTab}
+                file={termId}
+              />
+            ) : view === "documents" &&
+              accountId === "reconcile" &&
+              session.carrierFilesEnabled ? (
+              <DownloadReconciliation
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                target={accountTab}
+                file={termId}
+              />
+            ) : view === "renewals" && accountId === "marketing" ? (
+              <RenewalMarketing
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                edit={setIntent}
+                caseId={accountTab}
+                policyId={termId}
+              />
+            ) : view === "services" && accountId === "postbind" ? (
+              <Servicing
+                key={routePath}
+                book={book}
+                session={session}
+                saved={saved}
+                navigate={navigate}
+                open={openRecord}
+                edit={setIntent}
+                policyId={accountTab}
+              />
+            ) : view === "opportunities" ? (
+              <Opportunities key={routePath} book={book} session={session} saved={saved}
+                navigate={navigate} open={openRecord} route={accountId} sourceId={accountTab} />
             ) : view === "inbox" ? (
               <MailboxInbox
                 session={session}
@@ -1037,6 +1345,7 @@ export function AgencyWorkspace({
                 saved={saved}
                 navigate={navigate}
                 openImport={() => setImporting(true)}
+                sidebarChoices={sidebarChoices}
               />
             ) : view === "accounts" &&
               account &&
@@ -1051,6 +1360,7 @@ export function AgencyWorkspace({
                 book={book}
                 session={session}
                 edit={setIntent}
+                navigate={navigate}
                 open={openRecord}
                 saved={saved}
               />
@@ -1140,7 +1450,35 @@ export function AgencyWorkspace({
                               ? "Agency-bill invoicing and a traceable record of receipts and remittances."
                               : `Manage your agency’s ${activeKind ? titles[activeKind].toLowerCase() : ""}.`
                     }
-                  />
+                  >
+                    {activeKind === "documents" &&
+                      !accountId &&
+                      session.carrierFilesEnabled && (
+                        <button
+                          className="agency-button"
+                          onClick={() => navigate("documents/reconcile")}
+                        >
+                          <ClipboardList size={16} /> Download reconciliation
+                        </button>
+                      )}
+                    {activeKind === "renewals" && (
+                      <button
+                        className="agency-button"
+                        onClick={() => navigate(marketingPath())}
+                      >
+                        <RefreshCw size={16} /> Renewal marketing
+                      </button>
+                    )}
+                    {(activeKind === "services" ||
+                      activeKind === "policies") && (
+                      <button
+                        className="agency-button"
+                        onClick={() => navigate(servicingPath())}
+                      >
+                        <ClipboardList size={16} /> Post-bind servicing
+                      </button>
+                    )}
+                  </PageHeader>
                 )}
                 {financeKinds.includes(activeKind!) && !accountId && (
                   <div className="agency-tabs" aria-label="Financial sections">
@@ -1232,6 +1570,15 @@ export function AgencyWorkspace({
                           ))}
                       </select>
                       <div className="agency-toolbar-spacer" />
+                      {activeKind === "documents" && !accountId && session.carrierFilesEnabled && (
+                        <CarrierFiles
+                          key={session.actor.tenantId}
+                          session={session}
+                          policies={book.policies}
+                          changes={navigate}
+                          reconcile={(hash) => navigate("documents/reconcile/file/" + hash)}
+                        />
+                      )}
                       <button
                         className="agency-button quiet"
                         onClick={() => downloadCsv(records, book)}
@@ -1279,17 +1626,19 @@ export function AgencyWorkspace({
               </>
             )}
           </main>
-          <footer className="agency-workspace-footer">
-            <span>
-              {brand === "openams" ? "OpenAMS" : "Relay"} · Agency workspace
-            </span>
-            <span>Every save has a history.</span>
-          </footer>
+          {!activeApp && (
+            <footer className="agency-workspace-footer">
+              <span>
+                OpenAMS · Agency workspace
+              </span>
+              <span>Every save has a history.</span>
+            </footer>
+          )}
         </div>
         {selected && (
           <RecordDetail
             key={`${selected.kind}:${selected.id}`}
-            brand={brand}
+            navigate={navigate}
             drawer={view === "accounts" && Boolean(account)}
             record={selected}
             book={book}
@@ -1315,7 +1664,6 @@ export function AgencyWorkspace({
         )}
         {intent && (
           <AgencyEditor
-            brand={brand}
             key={`${intent.kind}:${intent.record?.id || "new"}:${intent.action || "edit"}`}
             intent={intent}
             book={book}
@@ -1476,15 +1824,6 @@ function AccountHeader({
           </div>
         </div>
         <div className="agency-toolbar-spacer" />
-        {session.relayWorkspaceEnabled && (
-          <Link
-            className="agency-button"
-            href={`/accounts?accountId=${encodeURIComponent(account.id)}`}
-          >
-            Open Relay account
-            <ArrowRight size={14} />
-          </Link>
-        )}
         {session.writableKinds.includes("accounts") && (
           <button className="agency-button" onClick={edit}>
             Edit account
@@ -1542,7 +1881,7 @@ function HomeView({
     (r) => statusOf(r, session?.timeZone) !== "done",
   );
   const renewals = (book.renewals || []).filter(
-    (r) => !["renewed", "lost"].includes(statusOf(r, session?.timeZone)),
+    (r) => !isRenewalClosed(statusOf(r, session?.timeZone)),
   );
   const overdue = tasks.filter((r) => String(dataOf(r).dueDate) < date);
   const owned = tasks.filter((r) => dataOf(r).ownerId === session.actor.userId);
@@ -1603,7 +1942,12 @@ function HomeView({
           </button>
         </div>
       )}
-      <RelayAssistantCard session={session} />
+      {(session.carrierFilesEnabled || session.carrierAssignmentsEnabled) && (
+        <ExceptionHome book={book} session={session} open={open} navigate={navigate} />
+      )}
+      <MyServiceReviews book={book} session={session} navigate={navigate} />
+      <MyBindingReviews book={book} session={session} navigate={navigate} />
+      <MyMarketFollowUps book={book} session={session} navigate={navigate} />
       <ReminderQueue book={book} session={session} saved={saved} open={open} />
       {dueChanges.length > 0 && (
         <div className="agency-alert" role="status">
@@ -1996,7 +2340,9 @@ function recordActions(
         ? ["policyChange.apply", "policyChange.review", "policyChange.withdraw"]
         : [];
     case "renewals":
-      return ["renewed", "lost"].includes(status) ? [] : ["renewal.close"];
+      return isRenewalClosed(status) || dataOf(record).marketing
+        ? []
+        : ["renewal.close"];
     case "tasks":
       return status === "done" && dataOf(record).nextTaskId
         ? []
@@ -2050,7 +2396,7 @@ function editable(record: AmsRecord, session: AgencySession) {
     !(record.kind === "policies" && status !== "draft") &&
     !(record.kind === "invoices" && status !== "draft") &&
     !(record.kind === "certificates" && ["issued", "void"].includes(status)) &&
-    !(record.kind === "renewals" && ["renewed", "lost"].includes(status)) &&
+    !(record.kind === "renewals" && isRenewalClosed(status)) &&
     !(record.kind === "tasks" && status === "done") &&
     !(record.kind === "services" && status === "completed") &&
     !(
@@ -2061,8 +2407,8 @@ function editable(record: AmsRecord, session: AgencySession) {
   );
 }
 function RecordDetail({
+  navigate,
   drawer = false,
-  brand,
   record,
   book,
   session,
@@ -2071,8 +2417,8 @@ function RecordDetail({
   saved,
   open,
 }: {
+  navigate: (path: string) => void;
   drawer?: boolean;
-  brand: "relay" | "openams";
   record: AmsRecord;
   book: Book;
   session: AgencySession;
@@ -2093,12 +2439,32 @@ function RecordDetail({
   );
   const archivedAccount =
     record.kind !== "accounts" && relatedAccount?.archivedAt;
+  const tracked = record.kind === "services" && !!dataOf(record).postBind;
+  const downloadDeal =
+    record.kind === "policies" &&
+    (book.opportunities as AmsRecord<"opportunities">[] | undefined)?.find(
+      (r) => !r.archivedAt && r.data.binding?.download?.policyId === record.id,
+    );
+  const link = downloadDeal && downloadDeal.data.binding?.download;
+  const issueHeld =
+    link &&
+    (link.status !== "cleared" ||
+      link.policyVersion !== record.version ||
+      downloadDeal.data.binding?.applicant !==
+        (relatedAccount?.data.legalName || relatedAccount?.data.name));
+  const renewalOrigin =
+    record.kind === "policies" &&
+    (book.renewals as AmsRecord<"renewals">[] | undefined)?.find(
+      (r) =>
+        !r.archivedAt && r.data.marketing?.some((m) => m.draftId === record.id),
+    );
   const writable =
-    session.writableKinds.includes(record.kind) && !archivedAccount;
+    session.writableKinds.includes(record.kind) && !archivedAccount && !tracked;
   const d = dataOf(record);
   const actions = writable
     ? recordActions(record, session).filter(
         (action) =>
+          (action !== "policy.issue" || !issueHeld) &&
           (action !== "restore" ||
             ["admin", "manager"].includes(session.actor.role)) &&
           (action !== "journal.reverseCommission" ||
@@ -2115,6 +2481,8 @@ function RecordDetail({
         "storageKey",
         "sha256",
         "policySnapshots",
+        "postBind",
+        "marketing",
         "reinstatements",
         "preparation",
         "baseVersion",
@@ -2137,7 +2505,13 @@ function RecordDetail({
       value !== "" &&
       (!Array.isArray(value) || value.length),
   );
-  // A follow-up task leads back to the form submission that opened it.
+  // A follow-up task leads back to the record that opened it.
+  const opportunity =
+    record.kind === "tasks"
+      ? ((book.opportunities || []) as AmsRecord<"opportunities">[]).find(
+          (item) => item.data.followUpTaskId === record.id,
+        )
+      : undefined;
   const formSubmission =
     record.kind === "tasks"
       ? ((book.formsubmissions || []) as AmsRecord<"formsubmissions">[]).find(
@@ -2152,7 +2526,7 @@ function RecordDetail({
       }}
     >
       <DialogContent
-        data-brand={brand}
+        data-brand="openams"
         className={`agency-dialog agency-detail${drawer ? " account-record-drawer" : ""}`}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -2172,7 +2546,47 @@ function RecordDetail({
             its records. Saved history and documents remain available.
           </p>
         )}
+        {downloadDeal && !archivedAccount && (
+          <p className="agency-form-note">
+            {issueHeld && d.status === "draft"
+              ? "Issuance is on hold until a manager clears this policy revision."
+              : link && link.status === "held"
+                ? "Carrier download on hold."
+                : "Carrier download review on file."}{" "}
+            {session.carrierFilesEnabled && (
+              <button
+                className="account-text-button"
+                type="button"
+                onClick={() =>
+                  navigate("documents/reconcile/" + downloadDeal.id)
+                }
+              >
+                Open download review
+              </button>
+            )}
+          </p>
+        )}
         <PortalRenewalStepper record={record} />
+        {record.kind === "renewals" &&
+          !archivedAccount &&
+          !record.archivedAt && (
+            <button
+              className="agency-button primary"
+              onClick={() => navigate(marketingPath(record.id))}
+            >
+              Renewal marketing
+            </button>
+          )}
+        {opportunity && (
+          <p className="agency-form-note">
+            {opportunity.data.followUp?.mode === "do_not_contact"
+              ? "Do not contact for this opportunity."
+              : "Follow-up for a lost opportunity."}{" "}
+            <button type="button" className="account-text-button" onClick={() => open(opportunity)}>
+              Open opportunity
+            </button>
+          </p>
+        )}
         {formSubmission && (
           <p className="agency-form-note">
             A client sent this through the form “{formSubmission.data.formName}
@@ -2231,6 +2645,38 @@ function RecordDetail({
         )}
 
         <div className="agency-detail-actions">
+          {renewalOrigin && !archivedAccount && (
+            <button
+              className="agency-button"
+              onClick={() =>
+                navigate(
+                  marketingPath(renewalOrigin.id, String(d.previousPolicyId)),
+                )
+              }
+            >
+              Return to renewal marketing
+            </button>
+          )}
+          {!archivedAccount &&
+            !record.archivedAt &&
+            (tracked ||
+              (record.kind === "policies" && d.status !== "draft") ||
+              (record.kind === "policychanges" && !!d.serviceId)) && (
+              <button
+                className="agency-button"
+                onClick={() =>
+                  navigate(
+                    servicingPath(
+                      record.kind === "policies"
+                        ? record.id
+                        : String(d.policyId),
+                    ),
+                  )
+                }
+              >
+                Post-bind servicing
+              </button>
+            )}
           {writable &&
             record.kind === "services" &&
             d.type === "certificate" &&
@@ -2392,136 +2838,6 @@ function RecordDetail({
     </Dialog>
   );
 }
-function DetailValue({
-  field,
-  value,
-  book,
-  session,
-}: {
-  field: string;
-  value: unknown;
-  book: Book;
-  session: AgencySession;
-}): ReactNode {
-  if (field.endsWith("Cents")) return money(Number(value));
-  if (field.endsWith("Bps")) return `${Number(value) / 100}%`;
-  if (field.endsWith("Date") || field.endsWith("At")) return dateLabel(value);
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (typeof value === "string" && field.endsWith("Id")) {
-    const member = session.members.find((m) => m.id === value);
-    const related = Object.values(book)
-      .flat()
-      .find((r) => r.id === value);
-    return member?.name || (related ? recordTitle(related) : value);
-  }
-  if (Array.isArray(value))
-    return (
-      <ul className="agency-value-list">
-        {value.map((item, index) => (
-          <li key={index}>
-            <DetailValue
-              field={field.endsWith("Ids") ? field.slice(0, -1) : field}
-              value={item}
-              book={book}
-              session={session}
-            />
-          </li>
-        ))}
-      </ul>
-    );
-  if (value && typeof value === "object")
-    return (
-      <span className="agency-nested-values">
-        {Object.entries(value)
-          .filter(([, v]) => v !== "" && v !== null)
-          .map(([key, v]) => (
-            <span key={key}>
-              <small>{human(key.replace(/Cents$/, ""))}</small>
-              <DetailValue
-                field={key}
-                value={v}
-                book={book}
-                session={session}
-              />
-            </span>
-          ))}
-      </span>
-    );
-  return typeof value === "string"
-    ? ["status", "stage", "billing", "priority", "kind", "method"].includes(
-        field,
-      )
-      ? human(value)
-      : value
-    : String(value ?? "—");
-}
-function RecordRevisions({
-  record,
-  book,
-  session,
-}: {
-  record: AmsRecord;
-  book: Book;
-  session: AgencySession;
-}) {
-  const [revision, setRevision] = useState<AmsRecord | null>(null);
-  const [error, setError] = useState("");
-  async function load(value: string) {
-    if (!value) {
-      setRevision(null);
-      return;
-    }
-    try {
-      const result = await request<{ record: AmsRecord }>(
-        `records/${record.kind}/${record.id}/revisions/${value}`,
-      );
-      setRevision(result.record);
-      setError("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load revision.");
-    }
-  }
-  return (
-    <section className="agency-revisions">
-      <h3>Saved history</h3>
-      <p>
-        Revisions preserve the record as it was saved. Audit history adds the
-        actor, action, and reason.
-      </p>
-      <select
-        aria-label="View saved revision"
-        value={revision?.revision || ""}
-        onChange={(e) => void load(e.target.value)}
-      >
-        <option value="">Choose a revision</option>
-        {Array.from(
-          { length: Math.min(record.revision, 200) },
-          (_, i) => record.revision - i,
-        ).map((number) => (
-          <option key={number} value={number}>
-            Revision {number}
-          </option>
-        ))}
-      </select>
-      {error && <p role="alert">{error}</p>}
-      {revision && (
-        <>
-          <p>
-            Saved {dateLabel(revision.updatedAt)} by{" "}
-            {session.members.find((m) => m.id === revision.updatedBy)?.name ||
-              revision.updatedBy}
-          </p>
-          <DetailValue
-            field="revision"
-            value={revision.data}
-            book={book}
-            session={session}
-          />
-        </>
-      )}
-    </section>
-  );
-}
 function AuditView({ book }: { book: Book }) {
   const [items, setItems] = useState<AmsAudit[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -2589,9 +2905,11 @@ function AuditView({ book }: { book: Book }) {
                 <span>by {event.actorName}</span>
               </strong>
               <p>
-                {event.records
-                  .map((r) => `${singular[r.kind]} · revision ${r.revision}`)
-                  .join(" · ")}
+                {event.action.startsWith("accessKey.")
+                  ? `“${String(event.details.name)}” · ${event.details.scope === "write" ? "Read and write" : "Read only"}`
+                  : event.records
+                      .map((r) => `${singular[r.kind]} · revision ${r.revision}`)
+                      .join(" · ")}
               </p>
               {event.reason && <blockquote>{event.reason}</blockquote>}
               <small>
@@ -2656,6 +2974,9 @@ function Reports({
   const renewed = (book.renewals || []).filter(
     (r) => statusOf(r, session?.timeZone) === "renewed",
   ).length;
+  const partial = (book.renewals || []).filter(
+    (r) => statusOf(r, session?.timeZone) === "partial",
+  ).length;
   const lost = (book.renewals || []).filter(
     (r) => statusOf(r, session?.timeZone) === "lost",
   ).length;
@@ -2675,14 +2996,17 @@ function Reports({
           <small>{policies.length} recorded active terms</small>
         </button>
         <button onClick={() => navigate("renewals")}>
-          <span>Completed-case retention</span>
+          <span>
+            {partial ? "Fully retained cases" : "Completed-case retention"}
+          </span>
           <strong>
-            {renewed + lost
-              ? `${Math.round((100 * renewed) / (renewed + lost))}%`
+            {renewed + lost + partial
+              ? `${Math.round((100 * renewed) / (renewed + lost + partial))}%`
               : "—"}
           </strong>
           <small>
-            {renewed} renewed · {lost} lost
+            {renewed} renewed{partial > 0 && ` · ${partial} partial`} · {lost}{" "}
+            lost
           </small>
         </button>
         {book.invoices && (
@@ -2784,7 +3108,7 @@ function Reports({
           {
             (book.renewals || []).filter(
               (r) =>
-                !["renewed", "lost"].includes(statusOf(r, session?.timeZone)) &&
+                !isRenewalClosed(statusOf(r, session?.timeZone)) &&
                 !dataOf(r).nextAction,
             ).length
           }{" "}
@@ -2810,12 +3134,14 @@ function Settings({
   saved,
   navigate,
   openImport,
+  sidebarChoices,
 }: {
   session: AgencySession;
   setup?: AmsRecord<"workspace">;
   saved: (records: AmsRecord[]) => void;
   navigate: (path: string) => void;
   openImport: () => void;
+  sidebarChoices: NavItem[];
 }) {
   const active = session.members.filter((member) => member.active).length;
   return (
@@ -2823,9 +3149,10 @@ function Settings({
       <PageHeader
         eyebrow="WORKSPACE SETTINGS"
         title="Make it your agency."
-        description="Your agency calendar, team and existing book."
+        description="Your sidebar, agency calendar, team and existing book."
       />
       <BrandSchemePicker />
+      <BrandSidebarSettings items={sidebarChoices} />
       <section className="agency-panel agency-settings">
         <h2>Agency details and calendar</h2>
         <p>
@@ -2874,10 +3201,26 @@ function Settings({
             Export agency records
           </a>
         )}
+        {session.accessKeysEnabled && (
+          <>
+            <h2>Connect an assistant</h2>
+            <p>
+              An access key lets an AI assistant, or a script of your own, look
+              things up and, if you allow it, add and change records. The key
+              acts as the person who creates it, with their role, and every
+              change it makes is recorded in Audit history under the key’s
+              name. Records can hold text written by people outside your
+              agency, such as a form someone filled in or a filed email, and
+              an assistant may act on what it reads. Give write access only
+              where you need it.
+            </p>
+            <AccessKeys session={session} />
+          </>
+        )}
         <h2>Replacement readiness</h2>
         <p>
-          Core records and the workflows shown here are implemented. Carrier
-          downloads, native licensed certificate forms, mailbox synchronization,
+          Core records and the workflows shown here are implemented. Direct
+          carrier connections, native licensed certificate forms, mailbox synchronization,
           migration reconciliation, full agency accounting, and recovery
           operations need completion and an agency pilot before cutover.
         </p>

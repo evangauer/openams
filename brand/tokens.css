@@ -33,7 +33,7 @@
   --oams-saffron-soft: #fdf4d2;
   --oams-amber-ink: #6b5000;
 
-  --oams-clay: #a7553c; /* the glow on the floor; the link to Relay */
+  --oams-clay: #a7553c; /* the glow on the floor */
   --oams-clay-light: #e0937c;
   --oams-clay-soft: #fbf0ec;
 
@@ -84,7 +84,7 @@
   --color-accent-ink: light-dark(var(--oams-amber-ink), #f8d04a);
   --color-on-accent: var(--oams-graphite);
 
-  /* Links, information and the Relay connection ---------------------------------------- */
+  /* Links, information ---------------------------------------- */
   --color-link: light-dark(var(--oams-denim), var(--oams-denim-light));
   --color-link-hover: light-dark(#234a72, #a6c3e6);
   --color-info: light-dark(var(--oams-denim), var(--oams-denim-light));

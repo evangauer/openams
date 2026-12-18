@@ -48,15 +48,9 @@ import { AccountWorkflowLauncher } from "./account-workflows";
 import { AccountProfile } from "./account-profile";
 import { AccountCorrespondence } from "./account-correspondence";
 import { ReminderQueue } from "./task-follow-up";
-import { AccountRelay } from "./account-relay";
+import { Opportunities } from "./opportunities";
 import { useAccountCommand } from "./account-command";
 import { useAccountDraft } from "./account-drafts";
-import {
-  RelayAccountMark,
-  RelayAskButton,
-  RelayContactChips,
-  RelayPolicies,
-} from "./themes/relay-account";
 import {
   dateLabel,
   human,
@@ -81,6 +75,7 @@ type Props = {
   open: (record: AmsRecord) => void;
   saved: (records: AmsRecord[]) => void;
   archive: (kind: AmsKind) => void;
+  navigate: (path: string) => void;
 };
 const dataOf = (record: AmsRecord) => record.data as Record<string, unknown>;
 /** The account's Add menu, most-used first. */
@@ -88,12 +83,12 @@ const addGroups: { label: string; kinds: AmsKind[] }[] = [
   { label: "Work", kinds: ["tasks", "services", "notes"] },
   {
     label: "Coverage",
-    kinds: ["policies", "renewals", "exposures", "claims", "certificates"],
+    kinds: ["opportunities", "policies", "renewals", "exposures", "claims", "certificates"],
   },
   { label: "People and files", kinds: ["contacts", "documents"] },
   { label: "Billing", kinds: ["invoices", "commissions"] },
 ];
-type AccountTab = "overview" | "policies" | "activity" | "files" | "details";
+type AccountTab = "overview" | "opportunities" | "policies" | "activity" | "files" | "details";
 const closedStatuses = [
   "done",
   "completed",
@@ -101,6 +96,8 @@ const closedStatuses = [
   "issued",
   "void",
   "renewed",
+  "partial",
+  "won",
   "lost",
   "applied",
   "withdrawn",
@@ -129,6 +126,7 @@ export function AccountWorkspace({
   open,
   saved,
   archive,
+  navigate,
 }: Props) {
   const scoped = useMemo(
     () => accountBook(book, account.id, session.readableKinds),
@@ -157,7 +155,9 @@ export function AccountWorkspace({
       ].includes(value),
   );
   const create = (value: AmsKind) =>
-    edit({ kind: value, accountId: account.id });
+    value === "opportunities"
+      ? navigate(`opportunities/new/${account.id}`)
+      : edit({ kind: value, accountId: account.id });
   const browse = (value: AmsKind | "all") => {
     setQuery("");
     setKind(value);
@@ -180,6 +180,17 @@ export function AccountWorkspace({
             id: "policies" as const,
             label: "Policies",
             count: scoped.policies?.length || 0,
+          },
+        ]
+      : []),
+    ...(session.readableKinds.includes("opportunities")
+      ? [
+          {
+            id: "opportunities" as const,
+            label: "Opportunities",
+            count: (scoped.opportunities || []).filter(
+              (r) => !(r as AmsRecord<"opportunities">).data.renewal,
+            ).length,
           },
         ]
       : []),
@@ -337,7 +348,6 @@ export function AccountWorkspace({
   return (
     <div className="account-workspace">
       <header className="account-heading">
-        <RelayAccountMark />
         <div className="account-identity">
           <div>
             <h1>{d.name}</h1>
@@ -352,10 +362,8 @@ export function AccountWorkspace({
               .filter(Boolean)
               .join(" / ") || "Your client relationship, in one place."}
           </p>
-          <RelayContactChips account={account} />
         </div>
         <div className="account-heading-actions">
-          <RelayAskButton account={account} session={session} />
           {session.writableKinds.includes("accounts") && (
             <button
               className="agency-button quiet"
@@ -577,19 +585,6 @@ export function AccountWorkspace({
                 />
               </Section>
               {people("account-mobile-people")}
-              {session.readableKinds.includes("policies") && (
-                <RelayPolicies
-                  records={(scoped.policies || []) as AmsRecord<"policies">[]}
-                  renewals={scoped.renewals || []}
-                  date={date}
-                  open={open}
-                  add={
-                    session.writableKinds.includes("policies")
-                      ? () => create("policies")
-                      : undefined
-                  }
-                />
-              )}
               {coverage}
               {openWork.length > 0 && (
                 <div className="account-related-grid">
@@ -611,6 +606,9 @@ export function AccountWorkspace({
               {details}
             </aside>
           </div>
+        ) : tab === "opportunities" ? (
+          <Opportunities book={book} session={session} accountId={account.id}
+            saved={saved} navigate={navigate} open={open} />
         ) : tab === "policies" ? (
           <div className="account-layout">
             <div className="account-main-column">
@@ -689,15 +687,6 @@ export function AccountWorkspace({
               saved={saved}
               open={open}
             />
-            {session.relayWorkspaceEnabled && (
-              <AccountRelay
-                account={account}
-                saved={saved}
-                accountId={account.id}
-                book={book}
-                session={session}
-              />
-            )}
           </div>
         ) : tab === "files" ? (
           <div className="account-single-column">

@@ -1,4 +1,6 @@
-import { amsContext, firebaseAuthMode } from "@/lib/server/ams-context";
+import { NextResponse } from "next/server";
+import { setTenantCookie, tenantIdPattern } from "@/lib/server/tenant-cookie";
+import { amsAuthorization, amsContext, firebaseAuthMode } from "@/lib/server/ams-context";
 import { clientAddressHeaders } from "@/lib/server/client-address";
 import {
   hostedMutationRefusal,
@@ -31,7 +33,7 @@ async function proxy(
   const ctx = await amsContext(request);
   if (!ctx.ok) return ctx.response;
   const headers = new Headers({
-    Authorization: `Bearer ${ctx.token}`,
+    ...amsAuthorization(ctx, request),
     Accept: "application/json",
     ...clientAddressHeaders(request),
   });
@@ -54,10 +56,18 @@ async function proxy(
     const output = new Headers(noStore);
     const type = upstream.headers.get("content-type");
     if (type) output.set("content-type", type);
-    return new Response(upstream.body, {
-      status: upstream.status,
-      headers: output,
-    });
+    const response = new NextResponse(upstream.body, { status: upstream.status, headers: output });
+    if (upstream.ok && (path === "agencies" || path === "invitations/accept")) {
+      const result = await response.clone().json().catch(() => null);
+      const tenantId: unknown = result?.membership?.tenantId;
+      if (typeof tenantId === "string" && tenantIdPattern.test(tenantId))
+        setTenantCookie(response, request, tenantId);
+    }
+    if (path === "me" && ctx.tenantId && upstream.status === 403) {
+      const result = await response.clone().json().catch(() => null);
+      if (result?.error === "tenant_not_allowed") setTenantCookie(response, request, null);
+    }
+    return response;
   } catch {
     return refuse(
       503,

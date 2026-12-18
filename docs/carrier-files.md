@@ -1,0 +1,538 @@
+# Carrier file inbox
+
+Use **Tools → Documents → Carrier files** as an administrator or manager.
+If Documents is pinned, open it directly. Start with **Compare locally** for
+a temporary check. To retain an original, use **Upload export → Save to inbox**
+or pair a folder on the computer that receives files. The inbox is separate
+from account documents. It keeps the first filename, original bytes, receipt
+time and source, and records who marked a file reviewed and when.
+
+This is a pilot for files your agency is authorized to handle. The connector
+does not log in to a download network, poll a mailbox, acknowledge a transaction
+to its sender, or require a carrier password. No download software is bundled.
+Confirm that your software and agreements allow the export and its use here.
+Compatibility with any particular download product is unverified.
+
+A receipt confirms storage. Staff start [automated change checks](#reconcile-endorsements-and-cancellations)
+and review exceptions separately. Treat each original as
+untrusted and scan it before opening. There is no automatic expiry or delete
+action for received files. Check retention requirements before use.
+
+## Check the handoff before pairing
+
+Have the download operator trace a delivery already processed by the current
+AMS. Identify the receiving software and version, schedule, completion signal,
+and whether the agency can keep receiving closed originals after changing
+systems. Trace one exception as well. A manual copy tests format only. Confirm
+a supported, independent recurring delivery path before planning a switch.
+Leave routing, acknowledgements, holds and resend settings alone.
+
+For a portable, offline count check, build from a trusted checkout with
+dependencies installed. Choose an unused output path outside the repository.
+
+```sh
+npm run build:carrier-check -- ../OpenAMS-File-Check.html
+```
+
+Open the saved HTML file directly in a browser. Try the fictional example
+(three transactions, two policy number hints), then change a count to see a
+discrepancy. On an approved workstation, the operator can select one authorized,
+completed original. Keep it under agency control. Compare the exact original
+byte size (not a compressed size) and transaction count independently reported
+for the same delivery. Leave unknown values blank. Clear between checks.
+
+The page uses the inbox's limited AL3 reader and displays aggregate counts.
+It does not upload or persist selections, query accounts or check policy terms.
+Browser and OS file pickers may remember recent locations. If counts differ or
+the layout is unsupported, investigate with the operator. Even equal counts
+cannot prove byte identity, successful processing or freedom from duplicates.
+Use a source checksum and reconcile each transaction before relying on a copy.
+
+## Compare on this device
+
+Choose **Compare locally** and select a completed AL3, DAT or numbered
+download up to 20 MiB. If you have the SHA-256 recorded independently at
+the source, enter it under **Verify source checksum**. A mismatch stops
+the comparison. An identical digest only confirms identical bytes.
+
+Choose one source for matching.
+
+- **Loaded OpenAMS policies** uses the current workspace snapshot, up to
+  10,000 terms. Reload the workspace before starting if the book changed.
+- **Policy terms CSV** uses only the supplied rows. Include every relevant
+  account, carrier, term and linked successor, including changed numbers.
+  Missing rows can hide conflicts. This list does not represent historical
+  cancellation gaps, reinstatements or nonrenewal notices. Check them separately.
+
+The browser reads the files locally. OpenAMS does not upload these files,
+send the entered comparison fields, import records or create a receipt.
+**Clear comparison**, **Back to inbox** or closing the dialog discards the
+view. The source files remain on the device. The normal app session still
+uses the network. Follow your agency's workstation and data handling rules.
+
+### Local CSV templates
+
+Download header templates in the comparison form. These are comparison
+inputs, separate from agency imports. Use UTF-8, the exact column order,
+plain text identifiers and YYYY-MM-DD dates. Each CSV is limited to
+200,000 bytes. Keep leading zeros and punctuation in policy numbers.
+Use only the required fields and keep all sample data fictional in this repository.
+
+The terms CSV supports 1–1,000 rows. Give each term a unique reference and
+use stable aliases for accounts, lines and carriers. Use 1–60 letters,
+digits, underscores or hyphens for aliases. Reserve `REVIEW` for exceptions.
+Use `active`, `expired`, `draft`, `cancelled` or `nonrenewed` as the status.
+Leave the last field empty when there is no prior term. Otherwise reference
+a listed term on the same account that ends by the next term's start.
+
+```csv
+term_ref,account_ref,policy_number,line,carrier_ref,start,end,status,prior_ref
+T01,A01,TEST-001,GL,C01,2026-01-01,2027-01-01,active,
+```
+
+For a batch check, supply an independent list of expected transactions in
+file order, one per transaction, up to 250 rows. Positions start at one
+and transaction numbering restarts in each message. Type and date come
+from this list. The reader only extracts policy number hints. Use
+`renewal` with the new term start and expected prior term reference,
+or `endorsement` or `cancellation` with the transaction date and expected
+affected term. Use `REVIEW` if no unique eligible term should be found.
+
+```csv
+message,transaction,policy_number,transaction_type,effective_date,expected_term_ref
+1,1,TEST-001,renewal,2027-01-01,T01
+```
+
+An invalid list or mismatched count, position or policy number stops
+the whole batch. **Differences** shows unexpected outcomes. **For review**
+also includes transactions that correctly remained unresolved. Zero
+differences does not mean all rows matched a term. Without the expected
+list, enter the type and date manually and choose **Check terms**.
+
+## Compare a stored policy download
+
+Choose **Compare AL3** on an AL3, DAT or numbered file. The preview checks
+the stored digest, reads message and transaction boundaries, then looks for
+existing policy terms in this agency with the exact same number. It excludes
+archived records. Even a single candidate needs a person to verify the carrier,
+account and dates. An unsupported policy group, missing term or
+incomplete search stays unresolved.
+
+For supported rows with matching numbers, use the original to choose a
+transaction type and date, then choose **Check terms**. Leave uncertain rows
+on **Number only**. OpenAMS rechecks the original and current agency records
+in one batch. It will not choose between different accounts, carriers or
+lines sharing a number.
+
+- **Renewal** uses the new term start to find an active or expired prior
+  term ending that day. Check existing successors (including linked terms
+  with changed numbers), nonrenewal notices, gaps and overlaps separately.
+- **Endorsement** uses the transaction effective date. The start of an active
+  term is included and its expiration is excluded.
+- **Cancellation** can also fall on expiration. A date shared by two terms
+  requires manual review. Check existing cancellations and reinstatements
+  before acting on a notice.
+
+These are possible matches only. The count covers the selected transactions.
+The comparison does not reconcile changes between rows or verify coverage.
+Closing or refreshing the comparison discards the entries. **Mark reviewed**
+records a file-level review only. Neither action files a document against
+an account, updates a policy, posts a payment or acknowledges a delivery.
+
+This experimental reader supports a narrow fixed-width layout. It accepts
+printable ASCII groups with a four-character identifier and three decimal
+length digits, optionally separated by CR or LF. Messages use 1MHG and 3MTG
+with transactions beginning at 2TRG. Only one 285-byte 5BPI group with the
+supported F1 and parent header is eligible for a number hint (bytes 31–55,
+one-based). This is a pilot assumption tested with synthetic data. Confirm
+the layout against authorized specifications and representative exports
+before relying on it. No transaction actions, coverage or amounts are decoded.
+The reader cannot certify the completeness of a delivery or validate a whole
+standard. It rejects broken framing, more than 50,000 groups or more than 250
+transactions. Policy lookup stops at ten pages of up to 100 records and
+withholds all candidates if another page remains.
+
+## Reconcile an issuance download
+
+Use **Documents → Download reconciliation** as a manager or administrator.
+The queue shows confirmed proposals for new business and renewal replacements.
+It is separate from **Mark reviewed** and the temporary **Compare AL3** check.
+Each transaction needs its own decision. Unmatched transactions and outstanding
+deliveries still need a separate check against the source.
+
+1. Record the [client choice and written carrier confirmation](opportunities.md#track-a-proposal-through-issuance).
+   Prepare the policy draft, or locate the active issued term. For a renewal,
+   use a replacement linked to the expiring policy with no overlap.
+2. From **Proposal to bind** or **Renewal marketing**, choose **Reconcile
+   carrier download**. Open **Carrier files** and choose **Reconcile download**
+   beside a saved AL3, DAT or numbered file. Starting from the inbox also works.
+3. Select the message and transaction. The reader supplies its position and
+   exact policy number only. Check the insured, transaction type, carrier and
+   dates on the original before selecting the proposal and term. Even a single
+   candidate requires an explicit choice. If none fits, check the original
+   separately. Use the [change queue](#reconcile-endorsements-and-cancellations)
+   for endorsements and cancellations.
+4. Enter the carrier, line, dates, premium, taxes and fees from the original.
+   Enter zero only for a verified zero. Check the wording, limits, deductibles
+   and exclusions against the agreed terms and declarations. Record what you
+   checked and where to find the evidence.
+5. Choose **Place on hold** for missing or disputed values. Supply a reason,
+   next action and follow-up date. The producer can see the hold in bind work.
+   Managers can find the review under **Needs attention**. A hold blocks
+   recording issuance for that draft and closing the placement as won.
+6. Use **Recheck download** after verifying or correcting the discrepancy.
+   Correct any inaccurate policy values separately. Clearance requires all
+   fields, a coverage assessment and matching policy values. Explain any
+   differences from the proposal, additional charges, flagged confirmation,
+   coverage differences or prior hold. Changing to another source also
+   requires a reason. Prior revisions stay available in **Review record**.
+7. **Clear review** records an internal decision. Record issuance separately,
+   then use **Proposal to bind → Reconcile and record win** to close the
+   placement. A changed applicant or an edited policy blocks use of an old
+   clearance. The separate issuance step can advance a cleared draft once.
+   A later endorsement does not rewrite a completed review.
+
+One file digest, message and transaction can be reserved for only one policy
+at a time in the agency. If the wrong draft was selected, choose **Recheck
+download → Withdraw review**, verify the mistake and record a reason. This
+removes the hold and allows a fresh selection while the policy is still a
+draft. The withdrawal stays in history. Issued policies and superseded
+transactions keep their reservations. A completed win is read-only.
+
+The ordinary manual path remains available for placements without a linked
+review. The review never updates policy values, binds coverage, sends a
+message or acknowledges a file. Rehearse with fictional data before a pilot.
+
+### Rehearse a premium discrepancy
+
+Use the local **admin** role in an ordinary, empty test workspace. Keep this
+[fictional file](examples/Renewals-Workshop.001) on the test machine. The file
+contains invented transaction groups for the experimental reader. Never send
+it to a carrier or place it in a production pickup folder. This exercise is
+independent of the folder connector test below.
+
+1. Create **Foxglove Workshop LLC** and a commercial property term **CP-4923**
+   ending December 1, 2027. Record the fictional issuance, then follow
+   [renewal marketing](opportunities.md#market-a-renewal). Use **Evergreen
+   Fixture** for the chosen quote, **Commercial property** as the line and
+   **$5,520.25** as the premium. Use replacement cost with a $2,500 deductible.
+   Record a fictional choice, request and matching confirmation in the test
+   workspace. Create replacement draft **CP-4924** for December 1, 2027 to
+   December 1, 2028, with zero taxes and fees.
+2. In **Carrier files** upload the example and save it to the inbox. Choose
+   **Reconcile download**. The first transaction has no matching policy. The
+   third contains two policy groups and cannot be selected. Choose message 1,
+   transaction 2 and the replacement draft.
+3. Enter the figures above, deliberately typing **$5,650.50** as the original
+   premium. Check the fictional wording and save a hold for today. Look for
+   the [highlighted $130.25 difference](screenshots/download-comparison.png).
+   Reload and verify **Needs attention** shows the hold and the draft still
+   carries **$5,520.25**.
+4. Recheck against the fictional transaction, correct the transcription to
+   **$5,520.25** and explain the correction. Save clearance and inspect the
+   [review history](screenshots/download-cleared.png). The policy should
+   still be a draft until you record issuance separately.
+
+## Reconcile endorsements and cancellations
+
+In **Documents → Download reconciliation → Endorsements & cancellations**, a
+manager or administrator can check a batch against recorded policy events.
+The folder connector only delivers files. A manager starts each run. The
+checks save a review and any exact links without applying an endorsement,
+cancelling or reinstating a policy, changing commissions, moving money,
+marking the original reviewed or acknowledging a delivery.
+
+### Prepare a change file
+
+Choose **Download template** or start with this [fictional example](examples/Policy-activity.changes.csv).
+Use an authorized export or verified transcription. Keep the exact header
+and column order in a UTF-8 file ending in `.changes.csv`. Use one to 50
+changes per file, up to 200,000 bytes. Quote fields containing commas and
+double embedded quotes. Preserve leading zeroes and punctuation in numbers.
+
+| Column | Expected value |
+| --- | --- |
+| `policy_number` | Exact number as recorded in OpenAMS |
+| `carrier` and `line` | Recorded carrier and line of business |
+| `transaction_type` | `endorsement` or `cancellation` |
+| `effective_date` | Transaction date in `YYYY-MM-DD` form |
+| `reference` | Carrier reference identifying this change on the term |
+| `premium_delta` | Signed dollar change to two decimal places. Use a minus sign for a credit. Enter a verified zero for a no-cost endorsement. Leave an unknown cancellation amount blank. |
+
+Use plain text up to 150 characters for the number, carrier, line and reference.
+Amounts exclude currency signs and thousands separators. Never enter the
+full term premium in place of a change.
+
+For a stored AL3 file, choose **Carrier files → Enter policy change**. Check
+the insured, select a supported transaction, verify the details against the
+original and save a separate staff entry. For a batch, **Download paired
+template** supplies the number plus `source_sha256,message,transaction`
+for each supported position. Fill in the other fields and remove unrelated
+rows. Use one original per file and one row per position. Check unsupported
+transactions separately. OpenAMS verifies the original digest, one-based
+position and policy number. The experimental AL3 reader cannot supply or
+validate dates, actions, references or amounts.
+
+### Run the checks
+
+1. Upload the file in **Carrier files** or use the current folder connector.
+   Older connector copies may skip this extension. Choose **Refresh files**
+   after a delivery. **New change files** lists unchecked files among the
+   latest 50 receipts. Use **Carrier files** for older deliveries.
+2. Review the selection, then choose **Reconcile selected** and keep the page
+   open. Files run oldest first. Each saves independently. If a file fails,
+   earlier results remain available. Check the error before retrying. For
+   one file, choose **Review file → Run reconciliation** to preview it first.
+3. Open **Needs attention**. Filter by type, account, number, file or reference.
+   Expand a row to compare the recorded event with the supplied values.
+   **Matched** means the checked fields agree. Always verify the insured,
+   wording, coverages, notices and the completeness of the delivery separately.
+4. Open **Review file** from a row to **Place on hold** with a next action
+   and follow-up date. Make any verified policy corrections through ordinary
+   servicing. Use **Recheck file** after a policy edit or schedule change.
+   A recheck refreshes all rows. Holds persist until reviewed. **Resolve
+   hold** requires an exact match and a note. **Close exception** records a
+   reason without counting a match. A reviewer can reopen a closed exception.
+   Prior revisions are read-only.
+
+The check requires one issued term on the effective date. The expiration
+date is eligible only for a cancellation. Ambiguous terms and numbers shared
+across accounts, lines or carriers stay unresolved. Carrier, line and
+reference comparisons ignore case and repeated whitespace. A recorded
+endorsement must match the reference, date and signed change to the cent.
+A scheduled change stays pending until applied. Withdrawals, changes during
+a cancellation interval, later reinstatements and nonzero cancellation
+adjustments require review. A cancellation record has no premium adjustment
+to compare.
+
+The same event or paired transaction can have only one saved match. Repeated
+references on the same number and change type within a file are flagged.
+Policy and schedule searches stop after ten pages of up to 100 records each.
+An incomplete search prevents saving. An endorsement with incomplete history
+in the most recent 1,000 audit entries stays in review. If the agency changes
+during a run, refresh the records and recheck the affected file.
+
+### Rehearse a change batch
+
+Use an isolated local admin workspace. Create **Foxglove Workshop** and
+three issued **Commercial property** policies with **Evergreen Fixture**,
+each for January 1, 2026 through January 1, 2027 at $3,000. Record the
+following fictional servicing events in 2026.
+
+| Policy | Recorded events | Expected result |
+| --- | --- | --- |
+| FX-702 | March 10 endorsement END-17 for −$125.25 and April 1 endorsement END-18 for +$150.50 | The credit matches. The file amount of $175.50 is $25 higher for END-18. |
+| FX-703 | May 15 cancellation CAN-24 | Matched cancellation |
+| FX-704 | June 1 cancellation CAN-27 and June 10 reinstatement REIN-1 | Review the reinstatement |
+
+Run [Policy-activity.changes.csv](examples/Policy-activity.changes.csv).
+The [queue](screenshots/changes-queue.png) shows two matches and three
+exceptions, including the missing policy UNKNOWN-9. Open [the $25
+difference](screenshots/changes-comparison.png), place it on hold and recheck.
+Confirm the hold persists and all three policies remain unchanged.
+
+## Manage download exceptions
+
+With the carrier inbox enabled, managers and administrators can open
+**Documents → Download reconciliation → Download exceptions**. **My day**
+also shows a summary when work is open. Use **Refresh queue** to pick up
+other staff's changes.
+
+### Start the day
+
+1. Check **Overdue** and **Due today**. Open **Manager review** for overdue
+   items, missing or inactive owners, staff replies and cases that need a
+   fresh comparison. These counts overlap. **Open** counts each case once.
+2. Filter by owner or transaction type, or search for a policy, account,
+   carrier or reference. Expand a row to see the issue, deadline, assignment
+   history and any staff reply.
+3. Choose **Review source** to examine the original comparison. A new match
+   on recheck or a documented dismissal closes a change exception. Resolve
+   holds explicitly. Clearing an issuance review or releasing a mistaken link
+   closes that follow-up. Reopening preserves earlier revisions.
+
+Saving a reconciliation creates one follow-up for each unresolved change,
+including duplicates and scheduled endorsements. Placing new business or a
+renewal on hold also creates a follow-up. Files awaiting their first check
+and proposals awaiting their first review stay in the intake and reconciliation
+queues. An older exception without an assignment, or a previously cleared
+comparison invalidated by an edit, appears as **Recheck required**. Revisit
+the source to create a current assignment if the exception still exists.
+
+### Assign and return a check
+
+OpenAMS tries the account service owner, then the proposal, policy and account
+producers, then the agency default owner, the reviewer and another active
+manager or administrator. Only eligible active people qualify. An unresolved
+identity, conflicting carrier or line, or a duplicate requires management.
+If no one qualifies, the case appears under **Needs owner**.
+
+A manager can change the owner or due date with a reason. Only managers and
+administrators see that reason. An unchanged recheck preserves the assignment,
+deadline and any reply. Replacing the issuance transaction or changing its
+reported facts starts a fresh check. Previous replies remain in history.
+
+A hold sets the follow-up deadline. To extend it, edit the original hold
+first. Otherwise cancellations are due the day of the check,
+scheduled endorsements on their effective date or today if already past, and
+other exceptions the next calendar day. Managers can adjust these defaults.
+The queue checks the agency date every minute while open and when the tab
+becomes visible. Overdue cases stay with their owner and appear in **Manager
+review**. Escalation happens in the app. It sends no email.
+
+Assigned members see **My day → My download follow-ups**. They can start the
+check, open the policy, then choose **Request help** or **Ready for review**
+and leave a note. Both actions return the issue to management. Staff receive
+a specific check and due date without access to the download or manager notes.
+Returning a check leaves the exception open and any issuance block in place.
+A manager can assign another check or finish the source review. These actions
+do not change a policy, contact a carrier or acknowledge a file.
+
+### Rehearse a handoff
+
+In the [fictional change batch](#rehearse-a-change-batch), set **Local member**
+as the account service owner before running the file. The two exceptions on
+FX-702 and FX-704 should go to that member. UNKNOWN-9 stays with management.
+As the member, request help with the reinstatement. As the manager, refresh
+the queue, inspect the note in **Manager review** and reassign the check.
+Open an earlier **Assignment revision** to confirm that the note is retained.
+
+## Try it with fictional data
+
+1. Use a test workspace. Public demos, hosted previews and fictional demo
+   workspaces have the connector disabled. With local evaluation (`npm run dev`),
+   select the local admin role in the ordinary workspace. A local pairing works
+   only on the same machine. Remote use requires HTTPS.
+2. From **Carrier files → Folder connector**, confirm the workspace name and
+   server. On the receiving computer, use Node.js 24.22.1 or a later 24.x
+   release. Select **Download connector**. It provides the standalone
+   [script](../scripts/carrier-connector.mjs) from this build. No package
+   install, administrator access or service registration is needed.
+3. Choose **Create and download 90-day key** once. Store
+   `openams-connector.json` beside `carrier-connector.mjs` where only the
+   receiving user has access, outside synced folders, the pickup folder and
+   any repository. Keep the filenames unchanged. Protect the browser download
+   location too. If a key already exists, coordinate with its owner. Reconcile
+   pending deliveries before replacing a key. Revoke a compromised key promptly.
+4. Open PowerShell or a terminal in that private directory. Copy the displayed
+   test command. The server and pairing identifier are public checks against
+   a wrong configuration. The secret stays in the JSON file. Verify the
+   server independently before running any command. In test mode, the script
+   creates and stages one fictional DAT file in a temporary directory, checks
+   the upload receipt, repeats the scan locally and removes its temporary state.
+   It refuses a supplied folder. It does not scan your exports.
+5. Select **Check receipt** and compare the 12 checksum characters against
+   the terminal. Each key uses a different sample. Rerunning the command with
+   the same key sends the same bytes, leaving one retained inbox entry with
+   the first receipt time. The page checks the recorded source, name, length
+   and digest for that key even if the entry is on an older page. This
+   historical receipt does not report current connectivity. If the command
+   failed or the receipt is missing, stop and verify the configuration,
+   access and inbox before proceeding.
+6. Open **Next step for completed exports** to try one marked fictional file.
+   The generated pickup command keeps the server and pairing checks. Confirm
+   every expected file arrived, then **Revoke key** when finished testing.
+   Revoke does not delete stored originals.
+
+For a recurring pilot, assign an operator to reconcile source deliveries
+against inbox receipts and an exception owner to verify transaction outcomes.
+Keep the incumbent receiver responsible for acknowledgements. Confirm a
+supported export that survives an AMS change before relying on unattended
+delivery. If only a manual copy is available, stay with file evaluation.
+The connector does not create an export, schedule a background service or
+notify you when an expected delivery never arrives.
+
+## Folder operation
+
+Use one process per dedicated, access-controlled pickup folder. Do not watch
+a mailbox database, an active output directory or general Downloads folder.
+A five-second stability check alone cannot distinguish a paused writer from
+a completed file. Use `--once` alone only for a manual pass through already
+completed copies. For scheduling, use `--once --require-ready` or omit
+`--once` to poll until Ctrl+C. Both unattended modes require a matching
+checksum marker before a new copy enters the queue.
+
+After the exporting program reports success and closes its file, run
+`--stage` once for that completed export. This local operation needs no key.
+It preserves the original, creates a new file with the same name in the pickup
+folder and writes a sibling `.ready` marker last. Both names must be unused.
+The marker contains the file's lowercase SHA-256 in ASCII, optionally followed
+by LF or CRLF. A marker identifies bytes. It cannot establish who supplied
+them or whether the exporting program succeeded. Never generate markers by
+periodically hashing an active directory.
+
+Try this in the private directory from step 3 before revoking the test key.
+Use the generated pickup command from the setup screen for the last line.
+The legacy command below still works with a manually verified configuration.
+On the command line, `--server` and `--pairing` must be supplied together.
+They are required with `--test` and optional for an ordinary scan.
+
+```powershell
+$pickup = Join-Path $PWD ("ready-" + [guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $pickup | Out-Null
+$finished = Join-Path $PWD ("fictional-" + [guid]::NewGuid().ToString() + ".001")
+Set-Content -LiteralPath $finished -Value "Fictional completed batch"
+node .\carrier-connector.mjs --stage $finished --folder $pickup
+node .\carrier-connector.mjs --config .\openams-connector.json --folder $pickup --once --require-ready
+```
+
+Expect one confirmation. A repeat should report one known file. A missing,
+invalid or stale marker defers a new file. If staging was interrupted, keep
+the original and reconcile any partial copy before trying a fresh path.
+Confirmed or queued bytes never depend on the continued presence of a marker.
+
+**Upgrade** — Continuous pickup now requires markers. Manual and marked
+scans use separate queues. Before switching, finish or reconcile pending work
+under the previous mode. An older unmarked queue is accessible with the
+original key, folder and server using a manual `--once` pass. That pass also
+reads other eligible files, so verify all copies are complete first.
+
+- The scan is nonrecursive. It accepts regular files of 1 byte through 20 MiB
+  ending in .al3, .dat, .xml, .pdf or three digits such as .001. Files ending
+  in .changes.csv have a 200,000-byte limit. Other CSV files are skipped. Extension
+  checks do not establish format or safety. Dot-prefixed names, symlinks,
+  subdirectories and other extensions are skipped. Avoid hard links and
+  filenames longer than 200 characters.
+- Each pass checks for stable files, then sends pending copies. The normal
+  pause between passes is 25 seconds, increasing to 60 seconds on errors.
+  `confirmed` counts matching SHA-256 and byte-count receipts. `known` includes
+  files already queued. `deferred` includes changing files, empty files and
+  files that would exceed the roughly 256 MiB pending budget. Check `pending`,
+  `errors` and `status` as well. A one-shot pass exits nonzero for incomplete work.
+- If a running connector loses its pickup directory, `sourceUnavailable`
+  and an error flag the affected pass. It can still send previously queued
+  copies. Pickup resumes when the original directory returns. A replacement
+  with a different filesystem identity is ignored. If the identity changed
+  permanently, verify the source before restarting. The directory must exist
+  at startup. Use a private directory on a trusted filesystem with stable
+  file identifiers. This check cannot secure an adversary-controlled path.
+- A retry may send the same bytes again. Identical bytes share a single inbox
+  entry within an agency even across renamed files, repeated manual uploads or
+  a new pairing. Changed bytes under an old name create a separate entry.
+- State lives under `~/.openams/connector` in SQLite, scoped to the server,
+  key and folder. Pending names and bytes are encrypted with AES-256-GCM using
+  a key derived from the pairing secret. Receipt hashes and times remain on
+  disk. Protect the profile and configuration, including backups. Reuse the
+  same folder and key after an outage. A new key cannot read the old queue.
+- A 401 or 403 stops polling. Check expiry, revocation and the issuing
+  member's active manager or admin role. Check access and storage limits for
+  402 or 413, and wait after 429. A rejected file stays pending. Resolve errors
+  before rotating the key, or recover missing files from saved originals.
+  After rotation the connector scans the originals again.
+- One upload-only key is permitted per agency. The server stores its hash,
+  issuer and expiry. Only the machine upload route accepts it. Local backups
+  preserve and verify originals and omit grants. Pair again after restoring.
+  For hosted recovery, include tenant metadata and document objects, exclude
+  or invalidate restored grants, and reconcile exports since the snapshot.
+
+
+## Parallel pilot
+
+Keep a single authorized receiver while comparing deliveries. Start with
+fictional exports in an isolated workspace. Use completed copies only, and
+keep a separate delivery log. Compare filenames, digests, transaction counts,
+unmatched numbers, repeated deliveries and revisions with the expected batch.
+A repeated digest creates just one inbox entry, so counting entries alone
+cannot reconcile a batch. Verify the agency can retain its receiver, download
+configuration, file access and completion signal independently after a switch.
+Do not retire the existing process on the strength of a file receipt.

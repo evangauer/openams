@@ -127,7 +127,7 @@ function WorkflowDialog({
       }}
     >
       <DialogContent
-        data-brand="relay"
+        data-brand="openams"
         className="agency-dialog account-profile-dialog"
       >
         <DialogHeader>

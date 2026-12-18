@@ -72,23 +72,52 @@ One deployment serves one agency. In hosted mode the administrator named at inst
 sets the agency up on first sign-in and invites the team from the Team page; see
 [hosted identity](hosted-identity.md).
 
-## Relay extension points
+The [carrier file connector](carrier-files.md) sends completed files to a separate
+upload-only endpoint at `/api/carrier-files`. Its key determines the agency. The
+review inbox uses the normal authenticated workspace routes.
 
-OpenAMS works without Relay. When an agency connects a Relay workspace, these hooks
-light up:
+[Access keys](access-keys.md) open one more machine endpoint, `/api/mcp`, which the API
+serves at `/mcp` (`mcp.ts`, `mcp-tools.ts`, `access-keys.ts`). A key determines the agency
+and the person it acts as; no cookie or workspace header crosses that path. Its tools call
+the same repository, command service and import code as the workspace routes. Keys are
+created and revoked through the normal authenticated routes under `/ams/access-keys`.
 
-- `relayWorkspaceEnabled` (router dependency): shows the Relay panel on accounts,
-  with linked quote work and an "Open Relay account" action.
-- `originalEmail` (router dependency): files an original email from the connected
-  Relay mailbox to an account. Without it, staff upload `.eml` files directly.
-- `relay_mailbox` (correspondence source): records that an email was captured in Relay.
+[Download reconciliation](carrier-files.md#reconcile-an-issuance-download)
+checks the stored byte count and SHA-256 digest and reads the exact message and
+transaction before accepting an `opportunity.download` command. Within one
+agency transaction the server checks the proposal and policy versions, reserves
+the source position, saves a restricted `downloadreviews` revision and updates
+the proposal's review status. Only administrators and managers can read the
+original or the detailed review. Ordinary issuance and win commands enforce
+current clearance for linked records. Reviewing a download never writes a
+policy or changes the file-level receipt.
 
-Planned: Relay AI quoting started from an account, with results returned to it, and
-the Relay assistant working on account records through the OpenAMS API.
+[Change reconciliation](carrier-files.md#reconcile-endorsements-and-cancellations)
+runs one `carrier.reconcile` command per selected file. The server reads
+the stored change file and any paired original within the agency. It compares
+policy terms, cancellations, reinstatements, scheduled endorsements and
+applied endorsement history. An agency audit sequence check rejects competing
+writes during the scan. The transaction reserves exact events and any paired
+AL3 positions, then saves a manager-only `carrierchanges` revision. The
+ordinary audit entry excludes the file digest, change details and review notes.
+Upload keys cannot run a reconciliation. The source, policy and file-level
+review status are independent of the reconciliation.
+
+[Download exceptions](carrier-files.md#manage-download-exceptions) use a
+restricted `carrierwork` record keyed by source kind, review ID and row.
+Reconciliation writes the review and its assignment revisions in the same
+agency transaction. The source controls closure and reopening. Only managers
+and administrators can read full records and revisions or use `carrier.assign`.
+An active member can use `GET /ams/carrier-work` to list their own open policy
+checks. The server returns only the assignment ID and version, status, account
+and policy IDs, check type and deadline. `carrier.respond` verifies the current
+assignee and version. Its response and stored replay omit the case and the audit
+record references. Notes stay in restricted revisions. The dashboard derives
+overdue status from the agency calendar without a scheduled job.
 
 ## Not built yet
 
 - Outbound invitation email (invitations are recorded; the inviter tells the person)
 - PostgreSQL storage with row-level security
-- Licensed certificate forms. The [certificate workflow](certificates.md) renders agency-supplied authorized PDFs; OpenAMS does not ship ACORD assets.
-- Outbound email, carrier downloads, payments
+- Licensed certificate forms. The [certificate workflow](certificates.md) and [application workflow](application-forms.md) use separate libraries of authorized PDFs. OpenAMS does not ship ACORD assets.
+- Outbound email, direct carrier downloads, payments

@@ -328,6 +328,7 @@ class BufferedAttempt {
   private revisions = new Map<string, string>();
   private receipts = new Map<string, string>();
   private audits = new Map<number, string>();
+  private releasedDownloads = new Set<string>();
   private keys = new Map<string, string>();
   private epochs = new Map<string, number>();
   private storedEpochs = new Map<string, number>();
@@ -351,6 +352,15 @@ class BufferedAttempt {
       this.storedEpochs.set(id, stored);
     }
     return stored;
+  }
+  private async keyOwner(key: string) {
+    if (this.releasedDownloads.has(key)) return null;
+    const existing = this.keys.get(key) ?? this.storedKeys.get(key);
+    if (existing !== undefined) return existing;
+    const doc = await this.read(this.refs.key(key));
+    const owner = doc.exists ? String(doc.get("recordId")) : null;
+    this.storedKeys.set(key, owner);
+    return owner;
   }
   api(): AmsTransaction {
     return {
@@ -442,15 +452,21 @@ class BufferedAttempt {
         }
         return Math.max(this.storedSequence, ...this.audits.keys()) + 1;
       },
+      keyOwner: (key) => this.keyOwner(key),
       unique: async (key, recordId) => {
-        let existing = this.keys.get(key) ?? this.storedKeys.get(key);
-        if (existing === undefined) {
-          const doc = await this.read(this.refs.key(key));
-          existing = doc.exists ? String(doc.get("recordId")) : null;
-          this.storedKeys.set(key, existing);
-        }
+        const existing = await this.keyOwner(key);
         if (existing !== null && existing !== recordId) throw duplicate();
         if (existing === null) this.keys.set(key, recordId);
+      },
+      releaseDraftDownload: async (key, policyId) => {
+        const doc = await this.read(this.refs.key(key));
+        if (!doc.exists || doc.get("recordId") !== policyId)
+          throw new AmsError(
+            409,
+            "download_state",
+            "The original is no longer reserved for this draft.",
+          );
+        this.releasedDownloads.add(key);
       },
       audit: (audit) => {
         sequenceDocId(audit.sequence);
@@ -491,6 +507,7 @@ class BufferedAttempt {
       tx.create(refs.revision(key), { value });
     for (const [id, value] of this.receipts)
       tx.create(refs.receipt(id), { id, value });
+    for (const key of this.releasedDownloads) tx.delete(refs.key(key));
     for (const [key, recordId] of this.keys)
       tx.create(refs.key(key), { key, recordId });
     for (const [id, epoch] of this.epochs)

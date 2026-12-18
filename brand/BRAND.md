@@ -99,7 +99,7 @@ its square, for inline use where the square would feel heavy. Prefer the square.
 
 Graphite and bone carry most of every surface. Saffron is the light in the doorway, so
 use it like light: on buttons, highlights and the one thing you want noticed. Clay is the
-glow on the floor and the color that connects us to Relay. Denim is for links and
+glow on the floor. Denim is for links and
 information.
 
 | Name | Hex | Role |
@@ -111,11 +111,8 @@ information.
 | Bone | `#F6F5F1` | Page background, the inverse mark's square |
 | Saffron | `#F7CC2E` | Brand accent: the light, primary buttons, highlights. A true yellow |
 | Amber ink | `#6B5000` | Saffron-family text on light backgrounds |
-| Clay | `#A7553C` | The floor glow, "Works with Relay", warm accents |
+| Clay | `#A7553C` | The floor glow, warm accents |
 | Denim | `#2E5A88` | Links, information, focus rings |
-
-Clay is Relay's red (`#B05A45`) with a little terracotta mixed in, a shade darker. It
-sits next to Relay's palette without copying it.
 
 ### Rules
 
@@ -151,7 +148,7 @@ error if a pair drops below its minimum.
 | Links on the page | `--color-link` on `--color-bg` | 4.5:1 | 6.56 | 7.19 |
 | Links on cards | `--color-link` on `--color-surface` | 4.5:1 | 7.16 | 6.53 |
 | Info message | `--color-info` on `--color-info-soft` | 4.5:1 | 6.00 | 5.90 |
-| Clay text (Works with Relay) | `--color-clay` on `--color-bg` | 4.5:1 | 4.80 | 7.30 |
+| Clay text | `--color-clay` on `--color-bg` | 4.5:1 | 4.80 | 7.30 |
 | Clay text on a clay tint | `--color-clay` on `--color-clay-soft` | 4.5:1 | 4.69 | 5.84 |
 | Success message | `--color-success` on `--color-success-soft` | 4.5:1 | 5.38 | 6.33 |
 | Warning message | `--color-warning` on `--color-warning-soft` | 4.5:1 | 5.27 | 7.35 |
@@ -246,18 +243,6 @@ so they can flicker, and the sea floor lists where bubbles rise from (`bubbles`)
 | Sand | `#F4BE72` | Lit desert floor |
 | Saguaro | `#2E5C4E` | Cactus and scrub |
 
-## Works with Relay
-
-OpenAMS is the system of record and works fully on its own. [Relay](https://relayins.com)
-is an optional AI layer from the same team.
-
-- Say "Works with Relay" or "Connects with Relay". Don't say "OpenAMS by Relay" or
-  "Relay AMS".
-- Use `badges/works-with-relay.svg` on light backgrounds and
-  `badges/works-with-relay-inverse.svg` on dark. "Relay" is set in clay.
-- The badge comes after the OpenAMS identity and is never larger than the OpenAMS logo.
-- Refer to Relay by name. Don't put Relay's own mark inside OpenAMS assets.
-
 ## Files
 
 | Path | What |
@@ -268,7 +253,6 @@ is an optional AI layer from the same team.
 | `icons/` | `favicon.svg`, `favicon.ico`, `apple-touch-icon.png`, 192/512 and maskable PNGs, `site.webmanifest` |
 | `readme/` | README header (dark, used on both GitHub themes) and a light variant |
 | `social/` | GitHub social preview, OG image and template, avatar, X and LinkedIn banners |
-| `badges/` | "Works with Relay" badge |
 | `scenes/` | Sundown pixel scenes for the website, 404 and empty states |
 | `email/` | PNG lockup and sundown band for sign-in and invitation emails |
 | `scripts/` | Asset build and contrast check |

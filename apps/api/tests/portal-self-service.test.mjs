@@ -223,7 +223,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     const storageKey = `ams-documents/${tenant}/templates/${id}/${sha256}`;
     await files.put(storageKey, bytes, "application/pdf");
     return (
-      await service.registerCertificateTemplate(actor, {
+      await service.registerPdfTemplate(actor, {
         id,
         action: "create",
         kind: "certificatetemplates",

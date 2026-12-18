@@ -56,7 +56,31 @@ await check("Security headers", async () => {
   expect((h.get("strict-transport-security") ?? "").includes("max-age="), "no HSTS");
   expect(h.get("x-content-type-options") === "nosniff", "no nosniff");
   expect(h.get("x-frame-options") === "DENY", "no X-Frame-Options DENY");
-  return "CSP nonce, frame-ancestors, HSTS, nosniff, X-Frame-Options";
+  const robotsHeader = (h.get("x-robots-tag") ?? "").toLowerCase();
+  for (const directive of ["noindex", "nofollow", "noarchive"]) {
+    expect(robotsHeader.includes(directive), `X-Robots-Tag missing ${directive}`);
+  }
+  const iconHeaders = (await fetch(origin + "/icon.svg", { redirect: "manual" })).headers;
+  expect((iconHeaders.get("x-robots-tag") ?? "").toLowerCase().includes("noindex"), "unproxied asset missing X-Robots-Tag");
+  return "CSP nonce, frame-ancestors, HSTS, nosniff, X-Frame-Options, X-Robots-Tag";
+});
+await check("Search and AI crawlers are restricted", async () => {
+  const response = await fetch(origin + "/robots.txt", { redirect: "manual" });
+  expect(response.status === 200, `status ${response.status}`);
+  expect((response.headers.get("content-type") ?? "").startsWith("text/plain"), "expected text/plain");
+  expect((response.headers.get("x-robots-tag") ?? "").toLowerCase().includes("noindex"), "robots.txt missing X-Robots-Tag");
+  const body = await response.text();
+  expect(!/^Allow:/im.test(body), "robots.txt contains unexpected Allow rule");
+  for (const pattern of [
+    /^User-agent: Google-Extended$/m,
+    /^User-agent: OAI-SearchBot$/m,
+    /^Disallow: \/$/m,
+    /^User-agent: \*$/m,
+    /^Disallow: \/api\/$/m,
+  ]) {
+    expect(pattern.test(body), `robots.txt missing ${pattern}`);
+  }
+  return "200 (AI bots Disallow: /, search bots Disallow: /api/ + X-Robots-Tag)";
 });
 await check("Records API refuses requests without a session", async () => {
   const s = await status(origin + "/api/agency/session");

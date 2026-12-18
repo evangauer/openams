@@ -288,6 +288,10 @@ export async function planImport(
           p.effectiveDate === data.effectiveDate
         );
       });
+      if (found && (found.data as AmsRecord<"policies">["data"]).premiumCents !== data.premiumCents)
+        throw new Error(
+          "The matching policy term has a different premium. Compare the source and stored term before retrying. The stored term will be preserved.",
+        );
       return {
         line,
         identity,
@@ -304,11 +308,16 @@ export async function planImport(
         },
       };
     } catch (error) {
+      // A validation path under values can contain an arbitrary CSV cell key.
+      // Drop the entire diagnostic, including punctuation and embedded newlines.
+      const message = error instanceof Error ? error.message : "Invalid row";
       return {
         line,
         identity: String(raw.externalId || raw.number || ""),
         status: "error",
-        message: error instanceof Error ? error.message : "Invalid row",
+        message: request.kind === "exposures" && /^values[.:]/.test(message)
+          ? "values_json: use keys up to 100 characters and text up to 1000 characters, numbers or booleans."
+          : message,
       };
     }
   });

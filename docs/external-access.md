@@ -28,6 +28,10 @@ so it can't be used to reach records. Uploads are checked against the state befo
 file is read (`POST /ams/upload-check`), so a restricted agency can't make the server
 buffer an upload it would refuse.
 
+[Access keys](access-keys.md) follow the agency's state: a `read_only` agency's keys can
+read and cannot change anything, and a `pending` or `suspended` agency's keys are refused.
+A `read_only` agency may still revoke a key, because that only takes access away.
+
 Endpoints only an outside system calls (this one, the status API, the reminder run)
 answer 404 to any caller that isn't the configured service account, the same as when the
 feature is off, so their presence isn't disclosed.
@@ -47,12 +51,41 @@ same authorization and records each change in the agency audit trail. The access
 GET includes `invitationTtlHours`. Shortening the lifetime can close existing
 invitations sooner. Lengthening it never extends invitations already sent.
 
+## Connected-app rules
+
+If the deployment registers [connected apps](connected-apps.md), use
+`PUT /api/internal/access/v1/agencies/{id}/apps` to set this agency's rules:
+
+```json
+{ "apps": [{ "id": "sample-app", "position": 2, "roles": ["admin", "manager"] }] }
+```
+
+Each rule names a registered app and can narrow its roles. A `position` only suggests
+where the app starts in a sidebar nobody has arranged; each person's own layout wins.
+An empty `roles` list turns it off for the agency. Up to eight rules, one per app, each
+naming a registered app (others are refused with `unknown_app`). Send
+`{ "apps": null }` to return to the deployment's settings. Setting the state leaves the
+rules unchanged.
+
+The access GET includes `apps` and `appsRevision`. To avoid overwriting a newer change,
+send the revision you read as `expectedRevision`; a mismatch is refused with HTTP 409
+(`apps_conflict`) and the current revision. The agency's people see the rules in
+`/identity/me`, and each change is recorded in the agency's audit trail (`apps.changed`).
+If stored rules can't be read, both report `appsUnavailable: true` and the agency's
+connected apps are off until the rules are set again. The same authorization applies.
+
+With `AMS_APPS_SOURCE=external`, the same caller can also replace the deployment's whole
+app list at `/api/internal/access/v1/apps`
+([setting the app list at run time](connected-apps.md#setting-the-app-list-at-run-time)).
+
 ## The link
 
 An agency administrator who chooses **Continue**, **Restore access** or **Manage account**
-is sent to `AMS_ACCESS_URL?token=<token>`. The person who has just created an agency is
-sent there once without choosing **Continue**, so setup leads straight into the outside
-system's step; if they come back without finishing, the button is waiting. The token is a JWT signed with HS256 using
+is sent to `AMS_ACCESS_URL?token=<token>`. A direct first signup continues there once. An
+administrator entering through a connected app can use that app first. Choosing
+**Activate OpenAMS** from a preview appends the optional query parameter `review=1`
+so the outside system can explain its next step. This unsigned hint affects presentation
+only. Always verify the signed link before showing any account information. The token is a JWT signed with HS256 using
 `AMS_ACCESS_LINK_SECRET`, valid for 10 minutes:
 
 | Claim | Value |

@@ -1,6 +1,31 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  guardPlacement,
+  guardRenewal,
+  marketRenewal,
+  requireRenewalReview,
+} from "./renewal-marketing.js";
+import {
+  startService,
+  progressService,
+  checkEndorsement,
+  awaitingDelivery,
+  scheduleResult,
+  reviewId,
+} from "./policy-servicing.js";
+import {
+  requireDownloadClearance,
+  reviewDownload,
+} from "./download-reconciliation.js";
+import {
+  prepareChanges,
+  reconcileChanges,
+  type ChangeFile,
+} from "./carrier-reconciliation.js";
+import { assignCarrierWork, respondCarrierWork, syncCarrierWork } from "./carrier-work.js";
+import { applyBinding, guardBinding } from "./binding.js";
+import {
   amsBasisPoints,
   amsPolicyStatusAt,
   amsCalendarDate,
@@ -13,13 +38,26 @@ import {
   AmsDate,
   AmsSignedCents,
   AmsId,
-  AmsEndorsementChangeSchema,
+  AmsMarketActionSchema,
+  carrierHandoff,
+  carrierResponse,
+  reconcileChangesInput,
+  AmsDownloadReviewInputSchema,
+  type AmsDownloadReviewInput,
+  AmsBindingActionSchema,
+  AmsLinkedEndorsementSchema,
+  AmsPolicyServiceSchema,
+  AmsRenewalMarketingSchema,
+  AmsServiceUpdateSchema,
   AmsCertificatePreparationSchema,
   AmsCertificateDeliverySchema,
   AmsFormFilingSchema,
   AmsFormLinkId,
   AmsFormSubmissionSchema,
   amsFormValueText,
+  amsSubmissionAnswers,
+  applicationApproval,
+  checkMapping,
   amsCanRead,
   amsCanWrite,
   type AmsActor,
@@ -48,16 +86,38 @@ import {
   taskScheduleKey,
 } from "./task-follow-up.js";
 
+import {
+  checkTrackedMarkets,
+  recordMarketActivity,
+  verifyMarketPacket,
+} from "./market-activity.js";
+import {
+  checkOpportunityEdit,
+  closeOpportunity,
+  followUpChanges,
+  rescheduleOpportunity,
+} from "./opportunity.js";
+
+import {
+  activeApplication,
+  validateOverrides,
+} from "./application-preparation.js";
+
 type Schemas = typeof AMS_DATA_SCHEMAS;
 const immutableKinds: AmsKind[] = [
   "workspace",
   "certificatetemplates",
+  "applicationtemplates",
   "documents",
   "payments",
   "journals",
   "reminders",
   "correspondence",
   "formsubmissions",
+  "carrierwork",
+  "carrierchanges",
+  "downloadreviews",
+  "marketactivities",
 ];
 /** What the public form endpoint hands over once a submission has been checked. */
 const FormReceipt = AmsFormSubmissionSchema.pick({
@@ -118,6 +178,12 @@ const text = z.string().trim().min(1).max(2000);
 export interface AmsServiceDependencies {
   repository: AmsRepository;
   members: (tenantId: string) => Promise<AmsMember[]>;
+  carrierWorkEnabled?: (tenantId: string) => boolean;
+  changeFile?: (actor: AmsActor, sha256: string) => Promise<ChangeFile>;
+  downloadNumber?: (
+    actor: AmsActor,
+    input: AmsDownloadReviewInput,
+  ) => Promise<string>;
   now?: () => Date;
   createId?: () => string;
   certificateTemplates?: (tenantId: string) => Promise<string[]>;
@@ -147,9 +213,25 @@ export class AmsService {
       throw new AmsError(400, "invalid_upload", "Invalid document operation.");
     return this.run(actor, input, true);
   }
+  /** Only a reviewed, rendered submission can create an opportunity output. */
+  async fileOpportunityOutput(actor: AmsActor, input: AmsCommand) {
+    if (
+      input.action !== "opportunity.prepare" ||
+      input.kind !== "opportunities"
+    )
+      throw new AmsError(
+        400,
+        "invalid_output",
+        "Invalid submission operation.",
+      );
+    return this.run(actor, input, true);
+  }
   /** Only the PDF ingestion/rendering routes may attest to template bytes or a generated draft. */
-  async registerCertificateTemplate(actor: AmsActor, input: AmsCommand) {
-    if (input.action !== "create" || input.kind !== "certificatetemplates")
+  async registerPdfTemplate(actor: AmsActor, input: AmsCommand) {
+    if (
+      input.action !== "create" ||
+      !["certificatetemplates", "applicationtemplates"].includes(input.kind)
+    )
       throw new AmsError(
         400,
         "invalid_template",
@@ -304,7 +386,28 @@ export class AmsService {
     verifiedForm = false,
   ): Promise<AmsCommandResult> {
     const command = parseAms(AmsCommandSchema, input);
-    if (
+    let changes: Awaited<ReturnType<typeof prepareChanges>> | undefined;
+    const assignment = command.action === "carrier.assign";
+    const response = command.action === "carrier.respond";
+    if (assignment || response) {
+      if (command.kind !== "carrierwork" || !this.deps.carrierWorkEnabled?.(actor.tenantId) ||
+          (assignment ? !amsCanRead(actor.role, "carrierwork") : actor.role !== "member"))
+        throw new AmsError(403, "permission_denied", "You cannot update this download assignment.");
+    } else if (command.action === "carrier.reconcile") {
+      if (
+        command.kind !== "carrierchanges" ||
+        !this.deps.changeFile ||
+        !amsCanRead(actor.role, "carrierchanges")
+      )
+        throw new AmsError(403, "permission_denied", "A manager must review carrier changes.");
+      const input = parseAms(reconcileChangesInput, command.data);
+      changes = await prepareChanges(
+        this.deps.repository,
+        actor,
+        input,
+        await this.deps.changeFile(actor, input.sha256),
+      );
+    } else if (
       !amsCanWrite(
         actor.role,
         verifiedCorrespondence ? "correspondence" : command.kind,
@@ -314,6 +417,12 @@ export class AmsService {
         403,
         "permission_denied",
         "Your role cannot change these records.",
+      );
+    if (command.action === "opportunity.prepare" && !verifiedDocument)
+      throw new AmsError(
+        403,
+        "renderer_required",
+        "Review the submission before filing it.",
       );
     if (command.action === "reminder.deliver" && !verifiedWorker)
       throw new AmsError(
@@ -343,6 +452,24 @@ export class AmsService {
         "form_workflow_required",
         "Publish forms and receive submissions through the form workflow.",
       );
+    let download: { input: AmsDownloadReviewInput; number: string } | undefined;
+    if (command.action === "opportunity.download") {
+      if (
+        command.kind !== "opportunities" ||
+        !this.deps.downloadNumber ||
+        !amsCanRead(actor.role, "downloadreviews")
+      )
+        throw new AmsError(
+          403,
+          "permission_denied",
+          "A manager must review the carrier original.",
+        );
+      const input = parseAms(AmsDownloadReviewInputSchema, command.data);
+      download = {
+        input,
+        number: await this.deps.downloadNumber(actor, input),
+      };
+    }
     const approvedTemplates = command.action.startsWith("certificate.")
       ? ((await this.deps.certificateTemplates?.(actor.tenantId)) ?? [])
       : [];
@@ -467,6 +594,13 @@ export class AmsService {
         for (const field of ["ownerId", "producerId", "serviceOwnerId"])
           if (
             kind !== "reminders" &&
+            // Closed exceptions retain former owners. Routing validates new assignments.
+            kind !== "carrierwork" &&
+            // A lost opportunity retains its original producer after reassignment.
+            !(
+              kind === "opportunities" &&
+              command.action === "opportunity.reschedule"
+            ) &&
             values[field] &&
             !memberIds.has(String(values[field]))
           )
@@ -475,8 +609,8 @@ export class AmsService {
               "invalid_owner",
               "Choose an active member of this agency.",
             );
-        const checkReference = async (
-          relatedKind: AmsKind,
+        const checkReference = async <R extends AmsKind>(
+          relatedKind: R,
           relatedId: unknown,
         ) => {
           if (typeof relatedId !== "string" || !relatedId) return;
@@ -493,8 +627,67 @@ export class AmsService {
               "account_mismatch",
               "Related policies, documents, and work must belong to the same account.",
             );
+          return related;
         };
-        await checkReference("policies", values.policyId);
+        const linkedPolicy = await checkReference("policies", values.policyId);
+        if (kind === "opportunities") {
+          const deal = data as AmsData<"opportunities">;
+          if (
+            command.action !== "opportunity.reschedule" &&
+            !members.some(
+              (m) =>
+                m.id === deal.producerId &&
+                amsCanWrite(m.role, "opportunities"),
+            )
+          )
+            throw new AmsError(
+              422,
+              "invalid_owner",
+              "Choose a producer who can work on opportunities.",
+            );
+          const intake = await checkReference(
+            "formsubmissions",
+            deal.formSubmissionId,
+          );
+          if (intake && intake.data.status !== "filed")
+            throw new AmsError(
+              422,
+              "unfiled_intake",
+              "File the intake to this account first.",
+            );
+          if (intake && deal.preparation?.answerKeys.length) {
+            const answers = new Set(
+              amsSubmissionAnswers(intake.data).map((a) => a.key),
+            );
+            if (deal.preparation.answerKeys.some((key) => !answers.has(key)))
+              throw new AmsError(
+                422,
+                "invalid_answer",
+                "Select answers from the linked intake.",
+              );
+          }
+          const prior = await checkReference(
+            "opportunities",
+            deal.previousOpportunityId,
+          );
+          if (
+            prior &&
+            (prior.data.stage !== "lost" ||
+              (command.action === "create" &&
+                prior.data.followUp?.mode === "do_not_contact"))
+          )
+            throw new AmsError(
+              422,
+              "invalid_attempt",
+              "Choose a lost opportunity eligible for follow-up.",
+            );
+          if (linkedPolicy && linkedPolicy.data.status !== "active")
+            throw new AmsError(
+              422,
+              "issued_term_required",
+              "Choose an issued, active term on this account.",
+            );
+        }
         await checkReference("policies", values.previousPolicyId);
         await checkReference("renewals", values.renewalId);
         await checkReference("documents", values.sourceDocumentId);
@@ -670,6 +863,66 @@ export class AmsService {
             "Keep each record under 128 KB; attach supporting files as documents.",
           );
         const id = previous?.id ?? options.id ?? createId();
+        if (
+          kind === "services" &&
+          ((data as AmsData<"services">).postBind ||
+            (previous?.data as AmsData<"services"> | undefined)?.postBind) &&
+          ![
+            "policy.service",
+            "service.progress",
+            "policy.endorse",
+            "policyChange.apply",
+            "policyChange.withdraw",
+          ].includes(command.action)
+        )
+          throw new AmsError(
+            409,
+            "servicing_required",
+            "Use post-bind servicing to preserve the policy, evidence and outcome.",
+          );
+        if (kind === "renewals")
+          guardRenewal(
+            data as AmsData<"renewals">,
+            previous as AmsRecord<"renewals"> | undefined,
+            command.action,
+          );
+        if (kind === "opportunities") {
+          await guardPlacement(
+            { tx },
+            data as AmsData<"opportunities">,
+            previous as AmsRecord<"opportunities"> | undefined,
+            command.action,
+          );
+          const prior = (previous as AmsRecord<"opportunities"> | undefined)
+            ?.data.applicationDrafts;
+          for (const draft of (data as AmsData<"opportunities">)
+            .applicationDrafts || []) {
+            const existing = prior?.find(
+              (d) => d.templateId === draft.templateId,
+            );
+            if (existing && digest(existing) === digest(draft)) continue;
+            validateOverrides(
+              await requireRecord("applicationtemplates", draft.templateId),
+              draft,
+            );
+          }
+          guardBinding(
+            data as AmsData<"opportunities">,
+            previous as AmsRecord<"opportunities"> | undefined,
+            command.action,
+          );
+          if (command.action !== "opportunity.market")
+            checkTrackedMarkets(
+              (data as AmsData<"opportunities">).markets,
+              (previous as AmsRecord<"opportunities"> | undefined)?.data
+                .markets || [],
+            );
+          checkOpportunityEdit(
+            data as AmsData<"opportunities">,
+            previous as AmsRecord<"opportunities"> | undefined,
+            businessDate,
+          );
+        }
         const previousTask =
           kind === "tasks"
             ? (previous as AmsRecord<"tasks"> | undefined)
@@ -883,7 +1136,7 @@ export class AmsService {
       const original =
         command.action === "workspace.configure"
           ? workspace
-          : command.action === "create"
+          : command.action === "create" || changes
             ? null
             : command.recordId
               ? await requireRecord(
@@ -894,6 +1147,7 @@ export class AmsService {
               : null;
       if (
         command.action !== "create" &&
+        !changes &&
         !(command.action === "workspace.configure" && !original)
       ) {
         if (!original)
@@ -902,6 +1156,9 @@ export class AmsService {
             "record_required",
             "Select the record to change.",
           );
+        // Former assignees must not learn whether the manager has edited the case.
+        if (response && (original as AmsRecord<"carrierwork">).data.ownerId !== actor.userId)
+          throw new AmsError(403, "permission_denied", "This assignment is no longer available to you.");
         if (!command.expectedVersion)
           throw new AmsError(
             428,
@@ -915,6 +1172,15 @@ export class AmsService {
             "Someone changed this record. Refresh it and review your changes before saving again.",
           );
       }
+      const servicing = {
+        tx,
+        today: businessDate,
+        by: actor.userId,
+        at: now,
+        canonicalAccount,
+        members,
+        sameAccount,
+      };
       const reason = () => {
         if (!command.reason.trim())
           throw new AmsError(
@@ -925,7 +1191,24 @@ export class AmsService {
         return command.reason;
       };
 
-      if (
+      const work = { ...servicing, defaultOwnerId: workspace?.data.defaultOwnerId };
+      if ((assignment || response) && original?.kind === "carrierwork") {
+        const record = original as AmsRecord<"carrierwork">;
+        const data = assignment
+          ? assignCarrierWork(work, record.data, parseAms(carrierHandoff, command.data))
+          : respondCarrierWork(work, record, parseAms(carrierResponse, command.data), now);
+        await save("carrierwork", data, record);
+      } else if (changes) {
+        const id = "changes_" + digest(changes.input.sha256);
+        const prior = await tx.get("carrierchanges", id);
+        if (prior?.id !== command.recordId || prior?.version !== command.expectedVersion)
+          throw new AmsError(409, "stale_record", "Refresh the change review before saving.");
+        const batch = await reconcileChanges(
+          tx, changes, prior, businessDate, now, actor.userId,
+        );
+        const checked = await save("carrierchanges", batch, prior ?? undefined, { id });
+        await syncCarrierWork(work, save, checked);
+      } else if (
         command.action === "workspace.configure" &&
         command.kind === "workspace"
       ) {
@@ -1304,7 +1587,11 @@ export class AmsService {
         if (
           immutableKinds.includes(command.kind) &&
           !(command.kind === "documents" && verifiedDocument) &&
-          !(command.kind === "certificatetemplates" && verifiedCertificate)
+          !(
+            ["certificatetemplates", "applicationtemplates"].includes(
+              command.kind,
+            ) && verifiedCertificate
+          )
         )
           throw new AmsError(
             400,
@@ -1395,6 +1682,7 @@ export class AmsService {
             "certificates",
             "policies",
             "statements",
+            "opportunities",
             "policychanges",
           ].includes(command.kind)
         )
@@ -1458,6 +1746,71 @@ export class AmsService {
           archivedAt: command.action === "archive" ? now : null,
         });
       } else if (
+        command.action === "policy.service" &&
+        original?.kind === "policies"
+      ) {
+        const input = parseAms(AmsPolicyServiceSchema, command.data);
+        const result = await startService(
+          servicing,
+          original as AmsRecord<"policies">,
+          input,
+        );
+        const created = await save(
+          result.kind,
+          result.data,
+          undefined,
+          result.id ? { id: result.id } : {},
+        );
+        for (const item of result.requirements || []) {
+          await save(
+            "services",
+            {
+              ...item.data,
+              postBind: { ...item.data.postBind!, blocksId: created.id },
+            },
+            item,
+          );
+        }
+        if (result.parent) {
+          const parent = result.parent;
+          const work = parent.data.postBind!;
+          await save(
+            "services",
+            {
+              ...parent.data,
+              postBind: {
+                ...work,
+                blockingIds: [...(work.blockingIds || []), created.id],
+              },
+            },
+            parent,
+          );
+        }
+      } else if (
+        command.action === "service.progress" &&
+        original?.kind === "services"
+      ) {
+        const service = original as AmsRecord<"services">;
+        if (!service.data.postBind || !service.data.policyId)
+          throw new AmsError(
+            409,
+            "servicing_required",
+            "Choose a post-bind request.",
+          );
+        const { policyVersion, event } = parseAms(
+          AmsServiceUpdateSchema,
+          command.data,
+        );
+        const term = await requireRecord("policies", service.data.policyId);
+        const next = await progressService(
+          servicing,
+          service,
+          term,
+          policyVersion,
+          event,
+        );
+        await save("services", next, service);
+      } else if (
         command.action.startsWith("policy.") &&
         original?.kind === "policies"
       ) {
@@ -1469,6 +1822,7 @@ export class AmsService {
               "invalid_policy_state",
               "Only a draft can be recorded as issued.",
             );
+          await requireDownloadClearance(servicing, policy);
           const evidence = parseAms(
             z
               .object({
@@ -1496,7 +1850,9 @@ export class AmsService {
               "invalid_policy_state",
               "Only an active policy can be endorsed.",
             );
-          const change = parseAms(AmsEndorsementChangeSchema, command.data);
+          const input = parseAms(AmsLinkedEndorsementSchema, command.data);
+          const linked = await checkEndorsement(servicing, policy, input);
+          const { serviceRequest, ...change } = input;
           if (
             change.effectiveDate < policy.data.effectiveDate ||
             change.effectiveDate >= policy.data.expirationDate
@@ -1539,16 +1895,28 @@ export class AmsService {
                   "The endorsement evidence must belong to this account.",
                 );
             }
-            await save("policychanges", {
+            const scheduled = await save("policychanges", {
+              ...(serviceRequest && { serviceId: serviceRequest.id }),
               accountId: policy.data.accountId,
               policyId: policy.id,
               name: `${policy.data.number} · endorsement ${change.effectiveDate}`,
               baseVersion: policy.version,
               change,
             });
+            if (linked)
+              await save(
+                "services",
+                awaitingDelivery(
+                  linked.service,
+                  linked.work,
+                  { ...linked.issuance, scheduledId: scheduled.id },
+                  businessDate,
+                ),
+                linked.service,
+              );
           } else {
             reason();
-            await save(
+            const endorsed = await save(
               "policies",
               {
                 ...policy.data,
@@ -1562,6 +1930,17 @@ export class AmsService {
               },
               policy,
             );
+            if (linked)
+              await save(
+                "services",
+                awaitingDelivery(
+                  linked.service,
+                  linked.work,
+                  { ...linked.issuance, appliedRevision: endorsed.revision },
+                  businessDate,
+                ),
+                linked.service,
+              );
             await expectedCommission(
               policy,
               change.premiumDeltaCents,
@@ -1778,6 +2157,8 @@ export class AmsService {
             { ...scheduled.data, status: "withdrawn" },
             scheduled,
           );
+          const linked = await scheduleResult(servicing, policy, scheduled);
+          if (linked) await save("services", linked.data, linked.service);
         } else {
           if (policy.data.status !== "active")
             throw new AmsError(
@@ -1841,7 +2222,7 @@ export class AmsService {
                 "The endorsement date falls within a recorded cancellation. Review the carrier evidence first.",
               );
             reason();
-            await save(
+            const endorsed = await save(
               "policies",
               {
                 ...policy.data,
@@ -1855,6 +2236,13 @@ export class AmsService {
               },
               policy,
             );
+            const linked = await scheduleResult(
+              servicing,
+              policy,
+              scheduled,
+              endorsed.revision,
+            );
+            if (linked) await save("services", linked.data, linked.service);
             await expectedCommission(
               policy,
               change.premiumDeltaCents,
@@ -1873,6 +2261,283 @@ export class AmsService {
             );
           }
         }
+      } else if (
+        command.action === "opportunity.prepare" &&
+        original?.kind === "opportunities"
+      ) {
+        const deal = original as AmsRecord<"opportunities">;
+        const account = await canonicalAccount(deal.data.accountId);
+        const document = parseAms(
+          AMS_DATA_SCHEMAS.documents,
+          command.data.document,
+        );
+        const output = document.submissionOutput;
+        if (output?.type !== "form") await requireRenewalReview(tx, deal.data);
+        if (
+          deal.data.closedAt ||
+          !output ||
+          output.opportunityId !== deal.id ||
+          output.sourceRevision !== deal.revision ||
+          document.accountId !== account.id ||
+          account.version !== command.data.accountVersion ||
+          (workspace?.version ?? null) !== command.data.workspaceVersion
+        )
+          throw new AmsError(
+            409,
+            "stale_record",
+            "Review the current account and opportunity again.",
+          );
+        if (output.form)
+          activeApplication(
+            await requireRecord("applicationtemplates", output.form.templateId),
+            output.form,
+          );
+        // Recheck the selected, immutable documents inside the write transaction.
+        for (const id of output.attachmentIds) {
+          const file = await requireRecord("documents", id);
+          const attached = file.data.submissionOutput;
+          if (attached?.form)
+            activeApplication(
+              await requireRecord(
+                "applicationtemplates",
+                attached.form.templateId,
+              ),
+              attached.form,
+            );
+          if (
+            (attached
+              ? !attached.form || attached.opportunityId !== deal.id
+              : !deal.data.documentIds.includes(id)) ||
+            !(await sameAccount(file.data.accountId, account.id))
+          )
+            throw new AmsError(
+              409,
+              "stale_record",
+              "Review the attached files again.",
+            );
+        }
+        await save("documents", document);
+      } else if (download && original?.kind === "opportunities") {
+        const deal = original as AmsRecord<"opportunities">;
+        const account = await canonicalAccount(deal.data.accountId);
+        const result = await reviewDownload(
+          servicing,
+          deal,
+          download.input,
+          download.number,
+          account.data.legalName || account.data.name,
+        );
+        const checked = await save(
+          "downloadreviews",
+          result.review,
+          result.previous ?? undefined,
+          { id: result.id },
+        );
+        await save(
+          "opportunities",
+          { ...deal.data, binding: result.binding },
+          deal,
+        );
+        await syncCarrierWork(work, save, checked, result.assignment);
+      } else if (
+        command.action === "opportunity.binding" &&
+        original?.kind === "opportunities"
+      ) {
+        const deal = original as AmsRecord<"opportunities">;
+        const account = await canonicalAccount(deal.data.accountId);
+        const input = parseAms(AmsBindingActionSchema, command.data);
+        if (["select", "request", "reconcile"].includes(input.type))
+          await requireRenewalReview(tx, deal.data);
+        const next = await applyBinding(deal, input, {
+          tx,
+          today: businessDate,
+          timeZone: workspace?.data.timeZone ?? timeZone,
+          canonicalAccount,
+          applicant: account.data.legalName || account.data.name,
+          by: actor.userId,
+          at: now,
+          sameAccount,
+        });
+        await save("opportunities", next, deal);
+      } else if (
+        command.action === "opportunity.market" &&
+        original?.kind === "opportunities"
+      ) {
+        const deal = original as AmsRecord<"opportunities">;
+        const action = parseAms(AmsMarketActionSchema, command.data);
+        if (action.type === "submission")
+          await requireRenewalReview(tx, deal.data);
+        const activityId = createId();
+        const next = recordMarketActivity(
+          deal,
+          action,
+          activityId,
+          businessDate,
+        );
+        const packet =
+          action.type === "submission" && action.packetId
+            ? await verifyMarketPacket(
+                tx,
+                deal,
+                action,
+                await requireRecord("documents", action.packetId),
+                workspace?.data.timeZone ?? timeZone,
+                sameAccount,
+              )
+            : null;
+        const updated = await save("opportunities", next, deal);
+        await save(
+          "marketactivities",
+          {
+            accountId: deal.data.accountId,
+            opportunityId: deal.id,
+            opportunityRevision: updated.revision,
+            carrier: next.markets.find((m) => m.id === action.marketId)!
+              .carrier,
+            action,
+            ...(packet && { packet }),
+          },
+          undefined,
+          { id: activityId },
+        );
+      } else if (
+        command.action === "opportunity.close" &&
+        original?.kind === "opportunities"
+      ) {
+        const deal = original as AmsRecord<"opportunities">;
+        if (deal.data.closedAt)
+          throw new AmsError(
+            409,
+            "opportunity_closed",
+            "This opportunity already has an outcome.",
+          );
+        const outcome = parseAms(closeOpportunity, command.data);
+        if (outcome.stage === "won")
+          await requireDownloadClearance(
+            servicing,
+            await requireRecord("policies", outcome.policyId),
+            deal,
+          );
+        const outcomeReason = reason();
+        const changes =
+          outcome.stage === "lost"
+            ? followUpChanges(
+                deal.data,
+                outcome.followUp,
+                businessDate,
+                deal.data.producerId,
+              )
+            : null;
+        const task = changes
+          ? await save("tasks", {
+              accountId: deal.data.accountId,
+              ...changes,
+              followUp: { reminderDaysBefore: 0 },
+            })
+          : null;
+        await save(
+          "opportunities",
+          {
+            ...deal.data,
+            ...outcome,
+            outcomeReason,
+            closedAt: now,
+            followUpTaskId: task?.id ?? null,
+          },
+          deal,
+        );
+      } else if (
+        command.action === "opportunity.reschedule" &&
+        original?.kind === "opportunities"
+      ) {
+        const deal = original as AmsRecord<"opportunities">;
+        if (
+          deal.data.stage !== "lost" ||
+          !deal.data.followUpTaskId ||
+          deal.data.followUp?.mode === "do_not_contact"
+        )
+          throw new AmsError(
+            409,
+            "no_follow_up",
+            "This opportunity has no active follow-up.",
+          );
+        reason();
+        const input = parseAms(rescheduleOpportunity, command.data);
+        const task = await requireRecord("tasks", deal.data.followUpTaskId);
+        if (task.version !== input.taskVersion)
+          throw new AmsError(
+            409,
+            "stale_record",
+            "Refresh the follow-up task and review its current schedule.",
+          );
+        if (task.data.status === "done" || task.data.followUp.repeatEveryDays)
+          throw new AmsError(
+            409,
+            "task_changed",
+            "Review the completed or recurring task in Tasks.",
+          );
+        if (
+          !members.some(
+            (m) =>
+              m.id === input.ownerId &&
+              m.active &&
+              amsCanWrite(m.role, "tasks"),
+          )
+        )
+          throw new AmsError(
+            422,
+            "invalid_owner",
+            "Choose an active task owner.",
+          );
+        const changes = followUpChanges(
+          deal.data,
+          input.followUp,
+          businessDate,
+          input.ownerId,
+        );
+        await save(
+          "tasks",
+          {
+            ...task.data,
+            ...(changes
+              ? { ownerId: changes.ownerId, dueDate: changes.dueDate }
+              : {
+                  ownerId: input.ownerId,
+                  status: "done",
+                  completedAt: now,
+                  completedBy: actor.userId,
+                  // A later task reopen must not restart an opted-out reminder.
+                  followUp: AmsTaskFollowUpSchema.parse({}),
+                }),
+          },
+          task,
+        );
+        await save(
+          "opportunities",
+          { ...deal.data, followUp: input.followUp },
+          deal,
+        );
+      } else if (
+        command.action === "renewal.market" &&
+        original?.kind === "renewals"
+      ) {
+        const renewal = original as AmsRecord<"renewals">;
+        const result = await marketRenewal(
+          servicing,
+          renewal,
+          parseAms(AmsRenewalMarketingSchema, command.data),
+          command.reason,
+          createId,
+        );
+        if (result.deal)
+          await save("opportunities", result.deal.data, result.deal.previous, {
+            id: result.deal.id,
+          });
+        if (result.draft)
+          await save("policies", result.draft.data, undefined, {
+            id: result.draft.id,
+          });
+        await save("renewals", result.renewal, renewal);
       } else if (
         command.action === "renewal.close" &&
         original?.kind === "renewals"
@@ -2169,6 +2834,43 @@ export class AmsService {
           { ...service.data, ...resolution, status: "completed" },
           service,
         );
+      } else if (
+        (command.action === "template.approve" ||
+          command.action === "template.revoke") &&
+        original?.kind === "applicationtemplates"
+      ) {
+        const template = original as AmsRecord<"applicationtemplates">;
+        if (template.data.revokedAt)
+          throw new AmsError(
+            409,
+            "template_revoked",
+            "This edition is already revoked.",
+          );
+        if (command.action === "template.revoke") {
+          await save(
+            "applicationtemplates",
+            { ...template.data, revokedAt: now, revocationReason: reason() },
+            template,
+          );
+        } else {
+          if (template.data.approval)
+            throw new AmsError(
+              409,
+              "template_approved",
+              "Upload a new blank to replace an approved mapping.",
+            );
+          const approval = parseAms(applicationApproval, command.data);
+          const issue = checkMapping(template.data, approval.mapping);
+          if (issue) throw new AmsError(422, "invalid_mapping", issue);
+          await save(
+            "applicationtemplates",
+            {
+              ...template.data,
+              approval: { ...approval, at: now, by: actor.userId },
+            },
+            template,
+          );
+        }
       } else if (
         command.action === "template.revoke" &&
         original?.kind === "certificatetemplates"
@@ -3398,8 +4100,13 @@ export class AmsService {
         at: now,
         accountId: accountOf(records[0]),
         accountIds: [...accountIds],
-        reason: command.reason,
-        details: command.data,
+        // Download evidence belongs only in the restricted review revision.
+        reason: download || changes || assignment || response ? "" : command.reason,
+        details: assignment || response ? {} : changes
+          ? { action: changes.input.decision?.type ?? "scan" }
+          : download
+            ? { status: download.input.status, policyId: download.input.policyId }
+            : command.data,
         records: records.map((record) => ({
           kind: record.kind,
           id: record.id,
@@ -3410,7 +4117,11 @@ export class AmsService {
         })),
       };
       tx.audit(audit);
-      const result = { records, audit };
+      // A staff receipt and any idempotent replay must never include the
+      // manager-only case, even in the response to a successful command.
+      const result = response
+        ? { records: [], audit: { ...audit, records: [] } }
+        : { records, audit };
       tx.saveReceipt(command.id, {
         actorId: actor.userId,
         hash: fingerprint,
@@ -3425,6 +4136,15 @@ export class AmsService {
         422,
         "lifecycle_required",
         "Create the account with its relationship, then use the archive action.",
+      );
+    if (
+      kind === "opportunities" &&
+      ["won", "lost"].includes(String(data.stage))
+    )
+      throw new AmsError(
+        422,
+        "lifecycle_required",
+        "Create an open opportunity before recording the outcome.",
       );
     if (kind === "statements") {
       const parsed = parseAms(AMS_DATA_SCHEMAS.statements, data);
@@ -3450,6 +4170,13 @@ export class AmsService {
         cancellationDate: null,
         nonrenewal: null,
         reinstatements: [],
+      },
+      opportunities: {
+        closedAt: null,
+        policyId: null,
+        outcomeReason: "",
+        followUpTaskId: null,
+        followUp: null,
       },
       renewals: { stage: "review", replacementPolicyIds: [] },
       tasks: {
@@ -3502,6 +4229,16 @@ export class AmsService {
     record: AmsRecord,
     patch: Record<string, unknown>,
   ) {
+    if (
+      record.kind === "opportunities" &&
+      ((record as AmsRecord<"opportunities">).data.closedAt ||
+        ["won", "lost"].includes(String(patch.stage)))
+    )
+      throw new AmsError(
+        409,
+        "lifecycle_required",
+        "Use the outcome controls. Closed opportunities retain their history.",
+      );
     const current = record.data as Record<string, unknown>;
     for (const field of [
       "accountId",
@@ -3512,6 +4249,17 @@ export class AmsService {
       "previousPolicyId",
       "completedAt",
       "completedBy",
+      ...(record.kind === "opportunities"
+        ? [
+            "closedAt",
+            "policyId",
+            "outcomeReason",
+            "followUpTaskId",
+            "followUp",
+            "previousOpportunityId",
+            "formSubmissionId",
+          ]
+        : []),
       ...(record.kind === "tasks"
         ? [
             "workflow",
@@ -3600,6 +4348,19 @@ export class AmsService {
         409,
         "renewal_closed",
         "Preserve the outcome; create a new renewal case for further work.",
+      );
+    if (
+      record.kind === "renewals" &&
+      record.id.startsWith("review_") &&
+      Array.isArray(patch.policyIds) &&
+      !patch.policyIds.some(
+        (id) => typeof id === "string" && reviewId(id) === record.id,
+      )
+    )
+      throw new AmsError(
+        422,
+        "invalid_servicing",
+        "Keep the original policy on this renewal review. Other terms can be added.",
       );
     if (
       record.kind === "renewals" &&

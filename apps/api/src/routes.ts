@@ -1,3 +1,11 @@
+import { mountSubmissionRoutes } from "./submission-routes.js";
+import { mountApplicationTemplates } from "./application-templates.js";
+import { mountCarrierFiles, canManageFiles, downloadNumber, changeFile } from "./carrier-files.js";
+import { myCarrierWork } from "./carrier-work.js";
+import type { CarrierStore } from "./carrier-store.js";
+import type { AccessKeyStore } from "./access-key-store.js";
+import { canManageKeys, isAccessKeyEvent, mountAccessKeys } from "./access-keys.js";
+import { mountMcp } from "./mcp.js";
 import { mountCertificateRoutes } from "./certificate-routes.js";
 import {
   mountPortalTeamRoutes,
@@ -54,20 +62,26 @@ export interface AmsRouterDependencies {
   workspaceName: (tenantId: string) => Promise<string>;
   certificateTemplates?: (tenantId: string) => Promise<string[]>;
   timeZone?: (tenantId: string) => Promise<string>;
-  /** A Relay workspace is connected (quoting, assistant). This does not attest to provider connection health. */
-  relayWorkspaceEnabled?: boolean;
   authorizeScheduler?: (request: Request, tenantId: string) => Promise<boolean>;
-  /** Relay extension: reads an original email from the connected Relay mailbox for filing. */
-  originalEmail?: (
-    request: Request,
-    input: { accountIds: string[]; leadId: string; messageId: string },
-  ) => Promise<{
-    bytes: Buffer;
-    filename: string;
-    direction: "inbound" | "outbound";
-  }>;
   /** Team chat and presence. Without it the workspace hides chat. */
   chat?: AmsChatStore;
+  carrierFiles?: {
+    store: CarrierStore;
+    issuer?: (tenant: string, id: string) => Promise<AmsMember | null>;
+    guard?: RequestHandler;
+  };
+  /** Access keys and the MCP endpoint they open (docs/access-keys.md). Without it both are off. */
+  accessKeys?: {
+    store: AccessKeyStore;
+    issuer?: (tenant: string, id: string) => Promise<AmsMember | null>;
+    /** Runs once a key is accepted, e.g. the agency's request limit. */
+    guard?: RequestHandler;
+    /**
+     * Asked before each tool call: may this agency read or, with `write`, change records
+     * right now? Refuses by throwing an AmsError, which the assistant is shown.
+     */
+    admit?: (actor: AmsActor, write: boolean) => Promise<void>;
+  };
   mailboxes?: {
     store: MailboxStore;
     vault?: MailboxVault;
@@ -133,13 +147,20 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         next(error);
       }
     };
+  const carrierWorkEnabled = (tenant: string) =>
+    Boolean(deps.carrierFiles && !deps.demo?.info(tenant));
   const service = () =>
     new AmsService({
+      carrierWorkEnabled,
+      changeFile: (actor, sha256) => changeFile(deps, actor, sha256),
+      downloadNumber: (actor, input) => downloadNumber(deps, actor, input),
       repository: deps.repository(),
       members: deps.members,
       certificateTemplates: deps.certificateTemplates,
       timeZone: deps.timeZone,
     });
+  mountCarrierFiles(router, deps, handle);
+  mountAccessKeys(router, deps, handle);
   if (deps.mailboxes)
     mountMailboxRoutes(
       router,
@@ -154,6 +175,8 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
     );
   mountCertificateRoutes(router, deps, handle, service);
   if (deps.portal) mountPortalTeamRoutes(router, deps.portal, deps.actor);
+  mountApplicationTemplates(router, deps, handle, service);
+  mountSubmissionRoutes(router, deps, handle, service);
   mountFormRoutes(router, deps, handle, service);
   router.post(
     "/internal/ams/reminders/process",
@@ -223,9 +246,10 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         defaultOwnerId: setup?.data.defaultOwnerId ?? null,
         demoAvailable: Boolean(deps.demo),
         demo: deps.demo?.info(actor.tenantId) ?? null,
-        relayWorkspaceEnabled: deps.relayWorkspaceEnabled === true,
         chatEnabled: Boolean(deps.chat),
-        originalEmailFilingEnabled: Boolean(deps.originalEmail),
+        carrierAssignmentsEnabled: actor.role === "member" && carrierWorkEnabled(actor.tenantId),
+        carrierFilesEnabled: canManageFiles(deps, actor),
+        accessKeysEnabled: canManageKeys(deps, actor),
         mailboxReviewEnabled: Boolean(deps.mailboxes),
         formsEnabled: Boolean(deps.forms),
         formPublishingEnabled: Boolean(
@@ -329,50 +353,12 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       response.status(result.replayed ? 200 : 201).json(result);
     })),
   );
-  router.post(
-    "/ams/correspondence/file",
-    handle(async (request, response, actor) => {
-      if (!amsCanWrite(actor.role, "correspondence"))
-        throw new AmsError(
-          403,
-          "permission_denied",
-          "Your role cannot file correspondence.",
-        );
-      if (!deps.originalEmail)
-        throw new AmsError(
-          503,
-          "mailbox_unavailable",
-          "Mailbox filing is unavailable in this workspace. You can file an exported .eml.",
-        );
-      const { accountId, leadId, messageId, ...filing } = parseAms(
-        EmailFilingInput.extend({
-          accountId: AmsId,
-          leadId: AmsId,
-          messageId: AmsId,
-        }).strict(),
-        request.body,
-      );
-      const accountIds = await accountScope(
-        deps.repository(),
-        actor.tenantId,
-        accountId,
-      );
-      const email = await deps.originalEmail(request, {
-        accountIds,
-        leadId,
-        messageId,
-      });
-      const result = await fileOriginalEmail({
-        actor,
-        accountId,
-        filing,
-        ...email,
-        source: { leadId, messageId, direction: email.direction },
-        repository: deps.repository(),
-        files: deps.files,
-        service: service(),
-      });
-      response.status(result.replayed ? 200 : 201).json(result);
+  router.get(
+    "/ams/carrier-work",
+    handle(async (_request, response, actor) => {
+      if (!carrierWorkEnabled(actor.tenantId) || actor.role !== "member")
+        throw new AmsError(403, "permission_denied", "Staff follow-ups are unavailable.");
+      response.json(await myCarrierWork(deps.repository(), actor, await deps.members(actor.tenantId)));
     }),
   );
   router.get(
@@ -468,7 +454,13 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
               amsCanRead(actor.role, record.kind),
             ),
           }))
-          .filter((event) => event.records.length),
+          // An access key being created or revoked changes no record; those who
+          // manage keys see it all the same.
+          .filter(
+            (event) =>
+              event.records.length ||
+              (isAccessKeyEvent(event) && canManageKeys(deps, actor)),
+          ),
       });
     }),
   );
@@ -520,6 +512,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       importsRunning.delete(actor.tenantId);
     }
   };
+  mountMcp(router, deps, { service, guardedImport });
   router.post(
     "/ams/import/validate",
     handle(async (request, response, actor) => {

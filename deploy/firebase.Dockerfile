@@ -8,6 +8,7 @@
 #     --build-arg NEXT_PUBLIC_FIREBASE_PROJECT_ID=... \
 #     --build-arg NEXT_PUBLIC_FIREBASE_APP_ID=... \
 #     --build-arg NEXT_PUBLIC_RECAPTCHA_ENTERPRISE_SITE_KEY=... \
+#     --build-arg NEXT_PUBLIC_DEMO_URL=... \
 #     -t openams-firebase .
 #
 # The NEXT_PUBLIC_* values identify the Google Cloud project's Firebase web app. They are
@@ -15,6 +16,9 @@
 # deployment in that project. Everything per deployment (AMS_APP_URL, AMS_ADMIN_EMAIL,
 # AMS_FIRESTORE_DATABASE, AMS_AUTH_TENANT_ID, AMS_STORAGE_BUCKET,
 # AMS_SCHEDULER_SERVICE_ACCOUNT, AMS_STATUS_SERVICE_ACCOUNT) is runtime environment.
+# NEXT_PUBLIC_DEMO_URL is optional: the address of a public demo deployment
+# (docs/public-demo.md) that locked feature previews link to as "Try it live". Leave it
+# out and those links are not shown.
 # Do not pass NEXT_PUBLIC_APP_URL here: it would be baked into the image.
 FROM node:24.22.1-bookworm-slim AS build
 WORKDIR /app
@@ -23,8 +27,10 @@ ARG NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
 ARG NEXT_PUBLIC_FIREBASE_PROJECT_ID
 ARG NEXT_PUBLIC_FIREBASE_APP_ID
 ARG NEXT_PUBLIC_RECAPTCHA_ENTERPRISE_SITE_KEY
+ARG NEXT_PUBLIC_DEMO_URL=""
 ENV NEXT_TELEMETRY_DISABLED=1 \
     AMS_AUTH_MODE=firebase \
+    NEXT_PUBLIC_DEMO_URL=$NEXT_PUBLIC_DEMO_URL \
     NEXT_PUBLIC_FIREBASE_API_KEY=$NEXT_PUBLIC_FIREBASE_API_KEY \
     NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=$NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN \
     NEXT_PUBLIC_FIREBASE_PROJECT_ID=$NEXT_PUBLIC_FIREBASE_PROJECT_ID \

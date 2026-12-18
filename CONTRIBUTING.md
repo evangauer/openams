@@ -47,3 +47,10 @@ npm run check
 The published code is licensed under GNU AGPLv3. The future contributor agreement
 will be available for review before outside code contributions open; an unpublished
 agreement does not apply retroactively to issues or feedback.
+
+### Before publishing a branch
+
+Fetch the current target branch, then run
+`OSS_RELEASE_BASE=origin/main npm run verify:oss-release` with your local
+`OSS_RELEASE_DENYLIST` configured. This also scans outgoing commit metadata
+and text patches. Review binary assets separately. Keep the denylist outside Git.

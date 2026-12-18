@@ -14,9 +14,19 @@ _Last reviewed: November 17, 2026._
 - Renewals with owner, stage, due dates and follow-ups
 - Servicing tasks and requests with assignment and due dates
 - Documents and correspondence filed to the account, with history
+- [Carrier file inbox](docs/carrier-files.md) for reviewing completed exports from a folder or manual upload
+- [Download reconciliation](docs/carrier-files.md#reconcile-an-issuance-download) for new business and renewals, with manager review, holds and resolution history
+- [Download exceptions](docs/carrier-files.md#manage-download-exceptions) with automatic assignment, staff follow-up and an agency queue for overdue work and manager review
+- [Endorsement and cancellation reconciliation](docs/carrier-files.md#reconcile-endorsements-and-cancellations) for structured batches, including signed premium differences, duplicates and reinstatements
 - CSV import with a dry run before anything is saved, and full export
+- [Access keys](docs/access-keys.md) for AI assistants and scripts: read-only or read and
+  write keys that act as the person who created them, over the Model Context Protocol.
+  Reading, everyday data entry and imports only; policy servicing, certificates and
+  accounting stay in the workspace
 - [Hosted forms](docs/forms.md): public intake forms for 15 lines of business, with
   file uploads, a review queue and one-step filing to an account
+- [Application preparation](docs/application-forms.md) for compatible, authorized
+  agency-supplied PDFs, including reviewed ACORD applications in market packets
 - Certificates with agency-supplied authorized templates, holder management,
   reviewed PDFs, issuance snapshots, external-delivery records and linked reissue
   requests. OpenAMS distributes no licensed forms and does not send the certificate
@@ -38,7 +48,7 @@ _Last reviewed: November 17, 2026._
 None of these exist yet.
 
 - Self-hosting with Docker Compose and PostgreSQL
-- Versioned REST API with scoped keys and signed webhooks
+- Versioned REST API and signed webhooks
 - Migration guides from common agency systems
 
 ## Later
@@ -46,8 +56,8 @@ None of these exist yet.
 These aren't supported yet.
 
 - Agency-bill accounting (invoices, receipts, payables, reconciliation)
-- Carrier downloads, which depend on authorized carrier and IVANS connections
-- ACORD forms, which depend on form licensing
+- Direct carrier downloads, which depend on authorized carrier and IVANS connections
+- A bundled ACORD catalog, subject to licensing
 - Claims tracking
 - Reporting: expirations, retention, production and commissions
 

@@ -7,7 +7,7 @@ import { GET } from "../src/app/api/mailbox/callback/[provider]/route";
 
 for (const provider of ["gmail", "microsoft365"]) {
   const url = `https://ams.example.test/api/mailbox/callback/${provider}?code=fictional-private-code&state=fictional-state`;
-  const response = proxy(
+  const response = await proxy(
     new NextRequest(url, {
       headers: { "x-nonce": "attacker-controlled-nonce" },
     }),

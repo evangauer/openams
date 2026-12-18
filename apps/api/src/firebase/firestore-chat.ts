@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { FieldValue, type DocumentReference, type Firestore } from "firebase-admin/firestore";
 import { AmsId, type AmsChatMessage } from "@openams/contracts";
-import type { AmsChatStore } from "../chat.js";
+import { updateReaction, type AmsChatStore } from "../chat.js";
 import { AmsError } from "../repository.js";
 
 const hash = (value: string) =>
@@ -134,9 +134,30 @@ export class FirestoreAmsChat implements AmsChatStore {
         authorSequenceKey: `${hash(input.authorId)}:${key}`,
       });
       tx.create(receipt, { conversation, value });
-      tx.set(thread, { sequence, last: value });
+      tx.set(thread, { sequence, last: value }, { merge: true });
       tx.set(this.state(tenantId, "version"), { n: FieldValue.increment(1) }, { merge: true });
       return saved;
+    });
+  }
+  async changed(tenant: string, conversation: string, since: number) {
+    const rows = await this.thread(tenant, conversation).collection("chat_messages")
+      .where("reactionRevision", ">", since).orderBy("reactionRevision").limit(100).get();
+    return rows.docs.map(doc => readMessage(doc.get("value")));
+  }
+  async react(tenant: string, conversation: string, sequence: number, user: string, emoji: string, active: boolean) {
+    const thread = this.thread(tenant, conversation);
+    const ref = thread.collection("chat_messages").doc(sequenceKey(sequence));
+    return this.db.runTransaction(async tx => {
+      const [row, position] = await tx.getAll(ref, thread);
+      if (!row!.exists) throw new AmsError(404, "not_found", "Message not found.");
+      const saved = readMessage(row!.get("value"));
+      const reactions = updateReaction(saved, user, emoji, active);
+      if (!reactions) return saved;
+      const reactionRevision = Number(position!.get("reactionRevision") ?? 0) + 1;
+      const updated = { ...saved, reactions, reactionRevision };
+      tx.update(ref, { value: JSON.stringify(updated), reactionRevision });
+      tx.update(thread, { reactionRevision });
+      return updated;
     });
   }
   async messages(

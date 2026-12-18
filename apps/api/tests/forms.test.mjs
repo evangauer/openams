@@ -21,6 +21,7 @@ import {
   amsFormStored,
   amsFormTyped,
   amsFormValueText,
+  amsSubmissionAnswers,
 } from "@openams/contracts";
 import { createAmsRouter } from "../dist/routes.js";
 import { MemoryFormLinks, SqliteFormLinks, formPendingKey, formSubmissionId, newFormLinkId } from "../dist/form-links.js";
@@ -438,6 +439,65 @@ test("a published form takes a submission with files, and staff file it to a new
   assert.equal(submission.data.filedBy, "user-member");
   assert.equal(submission.data.files[0].documentId, document.id);
   assert.equal(filed.body.audit.accountId, account.id);
+  const opportunity = {
+    accountId: account.id,
+    title: "Vehicle coverage",
+    line: "Auto",
+    targetYear: 2027,
+    producerId: "user-member",
+    formSubmissionId: submission.id,
+    documentIds: [document.id],
+  };
+  const opened = await api.command(
+    "opportunities",
+    "create",
+    opportunity,
+    undefined,
+    "member",
+  );
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  assert.equal(opened.body.records[0].data.formSubmissionId, submission.id);
+  const deal = opened.body.records[0];
+  assert.deepEqual(deal.data.documentIds, [document.id]);
+
+  // Carry one vehicle answer into the summary. Filing never opts in other
+  // answers, personal details or the uploaded declarations page.
+  const vehicle = amsSubmissionAnswers(submission.data).find((a) => a.value === "4T1FIXTURE0000001");
+  assert.ok(vehicle);
+  const prepare = (key) => api.command("opportunities", "update", {
+    requestedCoverage: "Auto liability",
+    preparation: { effectiveDate: "2027-01-01", answerKeys: [key] },
+  }, deal, "member");
+  const invalidKey = await prepare("999_0_1");
+  assert.equal(invalidKey.status, 422);
+  assert.equal(invalidKey.body.error, "invalid_answer");
+  const updated = await prepare(vehicle.key);
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  const review = await api.post(`/ams/opportunities/${deal.id}/review`, {
+    expectedVersion: updated.body.records[0].version,
+    selection: { type: "application", marketId: null, documentIds: [] },
+  }, "member");
+  assert.equal(review.status, 200, JSON.stringify(review.body));
+  const { preview } = review.body;
+  assert.deepEqual(preview.sections.find((s) => s.heading === "Application responses").fields,
+    [{ label: vehicle.label, value: vehicle.value }]);
+  assert.deepEqual(preview.attachments, []);
+  assert.doesNotMatch(JSON.stringify(preview), /Robin Fixture|dana@client/);
+  const otherAccount = await api.command("accounts", "create", {
+    name: "Other Fixture",
+  });
+  const wrongAccount = {
+    ...opportunity,
+    accountId: otherAccount.body.records[0].id,
+  };
+  for (const change of [{ formSubmissionId: null }, { documentIds: [] }]) {
+    const rejected = await api.command("opportunities", "create", {
+      ...wrongAccount,
+      ...change,
+    });
+    assert.equal(rejected.status, 422);
+    assert.equal(rejected.body.error, "account_mismatch");
+  }
   // The file is now an ordinary account document too.
   const content = await api.get(`/ams/documents/${document.id}/content`);
   assert.equal(content.status, 200);

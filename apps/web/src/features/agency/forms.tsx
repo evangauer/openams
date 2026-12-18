@@ -499,6 +499,12 @@ function SubmissionDetail({
             {filedBy ? ` by ${filedBy}` : ""} on {dateLabel(data.filedAt)}. The answers are a note on the
             account{data.files.length ? " and the files are in its documents" : ""}.
           </span>
+          {account && !account.archivedAt && session.writableKinds.includes("opportunities") && (
+            <button type="button" className="agency-button primary"
+              onClick={() => navigate(`opportunities/intake/${submission.id}`)}>
+              Start opportunity
+            </button>
+          )}
           {account && !account.archivedAt && (
             <button type="button" className="agency-button" onClick={() => navigate(`accounts/${account.id}`)}>
               Open account

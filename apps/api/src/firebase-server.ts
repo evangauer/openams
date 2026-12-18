@@ -1,3 +1,5 @@
+import { FirestoreCarrierStore } from "./carrier-store.js";
+import { FirestoreAccessKeyStore } from "./access-key-store.js";
 import express from "express";
 import { randomUUID } from "node:crypto";
 import { rateLimit } from "express-rate-limit";
@@ -36,6 +38,7 @@ import {
   createFirebaseAuthenticate,
   createIdentityRouter,
   signupModeFromEnv,
+  firestoreMember,
   firestoreMembers,
   SessionCache,
   sessionCacheSecondsFromEnv,
@@ -45,6 +48,7 @@ import {
 import { createStatusApi } from "./firebase/status.js";
 import { invitationMailFromEnv } from "./firebase/invitation-mail.js";
 import { signInMailFromEnv } from "./firebase/sign-in-mail.js";
+import { appRegistryFromEnv, createAppRegistry, createAppRegistryApi } from "./firebase/connected-app-registry.js";
 import {
   createAccessApi,
   createAccessControl,
@@ -66,6 +70,7 @@ import {
   agencyRequestBuckets,
   agencyRequestLimit,
   agencyWriteLimit,
+  chargeAgencyWrite,
   firestoreCounters,
 } from "./firebase/agency-limits.js";
 import {
@@ -169,6 +174,9 @@ app.post(
 );
 // Optional external access control (docs/external-access.md). Off by default.
 const accessConfig = externalAccessFromEnv();
+// Connected apps (docs/connected-apps.md): refuse a malformed AMS_APPS at startup rather
+// than on first use. With AMS_APPS_SOURCE=external the list can be replaced at run time.
+const appRegistry = createAppRegistry({ db, config: appRegistryFromEnv() });
 if (accessConfig.enabled && !appOrigin)
   throw new Error("AMS_ACCESS_CONTROL=external needs AMS_APP_URL.");
 // Optional sign-in email in the OpenAMS look, through the same SMTP settings as
@@ -441,20 +449,40 @@ app.use(
     agencyInvitationTtlHours: accessConfig.enabled
       ? accessControl.invitationTtlHours
       : undefined,
+    connectedApps: async () => (await appRegistry.read()).apps,
     signInMail:
       signInMail && appOrigin ? { appOrigin, send: signInMail } : undefined,
   }),
 );
+/** Runs handlers in order, stopping at the first that answers or fails. */
+const inSequence =
+  (...handlers: express.RequestHandler[]): express.RequestHandler =>
+  (request, response, next) => {
+    const step =
+      (index: number) =>
+      (error?: unknown): void => {
+        const handler = handlers[index];
+        if (error || !handler) return next(error);
+        void handler(request, response, step(index + 1));
+      };
+    step(0)();
+  };
+// Per-client pre-auth admission limits run only after a feature's `enabled` check passes,
+// so disabled endpoints still answer 404 without disclosure and forged tokens are capped
+// before Google OIDC verification.
+const authorizeAccess = inSequence(
+  rateLimit(requestLimitOptions(120)),
+  createSchedulerAuthorization({
+    serviceAccount: accessConfig.enabled ? accessConfig.serviceAccount : undefined,
+    audience: appOrigin ? `${appOrigin}/api/internal/access` : undefined,
+  }),
+);
+app.use(createAppRegistryApi({ registry: appRegistry, db, enabled: accessConfig.enabled, authorize: authorizeAccess }));
 app.use(
   createAccessApi({
     db,
     enabled: accessConfig.enabled,
-    authorize: createSchedulerAuthorization({
-      serviceAccount: accessConfig.enabled
-        ? accessConfig.serviceAccount
-        : undefined,
-      audience: appOrigin ? `${appOrigin}/api/internal/access` : undefined,
-    }),
+    authorize: authorizeAccess,
     onChange: accessControl.forget,
   }),
 );
@@ -470,10 +498,13 @@ app.use(
     db,
     signup: signupModeFromEnv(),
     enabled: statusEnabled,
-    authorize: createSchedulerAuthorization({
-      serviceAccount: statusEnabled ? statusServiceAccount : undefined,
-      audience: appOrigin ? `${appOrigin}/api/internal/status` : undefined,
-    }),
+    authorize: inSequence(
+      rateLimit(requestLimitOptions(60)),
+      createSchedulerAuthorization({
+        serviceAccount: statusEnabled ? statusServiceAccount : undefined,
+        audience: appOrigin ? `${appOrigin}/api/internal/status` : undefined,
+      }),
+    ),
   }),
 );
 const authenticateWithLimit = rateLimitedAuthenticate(
@@ -481,31 +512,37 @@ const authenticateWithLimit = rateLimitedAuthenticate(
   (response) => (response.locals.amsActor as AmsActor | undefined)?.userId,
   new TokenBuckets({ capacity: 200, refillPerSecond: 5 }),
 );
-/** Runs handlers in order, stopping at the first that answers or fails. */
-const inSequence =
-  (...handlers: express.RequestHandler[]): express.RequestHandler =>
-  (request, response, next) => {
-    const step =
-      (index: number) =>
-      (error?: unknown): void => {
-        const handler = handlers[index];
-        if (error || !handler) return next(error);
-        void handler(request, response, step(index + 1));
-      };
-    step(0)();
-  };
 const tenantOf = (response: express.Response) =>
   (response.locals.amsActor as AmsActor | undefined)?.tenantId;
 const agencyRequests = agencyRequestLimit(
   tenantOf,
   agencyRequestBuckets(agencyLimits),
 );
-const agencyWrites = agencyWriteLimit(
-  tenantOf,
-  new AgencyWriteQuota({ store: counters, limit: agencyLimits.writesPerDay }),
-);
+const writeQuota = new AgencyWriteQuota({
+  store: counters,
+  limit: agencyLimits.writesPerDay,
+});
+const agencyWrites = agencyWriteLimit(tenantOf, writeQuota);
 app.use(
   createAmsRouter({
+    carrierFiles: {
+      store: new FirestoreCarrierStore(db),
+      issuer: firestoreMember(db),
+      guard: inSequence(agencyRequests, accessControl.gate, agencyWrites),
+    },
+    // Access keys (docs/access-keys.md) answer to the same limits as a signed-in person:
+    // the agency's request bucket on every request and, because every MCP call is a
+    // POST, the access state and the daily change quota per tool call, by whether the
+    // tool changes anything.
+    accessKeys: {
+      store: new FirestoreAccessKeyStore(db),
+      issuer: firestoreMember(db),
+      guard: agencyRequests,
+      admit: async (actor, write) => {
+        await accessControl.admit(actor.tenantId, write);
+        if (write) await chargeAgencyWrite(writeQuota, actor.tenantId);
+      },
+    },
     // 5 requests a second per user with bursts of 200. One workspace load is ~25
     // requests (more for a large book, which pages each record type), so this leaves room
     // for normal use while capping how hard one account can push an instance. Each list

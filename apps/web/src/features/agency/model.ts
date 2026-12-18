@@ -1,3 +1,4 @@
+import { workspaceHeaders } from "./workspace-tenant";
 import { amsCalendarDate } from "@openams/contracts";
 import type {
   AmsActor,
@@ -15,8 +16,10 @@ export interface AgencySession {
   workspaceName: string;
   timeZone?: string;
   certificateTemplateHashes?: string[];
-  relayWorkspaceEnabled?: boolean;
-  originalEmailFilingEnabled?: boolean;
+  carrierAssignmentsEnabled?: boolean;
+  carrierFilesEnabled?: boolean;
+  /** This person can create and revoke access keys (docs/access-keys.md). */
+  accessKeysEnabled?: boolean;
   mailboxReviewEnabled?: boolean;
   /** Hosted forms are available; publishing may still be off (the public demo). */
   formsEnabled?: boolean;
@@ -59,6 +62,11 @@ export const titles: Record<AmsKind, string> = {
   exposures: "Exposures",
   policies: "Policy terms",
   policychanges: "Scheduled endorsements",
+  opportunities: "Opportunities",
+  carrierwork: "Download exceptions",
+  carrierchanges: "Carrier changes",
+  downloadreviews: "Download reviews",
+  marketactivities: "Market activity",
   renewals: "Renewals",
   tasks: "Tasks",
   notes: "Activity notes",
@@ -70,6 +78,7 @@ export const titles: Record<AmsKind, string> = {
   certificates: "Certificates",
   certificateholders: "Certificate holders",
   certificatetemplates: "Certificate templates",
+  applicationtemplates: "Application templates",
   invoices: "Invoices",
   payments: "Receipts & payments",
   commissions: "Direct-bill commissions",
@@ -86,6 +95,11 @@ export const singular: Record<AmsKind, string> = {
   exposures: "exposure",
   policies: "policy term",
   policychanges: "scheduled endorsement",
+  opportunities: "opportunity",
+  carrierwork: "download exception",
+  carrierchanges: "carrier change batch",
+  downloadreviews: "download review",
+  marketactivities: "market activity",
   renewals: "renewal",
   tasks: "task",
   notes: "activity note",
@@ -97,6 +111,7 @@ export const singular: Record<AmsKind, string> = {
   certificates: "certificate request",
   certificateholders: "certificate holder",
   certificatetemplates: "certificate template",
+  applicationtemplates: "application template",
   invoices: "invoice",
   payments: "payment",
   commissions: "commission",
@@ -216,9 +231,7 @@ export type SessionRecovery =
 export async function checkSessionRecovery(
   actor: Pick<AmsActor, "userId" | "tenantId">,
 ): Promise<SessionRecovery> {
-  const response = await fetch("/api/agency/session", {
-    cache: "no-store",
-  }).catch(() => null);
+  const response = await fetch("/api/agency/session", { cache: "no-store", headers: workspaceHeaders() }).catch(() => null);
   if (!response) return { kind: "unknown" };
   const next = (await response.json().catch(() => null)) as
     | (Partial<AgencySession> & { error?: string; code?: string })
@@ -247,6 +260,7 @@ const STATUS_MESSAGES: Record<number, string> = {
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/agency/${path}`, {
     ...init,
+    headers: workspaceHeaders(init?.headers),
     cache: "no-store",
   });
   const value = await response.json().catch(() => ({}));
@@ -314,39 +328,32 @@ export async function readBook(
   // Load every cursor page, including sparse filtered pages. Never silently
   // turn a partial page into a book total or an incomplete relation picker.
   const pairs = [];
-  for (let start = 0; start < session.readableKinds.length; start += 4) {
-    const batch = session.readableKinds.slice(start, start + 4);
-    pairs.push(
-      ...(await Promise.all(
-        batch.map(async (kind) => {
-          const records: AmsRecord[] = [];
-          let cursor: string | null = null;
-          do {
-            const path = `records/${kind}?limit=100${kind === "accounts" ? "&includeArchived=true" : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-            const read = () => request<AmsPage<AmsRecord>>(path, { signal });
-            const page: AmsPage<AmsRecord> = await read().catch(
-              async (error: unknown) => {
-                if (
-                  !(error instanceof AgencyRequestError) ||
-                  error.status !== 503
-                )
-                  throw error;
-                await new Promise((resolve) => setTimeout(resolve, 250));
-                signal.throwIfAborted();
-                return read();
-              },
-            );
-            records.push(...page.items);
-            cursor = page.nextCursor;
-            if (records.length > 10_000)
-              throw new Error(
-                `${titles[kind]} exceeds the workspace's current 10,000-record interactive limit. Use managed export; totals have not been displayed from incomplete data.`,
-              );
-          } while (cursor);
-          return [kind, records] as const;
-        }),
-      )),
-    );
+  // The queue uses opportunity dates. Fetch the activity log for just the
+  // selected account when someone opens a market.
+  const kinds = session.readableKinds.filter((kind) => kind !== "marketactivities");
+  for (let start = 0; start < kinds.length; start += 4) {
+    const batch = kinds.slice(start, start + 4);
+    pairs.push(...await Promise.all(batch.map(async (kind) => {
+      const records: AmsRecord[] = [];
+      let cursor: string | null = null;
+      do {
+        const path = `records/${kind}?limit=100${kind === "accounts" ? "&includeArchived=true" : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+        const read = () => request<AmsPage<AmsRecord>>(path, { signal });
+        const page: AmsPage<AmsRecord> = await read().catch(async (error: unknown) => {
+          if (!(error instanceof AgencyRequestError) || error.status !== 503) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          signal.throwIfAborted();
+          return read();
+        });
+        records.push(...page.items);
+        cursor = page.nextCursor;
+        if (records.length > 10_000)
+          throw new Error(
+            `${titles[kind]} exceeds the workspace's current 10,000-record interactive limit. Use managed export; totals have not been displayed from incomplete data.`,
+          );
+      } while (cursor);
+      return [kind, records] as const;
+    })));
   }
   const book: Book = Object.fromEntries(pairs);
   if (book.accounts) {

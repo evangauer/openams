@@ -147,6 +147,9 @@ test("write limit charges changes only and answers 429 agency_quota_exceeded", a
   assert.equal((await call(handler, { url: "/ams/import/validate" })).next, true);
   assert.equal(store.updates(), 0, "reads and background polling are not counted");
   assert.equal((await call(handler)).next, true);
+  // The day is spent, yet a key can still be ended; creating one is a counted change.
+  assert.equal((await call(handler, { url: "/ams/access-keys/0123456789abcdef01234567/revoke" })).next, true);
+  assert.equal((await call(handler, { url: "/ams/access-keys" })).status, 429);
   const refused = await call(handler, { url: "/ams/accounts/acct_1/documents?commandId=x" });
   assert.equal(refused.status, 429);
   assert.equal(refused.body.error, "agency_quota_exceeded");

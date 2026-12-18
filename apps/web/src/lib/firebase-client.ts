@@ -501,6 +501,17 @@ export async function completeSignIn(
     };
   };
   return guard(async () => {
+    // A failed browser check must not consume the one-time email code. The
+    // session exchange still requests a current token after any second factor.
+    if (appCheck) {
+      try {
+        await getToken(appCheck, false);
+      } catch {
+        throw new SignInRefused(
+          "We couldn't verify this browser. Wait a few minutes and try the same link again, or open it in another browser.",
+        );
+      }
+    }
     try {
       return await finish((await signInWithEmailLink(auth, email, href)).user);
     } catch (error) {

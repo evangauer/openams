@@ -1,9 +1,21 @@
 import { z } from "zod";
+import {
+  applicationTemplate,
+  applicationDraft,
+  applicationOrigin,
+} from "./application-forms.js";
+export * from "./application-forms.js";
 import { AmsFormSchema, AmsFormSubmissionSchema } from "./forms.js";
 export * from "./forms.js";
 export * from "./form-catalog.js";
 export * from "./portal.js";
 export type { AmsMailboxProvider, AmsMailboxMessageStatus, AmsMailboxError, AmsMailbox, AmsIncomingMessage, AmsMailboxList, AmsMailboxFolderPage } from "./mailbox.js";
+
+export * from "./csv.js";
+export * from "./carrier-work.js";
+import { carrierWork } from "./carrier-work.js";
+export * from "./carrier-changes.js";
+import { carrierBatch } from "./carrier-changes.js";
 
 export const AMS_SCHEMA_VERSION = 1;
 export const AmsTimeZone = z
@@ -84,6 +96,23 @@ export const AmsRoleSchema = z.enum([
   "viewer",
 ]);
 export type AmsRole = z.infer<typeof AmsRoleSchema>;
+/**
+ * One agency's rule for a connected app (docs/connected-apps.md), set by an outside
+ * system through external access control. It can move the app or narrow the roles
+ * registered for it in AMS_APPS, never widen them; an empty role list turns it off.
+ */
+export const ConnectedAppAccessRuleSchema = z
+  .object({
+    id: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/),
+    position: z.number().int().min(1).max(128).optional(),
+    roles: z.array(AmsRoleSchema).max(5).refine((roles) => new Set(roles).size === roles.length, "Roles must be unique."),
+  })
+  .strict();
+export type ConnectedAppAccessRule = z.infer<typeof ConnectedAppAccessRuleSchema>;
+export const ConnectedAppAccessRulesSchema = z
+  .array(ConnectedAppAccessRuleSchema)
+  .max(8)
+  .refine((rules) => new Set(rules.map((rule) => rule.id)).size === rules.length, "App ids must be unique.");
 export const AmsMemberSchema = z.object({
   id: AmsId,
   name: AmsText,
@@ -348,6 +377,7 @@ export const AmsEndorsementChangeSchema = z
   .strict();
 export const AmsPolicyChangeSchema = z
   .object({
+    serviceId: AmsId.optional(),
     accountId: AmsId,
     policyId: AmsId,
     name: AmsText,
@@ -358,8 +388,686 @@ export const AmsPolicyChangeSchema = z
     appliedBy: reference,
   })
   .strict();
+export const AMS_OPEN_OPPORTUNITY_STAGES = [
+  "received",
+  "gathering",
+  "ready",
+  "submitted",
+  "quoted",
+  "presented",
+] as const;
+export const AmsOpportunityFollowUpSchema = z.discriminatedUnion("mode", [
+  z
+    .object({
+      mode: z.literal("expiration"),
+      nextExpiration: AmsDate,
+      leadDays: z.number().int().min(1).max(365),
+    })
+    .strict(),
+  z.object({ mode: z.literal("manual"), dueDate: AmsDate }).strict(),
+  z.object({ mode: z.literal("do_not_contact") }).strict(),
+]);
+export type AmsOpportunityFollowUp = z.infer<
+  typeof AmsOpportunityFollowUpSchema
+>;
+
+/** Calendar days in the agency's time zone. Never backdate a new task. */
+export function opportunityDueDate(
+  plan: AmsOpportunityFollowUp,
+  today: string,
+) {
+  if (plan.mode === "do_not_contact") return null;
+  if (plan.mode === "manual") return plan.dueDate;
+  const date = new Date(`${plan.nextExpiration}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - plan.leadDays);
+  const due = date.toISOString().slice(0, 10);
+  return due < today ? today : due;
+}
+
+const marketAction = {
+  marketId: AmsId,
+  note: z.string().trim().max(2000).default(""),
+};
+const externalAction = {
+  ...marketAction,
+  occurredOn: AmsDate,
+  method: z.enum(["email", "phone", "portal", "other"]),
+  contact: AmsText,
+  confirmed: z.literal(true),
+};
+export const AmsMarketActionSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      ...marketAction,
+      type: z.literal("schedule"),
+      followUpOn: AmsDate,
+    })
+    .strict(),
+  z
+    .object({
+      ...externalAction,
+      type: z.literal("submission"),
+      reference: optionalText,
+      packetId: reference,
+      followUpOn: AmsDate,
+    })
+    .strict(),
+  z
+    .object({
+      ...externalAction,
+      type: z.literal("follow_up"),
+      followUpOn: AmsDate,
+    })
+    .strict(),
+  z
+    .object({
+      ...externalAction,
+      type: z.literal("quoted"),
+      premiumCents: AmsCents,
+      terms: z.string().trim().max(2000).default(""),
+    })
+    .strict(),
+  z
+    .object({
+      ...externalAction,
+      type: z.enum(["declined", "withdrawn"]),
+      note: AmsText,
+    })
+    .strict(),
+]);
+export type AmsMarketAction = z.infer<typeof AmsMarketActionSchema>;
+
+// Immutable evidence lives separately so the opportunity stays bounded.
+export const AmsMarketActivitySchema = z
+  .object({
+    accountId: AmsId,
+    opportunityId: AmsId,
+    opportunityRevision: z.number().int().positive(),
+    carrier: AmsText,
+    action: AmsMarketActionSchema,
+    packet: z
+      .object({
+        name: AmsText,
+        sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        sourceRevision: z.number().int().positive(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+export const AmsMarketSubmissionSchema = z
+  .object({
+    id: AmsId,
+    carrier: AmsText,
+    status: z.enum(["planned", "submitted", "quoted", "declined", "withdrawn"]),
+    submittedOn: AmsDate.nullable().default(null),
+    tracking: z
+      .object({
+        activityId: AmsId,
+        followUpOn: AmsDate.nullable(),
+        lastContactOn: AmsDate,
+      })
+      .strict()
+      .optional(),
+    reference: optionalText,
+    premiumCents: AmsCents.nullable().default(null),
+    terms: z.string().trim().max(2000).default(""),
+  })
+  .strict()
+  .superRefine((market, ctx) => {
+    if ((market.status === "planned") !== (market.submittedOn === null))
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Record a submission date only for markets already approached.",
+      });
+    if (market.status === "quoted" && market.premiumCents === null)
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter the premium for each quote.",
+      });
+    if (
+      ["planned", "submitted", "declined"].includes(market.status) &&
+      market.premiumCents !== null
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Record premiums on quotes only.",
+      });
+  });
+
+export function availableMarketActions(
+  status: z.infer<typeof AmsMarketSubmissionSchema>["status"],
+): AmsMarketAction["type"][] {
+  switch (status) {
+    case "planned":
+      return ["submission"];
+    case "submitted":
+      return ["schedule", "follow_up", "quoted", "declined", "withdrawn"];
+    case "quoted":
+      return ["quoted", "withdrawn"];
+    default:
+      return [];
+  }
+}
+
+export const AmsSubmissionRequirementSchema = z
+  .object({
+    id: AmsId,
+    label: AmsText,
+    marketId: reference,
+    dueDate: AmsDate.nullable().default(null),
+    status: z
+      .enum(["needed", "requested", "received", "waived"])
+      .default("needed"),
+    note: optionalText,
+  })
+  .strict()
+  .refine((item) => item.status !== "waived" || item.note.length > 0, {
+    message: "Explain why the requirement is waived.",
+  });
+
+export const AmsSubmissionPreparationSchema = z
+  .object({
+    effectiveDate: AmsDate.nullable().default(null),
+    operations: note,
+    answerKeys: z.array(AmsId).max(60).default([]),
+    requirements: z.array(AmsSubmissionRequirementSchema).max(40).default([]),
+  })
+  .strict();
+export type AmsSubmissionPreparation = z.infer<
+  typeof AmsSubmissionPreparationSchema
+>;
+
+export function outstandingRequirements(
+  preparation?: AmsSubmissionPreparation,
+  marketId?: string | null,
+) {
+  return (preparation?.requirements || []).filter(
+    (item) =>
+      (!marketId || !item.marketId || item.marketId === marketId) &&
+      (item.status === "needed" || item.status === "requested"),
+  );
+}
+
+const submissionVersion = z.string().regex(/^[a-f0-9]{64}$/);
+export const AmsSubmissionReviewSchema = z
+  .object({
+    expectedVersion: submissionVersion,
+    selection: z.discriminatedUnion("type", [
+      z
+        .object({
+          type: z.literal("form"),
+          templateId: AmsId,
+          templateVersion: submissionVersion,
+        })
+        .strict(),
+      z
+        .object({
+          type: z.literal("application"),
+          marketId: AmsId.nullable(),
+          documentIds: z.array(AmsId).max(30),
+        })
+        .strict(),
+      z
+        .object({
+          type: z.literal("comparison"),
+          includeCurrentPremium: z.boolean(),
+          options: z
+            .array(
+              z
+                .object({
+                  marketId: AmsId,
+                  terms: z.string().trim().min(1).max(2000),
+                })
+                .strict(),
+            )
+            .min(1)
+            .max(30),
+        })
+        .strict(),
+    ]),
+  })
+  .strict();
+export type AmsSubmissionReview = z.infer<typeof AmsSubmissionReviewSchema>;
+export const AmsPrepareSubmissionSchema = AmsSubmissionReviewSchema.extend({
+  commandId: z.string().uuid(),
+  reviewHash: submissionVersion,
+  reviewed: z.literal(true),
+});
+export interface AmsSubmissionPreview {
+  type: "application" | "comparison" | "form";
+  formTitle?: string;
+  agency: string;
+  contact: string;
+  applicant: string;
+  line: string;
+  year: number;
+  market: string;
+  sections: { heading: string; fields: { label: string; value: string }[] }[];
+  attachments: { name: string; bytes: number }[];
+  options: { carrier: string; premiumCents: number; terms: string }[];
+  currentPremiumCents: number | null;
+  notice: string;
+}
+export interface AmsSubmissionReviewResult {
+  formPdf?: string;
+  preview: AmsSubmissionPreview;
+  reviewHash: string;
+}
+
+const bindingText = z.string().trim().min(1).max(2000);
+const bindingStamp = z
+  .object({
+    by: AmsId,
+    at: z.string().datetime(),
+  })
+  .strict();
+const selection = {
+  marketId: AmsId,
+  chosenBy: AmsText,
+  decisionOn: AmsDate,
+  authorization: AmsText,
+  effectiveDate: AmsDate,
+  expirationDate: AmsDate,
+};
+const condition = z
+  .object({
+    id: AmsId,
+    label: AmsText,
+    dueDate: AmsDate,
+    dueBefore: z.enum(["request", "issue"]),
+    status: z.enum(["open", "satisfied", "waived"]),
+    evidence: z.string().trim().max(500),
+  })
+  .strict()
+  .refine(
+    (row) => (row.status === "open" ? !row.evidence : !!row.evidence),
+    "Give the evidence or waiver reason for each resolved condition.",
+  );
+const plan = {
+  reviewOn: AmsDate.nullable().default(null),
+  recipient: z.string().trim().max(500),
+  instructions: z.string().trim().max(2000),
+  conditions: z
+    .array(condition)
+    .max(30)
+    .refine(
+      (rows) => new Set(rows.map((r) => r.id)).size === rows.length,
+      "Give each condition a unique ID.",
+    ),
+};
+const externalStep = {
+  occurredOn: AmsDate,
+  reference: AmsText,
+  followUpOn: AmsDate,
+};
+const confirmationDetails = {
+  ...externalStep,
+  assessment: z.discriminatedUnion("status", [
+    z.object({ status: z.literal("matches") }).strict(),
+    z.object({ status: z.literal("review"), details: bindingText }).strict(),
+  ]),
+};
+export const AmsBindingActionSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("select"),
+      ...selection,
+      confirmed: z.literal(true),
+      proposal: z.discriminatedUnion("source", [
+        z
+          .object({ source: z.literal("comparison"), documentId: AmsId })
+          .strict(),
+        z
+          .object({
+            source: z.literal("external"),
+            reference: AmsText,
+            terms: bindingText,
+          })
+          .strict(),
+      ]),
+    })
+    .strict(),
+  z.object({ type: z.literal("plan"), ...plan }).strict(),
+  z
+    .object({
+      type: z.literal("request"),
+      ...externalStep,
+      confirmed: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("confirm"),
+      ...confirmationDetails,
+      confirmed: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("reconcile"),
+      policyId: AmsId,
+      policyVersion: submissionVersion,
+      reviewed: z.literal(true),
+      review: bindingText,
+      resolution: z.string().trim().max(2000),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("stop"),
+      reason: bindingText,
+      reference: optionalText,
+      confirmed: z.literal(true),
+    })
+    .strict(),
+]);
+export type AmsBindingAction = z.infer<typeof AmsBindingActionSchema>;
+
+// Only the number and transaction position are read from the supported AL3
+// layout. Everything else is an explicit transcription from the original.
+export const AmsDownloadFactsSchema = z
+  .object({
+    carrier: optionalText,
+    line: optionalText,
+    effectiveDate: AmsDate.nullable(),
+    expirationDate: AmsDate.nullable(),
+    premiumCents: AmsCents.nullable(),
+    taxCents: AmsCents.nullable(),
+    feeCents: AmsCents.nullable(),
+    coverage: z.enum(["unchecked", "matches", "different"]),
+  })
+  .strict();
+export type AmsDownloadFacts = z.infer<typeof AmsDownloadFactsSchema>;
+const downloadSource = {
+  sha256: submissionVersion,
+  message: z.number().int().min(1).max(250),
+  transaction: z.number().int().min(1).max(250),
+};
+const downloadDecision = {
+  policyId: AmsId,
+  policyVersion: submissionVersion,
+  status: z.enum(["held", "cleared", "released"]),
+  followUpOn: AmsDate.nullable(),
+};
+export const AmsDownloadReviewInputSchema = z
+  .object({
+    ...downloadSource,
+    ...downloadDecision,
+    kind: z.enum(["renewal", "new_business"]),
+    facts: AmsDownloadFactsSchema,
+    review: bindingText,
+    resolution: z.string().trim().max(2000),
+    reviewed: z.literal(true),
+  })
+  .strict();
+export type AmsDownloadReviewInput = z.infer<
+  typeof AmsDownloadReviewInputSchema
+>;
+const downloadReview = AmsDownloadReviewInputSchema.extend({
+  accountId: AmsId,
+  opportunityId: AmsId,
+  opportunityVersion: submissionVersion,
+  policyRevision: z.number().int().positive(),
+  policyStatus: z.enum(["draft", "active"]),
+  quoteRevision: z.number().int().positive(),
+  number: AmsText,
+  differences: z.array(AmsText).max(20),
+});
+// The shared proposal exposes just the outcome and the term it applies to.
+// Original file references and the comparison stay with the managers.
+const downloadLink = bindingStamp.extend({
+  ...downloadDecision,
+  reviewId: AmsId,
+  policyRevision: z.number().int().positive(),
+  policyStatus: z.enum(["draft", "active"]),
+});
+
+const binding = z
+  .object({
+    ...selection,
+    ...plan,
+    download: downloadLink.optional(),
+    selected: bindingStamp,
+    quoteRevision: z.number().int().positive(),
+    applicant: AmsText,
+    line: AmsText,
+    carrier: AmsText,
+    premiumCents: AmsCents,
+    quoteReference: optionalText,
+    terms: bindingText,
+    proposalReference: AmsText,
+    comparison: z
+      .object({
+        documentId: AmsId,
+        sha256: submissionVersion,
+        sourceRevision: z.number().int().positive(),
+      })
+      .strict()
+      .optional(),
+    request: bindingStamp
+      .extend({ ...externalStep, text: z.string().max(8000) })
+      .optional(),
+    confirmation: bindingStamp.extend(confirmationDetails).optional(),
+    stopped: bindingStamp
+      .extend({ reason: bindingText, reference: optionalText })
+      .optional(),
+    reconciliation: bindingStamp
+      .extend({
+        policyId: AmsId,
+        policyVersion: submissionVersion,
+        policyRevision: z.number().int().positive(),
+        number: AmsText,
+        carrier: AmsText,
+        line: AmsText,
+        premiumCents: AmsCents,
+        taxCents: AmsCents,
+        feeCents: AmsCents,
+        effectiveDate: AmsDate,
+        expirationDate: AmsDate,
+        review: bindingText,
+        resolution: z.string().trim().max(2000),
+      })
+      .optional(),
+  })
+  .strict();
+export type AmsBinding = z.infer<typeof binding>;
+export * from "./binding.js";
+export * from "./download-review.js";
+
+// A renewal uses the existing submission, comparison and binding records.
+// The expiring term is distinct from the issued term linked at a win.
+export const AMS_RENEWAL_ITEMS = {
+  renewal_exposures: "Updated exposures and operations",
+  renewal_losses: "Loss runs and claims review",
+} as const;
+export const isRenewalItem = (id: string) =>
+  Object.hasOwn(AMS_RENEWAL_ITEMS, id);
+const renewalSource = bindingStamp.extend({
+  caseId: AmsId,
+  policyId: AmsId,
+  policyVersion: submissionVersion,
+  policyRevision: z.number().int().positive(),
+  lossDocumentId: reference,
+});
+const renewalPlacement = z
+  .object({
+    policyId: AmsId,
+    opportunityId: AmsId,
+    draftId: reference,
+  })
+  .strict();
+
+const renewalItem = z
+  .object({
+    status: z.enum(["needed", "requested", "received", "waived"]),
+    note: optionalText,
+    dueDate: AmsDate.nullable().default(null),
+  })
+  .strict()
+  .superRefine((item, ctx) => {
+    if (item.status !== "needed" && !item.note)
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter the request, evidence or waiver reference.",
+      });
+    if (
+      (item.status === "needed" || item.status === "requested") &&
+      !item.dueDate
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Give each outstanding item a due date.",
+      });
+  });
+const renewalTerm = { policyId: AmsId, policyVersion: submissionVersion };
+export const AmsRenewalMarketingSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("start"),
+      ...renewalTerm,
+      producerId: AmsId,
+      dueDate: AmsDate,
+      markets: z.array(AmsText).max(30),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("review"),
+      ...renewalTerm,
+      opportunityVersion: submissionVersion,
+      exposures: renewalItem,
+      losses: renewalItem,
+      lossDocumentId: reference,
+      reviewed: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("draft"),
+      ...renewalTerm,
+      opportunityVersion: submissionVersion,
+      number: AmsText,
+      billing: z.enum(["agency", "direct"]),
+      reviewed: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("finish"),
+      reviewed: z.literal(true),
+      terms: z
+        .array(
+          z
+            .object({
+              policyId: AmsId,
+              opportunityVersion: submissionVersion,
+              replacementVersion: submissionVersion.nullable(),
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(100),
+    })
+    .strict(),
+]);
+export type AmsRenewalMarketing = z.infer<typeof AmsRenewalMarketingSchema>;
+export const isRenewalClosed = (stage: string) =>
+  ["renewed", "lost", "partial"].includes(stage);
+
+export const AmsOpportunitySchema = z
+  .object({
+    renewal: renewalSource.optional(),
+    accountId: AmsId,
+    title: AmsText,
+    line: AmsText,
+    targetYear: z.number().int().min(1900).max(9999),
+    producerId: AmsId,
+    source: optionalText,
+    currentCarrier: optionalText,
+    currentPremiumCents: AmsCents.nullable().default(null),
+    expirationDate: AmsDate.nullable().default(null),
+    stage: z
+      .enum([...AMS_OPEN_OPPORTUNITY_STAGES, "won", "lost"])
+      .default("received"),
+    requestedCoverage: note,
+    missingInfo: note,
+    notes: note,
+    documentIds: z.array(AmsId).max(30).default([]),
+    formSubmissionId: reference,
+    previousOpportunityId: reference,
+    preparation: AmsSubmissionPreparationSchema.optional(),
+    applicationDrafts: z
+      .array(applicationDraft)
+      .max(20)
+      .refine(
+        (rows) => new Set(rows.map((r) => r.templateId)).size === rows.length,
+        "Keep one draft for each form edition.",
+      )
+      .optional(),
+    binding: binding.optional(),
+    markets: z.array(AmsMarketSubmissionSchema).max(30).default([]),
+    policyId: reference,
+    outcomeReason: z.string().trim().max(2000).default(""),
+    closedAt: z.string().datetime().nullable().default(null),
+    followUpTaskId: reference,
+    followUp: AmsOpportunityFollowUpSchema.nullable().default(null),
+  })
+  .strict()
+  .superRefine((opportunity, ctx) => {
+    const { stage, markets } = opportunity;
+    const prep = opportunity.preparation;
+    if (prep) {
+      if (
+        new Set(prep.requirements.map((r) => r.id)).size !==
+          prep.requirements.length ||
+        new Set(prep.answerKeys).size !== prep.answerKeys.length
+      )
+        ctx.addIssue({
+          code: "custom",
+          message: "Select each requirement and intake answer once.",
+        });
+      if (
+        prep.requirements.some(
+          (r) => r.marketId && !markets.some((m) => m.id === r.marketId),
+        )
+      )
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Reassign outstanding requirements before removing a market.",
+        });
+      if (prep.answerKeys.length && !opportunity.formSubmissionId)
+        ctx.addIssue({
+          code: "custom",
+          message: "Link a filed intake before selecting answers.",
+        });
+    }
+    if (new Set(markets.map((m) => m.id)).size !== markets.length)
+      ctx.addIssue({
+        code: "custom",
+        message: "Give each market submission a unique identity.",
+      });
+    if (stage === "submitted" && !markets.some((m) => m.submittedOn))
+      ctx.addIssue({
+        code: "custom",
+        message: "Record at least one submission first.",
+      });
+    if (
+      ["quoted", "presented"].includes(stage) &&
+      !markets.some((m) => m.status === "quoted")
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Add a current quote before recording this stage.",
+      });
+  });
+
 export const AmsRenewalSchema = z
   .object({
+    marketing: z.array(renewalPlacement).min(1).max(100).optional(),
     accountId: AmsId,
     title: AmsText,
     policyIds: z.array(AmsId).min(1).max(100),
@@ -373,6 +1081,7 @@ export const AmsRenewalSchema = z
         "proposal",
         "waiting",
         "renewed",
+        "partial",
         "lost",
       ])
       .default("review"),
@@ -451,8 +1160,7 @@ export const AmsCorrespondenceSchema = z
     messageId: z.string().max(1000).default(""),
     body: z.string().max(20_000),
     bodyTruncated: z.boolean(),
-    source: z.enum(["eml_upload", "relay_mailbox", "gmail", "microsoft365"]),
-    sourceLeadId: reference,
+    source: z.enum(["eml_upload", "gmail", "microsoft365"]),
     sourceMessageId: z.string().min(1).max(2048).nullable().default(null),
     sourceConnectionId: reference,
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -506,8 +1214,180 @@ export const AmsNoteSchema = z
     occurredAt: z.string().datetime(),
   })
   .strict();
+// Service work belongs to the issued term. External events must be recorded
+// separately from plans, and through the dedicated commands below.
+const serviceAssignment = {
+  ownerId: AmsId,
+  dueDate: AmsDate,
+};
+const requestDetails = {
+  requestedBy: AmsText,
+  receivedOn: AmsDate,
+  effectiveDate: AmsDate,
+  reference: AmsText,
+};
+const serviceLink = z
+  .object({ id: AmsId, version: submissionVersion })
+  .strict();
+const serviceEvidence = {
+  occurredOn: AmsDate,
+  reference: AmsText,
+};
+const serviceHandOff = {
+  ...serviceEvidence,
+  recipient: AmsText,
+  method: z.enum(["email", "portal", "mail", "in_person", "other"]),
+};
+const serviceCopy = z.discriminatedUnion("source", [
+  z
+    .object({
+      source: z.literal("document"),
+      documentId: AmsId,
+      sha256: submissionVersion,
+    })
+    .strict(),
+  z.object({ source: z.literal("external"), reference: AmsText }).strict(),
+]);
+const serviceProof = {
+  ...serviceEvidence,
+  confirmed: z.literal(true),
+};
+export const AmsPolicyServiceSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("delivery"),
+      ...serviceAssignment,
+      previous: serviceLink.optional(),
+      prerequisites: z.array(serviceLink).max(10).default([]),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("requirement"),
+      ...serviceAssignment,
+      title: AmsText,
+      details: note,
+      blocks: serviceLink.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("endorsement"),
+      ...serviceAssignment,
+      ...requestDetails,
+      change: bindingText,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("renewal"),
+      ...serviceAssignment,
+      nextAction: AmsText,
+      notes: note,
+    })
+    .strict(),
+]);
+export const AmsServiceProgressSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("followUp"),
+      ...serviceAssignment,
+      status: z.enum(["open", "in_progress", "waiting"]),
+      nextAction: AmsText,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("submit"),
+      ...serviceHandOff,
+      confirmed: z.literal(true),
+      followUpOn: AmsDate,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("deliver"),
+      ...serviceHandOff,
+      confirmed: z.literal(true),
+      copy: serviceCopy,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("resolve"),
+      ...serviceProof,
+      outcome: z.enum([
+        "satisfied",
+        "waived",
+        "declined",
+        "withdrawn",
+        "not_required",
+      ]),
+      explanation: bindingText,
+    })
+    .strict(),
+]);
+export const AmsServiceUpdateSchema = z
+  .object({
+    policyVersion: submissionVersion,
+    event: AmsServiceProgressSchema,
+  })
+  .strict();
+export const AmsLinkedEndorsementSchema = AmsEndorsementChangeSchema.extend({
+  serviceRequest: serviceLink
+    .extend({
+      reviewed: z.literal(true),
+      discrepancy: optionalText,
+    })
+    .optional(),
+});
+const postBind = z
+  .object({
+    kind: z.enum(["delivery", "requirement", "endorsement"]),
+    openedRevision: z.number().int().positive(),
+    nextAction: AmsText,
+    previousId: AmsId.optional(),
+    blockingIds: z.array(AmsId).max(50).optional(),
+    blocksId: AmsId.optional(),
+    request: z.object(requestDetails).strict().optional(),
+    submitted: bindingStamp.extend(serviceHandOff).optional(),
+    issuance: bindingStamp
+      .extend({
+        reference: AmsText,
+        effectiveDate: AmsDate,
+        premiumDeltaCents: AmsSignedCents,
+        discrepancy: optionalText,
+        scheduledId: AmsId.optional(),
+        appliedRevision: z.number().int().positive().optional(),
+      })
+      .optional(),
+    closure: bindingStamp
+      .extend({
+        ...serviceEvidence,
+        policyRevision: z.number().int().positive(),
+        policyVersion: submissionVersion,
+        outcome: z.enum([
+          "delivered",
+          "satisfied",
+          "waived",
+          "declined",
+          "withdrawn",
+          "not_required",
+        ]),
+        recipient: AmsText.optional(),
+        method: serviceHandOff.method.optional(),
+        copy: serviceCopy.optional(),
+      })
+      .optional(),
+  })
+  .strict();
+export type AmsPostBind = z.infer<typeof postBind>;
+export type AmsPolicyService = z.infer<typeof AmsPolicyServiceSchema>;
+export type AmsServiceProgress = z.infer<typeof AmsServiceProgressSchema>;
+
 export const AmsServiceSchema = z
   .object({
+    postBind: postBind.optional(),
     accountId: AmsId,
     policyId: reference,
     type: z.enum([
@@ -554,6 +1434,27 @@ export const AmsClaimSchema = z
   .strict();
 export const AmsDocumentSchema = z
   .object({
+    submissionOutput: z
+      .object({
+        opportunityId: AmsId,
+        sourceRevision: z.number().int().positive(),
+        type: z.enum(["application", "comparison", "form"]),
+        form: applicationOrigin.optional(),
+        comparison: z
+          .object({
+            applicant: AmsText,
+            options: z
+              .array(z.object({ marketId: AmsId, terms: bindingText }).strict())
+              .max(30),
+          })
+          .strict()
+          .optional(),
+        marketIds: z.array(AmsId).max(30),
+        attachmentIds: z.array(AmsId).max(30),
+        reviewHash: submissionVersion,
+      })
+      .strict()
+      .optional(),
     accountId: AmsId,
     policyId: reference,
     name: AmsText,
@@ -900,6 +1801,11 @@ export const AMS_KINDS = [
   "exposures",
   "policies",
   "policychanges",
+  "opportunities",
+  "carrierwork",
+  "carrierchanges",
+  "downloadreviews",
+  "marketactivities",
   "renewals",
   "tasks",
   "notes",
@@ -911,6 +1817,7 @@ export const AMS_KINDS = [
   "certificates",
   "certificateholders",
   "certificatetemplates",
+  "applicationtemplates",
   "invoices",
   "payments",
   "commissions",
@@ -929,6 +1836,11 @@ export const AMS_DATA_SCHEMAS = {
   exposures: AmsExposureSchema,
   policies: AmsPolicySchema,
   policychanges: AmsPolicyChangeSchema,
+  opportunities: AmsOpportunitySchema,
+  carrierwork: carrierWork,
+  carrierchanges: carrierBatch,
+  downloadreviews: downloadReview,
+  marketactivities: AmsMarketActivitySchema,
   renewals: AmsRenewalSchema,
   tasks: AmsTaskSchema,
   notes: AmsNoteSchema,
@@ -940,6 +1852,7 @@ export const AMS_DATA_SCHEMAS = {
   certificates: AmsCertificateSchema,
   certificateholders: AmsCertificateHolderSchema,
   certificatetemplates: AmsCertificateTemplateSchema,
+  applicationtemplates: applicationTemplate,
   invoices: AmsInvoiceSchema,
   payments: AmsPaymentSchema,
   commissions: AmsCommissionSchema,
@@ -1013,6 +1926,8 @@ export const AmsCommandSchema = z
       "account.consolidate",
       "account.undoConsolidation",
       "policy.issue",
+      "policy.service",
+      "service.progress",
       "policy.endorse",
       "policy.cancel",
       "policy.reinstate",
@@ -1022,7 +1937,17 @@ export const AmsCommandSchema = z
       "policyChange.review",
       "policyChange.withdraw",
       "policy.withdrawNonrenewal",
+      "opportunity.prepare",
+      "opportunity.market",
+      "carrier.assign",
+      "carrier.respond",
+      "carrier.reconcile",
+      "opportunity.download",
+      "opportunity.binding",
+      "opportunity.close",
+      "opportunity.reschedule",
       "renewal.close",
+      "renewal.market",
       "task.followUp",
       "reminder.deliver",
       "reminder.dismiss",
@@ -1038,6 +1963,7 @@ export const AmsCommandSchema = z
       "certificate.deliver",
       "certificate.reissue",
       "template.revoke",
+      "template.approve",
       "invoice.post",
       "invoice.void",
       "payment.record",
@@ -1088,8 +2014,14 @@ export const AMS_FINANCIAL_KINDS: readonly AmsKind[] = [
   "statements",
 ];
 export function amsCanWrite(role: AmsRole, kind: AmsKind) {
+  if (kind === "downloadreviews" || kind === "carrierchanges" || kind === "carrierwork") return false;
   // Agency setup, approved templates and what the agency publishes to the public.
-  if (kind === "workspace" || kind === "certificatetemplates" || kind === "forms")
+  if (
+    kind === "workspace" ||
+    kind === "certificatetemplates" ||
+    kind === "applicationtemplates" ||
+    kind === "forms"
+  )
     return ["admin", "manager"].includes(role);
   // Everyone on the team, viewers included, can suggest and support ideas.
   if (kind === "suggestions") return true;
@@ -1104,6 +2036,8 @@ export function amsCanWrite(role: AmsRole, kind: AmsKind) {
   );
 }
 export function amsCanRead(role: AmsRole, kind: AmsKind) {
+  if (kind === "downloadreviews" || kind === "carrierchanges" || kind === "carrierwork")
+    return role === "admin" || role === "manager";
   return (
     !AMS_FINANCIAL_KINDS.includes(kind) ||
     ["admin", "manager", "accountant"].includes(role)
@@ -1128,6 +2062,12 @@ export const AmsChatPostSchema = z
     body: z.string().trim().min(1).max(4000),
   })
   .strict();
+export const AmsChatReactionSchema = z.object({
+  sequence: z.number().int().positive().safe(),
+  emoji: z.enum(["👍", "❤️", "😂", "🎉", "😊", "👋", "🙌", "🙏", "✅", "👀", "💡", "🚀"]),
+  active: z.boolean(),
+}).strict();
+
 export const AmsChatReadSchema = z
   .object({ sequence: z.number().int().min(0).safe() })
   .strict();
@@ -1139,12 +2079,15 @@ export const AmsChatPulseSchema = z
   .strict();
 export const AmsChatHistorySchema = z
   .object({
+    sinceReaction: z.coerce.number().int().min(0).safe().optional(),
     after: z.coerce.number().int().min(0).safe().optional(),
     before: z.coerce.number().int().min(1).safe().optional(),
     limit: z.coerce.number().int().min(1).max(100).default(50),
   })
   .strict();
 export interface AmsChatMessage {
+  reactions?: Record<string, string[]>;
+  reactionRevision?: number;
   id: string;
   authorId: string;
   body: string;
@@ -1165,6 +2108,7 @@ export interface AmsChatPulse {
   threads: AmsChatThread[];
 }
 export interface AmsChatHistory {
+  changed?: AmsChatMessage[];
   messages: AmsChatMessage[];
   /** The reader's own read marker for this thread. */
   read: number;

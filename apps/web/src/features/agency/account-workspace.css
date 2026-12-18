@@ -1,60 +1,7 @@
-/* Relay account workspace: shared brand tokens, compact working surfaces. */
-.agency-app[data-brand="relay"] {
-  --agency-green: var(--color-accent-ink);
-  --agency-soft: var(--color-accent-soft);
-  --agency-line: var(--color-border);
-  background: var(--color-bg);
-}
-.agency-app[data-brand="relay"] .agency-sidebar {
-  background: var(--color-bg);
-}
-.agency-app[data-brand="relay"] .agency-sidebar nav button {
-  color: var(--color-ink-muted);
-}
-.agency-app[data-brand="relay"] .agency-sidebar nav button:hover {
-  background: var(--color-surface-subtle);
-}
-.agency-app[data-brand="relay"] .agency-sidebar nav button[aria-current] {
-  background: var(--color-accent-soft);
-  color: var(--color-accent-ink);
-}
-.agency-app[data-brand="relay"] .agency-sidebar nav button em {
-  background: var(--color-surface);
-  color: var(--color-ink-muted);
-}
-.agency-app[data-brand="relay"] .agency-button.primary,
 .account-note-composer .agency-button.primary {
   background: var(--color-accent);
   border-color: var(--color-accent);
   color: var(--color-ink);
-}
-.agency-app[data-brand="relay"] .agency-button.primary:hover {
-  background: var(--color-accent-hover);
-}
-.agency-app[data-brand="relay"] .agency-topbar {
-  background: var(--color-bg);
-}
-.agency-app[data-brand="relay"] small {
-  color: var(--color-ink-muted);
-}
-.agency-app[data-brand="relay"] .agency-topbar > div > span,
-.agency-app[data-brand="relay"] .agency-overline,
-.agency-app[data-brand="relay"] .agency-page-header p,
-.agency-app[data-brand="relay"] .agency-tabs button,
-.agency-app[data-brand="relay"] .agency-table-count,
-.agency-app[data-brand="relay"] th,
-.agency-app[data-brand="relay"] .agency-badge {
-  color: var(--color-ink-muted);
-}
-.agency-app[data-brand="relay"] .agency-badge.green {
-  color: #216346;
-}
-.agency-app[data-brand="relay"] .agency-badge.amber {
-  color: var(--color-accent-ink);
-}
-.agency-app[data-brand="relay"] .agency-tabs button[aria-current] {
-  color: var(--color-accent-ink);
-  border-color: var(--color-accent-ink);
 }
 .agency-topbar .account-breadcrumb {
   color: var(--color-ink-muted);
@@ -1009,16 +956,6 @@
   border-radius: 6px;
   font: inherit;
 }
-@media (min-width: 1200px) {
-  .agency-app[data-brand="relay"] .agency-sidebar {
-    width: 212px;
-    padding: 22px 12px 15px;
-  }
-  .agency-app[data-brand="relay"] .agency-sidebar nav button {
-    gap: 10px;
-    padding-inline: 10px;
-  }
-}
 @media (max-width: 1270px) {
   .account-layout {
     grid-template-columns: minmax(0, 1fr) 270px;
@@ -1193,59 +1130,6 @@
     flex-wrap: wrap;
   }
 }
-
-.agency-app[data-brand="relay"] .agency-record-link {
-  color: var(--color-ink);
-}
-.agency-app[data-brand="relay"] .agency-sidebar nav button {
-  font-size: 13px;
-}
-.agency-app[data-brand="relay"] .agency-save-message {
-  position: fixed;
-  z-index: 45;
-  bottom: 18px;
-  left: max(16px, calc(50% - 220px));
-  max-width: calc(100vw - 32px);
-  margin: 0;
-  background: var(--color-ink);
-  color: var(--color-ink-inverse);
-  box-shadow: 0 4px 20px #1a1a2e20;
-}
-
-.agency-dialog[data-brand="relay"] {
-  --agency-line: var(--color-border);
-}
-.agency-dialog[data-brand="relay"] .agency-button.primary {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: var(--color-ink);
-}
-.agency-dialog[data-brand="relay"] .agency-field input,
-.agency-dialog[data-brand="relay"] .agency-field select,
-.agency-dialog[data-brand="relay"] .agency-field textarea {
-  border-color: var(--color-border);
-  color: var(--color-ink);
-}
-.agency-dialog[data-brand="relay"] .agency-field > label,
-.agency-dialog[data-brand="relay"] .agency-field > span {
-  color: var(--color-ink-muted);
-}
-.agency-dialog[data-brand="relay"] .agency-detail-body dt {
-  color: var(--color-ink-muted);
-}
-.agency-dialog[data-brand="relay"] .agency-detail-body dd {
-  color: var(--color-ink);
-}
-.agency-dialog[data-brand="relay"] .agency-statement-review p,
-.agency-dialog[data-brand="relay"] .agency-badge {
-  color: var(--color-ink-muted);
-}
-.agency-dialog[data-brand="relay"] .agency-match-controls p {
-  color: var(--color-accent-ink) !important;
-}
-.agency-dialog[data-brand="relay"] .agency-statement-review small {
-  color: #216346;
-}
 .agency-policy-history {
   padding: 16px 20px;
   border-block: 1px solid var(--color-border);
@@ -1273,31 +1157,21 @@
 .agency-policy-history dd {
   margin-bottom: 8px;
 }
-.account-relay-note {
+.account-detail-note {
   padding: 12px 16px;
   color: var(--color-ink-muted);
   font-size: 12px;
   line-height: 1.6;
 }
-.account-relay-note svg {
+.account-detail-note svg {
   display: inline;
   vertical-align: middle;
 }
-.account-relay-note a {
+.account-detail-note a {
   color: var(--color-accent-ink);
   text-decoration: underline;
 }
-.account-relay-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 16px;
-  font-size: 12px;
-  color: var(--color-ink-muted);
-}
-.account-relay-list article {
+.account-detail-list article {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1306,72 +1180,27 @@
   border-top: 1px solid var(--color-border);
   font-size: 13px;
 }
-.account-relay-list article > div {
+.account-detail-list article > div {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.account-relay-list article p {
+.account-detail-list article p {
   color: var(--color-ink-muted);
   font-size: 12px;
   margin-top: 5px;
 }
-.account-relay-actions {
-  display: flex;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.account-relay-conversation {
-  padding: 0 20px 24px;
-  font-size: 13px;
-}
-.account-relay-conversation .account-relay-controls,
-.account-relay-conversation .account-relay-note {
-  padding-inline: 0;
-}
-.account-relay-message {
-  border-top: 1px solid var(--color-border);
-  padding-block: 15px;
-}
-.account-relay-message summary {
-  cursor: pointer;
-  overflow-wrap: anywhere;
-}
-.account-relay-message summary span {
-  display: block;
-  margin-top: 5px;
-  font-size: 12px;
-  color: var(--color-ink-muted);
-}
-.account-relay-message > p {
-  margin-top: 12px;
-  color: var(--color-ink-muted);
-  overflow-wrap: anywhere;
-}
-.account-relay-message-body {
+.account-detail-message-body {
   margin-top: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.65;
 }
 @media (max-width: 700px) {
-  .account-relay-list article {
+  .account-detail-list article {
     align-items: flex-start;
     flex-direction: column;
   }
-  .account-relay-controls {
-    align-items: flex-start;
-  }
 }
-
-.agency-app[data-brand="relay"] .agency-top-role,
-.agency-app[data-brand="relay"] .agency-workspace-footer {
-  color: var(--color-ink-muted);
-}
-.agency-app[data-brand="relay"] .agency-search input {
-  color: var(--color-ink);
-}
-.agency-app[data-brand="relay"] .agency-search input::placeholder,
 .account-note-composer textarea::placeholder {
   color: var(--color-ink-muted);
   opacity: 1;
@@ -1797,14 +1626,14 @@
 .agency-follow-up > .account-section-heading {
   padding: 0 0 12px;
 }
-.agency-follow-up > .account-relay-note {
+.agency-follow-up > .account-detail-note {
   margin: 0;
   padding: 0;
 }
 .agency-email-detail {
   padding: 0 20px 18px;
 }
-.agency-email-detail .account-relay-note {
+.agency-email-detail .account-detail-note {
   padding: 0;
   margin: 16px 0 0;
 }

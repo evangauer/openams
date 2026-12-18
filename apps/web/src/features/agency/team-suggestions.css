@@ -31,7 +31,7 @@
 }
 .agency-team-layout {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
@@ -95,56 +95,6 @@
   white-space: nowrap;
 }
 
-.agency-role-guide {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.agency-role-guide article {
-  padding: 12px 14px;
-  border: 1px solid var(--agency-line);
-  border-radius: 9px;
-  background: #fbfcfa;
-}
-.agency-role-guide article[data-highlight] {
-  border-color: #9fbf8f;
-  background: #f4f9f1;
-}
-.agency-role-guide strong {
-  font-size: 13px;
-}
-.agency-role-guide p {
-  margin: 2px 0 8px;
-  font-size: 12px;
-  color: #546158;
-}
-.agency-role-guide ul {
-  list-style: none;
-  margin: 0 0 8px;
-  padding: 0;
-  display: grid;
-  gap: 3px;
-}
-.agency-role-guide li {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: #2f5a3f;
-}
-.agency-role-guide li[data-cannot] {
-  color: #7c6a5d;
-}
-.agency-role-guide small {
-  font-size: 11px;
-  color: #7c8a77;
-}
-
-@media (max-width: 900px) {
-  .agency-team-layout {
-    grid-template-columns: 1fr;
-  }
-}
 @media (max-width: 640px) {
   .agency-team-stats {
     grid-template-columns: 1fr;

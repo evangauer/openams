@@ -5,7 +5,6 @@
 export const AGENCY_THEMES = [
   { id: "openams", label: "Current" },
   { id: "portal", label: "Broker portal" },
-  { id: "relay", label: "Relay" },
   // Broker portal layout in the OpenAMS brand palette (themes/brand.css).
   { id: "brand", label: "OpenAMS" },
 ] as const;

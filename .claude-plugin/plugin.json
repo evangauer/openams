@@ -1,0 +1,13 @@
+{
+  "name": "openams",
+  "version": "0.1.0",
+  "description": "Skills for working with OpenAMS, the open-source agency management system: check legacy CSV exports locally before import, connect an assistant with an access key in supervised stages, follow the self-hosting runbook, and build connected app pages.",
+  "author": {
+    "name": "OpenAMS"
+  },
+  "homepage": "https://github.com/evangauer/openams",
+  "repository": "https://github.com/evangauer/openams",
+  "license": "AGPL-3.0-only",
+  "keywords": ["openams", "insurance", "agency-management", "csv-import", "mcp", "self-hosting"],
+  "skills": "./skills/"
+}

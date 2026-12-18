@@ -1,11 +1,7 @@
 import { withUploadCapacity } from "@/lib/server/upload-admission";
 import { NextResponse } from "next/server";
 import { clientAddressHeaders } from "@/lib/server/client-address";
-import {
-  amsContext,
-  amsPublicDemo,
-  localAmsEnabled,
-} from "@/lib/server/ams-context";
+import { amsAuthorization, amsContext, amsPublicDemo, localAmsEnabled } from "@/lib/server/ams-context";
 import { mutationOriginAllowed } from "@/lib/request-origin";
 import { portalHosted } from "@/lib/server/portal-context";
 
@@ -14,10 +10,10 @@ export const dynamic = "force-dynamic";
 const id = "[A-Za-z0-9_-]{1,128}";
 const chatThread = `chat/(team|direct/${id})`;
 const readPath = new RegExp(
-  `^(certificate-templates/${id}/content|certificates/${id}/email-draft|session|audit|export|records/${id}(/${id}(/revisions/[1-9][0-9]*)?)?|documents/${id}/content|${chatThread}/messages|mailboxes|mailboxes/messages|mailboxes/messages/${id}(/original)?|mailboxes/${id}/events|form-submissions/${id}/files/[a-z][a-z0-9_]{0,39}|forms/address)$`,
+  `^(access-keys|carrier-work|carrier-files(/${id}/(content|preview|changes))?|(certificate|application)-templates/${id}/content|certificates/${id}/email-draft|session|audit|export|records/${id}(/${id}(/revisions/[1-9][0-9]*)?)?|documents/${id}/content|${chatThread}/messages|mailboxes|mailboxes/messages|mailboxes/messages/${id}(/original)?|mailboxes/${id}/events|form-submissions/${id}/files/[a-z][a-z0-9_]{0,39}|forms/address)$`,
 );
 const writePath = new RegExp(
-  `^(certificate-templates|certificates/${id}/prepare|commands|import/(validate|apply)|accounts/${id}/(documents|emails)|correspondence/file|reminders/process|demo/start|chat/pulse|${chatThread}/(messages|read)|mailboxes/connect|mailboxes/authorize/(gmail|microsoft365)|mailboxes/${id}/(folders|select-folder|sync|disconnect|reset)|mailboxes/messages/${id}/(file|dismiss|retry)|forms/${id}/publish|forms/address)$`,
+  `^(access-keys(/${id}/revoke)?|carrier-files(/(key|revoke|${id}/(review|preview)))?|(certificate|application)-templates|certificates/${id}/prepare|opportunities/${id}/(review|prepare)|commands|import/(validate|apply)|accounts/${id}/(documents|emails)|reminders/process|demo/start|chat/pulse|${chatThread}/(messages|read|reactions)|mailboxes/connect|mailboxes/authorize/(gmail|microsoft365)|mailboxes/${id}/(folders|select-folder|sync|disconnect|reset)|mailboxes/messages/${id}/(file|dismiss|retry)|forms/${id}/publish|forms/address)$`,
 );
 async function proxy(
   request: Request,
@@ -48,14 +44,13 @@ async function proxy(
   const ctx = await amsContext(request);
   if (!ctx.ok) return ctx.response;
   const headers = new Headers({
-    Authorization: `Bearer ${ctx.token}`,
+    ...amsAuthorization(ctx, request),
     Accept: "application/json",
     ...clientAddressHeaders(request),
   });
   let body: Uint8Array | undefined;
   if (request.method === "POST") {
-    const binary =
-      path.startsWith("accounts/") || path === "certificate-templates";
+    const binary = path === "carrier-files" || path.startsWith("accounts/") || path === "certificate-templates" || path === "application-templates";
     // The public demo keeps no visitor files: its disk is shared scratch space.
     if (binary && amsPublicDemo())
       return NextResponse.json(
@@ -87,7 +82,7 @@ async function proxy(
       const check = await fetch(`${ctx.url}/ams/upload-check`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${ctx.token}`,
+          ...amsAuthorization(ctx, request),
           Accept: "application/json",
           ...clientAddressHeaders(request),
         },

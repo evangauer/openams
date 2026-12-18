@@ -40,6 +40,7 @@ import {
   accountDuplicateCandidates,
   sameAccount,
 } from "./account-identity-model";
+import { originalsForTerm } from "./servicing-model";
 import { Choice, Picker, initialsOf, type PickerOption } from "./picker";
 
 export interface EditIntent {
@@ -48,6 +49,7 @@ export interface EditIntent {
   action?: AmsCommand["action"];
   accountId?: string;
   initial?: Record<string, unknown>;
+  servicing?: AmsRecord<"services">;
 }
 type Values = Record<string, unknown>;
 
@@ -78,7 +80,10 @@ function starting(intent: EditIntent): Values {
     if (intent.action === "certificate.issue" && d?.documentId)
       return { documentId: d.documentId };
     if (intent.action === "policy.endorse" && d)
-      return { coverages: d.coverages || [] };
+      return {
+        coverages: d.coverages || [],
+        effectiveDate: intent.servicing?.data.postBind?.request?.effectiveDate,
+      };
     return intent.action === "policy.renew" && d
       ? {
           number: d.number,
@@ -186,7 +191,6 @@ export function AgencyEditor({
   close,
   saved,
   openAccount,
-  brand = "relay",
 }: {
   intent: EditIntent;
   book: Book;
@@ -195,7 +199,6 @@ export function AgencyEditor({
   saved: (records: AmsRecord[]) => void;
   /** Leaves the dialog for an account: a search match, or one just created. */
   openAccount?: (id: string) => void;
-  brand?: "relay" | "openams";
 }) {
   const action = intent.action || (intent.record ? "update" : "create");
   const scopedAccount = book.accounts?.find(
@@ -293,6 +296,11 @@ export function AgencyEditor({
   }, [lookup]);
   const [current, setCurrent] = useState(intent.record);
   const [reason, setReason] = useState("");
+  const [reviewedRequest, setReviewedRequest] = useState(false);
+  const [discrepancy, setDiscrepancy] = useState("");
+  const linkedRequest = intent.servicing?.data.postBind?.request;
+  const changedDate =
+    linkedRequest && linkedRequest.effectiveDate !== values.effectiveDate;
   const [replaceCoverages, setReplaceCoverages] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
@@ -347,6 +355,10 @@ export function AgencyEditor({
   );
 
   function setField(key: string, value: unknown) {
+    if (linkedRequest) {
+      setReviewedRequest(false);
+      if (key === "effectiveDate") setDiscrepancy("");
+    }
     touched.current.add(key);
     setValues((previous) => {
       const next: Values = { ...previous, [key]: value };
@@ -407,6 +419,14 @@ export function AgencyEditor({
     // a snapshot that could replace coverage details when applied later.
     if (action === "policy.endorse" && !replaceCoverages)
       delete data.coverages;
+    if (action === "policy.endorse" && intent.servicing) {
+      data.serviceRequest = {
+        id: intent.servicing.id,
+        version: intent.servicing.version,
+        reviewed: reviewedRequest,
+        discrepancy: changedDate ? discrepancy : "",
+      };
+    }
     if (!lifecycle && !upload) {
       const parsed = AMS_DATA_SCHEMAS[intent.kind].safeParse(data);
       if (!parsed.success) {
@@ -497,6 +517,8 @@ export function AgencyEditor({
         `records/${current.kind}/${current.id}`,
       );
       setCurrent(result.record);
+      setReviewedRequest(false);
+      setDiscrepancy("");
       setValues(
         defaults(
           specs,
@@ -534,7 +556,14 @@ export function AgencyEditor({
         }
         value={values[spec.key]}
         set={(value) => setField(spec.key, value)}
-        book={book}
+        book={
+          linkedRequest && current && spec.key === "sourceDocumentId"
+            ? {
+                ...book,
+                documents: originalsForTerm(book, current.id, "endorsement"),
+              }
+            : book
+        }
         session={session}
         accountId={accountId || undefined}
         quickDates={action === "create"}
@@ -547,7 +576,10 @@ export function AgencyEditor({
             <input
               type="checkbox"
               checked={replaceCoverages}
-              onChange={(event) => setReplaceCoverages(event.target.checked)}
+              onChange={(event) => {
+                setReviewedRequest(false);
+                setReplaceCoverages(event.target.checked);
+              }}
             />{" "}
             Update recorded coverages
           </label>
@@ -570,7 +602,7 @@ export function AgencyEditor({
     >
       <DialogContent
         className="agency-dialog"
-        data-brand={brand}
+        data-brand="openams"
         showClose={!busy && !uncertain}
       >
         <DialogHeader>
@@ -601,6 +633,20 @@ export function AgencyEditor({
         ) : (
           <form onSubmit={submit} ref={form}>
             <fieldset disabled={busy || uncertain} className="agency-form-grid">
+              {linkedRequest && (
+                <div className="agency-span sr-callout">
+                  <strong>
+                    Requested for {dateLabel(linkedRequest.effectiveDate)} ·{" "}
+                    {linkedRequest.requestedBy}
+                  </strong>
+                  <p>{intent.servicing?.data.description}</p>
+                  <p>
+                    Check the carrier document first. Saving records a policy
+                    change or schedules it for its effective date. Delivery is
+                    tracked separately.
+                  </p>
+                </div>
+              )}
               {intent.kind === "certificates" && !lifecycle && (
                 <label className="agency-field agency-span">
                   <span>Related certificate service request</span>
@@ -744,6 +790,37 @@ export function AgencyEditor({
                       setFile(event.target.files?.[0] || null)
                     }
                   />
+                </label>
+              )}
+              {changedDate && (
+                <label className="agency-field agency-span">
+                  <span>How was the different effective date resolved?</span>
+                  <input
+                    name="discrepancy"
+                    required
+                    maxLength={500}
+                    value={discrepancy}
+                    onChange={(e) => {
+                      setDiscrepancy(e.target.value);
+                      setReviewedRequest(false);
+                    }}
+                  />
+                </label>
+              )}
+              {linkedRequest && (
+                <label
+                  className="sr-check agency-span"
+                  key={String(values.effectiveDate)}
+                >
+                  <input
+                    type="checkbox"
+                    name="reviewedRequest"
+                    required
+                    checked={reviewedRequest}
+                    onChange={(e) => setReviewedRequest(e.target.checked)}
+                  />
+                  I checked the issued endorsement against the client’s
+                  instructions and resolved any differences.
                 </label>
               )}
               {lifecycle && (

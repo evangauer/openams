@@ -24,10 +24,10 @@ export async function POST(request: Request) {
       redirect: "error",
       signal: AbortSignal.timeout(280_000),
     });
-    return new Response(upstream.body, {
-      status: upstream.status,
-      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
-    });
+    const headers = new Headers({ "Content-Type": "application/json", "Cache-Control": "no-store" });
+    const retry = upstream.headers.get("retry-after");
+    if (retry) headers.set("Retry-After", retry);
+    return new Response(upstream.body, { status: upstream.status, headers });
   } catch {
     return NextResponse.json({ message: "Reminder run unavailable." }, { status: 503 });
   }

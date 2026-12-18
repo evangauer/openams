@@ -6,6 +6,7 @@ import {
   AmsChatPostSchema,
   AmsChatPulseSchema,
   AmsChatReadSchema,
+  AmsChatReactionSchema,
   AmsId,
   amsChatDirectThread,
   type AmsActor,
@@ -22,6 +23,8 @@ import { parseAms } from "./service.js";
  * "direct:<a>:<b>" with the two member ids sorted, so both people share one thread.
  */
 export interface AmsChatStore {
+  react(tenant: string, conversation: string, sequence: number, user: string, emoji: string, active: boolean): Promise<AmsChatMessage>;
+  changed(tenant: string, conversation: string, since: number): Promise<AmsChatMessage[]>;
   /** Record that a member has OpenAMS open in front of them. */
   touch(tenantId: string, userId: string, at: string): Promise<void>;
   /** Member id to the last time they were seen. */
@@ -77,12 +80,24 @@ export const directConversation = (a: string, b: string) =>
 
 type Row = Record<string, unknown>;
 const message = (row: Row): AmsChatMessage => ({
+  ...(row.reaction_rev ? { reactions: JSON.parse(String(row.reactions)), reactionRevision: Number(row.reaction_rev) } : {}),
   id: String(row.id),
   authorId: String(row.author),
   body: String(row.body),
   createdAt: String(row.created_at),
   sequence: Number(row.seq),
 });
+
+export function updateReaction(saved: AmsChatMessage, user: string, emoji: string, active: boolean) {
+  const reactions = { ...saved.reactions };
+  const users = new Set(reactions[emoji]);
+  if (users.has(user) === active) return null;
+  if (active) users.add(user);
+  else users.delete(user);
+  if (users.size) reactions[emoji] = [...users];
+  else delete reactions[emoji];
+  return reactions;
+}
 
 /** Runs work on a shared SQLite connection, between (never inside) its transactions. */
 export interface SqliteExclusive {
@@ -102,6 +117,30 @@ export class SqliteAmsChat implements AmsChatStore {
         CREATE INDEX IF NOT EXISTS ams_chat_thread ON ams_chat_messages(tenant,conversation,seq);
         CREATE TABLE IF NOT EXISTS ams_chat_reads(tenant TEXT NOT NULL,user_id TEXT NOT NULL,conversation TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(tenant,user_id,conversation));
         CREATE TABLE IF NOT EXISTS ams_chat_presence(tenant TEXT NOT NULL,user_id TEXT NOT NULL,seen_at TEXT NOT NULL,PRIMARY KEY(tenant,user_id));`);
+      const columns = db.prepare("PRAGMA table_info(ams_chat_messages)").all().map(row => row.name);
+      if (!columns.includes("reactions")) db.exec("ALTER TABLE ams_chat_messages ADD COLUMN reactions TEXT");
+      if (!columns.includes("reaction_rev")) db.exec("ALTER TABLE ams_chat_messages ADD COLUMN reaction_rev INTEGER DEFAULT 0");
+      db.exec("CREATE INDEX IF NOT EXISTS ams_chat_reactions ON ams_chat_messages(tenant,conversation,reaction_rev)");
+    });
+  }
+  changed(tenant: string, conversation: string, since: number) {
+    return this.run(db => db.prepare("SELECT * FROM ams_chat_messages WHERE tenant=? AND conversation=? AND reaction_rev>? ORDER BY reaction_rev LIMIT 100").all(tenant, conversation, since).map(message));
+  }
+  react(tenant: string, conversation: string, sequence: number, user: string, emoji: string, active: boolean) {
+    return this.run(db => {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const row = db.prepare("SELECT * FROM ams_chat_messages WHERE tenant=? AND conversation=? AND seq=?").get(tenant, conversation, sequence);
+        if (!row) throw new AmsError(404, "not_found", "Message not found.");
+        const saved = message(row);
+        const reactions = updateReaction(saved, user, emoji, active);
+        const updated = reactions ? message(db.prepare("UPDATE ams_chat_messages SET reactions=?, reaction_rev=(SELECT COALESCE(MAX(reaction_rev),0)+1 FROM ams_chat_messages WHERE tenant=? AND conversation=?) WHERE seq=? RETURNING *").get(JSON.stringify(reactions), tenant, conversation, sequence)!) : saved;
+        db.exec("COMMIT");
+        return updated;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     });
   }
   private run<T>(work: (db: DatabaseSync) => T) {
@@ -397,6 +436,7 @@ export function mountChatRoutes(
         const key = await conversation(request, actor, false);
         const page = parseAms(AmsChatHistorySchema, request.query);
         response.json({
+          changed: page.sinceReaction === undefined ? undefined : await chat.changed(actor.tenantId, key, page.sinceReaction),
           messages: await chat.messages(actor.tenantId, key, page),
           read: await chat.readMarker(actor.tenantId, key, actor.userId),
         } satisfies AmsChatHistory);
@@ -416,6 +456,14 @@ export function mountChatRoutes(
         // Your own message is read by definition.
         await chat.markRead(actor.tenantId, key, actor.userId, saved.sequence);
         response.json(saved);
+      }),
+    );
+    router.post(
+      `${path}/reactions`,
+      handle(async (request, response, actor) => {
+        const key = await conversation(request, actor, true);
+        const { sequence, emoji, active } = parseAms(AmsChatReactionSchema, request.body);
+        response.json(await chat.react(actor.tenantId, key, sequence, actor.userId, emoji, active));
       }),
     );
     router.post(

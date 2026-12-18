@@ -124,6 +124,11 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
     more(f("exposureIds", "Covered exposures", "exposures")),
     moreNotes,
   ],
+  carrierwork: [], // Created and closed by carrier reconciliation.
+  carrierchanges: [], // Only reconciled against the verified carrier file.
+  downloadreviews: [], // Managers review the verified original in Carrier files.
+  marketactivities: [], // Recorded through the opportunity workflow.
+  opportunities: [], // Dedicated editor with market submissions and outcomes.
   renewals: [
     account,
     f("title", "Renewal name", "text", true),
@@ -220,6 +225,7 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
   correspondence: [],
   documents: [],
   certificatetemplates: [],
+  applicationtemplates: [],
   certificateholders: [
     f("name", "Holder name", "text", true),
     f("address", "Address", "address"),
@@ -397,6 +403,8 @@ export const actionFields: Record<string, FieldSpec[]> = {
   ],
 };
 export const actionLabels: Record<string, string> = {
+  "accessKey.create": "Created an access key",
+  "accessKey.revoke": "Revoked an access key",
   "account.startWorkflow": "Start workflow",
   "account.bulkAssign": "Assign account team",
   "account.consolidate": "Consolidate accounts",
@@ -408,11 +416,21 @@ export const actionLabels: Record<string, string> = {
   "policy.withdrawNonrenewal": "Withdraw nonrenewal notice",
   "commission.adjust": "Create linked adjustment",
   "journal.reverseCommission": "Reverse commission receipt",
+  "policy.service": "Start policy servicing",
+  "service.progress": "Record service activity",
   "policy.issue": "Record issued policy",
   "policy.endorse": "Record endorsement",
   "policy.cancel": "Record cancellation",
   "policy.reinstate": "Record reinstatement",
   "policy.renew": "Create next term",
+  "template.approve": "Approved application template",
+  "opportunity.download": "Review carrier download",
+  "opportunity.binding": "Record proposal or binding review",
+  "opportunity.market": "Record market activity",
+  "opportunity.prepare": "Prepare opportunity document",
+  "opportunity.close": "Close opportunity",
+  "opportunity.reschedule": "Change opportunity follow-up",
+  "renewal.market": "Renewal marketing",
   "renewal.close": "Close renewal",
   "task.complete": "Complete task",
   "task.reopen": "Reopen task",

@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { DM_Sans, Instrument_Sans, Plus_Jakarta_Sans } from "next/font/google";
+import { DM_Sans, DM_Serif_Display, Instrument_Sans, Plus_Jakarta_Sans } from "next/font/google";
 import { themeBootData, themeBootScript } from "@/features/agency/appearance-bootstrap";
 import { AUTH_TENANT_META, runtimeAuthTenantId } from "@/lib/auth-tenant";
 import { SMS_SIGNIN_META, runtimeSmsSignin } from "@/lib/auth-methods";
+import { WORKSPACE_ROBOTS_METADATA } from "@/lib/robots";
 import "./globals.css";
 
 // Typefaces for the design takes under review: Plus Jakarta Sans (broker portal),
-// DM Sans (Relay) and Instrument Sans (the OpenAMS brand). All SIL Open Font License.
+// DM Sans and Instrument Sans (the OpenAMS brand). All SIL Open Font License.
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
   variable: "--font-jakarta",
@@ -18,6 +19,14 @@ const dmSans = DM_Sans({
   variable: "--font-dm-sans",
   display: "swap",
 });
+// Optional connected-app wordmarks. Do not preload on ordinary workspace pages.
+const serifDisplay = DM_Serif_Display({
+  weight: "400",
+  subsets: ["latin"],
+  variable: "--font-serif-display",
+  display: "swap",
+  preload: false,
+});
 const instrument = Instrument_Sans({
   subsets: ["latin"],
   variable: "--font-instrument",
@@ -27,6 +36,7 @@ const instrument = Instrument_Sans({
 export const metadata: Metadata = {
   title: "OpenAMS",
   description: "Open-source agency management for independent insurance agencies.",
+  robots: WORKSPACE_ROBOTS_METADATA,
 };
 
 export default async function RootLayout({
@@ -42,7 +52,7 @@ export default async function RootLayout({
   return (
     <html
       lang="en"
-      className={`${jakarta.variable} ${dmSans.variable} ${instrument.variable}`}
+      className={`${jakarta.variable} ${dmSans.variable} ${serifDisplay.variable} ${instrument.variable}`}
       data-theme="brand"
       suppressHydrationWarning
     >

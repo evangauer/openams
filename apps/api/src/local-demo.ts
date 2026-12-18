@@ -339,6 +339,89 @@ export class LocalAmsDemo {
       accountId: accounts.get(account)!,
       ...(line ? { policyId: policies.get(`${account}:${line}`)! } : {}),
     });
+    const prospect = {
+      ...on("northside-brewing"),
+      producerId: memberId("admin"),
+      source: "Website form",
+      targetYear: Number(calendarDays(date, 60).slice(0, 4)),
+      expirationDate: calendarDays(date, 60),
+    };
+    await create("work:brewery-liability", "opportunities", {
+      ...prospect,
+      title: "Taproom expansion",
+      line: "Liquor liability",
+      stage: "quoted",
+      currentPremiumCents: 420000,
+      requestedCoverage: "Include off-site tastings and special events.",
+      preparation: {
+        effectiveDate: prospect.expirationDate,
+        operations:
+          "Taproom with weekly tastings and six off-site events each year.",
+        requirements: [
+          { id: "events", label: "Event schedule", status: "received" },
+        ],
+      },
+      markets: [
+        {
+          id: "first",
+          carrier: DEMO_CARRIERS.lakeshore,
+          status: "quoted",
+          submittedOn: calendarDays(date, -5),
+          premiumCents: 395000,
+          terms: "$1M per occurrence. Off-site events excluded.",
+        },
+        {
+          id: "second",
+          carrier: DEMO_CARRIERS.summit,
+          status: "quoted",
+          submittedOn: calendarDays(date, -4),
+          premiumCents: 445000,
+          terms: "$1M per occurrence. Includes scheduled tastings.",
+        },
+      ],
+    });
+    await create("work:brewery-recall", "opportunities", {
+      ...prospect,
+      title: "Distribution to retailers",
+      line: "Product recall",
+      stage: "gathering",
+      preparation: {
+        requirements: [
+          {
+            id: "volume",
+            label: "Annual production",
+            status: "requested",
+            dueDate: calendarDays(date, 3),
+          },
+          { id: "territory", label: "Distribution territory" },
+        ],
+      },
+    });
+    const fleet = await create("work:contractor-auto", "opportunities", {
+      ...on("kessler-electric"),
+      title: "Service fleet",
+      line: "Commercial auto",
+      producerId: memberId("manager"),
+      source: "Referral",
+      targetYear: Number(calendarDays(date, 42).slice(0, 4)),
+      expirationDate: calendarDays(date, 42),
+      stage: "submitted",
+      markets: [
+        {
+          id: "first",
+          carrier: DEMO_CARRIERS.northwoods,
+          status: "submitted",
+          submittedOn: calendarDays(date, -3),
+        },
+      ],
+    });
+    await run(
+      "work:contractor-auto:follow-up",
+      "opportunities",
+      "opportunity.market",
+      { type: "schedule", marketId: "first", followUpOn: date },
+      fleet,
+    );
     for (const [index, task] of DEMO_WORK.tasks.entries()) {
       const created = await create(`work:task:${index}`, "tasks", {
         ...on(task.account, task.line),

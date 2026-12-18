@@ -38,7 +38,12 @@ export interface AmsTransaction {
   receipt(id: string): Promise<AmsReceipt | null>;
   saveReceipt(id: string, value: AmsReceipt): void;
   nextSequence(): Promise<number>;
+  keyOwner(key: string): Promise<string | null>;
   unique(key: string, recordId: string): Promise<void>;
+  releaseDraftDownload(
+    key: `carrier-download:${string}`,
+    policyId: string,
+  ): Promise<void>;
   audit(value: AmsAudit): void;
 }
 export interface AmsRepository {

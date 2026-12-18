@@ -470,7 +470,7 @@ async function seedPortalSelfService(
     const id = fixtureId(`template:${tenantId}`);
     const storageKey = `ams-documents/${tenantId}/templates/${id}/${sha256}`;
     await files.put(storageKey, bytes, "application/pdf");
-    const registered = await service.registerCertificateTemplate(actor, {
+    const registered = await service.registerPdfTemplate(actor, {
       id,
       action: "create",
       kind: "certificatetemplates",

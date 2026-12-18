@@ -422,3 +422,88 @@ html[data-theme] .team-chat-composer textarea:focus-visible {
   outline: none;
   box-shadow: none;
 }
+
+.team-chat-composer textarea {
+  min-width: 0;
+}
+.team-chat-emojis {
+  position: relative;
+}
+.team-chat-emojis button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+.team-chat-emojis button:hover,
+.team-chat-emojis button[aria-expanded="true"] {
+  background: var(--portal-band);
+}
+.team-chat-emoji-options {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  padding: 5px;
+  border: 1px solid var(--portal-line-strong);
+  border-radius: 12px;
+  background: white;
+  font-size: 20px;
+}
+
+.team-chat-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+}
+.team-chat-reaction, .team-chat-add-reaction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 2px 8px;
+  min-height: 26px;
+  border: 1px solid var(--portal-line-strong);
+  border-radius: 14px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.team-chat-add-reaction {
+  border-color: transparent;
+  color: var(--portal-icon);
+}
+.team-chat-reactions button:hover,
+.team-chat-reactions button[aria-pressed="true"],
+.team-chat-add-reaction[aria-expanded="true"] {
+  background: var(--portal-tint-1);
+  color: var(--portal-navy);
+  border-color: var(--portal-navy);
+}
+.team-chat-reaction-picker {
+  flex-basis: 100%;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 32px));
+  padding: 4px;
+  border: 1px solid var(--portal-line-strong);
+  border-radius: 10px;
+  max-width: 202px;
+}
+.team-chat-reaction-picker button {
+  background: transparent;
+  border-radius: 6px;
+  min-height: 32px;
+  font-size: 18px;
+}
+@media (hover: hover) {
+  .team-chat-message:not(:hover):not(:focus-within) .team-chat-add-reaction {
+    opacity: 0;
+  }
+}

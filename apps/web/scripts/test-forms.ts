@@ -117,11 +117,11 @@ for (const path of ["/", "/f", "/f/", "/f/a/b/c", "/f/a/b/", "/forms", "/api/for
   assert.ok(!isHostedFormPath(path), path);
 assert.ok(contentSecurityPolicy("n", "production").includes("frame-ancestors 'none'"));
 assert.ok(contentSecurityPolicy("n", "production", true).includes("frame-ancestors *"));
-const framed = (path: string) =>
-  proxy(new NextRequest(`https://ams.example.test${path}`)).headers.get("Content-Security-Policy")!;
-assert.ok(framed("/f/auto-quote-abcdefghjk").includes("frame-ancestors *"));
-assert.ok(framed("/").includes("frame-ancestors 'none'"));
-assert.ok(framed("/api/agency/session").includes("frame-ancestors 'none'"));
+const framed = async (path: string) =>
+  (await proxy(new NextRequest(`https://ams.example.test${path}`))).headers.get("Content-Security-Policy")!;
+assert.ok((await framed("/f/auto-quote-abcdefghjk")).includes("frame-ancestors *"));
+assert.ok((await framed("/")).includes("frame-ancestors 'none'"));
+assert.ok((await framed("/api/agency/session")).includes("frame-ancestors 'none'"));
 // The X-Frame-Options rule in next.config.ts skips exactly the same pages.
 const { default: nextConfig } = await import("../next.config");
 const headerRules = await nextConfig.headers!();

@@ -26,8 +26,10 @@
 >   [launch checklist](docs/firebase.md#launch-checklist) before you store real
 >   client data.
 >
-> Not supported yet: agency-bill accounting, carrier downloads, ACORD forms, a
-> public API and webhooks, and self-hosting on Docker Compose with PostgreSQL.
+> The [carrier file inbox](docs/carrier-files.md) accepts completed exports for manual review.
+> [Access keys](docs/access-keys.md) let an AI assistant read records and do everyday data entry.
+> Direct carrier downloads, automatic policy updates from files, agency-bill accounting, a bundled ACORD catalog, a
+> versioned REST API and webhooks, and self-hosting on Docker Compose with PostgreSQL are still planned.
 > The [roadmap](ROADMAP.md) separates what exists from what is planned.
 
 <p>
@@ -49,13 +51,7 @@ is built to be:
 - **Simple to use.** A new CSR should be productive in their first day, not after weeks of training.
 - **Open.** Licensed under AGPLv3. Read the code, run it yourself and keep a full copy of your data.
 - **Low cost.** Self-hosting has no license fee. [OpenAMS Cloud](https://openams.com/pricing) is the hosted version run by the maintainers, for agencies that don't want to run servers.
-- **Built to connect.** It will have a documented API and webhooks, so carriers, raters and AI tools can work with your book without a partner program.
-
-## Works with Relay
-
-OpenAMS is the system of record. [Relay](https://relayins.com) is an optional AI
-layer from the same team. It handles quoting, email filing and an assistant on top
-of your accounts. OpenAMS works fully without Relay, and connections stay opt-in.
+- **Built to connect.** An AI assistant can work in your book today with an [access key](docs/access-keys.md). A documented REST API and webhooks are planned, so carriers and raters can connect without a partner program.
 
 ## Try it locally
 
@@ -75,14 +71,69 @@ npm run dev
 Open http://127.0.0.1:4500 and choose **Explore demo agency** to look around a
 fictional agency with accounts, policies, renewals and tasks already in it. You can
 also continue as a local test role (admin, member, accountant or viewer) to work in an
-empty agency. To try an import, open **Import agency records**. For each record type, **Fictional
+empty agency. To try an import, continue as admin and open **Settings → Import agency records**. For each record type, **Fictional
 sample** downloads a sample CSV (a made-up book of 8 accounts, 12 policies, contacts,
 notes and tasks). Choose that file as the CSV file, then **Validate without importing**
 to see a dry run before anything is saved.
 
+For a CSV with different headers, review the suggested field for each column.
+Choose which columns to ignore. The browser sends only the mapped rows when you
+validate. Keep the same source name across batches. Import accounts first, then
+policy terms, then dependent records. Imported terms start as drafts.
+
+To check a whole mapped book on your computer, compare the files with counts and
+base premium from the source system. Try these totals from the fictional sample:
+
+```sh
+npm run check:import -- --dir apps/web/public/samples --expect-accounts 8 --expect-policies 12 --expect-premium 131315.00
+```
+
+The checker uses an empty in-memory database. It cannot see existing records in
+your workspace. The workspace dry run reports matching terms with different
+premiums as errors. Review those differences before importing. See the
+[CSV preparation guide](skills/migrate-book/SKILL.md) for formats and batch splitting.
+
 Records and uploaded files persist in `~/.openams/local` (set
 `AMS_LOCAL_DIRECTORY` to use another folder). Both servers bind to 127.0.0.1 only.
 Nothing is sent to carriers, mailboxes or payment providers.
+
+[Opportunities and market submissions](docs/opportunities.md) track each line of
+new business from intake through outcomes and follow-up. Track outstanding items,
+prepare a separate packet for each market and compare selected quotes in a client
+PDF. Use **Market follow-ups** to record activity, link the packet used and set
+the next review date. **Proposal to bind** tracks the client’s choice, conditions,
+request and written confirmation through review of the issued policy.
+[Post-bind servicing](docs/opportunities.md#service-an-issued-policy) connects
+the issued term to delivery, outstanding requirements, endorsement requests and
+renewal preparation. **My day** shows each person their due reviews.
+In the fictional demo, open **Tools → Opportunities → Taproom expansion →
+Prepare submission** to try it. Nothing is sent automatically.
+
+[Renewal marketing](docs/opportunities.md#market-a-renewal) starts in **Renewals**
+or on a serviced policy. Review exposures and loss runs, compare the incumbent
+and other markets against the expiring premium, then track each line through an
+issued replacement or a documented loss. A single case can have both outcomes.
+
+[Download reconciliation](docs/carrier-files.md#reconcile-an-issuance-download)
+connects a stored carrier transaction to a confirmed new-business proposal or
+renewal. Managers can compare terms, place discrepancies on hold and record
+a resolution before staff record issuance. Only the policy number and position
+come from the supported AL3 layout. Staff verify terms against the original.
+
+[Endorsement and cancellation reconciliation](docs/carrier-files.md#reconcile-endorsements-and-cancellations)
+checks selected change files against recorded events. Managers can review
+premium differences, scheduled changes, reinstatements and duplicates in
+one queue. Policy changes remain separate servicing actions.
+
+[Download exceptions](docs/carrier-files.md#manage-download-exceptions)
+brings unresolved changes and issuance holds into one daily queue. OpenAMS
+assigns policy checks to eligible staff. Managers see overdue work and staff
+replies, then resolve each item in its original review.
+
+[Application form preparation](docs/application-forms.md) fills compatible,
+agency-supplied PDFs using mappings approved for each edition. Producers can
+save answers, review the filled PDF and include it in a market packet. OpenAMS
+distributes no licensed ACORD forms.
 
 Optional [Incoming mail](docs/mailboxes.md) supports read-only Gmail and Microsoft
 365 connections with a shared review and filing queue. Provider credentials and
@@ -94,6 +145,7 @@ submissions waiting to be filed.
 
 ```sh
 npm run check    # release hygiene, typecheck, tests and production build
+npm run check:import -- --dir apps/web/public/samples   # offline CSV migration pre-check
 npm run backup -- create ~/.openams/local ~/openams-backup   # local backup
 ```
 
@@ -114,7 +166,15 @@ See [self-hosting options](docs/self-hosting-options.md) for what works today an
 what remains to be implemented for Supabase or Docker Compose with PostgreSQL.
 
 Complete the [launch checklist](docs/firebase.md#launch-checklist) before you store real
-client data.
+client data, and review [security and compliance facts](docs/security-and-compliance.md)
+for what OpenAMS builds in versus what the deployment operator configures.
+
+Coding agents can also load the skills in [`skills/`](skills/) (or install this
+repository as a Claude Code plugin) for offline CSV book preparation that never shows
+rows to the agent (`migrate-book`), connecting an assistant with an
+[access key](docs/access-keys.md#start-here-four-stages) from a read-only first check to
+a person-approved import (`connect-assistant`), supervised deployment (`self-host`) and
+connected-app development (`connected-app`).
 
 ## Project layout
 
@@ -127,7 +187,8 @@ openams/
 │   └── contracts/  # Shared record schemas and permissions (zod)
 ├── brand/          # Logo, colors, type and social assets
 ├── docs/           # Architecture and contributor documentation
-└── scripts/        # Local launcher, backup/restore and release checks
+├── scripts/        # Local launcher, CSV/app/deployment checks and backup/restore
+└── skills/         # Agent skills: CSV migration, assistant setup, self-hosting, connected apps
 ```
 
 See [docs/architecture.md](docs/architecture.md) for how the pieces fit together.

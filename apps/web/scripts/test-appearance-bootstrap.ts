@@ -24,7 +24,7 @@ for (const { id } of AGENCY_SCHEMES) {
   assert.equal(result.values.get("openams.scheme"), id);
 }
 const payload = '</script><script>injected=true</script>";injected=true;//';
-const rejected = boot(`?scheme=${encodeURIComponent(payload)}&theme=relay`, {
+const rejected = boot(`?scheme=${encodeURIComponent(payload)}&theme=unknown`, {
   "openams.scheme": payload, "openams.theme": payload,
 });
 assert.deepEqual(rejected.dataset, { theme: DEFAULT_THEME, scheme: "saffron" });

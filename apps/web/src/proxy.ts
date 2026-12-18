@@ -1,5 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { connectedAppSettings, connectedAppsChange, environmentAppSettings } from "./lib/server/connected-apps";
+import { overviewTour } from "./lib/server/overview-tour";
 import { mailboxCallbackPolicy } from "./lib/mailbox-security";
+import { previewFrameOrigins, type ConnectedApp } from "./lib/connected-apps";
+import { ROBOTS_HEADER } from "./lib/robots";
 
 // Firebase Auth and App Check (reCAPTCHA Enterprise) endpoints, allowed ahead of the
 // sign-in work so the policy doesn't need to change when it lands.
@@ -44,6 +48,7 @@ export function contentSecurityPolicy(
   env = process.env.NODE_ENV,
   /** A hosted form an agency embeds in its own website. It reads no session. */
   embeddable = false,
+  appOrigins: string[] = [],
 ) {
   const dev = env === "development";
   return [
@@ -68,7 +73,7 @@ export function contentSecurityPolicy(
       ...authEmulatorOrigin(dev),
     ].join(" "),
     // The certificate review step previews the prepared PDF in a blob: iframe.
-    ["frame-src 'self' blob:", ...RECAPTCHA_FRAMES].join(" "),
+    ["frame-src 'self' blob:", ...RECAPTCHA_FRAMES, ...appOrigins].join(" "),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -77,18 +82,28 @@ export function contentSecurityPolicy(
   ].join("; ");
 }
 
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname !== "/") return respond(request, []);
+  // Only a list that can change at run time has to be awaited.
+  const settings = connectedAppsChange() ? await connectedAppSettings() : environmentAppSettings();
+  const origins = appOrigins(settings?.apps);
+  const tour = overviewTour();
+  if (tour && !origins.includes(tour.origin)) origins.push(tour.origin);
+  return respond(request, origins);
+}
+
+/** The origins the page may frame: each app, and the public page a locked app's preview shows. */
+export const appOrigins = (apps: Pick<ConnectedApp, "origin" | "preview">[] = []) =>
+  [...new Set([...apps.map(app => app.origin), ...previewFrameOrigins(apps)])];
+
+function respond(request: NextRequest, appOrigins: string[]) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const callback = /^\/api\/mailbox\/callback\/(gmail|microsoft365)$/.test(
     request.nextUrl.pathname,
   );
   const policy = callback
     ? mailboxCallbackPolicy(nonce)
-    : contentSecurityPolicy(
-        nonce,
-        undefined,
-        isHostedFormPath(request.nextUrl.pathname),
-      );
+    : contentSecurityPolicy(nonce, undefined, isHostedFormPath(request.nextUrl.pathname), appOrigins);
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", policy);
@@ -96,18 +111,18 @@ export function proxy(request: NextRequest) {
   response.headers.set("Content-Security-Policy", policy);
   if (callback || request.nextUrl.pathname.startsWith("/portal/"))
     response.headers.set("Referrer-Policy", "no-referrer");
-  // The public demo is a copy of the app with fictional records: not for search results.
-  if (process.env.AMS_PREVIEW === "public")
-    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  // Every deployment is an agency workspace (and its hosted intake links), not for search or AI indexing.
+  response.headers.set("X-Robots-Tag", ROBOTS_HEADER);
   return response;
 }
 
 export const config = {
   matcher: [
     {
-      // Upload route handlers enforce their own origin, session and body limits.
-      // Bypass middleware body cloning before upload admission.
-      source: "/((?!api/portal/(?:[a-z][a-z0-9-]{2,39}/)?documents/?$|api/agency/accounts/[^/]+/(?:documents|emails)/?$|api/agency/certificate-templates/?$|_next/static|_next/image|favicon.ico|icon.svg).*)",
+      // These binary upload routes enforce their own origin, session and body limits.
+      // Running them through the page nonce proxy would clone the body before upload
+      // admission, and buffer and truncate it at 10 MiB.
+      source: "/((?!api/portal/(?:[a-z][a-z0-9-]{2,39}/)?documents/?$|api/agency/accounts/[^/]+/(?:documents|emails)/?$|api/agency/certificate-templates/?$|api/carrier-files$|api/agency/carrier-files$|_next/static|_next/image|favicon.ico|icon.svg).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

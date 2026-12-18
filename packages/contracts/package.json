@@ -9,6 +9,26 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./al3-preview": {
+      "types": "./dist/al3-preview.d.ts",
+      "import": "./dist/al3-preview.js",
+      "default": "./dist/al3-preview.js"
+    },
+    "./connected-app-grant": {
+      "types": "./dist/connected-app-grant.d.ts",
+      "import": "./dist/connected-app-grant.js",
+      "default": "./dist/connected-app-grant.js"
+    },
+    "./connected-apps": {
+      "types": "./dist/connected-apps.d.ts",
+      "import": "./dist/connected-apps.js",
+      "default": "./dist/connected-apps.js"
+    },
+    "./import-csv": {
+      "types": "./dist/import-csv.d.ts",
+      "import": "./dist/import-csv.js",
+      "default": "./dist/import-csv.js"
     }
   },
   "scripts": {

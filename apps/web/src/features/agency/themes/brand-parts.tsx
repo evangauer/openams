@@ -8,15 +8,20 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   Check,
   ChevronRight,
+  GripVertical,
   LayoutGrid,
   MessagesSquare,
   Pin,
   PinOff,
+  Plus,
   RotateCcw,
   Settings,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -26,6 +31,14 @@ import {
   useAgencyTheme,
 } from "../theme";
 import { useTeamChat } from "../team-chat";
+import {
+  DEFAULT_SIDEBAR_VIEWS,
+  arrangeSidebar,
+  layoutFrom,
+  moveInSidebar,
+  parseSidebarLayout,
+  type SidebarLayout,
+} from "../sidebar-layout";
 
 /** Settings → Appearance in the OpenAMS take: pick the agency's color scheme. */
 export function BrandSchemePicker() {
@@ -71,46 +84,171 @@ export function BrandSchemePicker() {
 
 /* ------------------------------------------------------------------ navigation */
 
-type NavItem = { view: string; label: string; icon: LucideIcon };
+/** `app`: a connected app. `position`: where the deployment suggests it sits. */
+export type NavItem = { view: string; label: string; icon: LucideIcon; app?: boolean; position?: number };
 
-/** Always in the sidebar; everything else lives in Tools and can be pinned. */
-const PRIMARY_VIEWS = ["home", "accounts", "renewals", "tasks"];
+const SETTINGS_ITEM: NavItem = { view: "settings", label: "Settings", icon: Settings };
+const SIDEBAR_STORAGE_KEY = "openams.sidebar";
+/** Pins from before a person could arrange the whole sidebar; read until they do. */
 const PIN_STORAGE_KEY = "openams.pins";
-const EMPTY_PINS: string[] = [];
-const pinListeners = new Set<() => void>();
-let pinSnapshot: string[] | null = null;
+type SidebarChoice = { layout: SidebarLayout | null; pins: string[] };
+const NO_CHOICE: SidebarChoice = { layout: null, pins: [] };
+const sidebarListeners = new Set<() => void>();
+let sidebarSnapshot: SidebarChoice | null = null;
 
-function readPins(): string[] {
-  if (pinSnapshot) return pinSnapshot;
+function readSidebarChoice(): SidebarChoice {
+  if (sidebarSnapshot) return sidebarSnapshot;
+  let pins: string[] = [];
+  let layout: SidebarLayout | null = null;
   try {
+    layout = parseSidebarLayout(localStorage.getItem(SIDEBAR_STORAGE_KEY));
     const value: unknown = JSON.parse(localStorage.getItem(PIN_STORAGE_KEY) || "[]");
-    pinSnapshot = Array.isArray(value)
-      ? value.filter((item): item is string => typeof item === "string")
-      : [];
+    if (Array.isArray(value)) pins = value.filter((item): item is string => typeof item === "string");
   } catch {
-    pinSnapshot = [];
+    // The default sidebar applies when browser storage is unavailable.
   }
-  return pinSnapshot;
+  sidebarSnapshot = { layout, pins };
+  return sidebarSnapshot;
 }
 
-function writePins(next: string[]) {
-  pinSnapshot = next;
+function writeSidebarLayout(layout: SidebarLayout | null) {
+  sidebarSnapshot = { layout, pins: layout ? [] : readSidebarChoice().pins };
   try {
-    localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify(next));
+    if (layout) localStorage.setItem(SIDEBAR_STORAGE_KEY, JSON.stringify(layout));
+    else {
+      localStorage.removeItem(SIDEBAR_STORAGE_KEY);
+      localStorage.removeItem(PIN_STORAGE_KEY);
+      sidebarSnapshot = NO_CHOICE;
+    }
   } catch {
-    // Pins still apply until the page reloads.
+    // The arrangement still applies until the page reloads.
   }
-  pinListeners.forEach((listener) => listener());
+  sidebarListeners.forEach((listener) => listener());
 }
 
-function usePins() {
-  return useSyncExternalStore(
+/**
+ * A person's sidebar: the pages and connected apps they can open, split into the ones in
+ * their sidebar (in their order) and the rest, with the ways to change that. Kept on
+ * this device.
+ */
+function useSidebar(items: NavItem[]) {
+  const choice = useSyncExternalStore(
     (listener) => {
-      pinListeners.add(listener);
-      return () => pinListeners.delete(listener);
+      sidebarListeners.add(listener);
+      return () => sidebarListeners.delete(listener);
     },
-    readPins,
-    () => EMPTY_PINS,
+    readSidebarChoice,
+    () => NO_CHOICE,
+  );
+  const entries = [...items, SETTINGS_ITEM];
+  const { shown, rest } = arrangeSidebar(entries, choice.layout, choice.pins);
+  const find = (views: string[]) => views.flatMap((view) => entries.filter((item) => item.view === view));
+  const save = (nextShown: string[]) => {
+    const inSidebar = new Set(nextShown);
+    writeSidebarLayout(layoutFrom(nextShown, entries.map((item) => item.view).filter((view) => !inSidebar.has(view)), choice.layout));
+  };
+  return {
+    entries,
+    shown: find(shown),
+    rest: find(rest),
+    arranged: choice.layout !== null,
+    add: (view: string) => save([...shown.filter((item) => item !== view), view]),
+    remove: (view: string) => save(shown.filter((item) => item !== view)),
+    move: (view: string, to: number) => save(moveInSidebar(shown, view, to)),
+    reset: () => writeSidebarLayout(null),
+  };
+}
+
+/** Settings → Sidebar in the OpenAMS take: a person arranges their own sidebar. */
+export function BrandSidebarSettings({ items }: { items: NavItem[] }) {
+  const theme = useAgencyTheme();
+  const sidebar = useSidebar(items);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+  if (theme !== "brand") return null;
+  const move = (item: NavItem, to: number) => {
+    sidebar.move(item.view, to);
+    setSaid(`${item.label} moved to position ${Math.max(0, Math.min(sidebar.shown.length - 1, to)) + 1}.`);
+  };
+  return (
+    <section className="agency-panel agency-settings brand-sidebar-settings" aria-labelledby="brand-sidebar-title">
+      <h2 id="brand-sidebar-title">Sidebar</h2>
+      <p>
+        Put the pages and apps you use most in your sidebar, in the order you want. The
+        rest stay one click away under Tools. This is your own layout, kept on this device.
+      </p>
+      <div className="brand-sidebar-columns">
+        <div>
+          <h3>In your sidebar</h3>
+          {sidebar.shown.length === 0 && <p className="brand-sidebar-empty">Nothing here. Everything is under Tools.</p>}
+          <ol aria-label="In your sidebar">
+            {sidebar.shown.map((item, index) => (
+              <li
+                key={item.view}
+                draggable
+                data-dragging={dragging === item.view || undefined}
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("text/plain", item.view);
+                  setDragging(item.view);
+                }}
+                onDragEnd={() => setDragging(null)}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const moved = sidebar.shown.find((entry) => entry.view === dragging);
+                  if (moved) move(moved, index);
+                  setDragging(null);
+                }}
+              >
+                <GripVertical size={15} className="brand-sidebar-grip" aria-hidden="true" />
+                <item.icon size={16} aria-hidden="true" />
+                <span>{item.label}</span>
+                {item.app && <em>App</em>}
+                <span className="brand-sidebar-actions">
+                  <button type="button" disabled={index === 0} aria-label={`Move ${item.label} up`} title="Move up" onClick={() => move(item, index - 1)}>
+                    <ArrowUp size={15} />
+                  </button>
+                  <button type="button" disabled={index === sidebar.shown.length - 1} aria-label={`Move ${item.label} down`} title="Move down" onClick={() => move(item, index + 1)}>
+                    <ArrowDown size={15} />
+                  </button>
+                  <button type="button" aria-label={`Remove ${item.label} from your sidebar`} title="Remove from sidebar"
+                    onClick={() => { sidebar.remove(item.view); setSaid(`${item.label} moved to Tools.`); }}>
+                    <X size={15} />
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <div>
+          <h3>Under Tools</h3>
+          {sidebar.rest.length === 0 && <p className="brand-sidebar-empty">Everything is in your sidebar.</p>}
+          <ul aria-label="Under Tools">
+            {sidebar.rest.map((item) => (
+              <li key={item.view}>
+                <item.icon size={16} aria-hidden="true" />
+                <span>{item.label}</span>
+                {item.app && <em>App</em>}
+                <span className="brand-sidebar-actions">
+                  <button type="button" className="brand-sidebar-add" aria-label={`Add ${item.label} to your sidebar`}
+                    onClick={() => { sidebar.add(item.view); setSaid(`${item.label} added to your sidebar.`); }}>
+                    <Plus size={14} /> Add
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      <div className="brand-sidebar-foot">
+        <button type="button" className="agency-button" disabled={!sidebar.arranged}
+          onClick={() => { sidebar.reset(); setSaid("Sidebar reset."); }}>
+          <RotateCcw size={14} /> Reset to the standard sidebar
+        </button>
+        <span role="status" aria-live="polite">{said}</span>
+      </div>
+    </section>
   );
 }
 
@@ -124,9 +262,10 @@ export interface BrandDemoActions {
 }
 
 /**
- * The OpenAMS take's sidebar: My day, Accounts, Renewals and Tasks, then any pinned
- * tools, then a Tools flyout (hover or click) that lists the rest and the demo
- * controls. Each tool can be pinned to the sidebar; pins are kept on this device.
+ * The OpenAMS take's sidebar: the pages and connected apps a person keeps there, in their
+ * order (My day, Accounts, Renewals, Tasks and any connected apps until they change it),
+ * then a Tools flyout (hover or click) with the rest and the demo controls. Anything
+ * can be pinned from Tools; Settings → Sidebar arranges the whole list.
  */
 export function BrandNav({
   items,
@@ -135,13 +274,15 @@ export function BrandNav({
   taskCount,
   demo,
 }: {
+  /** Every page and connected app this person can open. */
   items: NavItem[];
   isCurrent: (view: string) => boolean;
   navigate: (view: string) => void;
   taskCount: number;
   demo: BrandDemoActions | null;
 }) {
-  const pins = usePins();
+  const sidebar = useSidebar(items);
+  const pins = sidebar.shown.map((item) => item.view);
   const chat = useTeamChat();
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(
@@ -156,17 +297,12 @@ export function BrandNav({
   const focusPanel = useRef(false);
   const closeTimer = useRef<number | undefined>(undefined);
 
-  const tools: NavItem[] = [
-    ...items.filter((item) => !PRIMARY_VIEWS.includes(item.view)),
-    { view: "settings", label: "Settings", icon: Settings },
-  ];
-  const primary = PRIMARY_VIEWS.flatMap((view) =>
-    items.filter((item) => item.view === view),
+  // Tools lists everything that isn't a fixture of the standard sidebar, pinned or not,
+  // plus any standard page this person has taken out, so nothing is ever unreachable.
+  const tools = sidebar.entries.filter(
+    (item) => !DEFAULT_SIDEBAR_VIEWS.includes(item.view) || !pins.includes(item.view),
   );
-  const pinned = pins.flatMap((view) => tools.filter((item) => item.view === view));
-  const toolsCurrent = tools.some(
-    (item) => isCurrent(item.view) && !pins.includes(item.view),
-  );
+  const toolsCurrent = sidebar.rest.some((item) => isCurrent(item.view));
 
   function show() {
     window.clearTimeout(closeTimer.current);
@@ -192,7 +328,8 @@ export function BrandNav({
     navigate(view);
   }
   function togglePin(view: string) {
-    writePins(pins.includes(view) ? pins.filter((v) => v !== view) : [...pins, view]);
+    if (pins.includes(view)) sidebar.remove(view);
+    else sidebar.add(view);
   }
 
   useEffect(() => {
@@ -249,6 +386,7 @@ export function BrandNav({
                 type="button"
                 className="brand-tools-item"
                 aria-current={isCurrent(view) ? "page" : undefined}
+      title={label}
                 onClick={() => go(view)}
               >
                 <Icon size={16} />
@@ -322,13 +460,10 @@ export function BrandNav({
     </button>
   );
 
-  return (
-    <nav aria-label="Agency navigation" className="brand-nav">
-      {primary.map(navButton)}
-      {chat && (
-        <button
+  const chatButton = chat && (<button key="chat"
           type="button"
           className="team-chat-nav"
+          title="Team chat"
           aria-expanded={chat.isOpen}
           aria-controls={chat.isOpen ? "team-chat" : undefined}
           aria-label={
@@ -341,13 +476,8 @@ export function BrandNav({
           <MessagesSquare size={17} />
           <span>Team chat</span>
           {chat.unread() > 0 && <em aria-hidden="true">{chat.unread()}</em>}
-        </button>
-      )}
-      {pinned.length > 0 && (
-        <div className="brand-nav-pinned">
-          <span className="brand-nav-label">Pinned</span>
-          {pinned.map((item) => (
-            <div className="brand-nav-pin-row" key={item.view}>
+        </button>);
+  const pinnedButton = (item: NavItem) => (<div className="brand-nav-pin-row" key={item.view}>
               {navButton(item)}
               <button
                 type="button"
@@ -357,11 +487,8 @@ export function BrandNav({
               >
                 <PinOff size={14} />
               </button>
-            </div>
-          ))}
-        </div>
-      )}
-      <div
+            </div>);
+  const toolsButtonGroup = (<div key="tools"
         className="brand-tools"
         ref={toolsArea}
         onMouseEnter={show}
@@ -371,6 +498,7 @@ export function BrandNav({
           type="button"
           ref={toolsButton}
           className="brand-tools-button"
+          title="Tools"
           aria-expanded={open}
           aria-controls="brand-tools-panel"
           aria-current={toolsCurrent ? "page" : undefined}
@@ -385,7 +513,14 @@ export function BrandNav({
           <ChevronRight size={15} className="brand-tools-chevron" />
         </button>
         {open && !floating && toolsPanel}
-      </div>
+      </div>);
+  return (
+    <nav aria-label="Agency navigation" className="brand-nav">
+      {sidebar.shown.map((item) =>
+        DEFAULT_SIDEBAR_VIEWS.includes(item.view) ? navButton(item) : pinnedButton(item),
+      )}
+      {chatButton}
+      {toolsButtonGroup}
       {open && floating && createPortal(toolsPanel, document.body)}
     </nav>
   );

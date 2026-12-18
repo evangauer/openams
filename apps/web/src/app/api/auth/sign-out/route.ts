@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { clientAddressHeaders } from "@/lib/server/client-address";
+import { setTenantCookie } from "@/lib/server/tenant-cookie";
 import { NextResponse } from "next/server";
 import {
   AMS_SESSION_COOKIE,
@@ -52,5 +53,6 @@ export async function POST(request: Request) {
     path: "/",
     maxAge: 0,
   });
+  setTenantCookie(response, request, null);
   return response;
 }

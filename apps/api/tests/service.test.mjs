@@ -694,3 +694,259 @@ test("prepared certificates pin source versions, reject stale issuance, and inva
     "certificate_finalized",
   );
 });
+
+function opportunity(f, overrides = {}) {
+  return {
+    accountId: f.account.id,
+    title: "Workshop package",
+    targetYear: 2027,
+    line: "General liability",
+    producerId: actor.userId,
+    ...overrides,
+  };
+}
+const quote = {
+  id: "first-market",
+  carrier: "Fixture Mutual",
+  status: "quoted",
+  submittedOn: "2026-11-02",
+  premiumCents: 420000,
+  terms: "Fixture deductible of $1,000",
+};
+const lost = {
+  stage: "lost",
+  followUp: { mode: "expiration", nextExpiration: "2027-03-01", leadDays: 90 },
+};
+const byKind = (result, kind) => result.records.find((r) => r.kind === kind);
+
+test("opportunities isolate accounts and roles and preserve market submission history", async (t) => {
+  const f = await fixture(t);
+  const create = (extra = {}, as = actor) =>
+    f.create("opportunities", opportunity(f, extra), as);
+  for (const role of ["viewer", "accountant"])
+    await rejectsCode(create({}, { ...actor, role }), "permission_denied");
+  await rejectsCode(
+    create({}, { ...actor, tenantId: "agency-2" }),
+    "not_found",
+  );
+  await rejectsCode(create({ producerId: "missing" }), "invalid_owner");
+  await rejectsCode(create({ stage: "won" }), "lifecycle_required");
+  await rejectsCode(create({ followUpTaskId: "fake" }), "lifecycle_required");
+  await rejectsCode(create({ stage: "submitted" }), "invalid_request");
+  await rejectsCode(
+    create({
+      stage: "presented",
+      markets: [
+        { ...quote, status: "planned", premiumCents: null, submittedOn: null },
+      ],
+    }),
+    "invalid_request",
+  );
+  await rejectsCode(
+    create({ markets: [{ ...quote, premiumCents: null }] }),
+    "invalid_request",
+  );
+  await rejectsCode(create({ markets: [quote, quote] }), "invalid_request");
+  await rejectsCode(
+    create({ markets: [{ ...quote, submittedOn: "2026-11-06" }] }),
+    "future_submission",
+  );
+  const start = await create({}, { ...actor, role: "member" });
+  const update = (data, record = start) =>
+    f.execute("opportunities", "update", data, record);
+  await rejectsCode(update({ stage: "lost" }), "lifecycle_required");
+  await rejectsCode(
+    update({ closedAt: "2026-11-06T00:00:00Z" }),
+    "immutable_field",
+  );
+  await rejectsCode(
+    f.execute("opportunities", "archive", {}, start),
+    "lifecycle_required",
+  );
+  const markets = [
+    quote,
+    {
+      ...quote,
+      id: "second-market",
+      carrier: "Sample Specialty",
+      status: "declined",
+      premiumCents: null,
+    },
+  ];
+  const current = (await update({ stage: "quoted", markets })).records[0];
+  assert.equal(current.data.markets[1].status, "declined");
+  await rejectsCode(update({ notes: "stale" }), "stale_record");
+  await rejectsCode(
+    update({ markets: [quote] }, current),
+    "submission_history",
+  );
+  await rejectsCode(
+    create({ previousOpportunityId: start.id }),
+    "invalid_attempt",
+  );
+});
+
+test("a loss schedules one producer task and reminder, with safe retry and versioned rescheduling", async (t) => {
+  const f = await fixture(t);
+  const start = await f.create("opportunities", opportunity(f));
+  const close = (data, extra = {}) =>
+    f.execute("opportunities", "opportunity.close", data, start, actor, extra);
+  await rejectsCode(close(lost, { reason: "" }), "reason_required");
+  await rejectsCode(close({ stage: "lost" }), "invalid_request");
+  await rejectsCode(
+    close({
+      stage: "lost",
+      followUp: { mode: "manual", dueDate: "2026-11-04" },
+    }),
+    "past_follow_up",
+  );
+  await rejectsCode(
+    close({
+      stage: "lost",
+      followUp: { ...lost.followUp, nextExpiration: "2026-11-05" },
+    }),
+    "expiration_required",
+  );
+  const extra = { id: randomUUID(), reason: "Retained incumbent" };
+  const result = await close(lost, extra);
+  assert.deepEqual(result.records.map((r) => r.kind).sort(), [
+    "opportunities",
+    "reminders",
+    "tasks",
+  ]);
+  const task = byKind(result, "tasks");
+  const closed = byKind(result, "opportunities");
+  assert.equal(closed.data.outcomeReason, extra.reason);
+  assert.equal(closed.data.followUpTaskId, task.id);
+  assert.equal(task.data.ownerId, actor.userId);
+  assert.equal(task.data.dueDate, "2026-12-01");
+  assert.equal(byKind(result, "reminders").data.dueDate, "2026-12-01");
+  f.restart();
+  const retry = await close(lost, extra);
+  assert.ok(retry.replayed);
+  assert.equal(byKind(retry, "tasks").id, task.id);
+  await rejectsCode(close(lost), "stale_record");
+  await rejectsCode(
+    f.execute("opportunities", "opportunity.close", lost, closed),
+    "opportunity_closed",
+  );
+  await rejectsCode(
+    f.execute("opportunities", "update", { notes: "erase" }, closed),
+    "lifecycle_required",
+  );
+  const reschedule = (record, taskVersion, followUp) =>
+    f.execute(
+      "opportunities",
+      "opportunity.reschedule",
+      { taskVersion, ownerId: "member-2", followUp },
+      record,
+    );
+  const plan = { ...lost.followUp, nextExpiration: "2026-12-03" };
+  const moved = await reschedule(closed, task.version, plan);
+  const movedTask = byKind(moved, "tasks");
+  assert.equal(movedTask.id, task.id);
+  assert.equal(movedTask.data.dueDate, "2026-11-05");
+  assert.equal(movedTask.data.ownerId, "member-2");
+  assert.equal(
+    moved.records.filter(
+      (r) => r.kind === "reminders" && r.data.status === "cancelled",
+    ).length,
+    1,
+  );
+  assert.equal(
+    moved.records.filter(
+      (r) => r.kind === "reminders" && r.data.status !== "cancelled",
+    ).length,
+    1,
+  );
+  const current = byKind(moved, "opportunities");
+  await rejectsCode(reschedule(current, task.version, plan), "stale_record");
+  const stopped = await reschedule(current, movedTask.version, {
+    mode: "do_not_contact",
+  });
+  assert.equal(byKind(stopped, "tasks").data.status, "done");
+  assert.equal(byKind(stopped, "reminders").data.status, "cancelled");
+  const reopened = await f.execute(
+    "tasks",
+    "task.reopen",
+    {},
+    byKind(stopped, "tasks"),
+  );
+  assert.equal(byKind(reopened, "reminders"), undefined);
+  assert.equal(
+    byKind(stopped, "opportunities").data.outcomeReason,
+    extra.reason,
+  );
+});
+
+test("manual review, no contact and another year's attempt stay separate from issued business", async (t) => {
+  const f = await fixture(t);
+  const start = await f.create("opportunities", opportunity(f));
+  const another = await f.create(
+    "opportunities",
+    opportunity(f, { line: "Property" }),
+  );
+  const close = (record, data) =>
+    f.execute("opportunities", "opportunity.close", data, record);
+  const result = await close(start, {
+    stage: "lost",
+    followUp: { mode: "manual", dueDate: "2027-02-10" },
+  });
+  assert.equal(byKind(result, "tasks").data.dueDate, "2027-02-10");
+  const next = await f.create(
+    "opportunities",
+    opportunity(f, { previousOpportunityId: start.id, targetYear: 2028 }),
+  );
+  assert.equal(next.data.stage, "received");
+  const suppressed = await close(next, {
+    stage: "lost",
+    followUp: { mode: "do_not_contact" },
+  });
+  assert.equal(suppressed.records.length, 1);
+  assert.equal(suppressed.records[0].data.followUpTaskId, null);
+  await rejectsCode(
+    f.create(
+      "opportunities",
+      opportunity(f, { previousOpportunityId: next.id }),
+    ),
+    "invalid_attempt",
+  );
+  const other = await f.create("accounts", { name: "Second Fixture" });
+  await rejectsCode(
+    f.create(
+      "opportunities",
+      opportunity(f, { accountId: other.id, previousOpportunityId: start.id }),
+    ),
+    "account_mismatch",
+  );
+  const draft = await f.policy({ line: "Property" });
+  const win = (policy) => close(another, { stage: "won", policyId: policy.id });
+  await rejectsCode(win(draft), "issued_term_required");
+  await rejectsCode(
+    win(await f.policy({ accountId: other.id })),
+    "account_mismatch",
+  );
+  const issued = (
+    await f.execute(
+      "policies",
+      "policy.issue",
+      { sourceReference: "Issued fixture" },
+      draft,
+    )
+  ).records[0];
+  const won = await win(issued);
+  assert.deepEqual(
+    won.records.map((r) => r.kind),
+    ["opportunities"],
+  );
+  assert.equal(won.records[0].data.policyId, issued.id);
+  assert.equal(
+    (await f.repository.get(actor.tenantId, "policies", issued.id)).version,
+    issued.version,
+  );
+  assert.equal(
+    (await f.repository.get(actor.tenantId, "opportunities", start.id)).data
+      .stage,
+    "lost",
+  );
+});

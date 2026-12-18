@@ -1,3 +1,5 @@
+import { SqliteCarrierStore } from "./carrier-store.js";
+import { SqliteAccessKeyStore } from "./access-key-store.js";
 import express from "express";
 import { PortalStore } from "./portal-store.js";
 import { createPortalRouter } from "./portal-routes.js";
@@ -187,6 +189,9 @@ if (sandboxes)
 app.use(
   createAmsRouter({
     portal,
+    ...(!hostedPreview ? { carrierFiles: { store: new SqliteCarrierStore(repository) } } : {}),
+    // No access keys where anyone can walk in: the preview and the public demo.
+    ...(!hostedPreview ? { accessKeys: { store: new SqliteAccessKeyStore(repository) } } : {}),
     authenticate: (request, response, next) => {
       const bearer =
         request.header("authorization")?.replace(/^Bearer /, "") ?? "";
