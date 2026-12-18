@@ -1,4 +1,5 @@
 import type { PortalRequest, PortalSnapshot } from "@openams/contracts";
+import { workspaceHeaders } from "../agency/workspace-tenant";
 export type {
   PortalRequest,
   PortalSnapshot,
@@ -63,11 +64,20 @@ export class PortalApiError extends Error {
     super(message);
   }
 }
+/**
+ * Staff requests name the agency their tab displays, like the rest of the workspace, so
+ * a tab left open across an agency switch is refused instead of reaching the other
+ * agency's portal. A client's requests never carry it.
+ */
+const staffHeaders = (url: string, headers?: HeadersInit) =>
+  url.startsWith("/api/agency/") ? workspaceHeaders(headers) : headers;
 export async function api<T>(url: string, input?: unknown): Promise<T> {
   const res = await fetch(portalUrl(url), {
     method: input === undefined ? "GET" : "POST",
-    headers:
+    headers: staffHeaders(
+      url,
       input === undefined ? undefined : { "Content-Type": "application/json" },
+    ),
     body: input === undefined ? undefined : JSON.stringify(input),
     cache: "no-store",
   });
@@ -111,10 +121,10 @@ export async function attachFile(
     `/api/agency/accounts/${request.accountId}/documents?${query}`,
     {
       method: "POST",
-      headers: {
+      headers: workspaceHeaders({
         "Content-Type": "application/octet-stream",
         "x-file-name": encodeURIComponent(file.name),
-      },
+      }),
       body: file,
     },
   );
@@ -223,7 +233,7 @@ export async function downloadAccount() {
   return downloadFile("/api/portal/export", "client-portal-export.json");
 }
 async function downloadFile(path: string, name: string) {
-  const res = await fetch(portalUrl(path));
+  const res = await fetch(portalUrl(path), { headers: staffHeaders(path) });
   if (!res.ok) {
     const data = await res.json();
     throw new Error(data.message || "This file is no longer available.");
