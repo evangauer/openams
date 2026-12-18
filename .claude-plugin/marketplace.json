@@ -1,0 +1,18 @@
+{
+  "name": "openams",
+  "owner": {
+    "name": "OpenAMS"
+  },
+  "metadata": {
+    "description": "Skills from the OpenAMS repository."
+  },
+  "plugins": [
+    {
+      "name": "openams",
+      "source": "./",
+      "description": "Check legacy CSV exports locally before an OpenAMS import, connect an assistant with an access key in supervised stages, follow the self-hosting runbook, and build connected app pages.",
+      "homepage": "https://github.com/evangauer/openams",
+      "license": "AGPL-3.0-only"
+    }
+  ]
+}

@@ -1,0 +1,232 @@
+/* Guided CSV migration inside the Import agency records dialog (import-mapping-view.tsx). */
+.import-map {
+  border: 0;
+  margin: 0;
+  padding: 0 28px 20px;
+  min-width: 0;
+}
+.import-map legend {
+  font-size: 16px;
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: 4px;
+}
+.import-map > p,
+.import-map-summary p,
+.import-map-summary li {
+  font-size: 13px;
+  color: #475446;
+  line-height: 1.7;
+  margin: 0;
+}
+.import-map-rows {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 1px solid #e0e7d9;
+  border-radius: 7px;
+  max-height: 320px;
+  overflow: auto;
+}
+.import-map-rows > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 104px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 11px;
+  border-bottom: 1px solid #e7eddf;
+  font-size: 13px;
+}
+.import-map-rows > li:last-child {
+  border-bottom: 0;
+}
+.import-map-rows > li[data-state="attention"] {
+  background: #fffaf2;
+}
+.import-map-rows > li[data-state="ignored"] .import-map-source {
+  color: #535b51;
+}
+.import-map-source {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.import-map-source strong {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.import-map-source small {
+  color: #536054;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.import-map-choice select {
+  font: inherit;
+  font-size: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #dce4d7;
+  border-radius: 6px;
+  background: #fff;
+  color: #45533c;
+}
+.import-map-choice select[aria-invalid="true"] {
+  border-color: #d9b98c;
+}
+.import-map-state {
+  font-size: 12px;
+  color: #4b5745;
+}
+li[data-state="attention"] .import-map-state {
+  color: #9a6735;
+  font-weight: 550;
+}
+.import-map-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.import-map-summary {
+  margin-top: 10px;
+}
+.import-map-summary ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.import-map-summary li {
+  color: #9a6735;
+}
+.import-map-template {
+  font-size: 13px;
+  color: #475446;
+  margin: 0 20px 16px;
+}
+
+.import-recon {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.import-recon-counts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.import-recon-counts > div {
+  border: 1px solid #e0e7d9;
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+.import-recon-counts dt {
+  font-size: 12px;
+  color: #65715d;
+}
+.import-recon-counts dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.import-recon-premium {
+  border-collapse: collapse;
+  font-size: 13px;
+  width: 100%;
+}
+.import-recon-premium caption {
+  text-align: left;
+  font-weight: 550;
+  font-size: 12px;
+  padding-bottom: 4px;
+}
+.import-recon-premium th,
+.import-recon-premium td {
+  padding: 6px 0;
+  border-bottom: 1px solid #e7eddf;
+  text-align: left;
+  font-weight: 400;
+}
+.import-recon-premium td {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.import-recon-state {
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #eef4ef;
+  color: #245b4b;
+}
+.import-recon[data-balanced="false"] .import-recon-state {
+  background: #fff5e9;
+  color: #9a6735;
+  border: 1px solid #ecdcc6;
+}
+.import-draft-note {
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-left: 3px solid #d9b98c;
+  background: #fffaf2;
+  color: #7c5a2f;
+}
+
+@media (max-width: 600px) {
+  .import-map {
+    padding: 0 20px 17px;
+  }
+  .import-map-rows > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .import-map-choice {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .import-map-state {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+  }
+  .import-recon-counts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.import-map-wrap {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.import-map-summary .agency-button {
+  margin-top: 8px;
+}
+
+.import-validate {
+  padding: 0 28px 22px;
+}
+.agency-dialog .agency-form-footer.import-actions {
+  position: static;
+  flex-wrap: wrap;
+}
+.agency-dialog .agency-import-review:focus {
+  outline-offset: -2px;
+}
+.import-map-summary {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .import-validate {
+    padding-inline: 20px;
+  }
+  .import-validate .agency-button {
+    width: 100%;
+  }
+}

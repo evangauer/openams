@@ -275,7 +275,7 @@ export function mcpTools(
       name: "validate_import",
       title: "Check rows before importing",
       description:
-        "A dry run that saves nothing. Checks up to 250 rows and reports, row by row, which are ready, which already exist and which have errors, with a `fingerprint` for apply_import. Imported policies begin as drafts. Show the person the result before applying.",
+        "A dry run that saves nothing. Checks up to 250 rows and reports, row by row, which are ready, which already exist and which have errors, with a `fingerprint` for apply_import. Imported policies begin as drafts. Show the result and wait for explicit human approval of this exact batch before applying.",
       write: false,
       input: z.object(importRows).strict(),
       run: (args, { actor }) =>
@@ -287,7 +287,7 @@ export function mcpTools(
       name: "apply_import",
       title: "Import checked rows",
       description:
-        "Imports exactly the rows validate_import checked: send the same `source`, `kind` and `rows` with its `fingerprint`. Refused if any row has an error or the rows changed. Rows already imported are kept as they are, so a retry is safe.",
+        "Only after the person approves this batch, import exactly the rows validate_import checked: send the same `source`, `kind` and `rows` with its `fingerprint`. Refused if any row has an error or the rows changed. Rows already imported are kept as they are, so a retry is safe.",
       write: true,
       input: z
         .object({

@@ -67,10 +67,27 @@ npm run dev
 Open http://127.0.0.1:4500 and choose **Explore demo agency** to look around a
 fictional agency with accounts, policies, renewals and tasks already in it. You can
 also continue as a local test role (admin, member, accountant or viewer) to work in an
-empty agency. To try an import, open **Import agency records**. For each record type, **Fictional
+empty agency. To try an import, continue as admin and open **Settings → Import agency records**. For each record type, **Fictional
 sample** downloads a sample CSV (a made-up book of 8 accounts, 12 policies, contacts,
 notes and tasks). Choose that file as the CSV file, then **Validate without importing**
 to see a dry run before anything is saved.
+
+For a CSV with different headers, review the suggested field for each column.
+Choose which columns to ignore. The browser sends only the mapped rows when you
+validate. Keep the same source name across batches. Import accounts first, then
+policy terms, then dependent records. Imported terms start as drafts.
+
+To check a whole mapped book on your computer, compare the files with counts and
+base premium from the source system. Try these totals from the fictional sample:
+
+```sh
+npm run check:import -- --dir apps/web/public/samples --expect-accounts 8 --expect-policies 12 --expect-premium 131315.00
+```
+
+The checker uses an empty in-memory database. It cannot see existing records in
+your workspace. The workspace dry run reports matching terms with different
+premiums as errors. Review those differences before importing. See the
+[CSV preparation guide](skills/migrate-book/SKILL.md) for formats and batch splitting.
 
 Records and uploaded files persist in `~/.openams/local` (set
 `AMS_LOCAL_DIRECTORY` to use another folder). Both servers bind to 127.0.0.1 only.
@@ -124,6 +141,7 @@ submissions waiting to be filed.
 
 ```sh
 npm run check    # release hygiene, typecheck, tests and production build
+npm run check:import -- --dir apps/web/public/samples   # offline CSV migration pre-check
 npm run backup -- create ~/.openams/local ~/openams-backup   # local backup
 ```
 
@@ -144,7 +162,15 @@ See [self-hosting options](docs/self-hosting-options.md) for what works today an
 what remains to be implemented for Supabase or Docker Compose with PostgreSQL.
 
 Complete the [launch checklist](docs/firebase.md#launch-checklist) before you store real
-client data.
+client data, and review [security and compliance facts](docs/security-and-compliance.md)
+for what OpenAMS builds in versus what the deployment operator configures.
+
+Coding agents can also load the skills in [`skills/`](skills/) (or install this
+repository as a Claude Code plugin) for offline CSV book preparation that never shows
+rows to the agent (`migrate-book`), connecting an assistant with an
+[access key](docs/access-keys.md#start-here-four-stages) from a read-only first check to
+a person-approved import (`connect-assistant`), supervised deployment (`self-host`) and
+connected-app development (`connected-app`).
 
 ## Project layout
 
@@ -157,7 +183,8 @@ openams/
 │   └── contracts/  # Shared record schemas and permissions (zod)
 ├── brand/          # Logo, colors, type and social assets
 ├── docs/           # Architecture and contributor documentation
-└── scripts/        # Local launcher, backup/restore and release checks
+├── scripts/        # Local launcher, CSV/app/deployment checks and backup/restore
+└── skills/         # Agent skills: CSV migration, assistant setup, self-hosting, connected apps
 ```
 
 See [docs/architecture.md](docs/architecture.md) for how the pieces fit together.

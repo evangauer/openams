@@ -1,6 +1,7 @@
 # OpenAMS documentation
 
 - [Self-hosting options](self-hosting-options.md): supported paths and planned alternatives.
+- [Security and compliance facts](security-and-compliance.md): technical controls, operator duties and what OpenAMS does not claim.
 - [Host your own OpenAMS](self-hosting.md): the step-by-step runbook for an agency, for a person or AI agent.
 - [Firebase deployment](firebase.md): architecture, hardening and launch checklist.
 - [Cloud Run](cloud-run.md): one container image configured at runtime; run one or several deployments in one Google Cloud project.
@@ -15,7 +16,7 @@
 - [Carrier downloads](carrier-files.md) covers the file inbox, reconciliation and a fictional renewal exercise.
 - [Incoming mail](mailboxes.md): optional Gmail and Microsoft 365 setup, review workflow and current limits.
 - [Hosted forms](forms.md): public intake forms by line of business, submissions and filing, limits and protections.
-- [Access keys](access-keys.md): let an AI assistant or script read records and do data entry over the Model Context Protocol.
+- [Access keys](access-keys.md): connect an AI assistant or script over the Model Context Protocol in four stages, from a read-only key and a safe first check to a supervised dry run and an optional approved import; how a key differs from a browser sign-in and what revoking does.
 - [Preview screenshots](preview-screenshots.md): the tool screenshots shown while an agency is pending, and how to capture them.
 
 Start with the [README](../README.md) for local evaluation and the

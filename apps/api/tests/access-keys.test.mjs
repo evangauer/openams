@@ -321,6 +321,7 @@ test("the endpoint speaks the handshake protocol", async (t) => {
   assert.deepEqual(hello.body.result.capabilities, { tools: {} });
   assert.equal(hello.body.result.serverInfo.name, "openams");
   assert.match(hello.body.result.instructions, /whoami/);
+  assert.match(hello.body.result.instructions, /wait for explicit human approval/);
   assert.ok(!("resultType" in hello.body.result));
   // A version this server does not know is answered with the newest it does.
   for (const asked of ["1999-01-01", MODERN, undefined])
