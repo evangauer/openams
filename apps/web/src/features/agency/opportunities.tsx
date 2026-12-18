@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { crossSells } from "./renewal-review";
+import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   CalendarClock,
@@ -52,6 +53,7 @@ export interface OpportunityProps {
   accountId?: string;
 }
 type Editor = {
+  suggestedLine?: string;
   bindingReview?: boolean;
   preparing?: boolean;
   comparison?: boolean;
@@ -85,6 +87,21 @@ export function Opportunities(
     (row) => !accountId || primary(accountId) === primary(row.data.accountId),
   );
   const [queue, setQueue] = useState(route === "markets");
+  const day = today(session.timeZone);
+  const canReview =
+    session.readableKinds.includes("policies") &&
+    session.readableKinds.includes("accounts");
+  const suggestions = useMemo(
+    () => (canReview ? crossSells(book, day, accountId) : []),
+    [book, day, accountId, canReview],
+  );
+  const [term, search] = useState("");
+  const matches = suggestions.filter(({ account, source, line }) =>
+    [account.data.name, source, line].some((v) =>
+      v.toLowerCase().includes(term.trim().toLowerCase()),
+    ),
+  );
+  const [limit, more] = useState(10);
   const pageTitle = queue ? "Market follow-ups" : "Opportunities";
   const markets = marketQueue(book, today(session.timeZone), rows);
   const count = markets.filter((m) => m.group === "due").length;
@@ -247,6 +264,55 @@ export function Opportunities(
           )}
         </div>
       </header>
+      {!queue && canReview && (
+        <details className="agency-panel op-my-markets op-cross-sell">
+          <summary>
+            <strong>Cross-sell suggestions ({suggestions.length})</strong>
+          </summary>
+          <p>
+            Based on active policies and open opportunities on file. Confirm
+            coverage and client needs before quoting.
+          </p>
+          <label className="agency-field">
+            <span>Search accounts or lines</span>
+            <input
+              type="search"
+              value={term}
+              onChange={(e) => {
+                search(e.target.value);
+                more(10);
+              }}
+            />
+          </label>
+          <div className="agency-work-list">
+            {matches.slice(0, limit).map(({ account, source, line }) => (
+              <button
+                key={JSON.stringify([account.id, line])}
+                onClick={() =>
+                  writable
+                    ? setEditor({ accountId: account.id, suggestedLine: line })
+                    : props.open(account)
+                }
+              >
+                <div>
+                  <strong>
+                    {account.data.name} · {line}
+                  </strong>
+                  <small>On file: {source}</small>
+                </div>
+                <span>{writable ? "Review opportunity" : "View account"}</span>
+                <ChevronRight size={14} />
+              </button>
+            ))}
+          </div>
+          {!matches.length && <p>No matching suggestions.</p>}
+          {matches.length > limit && (
+            <button className="agency-button" onClick={() => more(limit + 10)}>
+              Show more
+            </button>
+          )}
+        </details>
+      )}
       {route &&
         route !== "markets" &&
         !(route === "bind" && !sourceId) &&
@@ -480,7 +546,8 @@ export function Opportunities(
           saved={(records) => {
             props.saved(records);
             const next = records.find((r) => r.kind === "opportunities") as
-              Opportunity | undefined;
+              | Opportunity
+              | undefined;
             if (next) setEditor({ ...editor, record: next });
           }}
         />

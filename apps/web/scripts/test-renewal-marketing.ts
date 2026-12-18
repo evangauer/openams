@@ -1,3 +1,9 @@
+import {
+  caseAlerts,
+  crossSells,
+  shoppingInstructions,
+} from "../src/features/agency/renewal-review";
+
 import assert from "node:assert/strict";
 import {
   AmsAccountSchema,
@@ -299,6 +305,80 @@ assert.deepEqual(AmsRenewalMarketingSchema.parse(finish()), {
     },
   ],
 });
+const quoted = (base: number, premium: number) => ({
+  ...current,
+  lines: [
+    {
+      ...line,
+      deal: {
+        ...a,
+        data: {
+          ...a.data,
+          currentPremiumCents: base,
+          markets: [
+            { ...a.data.markets[0], premiumCents: premium },
+            a.data.markets[1],
+          ],
+        },
+      },
+    },
+  ],
+});
+assert.equal(
+  caseAlerts(quoted(10000, 11000), 10)[0].change,
+  "+$10.00 (+10.0%)",
+);
+assert.equal(caseAlerts(quoted(10000, 10999), 10).length, 0);
+assert.equal(caseAlerts(quoted(10000, 11001), 10.01).length, 1);
+assert.equal(caseAlerts(quoted(10000, 9900), 1).length, 0);
+assert.equal(caseAlerts(quoted(0, 10000), 1).length, 0);
+assert.equal(
+  caseAlerts({ ...quoted(10000, 13000), closed: true }, 10).length,
+  0,
+);
+const stale = quoted(10000, 12000);
+stale.lines[0].policy = { ...policy, version: "stale" };
+assert.equal(caseAlerts(stale, 10).length, 0);
+const brief = shoppingInstructions(line);
+assert.match(brief, /Equipment.*2027-04-01/);
+assert.doesNotMatch(brief, /F-04|Internal|Example Mill/);
+const home = { ...policy, data: { ...policy.data, line: "Homeowners" } };
+const auto = {
+  ...other,
+  data: { ...other.data, line: "Personal Auto", accountId: account.id },
+};
+const day = "2027-01-08";
+const opportunities = (policies: Policy[], deals: (typeof a)[] = []) =>
+  crossSells({ ...book, policies, opportunities: deals }, day).map(
+    (x) => x.line,
+  );
+assert.deepEqual(opportunities([home, home]), ["Personal auto"]);
+assert.deepEqual(opportunities([home, auto]), ["Personal umbrella"]);
+assert.deepEqual(
+  opportunities([home], [{ ...a, data: { ...a.data, line: "Auto" } }]),
+  [],
+);
+assert.deepEqual(opportunities([{ ...home, archivedAt: at }]), []);
+assert.deepEqual(
+  opportunities([{ ...home, data: { ...home.data, expirationDate: day } }]),
+  [],
+);
+assert.deepEqual(
+  opportunities([
+    home,
+    { ...auto, data: { ...auto.data, effectiveDate: "2027-02-01" } },
+  ]),
+  [],
+);
+assert.deepEqual(
+  opportunities([{ ...home, data: { ...home.data, line: "BOP" } }]),
+  ["Cyber"],
+);
+assert.deepEqual(
+  opportunities([{ ...auto, data: { ...auto.data, line: "Commercial auto" } }]),
+  ["Commercial umbrella"],
+);
+
 console.log(
   "Renewal marketing queue, account links, quote changes, review and partial retention passed.",
 );

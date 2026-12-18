@@ -34,6 +34,7 @@ import {
 import type { OpportunityProps } from "./opportunities";
 
 type Props = OpportunityProps & {
+  suggestedLine?: string;
   record?: Opportunity;
   previous?: Opportunity;
   intake?: Intake;
@@ -67,7 +68,8 @@ export function OpportunityEditor(props: Props) {
     sourceWarning(
       d,
       book.policies?.find((p) => p.id === renewal.policyId) as
-        AmsRecord<"policies"> | undefined,
+        | AmsRecord<"policies">
+        | undefined,
     );
   const day = today(session.timeZone);
   const [account, setAccount] = useState(d?.accountId || accountId || "");
@@ -389,7 +391,13 @@ export function OpportunityEditor(props: Props) {
                         required
                         maxLength={500}
                         name="title"
-                        defaultValue={d?.title || previous?.data.title || ""}
+                        defaultValue={
+                          d?.title ||
+                          previous?.data.title ||
+                          (props.suggestedLine
+                            ? "Cross-sell: " + props.suggestedLine
+                            : "")
+                        }
                       />
                     </label>
                     <label className="agency-field">
@@ -420,7 +428,10 @@ export function OpportunityEditor(props: Props) {
                         readOnly={!!binding || !!renewal}
                         maxLength={500}
                         defaultValue={
-                          d?.line || previous?.data.line || prefill.line
+                          d?.line ||
+                          previous?.data.line ||
+                          props.suggestedLine ||
+                          prefill.line
                         }
                       />
                     </label>

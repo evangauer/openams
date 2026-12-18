@@ -32,6 +32,8 @@ import {
 } from "./renewal-model";
 import { servicingPath } from "./servicing-model";
 import "./renewal-marketing.css";
+import { caseAlerts, flaggedQuotes } from "./renewal-review";
+import { useIncrease, IncreaseSetting, ShoppingBrief } from "./review-tools";
 
 type Mode = AmsRenewalMarketing["type"];
 type Props = OpportunityProps & {
@@ -77,8 +79,15 @@ function Queue({
         ].some((v) => v?.toLowerCase().includes(q))),
   );
   const open = visible.filter((r) => !r.closed);
+  const setting = useIncrease(session);
+  const alerts = new Map(open.map((r) => [r, caseAlerts(r, setting.percent)]));
   const groups: [string, string, Case[]][] = [
     ["open", "Open cases", open],
+    [
+      "increases",
+      "Premium increases",
+      open.filter((r) => alerts.get(r)?.length),
+    ],
     ["due", "Due now", open.filter((r) => r.due <= day)],
     ["quoted", "With quotes", open.filter((r) => r.quotes)],
     ["finish", "Ready to finish", open.filter((r) => r.outcome)],
@@ -112,6 +121,7 @@ function Queue({
             </button>
           ))}
         </div>
+        <IncreaseSetting setting={setting} />
         <div className="rm-filters">
           <label>
             <Search size={16} />
@@ -136,11 +146,21 @@ function Queue({
           <button
             className="rm-row"
             key={c.record.id}
-            onClick={() => navigate(marketingPath(c.record.id))}
+            onClick={() =>
+              navigate(marketingPath(c.record.id, alerts.get(c)?.[0]?.policyId))
+            }
           >
             <span>
               <strong>{c.account.data.name}</strong>
               <small>{c.record.data.title}</small>
+              {alerts.get(c)?.map((a) => (
+                <small
+                  className="rm-increase"
+                  key={JSON.stringify([a.policyId, a.id])}
+                >
+                  {a.line} · {a.carrier} {a.change}
+                </small>
+              ))}
             </span>
             <span>
               <strong>{status(c)}</strong>
@@ -342,6 +362,7 @@ function Placement({
   start: (mode: Mode) => void;
   write: boolean;
 }) {
+  const { percent } = useIncrease(props.session);
   const { deal, policy: p, draft, replacement } = line;
   const { navigate, open, book } = props;
   if (!p)
@@ -391,6 +412,7 @@ function Placement({
   const checks = d.preparation!.requirements.filter((r) => isRenewalItem(r.id));
   const openItems = outstandingRequirements(d.preparation, b?.marketId);
   const ready = write && !d.closedAt;
+  const flags = flaggedQuotes(line, percent);
   const proposals = quotedMarkets(d.markets);
   const file = book.documents?.find((f) => f.id === d.renewal?.lossDocumentId);
   const chosen =
@@ -450,6 +472,7 @@ function Placement({
             {ready ? "Manage markets" : "View submission"}
           </button>
         </div>
+        {ready && !warning && !b && <ShoppingBrief key={line.id} line={line} />}
         <div className="rm-markets">
           <div className="rm-market rm-caption">
             <span>Market</span>
@@ -476,6 +499,9 @@ function Placement({
                 {m.status === "quoted"
                   ? premiumChange(m.premiumCents!, d.currentPremiumCents!)
                   : "—"}
+                {flags.some((a) => a.id === m.id) && (
+                  <small className="rm-increase">Flagged ≥ {percent}%</small>
+                )}
               </span>
               <button
                 className="op-link"

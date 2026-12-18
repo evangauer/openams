@@ -7,6 +7,7 @@ import { isRenewalClosed } from "@openams/contracts";
 import { marketingPath } from "./renewal-model";
 import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
+import { IncreaseSummary } from "./review-tools";
 import { MyBindingReviews, Opportunities } from "./opportunities";
 import { MyMarketFollowUps } from "./market-queue";
 import { DetailValue, RecordRevisions } from "./record-revisions";
@@ -1946,6 +1947,7 @@ function HomeView({
         <ExceptionHome book={book} session={session} open={open} navigate={navigate} />
       )}
       <MyServiceReviews book={book} session={session} navigate={navigate} />
+      <IncreaseSummary book={book} session={session} navigate={navigate} />
       <MyBindingReviews book={book} session={session} navigate={navigate} />
       <MyMarketFollowUps book={book} session={session} navigate={navigate} />
       <ReminderQueue book={book} session={session} saved={saved} open={open} />

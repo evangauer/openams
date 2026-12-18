@@ -531,3 +531,29 @@
     flex-grow: 1;
   }
 }
+
+.op-cross-sell > summary {
+  padding: 16px 20px;
+  cursor: pointer;
+}
+.op-cross-sell > p {
+  margin: 0 20px 14px;
+  color: var(--color-ink-muted);
+  font-size: 14px;
+}
+.op-cross-sell > .agency-field {
+  margin: 0 20px 16px;
+}
+.op-cross-sell > .agency-button {
+  margin: 12px 20px;
+}
+.op-cross-sell .agency-work-list strong {
+  overflow-wrap: anywhere;
+}
+@container (max-width: 480px) {
+  .op-cross-sell .agency-work-list > button > span {
+    max-width: 7em;
+    white-space: normal;
+    text-align: right;
+  }
+}

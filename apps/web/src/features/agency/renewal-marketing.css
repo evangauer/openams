@@ -349,3 +349,31 @@
     white-space: normal;
   }
 }
+
+.rm .rm-threshold {
+  padding: 14px 18px 0;
+}
+.rm-threshold input,
+.rm-review textarea {
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 8px;
+  color: inherit;
+  background: var(--color-surface);
+}
+.rm-threshold input {
+  width: 6em;
+}
+.rm-review textarea {
+  width: 100%;
+  margin: 10px 0;
+}
+.rm .rm-review summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.rm .rm-row .rm-increase,
+.rm .rm-market .rm-increase {
+  color: var(--color-accent-ink);
+  font-weight: 650;
+}
