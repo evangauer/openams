@@ -202,7 +202,13 @@ async function proxy(
 export const GET = proxy;
 export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const path = (await context.params).path;
-  if (path[0] === "accounts" || path[0] === "certificate-templates")
+  // Every route whose file body this proxy buffers shares the one upload capacity.
+  if (
+    path[0] === "accounts" ||
+    path[0] === "certificate-templates" ||
+    path[0] === "application-templates" ||
+    path.join("/") === "carrier-files"
+  )
     return withUploadCapacity(() => proxy(request, context));
   return proxy(request, context);
 }
