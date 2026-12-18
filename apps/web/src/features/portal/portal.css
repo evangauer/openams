@@ -891,6 +891,49 @@
   background: #fff;
   font-size: 12px;
 }
+/* Client access: find access by exact email or by account. */
+.cp-toolbar > form {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cp-toolbar > form > div {
+  display: contents;
+}
+.cp-toolbar > form label {
+  display: grid;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cp-muted);
+}
+/* The workspace styles the account list; the text fields match its height. */
+.cp-toolbar > form input,
+.cp-toolbar > form select {
+  box-sizing: border-box;
+  width: 210px;
+  max-width: 100%;
+  font-weight: 400;
+}
+.cp-toolbar > form input {
+  height: 42px;
+  border: 1px solid #d6d2c9;
+  border-radius: 8px;
+  padding: 7px 12px;
+  background: #fff;
+  font-size: 13px;
+  color: var(--cp-ink);
+}
+.cp-toolbar > form > div > button {
+  min-height: 42px;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cp-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .cp-share-button {
   display: inline-flex;
   align-items: center;
