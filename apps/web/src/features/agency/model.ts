@@ -11,6 +11,7 @@ import type {
 } from "@openams/contracts";
 export type { AmsKind, AmsRecord, AmsCommand, AmsMember };
 export interface AgencySession {
+  portalEnabled?: boolean;
   actor: AmsActor;
   workspaceName: string;
   timeZone?: string;
@@ -188,9 +189,15 @@ export interface SessionEndedDetail {
   reason: SessionEndReason;
 }
 /** Why a refusal ends the session in this tab, or null when it doesn't. */
-export function sessionEndReason(status: number, code: string): SessionEndReason | null {
+export function sessionEndReason(
+  status: number,
+  code: string,
+): SessionEndReason | null {
   if (status === 401) return "signed_out";
-  if (status === 403 && (code === "membership_inactive" || code === "agency_required"))
+  if (
+    status === 403 &&
+    (code === "membership_inactive" || code === "agency_required")
+  )
     return "access_ended";
   return null;
 }
@@ -198,7 +205,9 @@ export function sessionEndReason(status: number, code: string): SessionEndReason
 export function announceSessionEnded(reason: SessionEndReason) {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
-    new CustomEvent<SessionEndedDetail>(SESSION_ENDED_EVENT, { detail: { reason } }),
+    new CustomEvent<SessionEndedDetail>(SESSION_ENDED_EVENT, {
+      detail: { reason },
+    }),
   );
 }
 /** A signed-in person coming back is the same one only with the same agency. */
@@ -229,13 +238,18 @@ export async function checkSessionRecovery(
     | null;
   if (!response.ok)
     return {
-      kind: sessionEndReason(response.status, next?.error || next?.code || "") ? "signed_out" : "unknown",
+      kind: sessionEndReason(response.status, next?.error || next?.code || "")
+        ? "signed_out"
+        : "unknown",
     };
-  if (!next?.actor || typeof next.actor.userId !== "string") return { kind: "unknown" };
+  if (!next?.actor || typeof next.actor.userId !== "string")
+    return { kind: "unknown" };
   if (!sameActor(actor, next.actor)) return { kind: "other_person" };
   return {
     kind: "resume",
-    ...(typeof next.sessionSecondsLeft === "number" ? { secondsLeft: next.sessionSecondsLeft } : {}),
+    ...(typeof next.sessionSecondsLeft === "number"
+      ? { secondsLeft: next.sessionSecondsLeft }
+      : {}),
   };
 }
 /** Used when a refusal carries no message of its own; the API's messages take precedence. */
@@ -252,9 +266,16 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const value = await response.json().catch(() => ({}));
   // A change refused because of the agency's access state (external access control):
   // tell the hosted shell so it can explain why and offer a way to restore access.
-  if (response.status === 402 && typeof value.error === "string" && value.error.startsWith("access_") && typeof window !== "undefined")
+  if (
+    response.status === 402 &&
+    typeof value.error === "string" &&
+    value.error.startsWith("access_") &&
+    typeof window !== "undefined"
+  )
     window.dispatchEvent(
-      new CustomEvent(ACCESS_REFUSED_EVENT, { detail: { code: value.error, message: value.message } }),
+      new CustomEvent(ACCESS_REFUSED_EVENT, {
+        detail: { code: value.error, message: value.message },
+      }),
     );
   if (!response.ok) {
     const code = value.error || value.code || "request_failed";
@@ -263,7 +284,10 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new AgencyRequestError(
       response.status,
       code,
-      value.message || STATUS_MESSAGES[response.status] || value.error || "The request failed.",
+      value.message ||
+        STATUS_MESSAGES[response.status] ||
+        value.error ||
+        "The request failed.",
     );
   }
   return value as T;

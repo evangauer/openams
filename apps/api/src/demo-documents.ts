@@ -45,7 +45,7 @@ const us = (date: string) => {
   return `${m}/${d}/${y}`;
 };
 
-function declarations(p: DemoPolicyMeta): DemoPdf {
+export function declarations(p: DemoPolicyMeta): DemoPdf {
   return {
     issuer: p.carrier,
     title: `${p.line} · Declarations`,

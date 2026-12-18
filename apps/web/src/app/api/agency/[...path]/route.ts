@@ -1,7 +1,9 @@
+import { withUploadCapacity } from "@/lib/server/upload-admission";
 import { NextResponse } from "next/server";
 import { clientAddressHeaders } from "@/lib/server/client-address";
 import { amsAuthorization, amsContext, amsPublicDemo, localAmsEnabled } from "@/lib/server/ams-context";
 import { mutationOriginAllowed } from "@/lib/request-origin";
+import { portalHosted } from "@/lib/server/portal-context";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +22,19 @@ async function proxy(
   const path = (await context.params).path.join("/");
   if (path === "demo/start" && (!localAmsEnabled() || amsPublicDemo()))
     return NextResponse.json({ message: "Not found." }, { status: 404 });
-  if (!(request.method === "GET" ? readPath : writePath).test(path))
+  const portalPath =
+    (portalHosted() ||
+      (process.env.AMS_PORTAL_LOCAL_ENABLED === "1" &&
+        localAmsEnabled() &&
+        !process.env.AMS_PREVIEW)) &&
+    (request.method === "GET"
+      ? /^portal\/(snapshot|sections\/(inbox|documents|access|accounts|settings|delivery|selfservice)|brand|deliveries|accounts\/[A-Za-z0-9_-]+\/self-service|id-cards\/[A-Za-z0-9_-]+\/preview)$/
+      : /^portal\/(brand|invitations|invitations\/[A-Za-z0-9_-]+\/revoke|requests\/[A-Za-z0-9_-]+\/(update|notes)|documents\/[A-Za-z0-9_-]+\/share|certificates\/[A-Za-z0-9_-]+\/self-service|id-cards\/[A-Za-z0-9_-]+|deliveries\/[A-Za-z0-9_-]+\/(retry|report|resume))$/
+    ).test(path);
+  if (
+    !portalPath &&
+    !(request.method === "GET" ? readPath : writePath).test(path)
+  )
     return NextResponse.json({ message: "Not found." }, { status: 404 });
   if (request.method === "POST" && !mutationOriginAllowed(request))
     return NextResponse.json(
@@ -42,7 +56,8 @@ async function proxy(
       return NextResponse.json(
         {
           error: "demo_uploads_off",
-          message: "File uploads are turned off in the public demo. Nothing was saved.",
+          message:
+            "File uploads are turned off in the public demo. Nothing was saved.",
         },
         { status: 403 },
       );
@@ -80,7 +95,10 @@ async function proxy(
       if (check?.status === 402)
         return new Response(check.body, {
           status: 402,
-          headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "private, no-store",
+          },
         });
       // A rate-limited agency is not signed out: pass the API's explanation through.
       if (check?.status === 429)
@@ -97,7 +115,10 @@ async function proxy(
       if (check?.status === 403)
         return new Response(check.body, {
           status: 403,
-          headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "private, no-store",
+          },
         });
       // Only a refused session signs the person out. The API being unreachable or
       // failing is not their session ending: nothing was read, so retrying is safe.
@@ -110,7 +131,8 @@ async function proxy(
         return NextResponse.json(
           {
             error: "unavailable",
-            message: "The agency service is unavailable. Nothing was uploaded; try again.",
+            message:
+              "The agency service is unavailable. Nothing was uploaded; try again.",
           },
           { status: 503 },
         );
@@ -154,7 +176,12 @@ async function proxy(
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     });
-    for (const key of ["content-type", "content-disposition", "etag", "retry-after"]) {
+    for (const key of [
+      "content-type",
+      "content-disposition",
+      "etag",
+      "retry-after",
+    ]) {
       const value = upstream.headers.get(key);
       if (value) output.set(key, value);
     }
@@ -173,4 +200,15 @@ async function proxy(
   }
 }
 export const GET = proxy;
-export const POST = proxy;
+export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }) {
+  const path = (await context.params).path;
+  // Every route whose file body this proxy buffers shares the one upload capacity.
+  if (
+    path[0] === "accounts" ||
+    path[0] === "certificate-templates" ||
+    path[0] === "application-templates" ||
+    path.join("/") === "carrier-files"
+  )
+    return withUploadCapacity(() => proxy(request, context));
+  return proxy(request, context);
+}

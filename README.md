@@ -55,6 +55,10 @@ is built to be:
 
 ## Try it locally
 
+The local client portal build is available with `npm run dev:portal` at
+http://127.0.0.1:4600/portal, with its team inbox at `/portal/team`.
+See the [client portal guide](docs/client-portal.md) for workflows and implementation boundaries.
+
 You need Node.js 24.22.1 or a newer Node 24 release (`nvm use` reads `.nvmrc`).
 
 ```sh

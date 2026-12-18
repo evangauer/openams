@@ -80,6 +80,41 @@ Review the new terms, prepare again, issue and deliver again. The old certificat
 remains unchanged; reissue does not automatically void it or notify its holder.
 This is a staff-initiated workflow, not a bulk renewal or automatic delivery job.
 
+## 6. Copies a client issues in the portal
+
+With the [client portal](client-portal.md), an administrator or manager may allow a
+client to reissue one specific issued certificate to new holders (Client portal →
+Self-service). This is a standing authorization for that certificate, not a general
+right to issue.
+
+A copy refills the same authorized edition with the reviewed preparation's fields. Only
+the one field that holds the holder's name and address is replaced, and a field named
+`date`, `Date Top` or `certificate date` takes the day of issue. No other field, policy
+date, coverage statement or signature changes. The client enters a name and a mailing
+address, each a single line of text; a holder the form cannot print is refused before
+anything is recorded. The copy is created with the existing
+commands (`certificate.reissue`, a holder update, preparation, `certificate.issue` and
+a `portal` delivery), each attributed to the portal contact, so the original stays
+unchanged and the copy has its own record, document, policy snapshots and history.
+
+A certificate can be offered only if a copy cannot say something staff did not review:
+
+- The holder's name and address sit together in exactly one field and nothing else is
+  in it. A form that splits the holder across fields, or a certificate whose holder is
+  also the insured, is not refilled.
+- No other field mentions the original holder's name or street.
+- No other field speaks about the certificate holder's status (additional insured,
+  waiver of subrogation, loss payee, mortgagee, lender), and no such box is checked. A
+  copy would extend that status to whoever the client names; those certificates go
+  through a request.
+
+The server also refuses a copy, and the client is offered an ordinary request, when the
+certificate was not prepared from a template, the edition was revoked, the account or
+any listed policy has a different version than the one reviewed, a policy is not
+active, or the certificate's owner is no longer an active teammate. Staff then issue a
+fresh certificate and decide again whether to offer it. Voiding a copy or unsharing its
+PDF holds: repeating the client's request does not hand it back.
+
 ## API, storage and deployment
 
 - `POST /ams/certificate-templates`: raw PDF plus authorization metadata (manager/admin).

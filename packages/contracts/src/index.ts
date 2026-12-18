@@ -8,6 +8,7 @@ export * from "./application-forms.js";
 import { AmsFormSchema, AmsFormSubmissionSchema } from "./forms.js";
 export * from "./forms.js";
 export * from "./form-catalog.js";
+export * from "./portal.js";
 export type { AmsMailboxProvider, AmsMailboxMessageStatus, AmsMailboxError, AmsMailbox, AmsIncomingMessage, AmsMailboxList, AmsMailboxFolderPage } from "./mailbox.js";
 
 export * from "./csv.js";

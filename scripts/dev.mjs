@@ -41,6 +41,7 @@ const webPort = process.env.AMS_WEB_PORT || "4500";
 Object.assign(env, {
   NODE_ENV: "development",
   AMS_LOCAL_ENABLED: "1",
+  AMS_PORTAL_LOCAL_ENABLED: process.env.AMS_PORTAL_LOCAL_ENABLED === "1" ? "1" : "0",
   AMS_LOCAL_DIRECTORY: directory,
   AMS_LOCAL_TOKENS: JSON.stringify(tokens),
   AMS_LOCAL_PORT: process.env.AMS_LOCAL_PORT || "4510",

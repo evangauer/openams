@@ -14,14 +14,25 @@ const FIREBASE_CONNECT = [
   "https://firebaseinstallations.googleapis.com",
   "https://content-firebaseappcheck.googleapis.com",
 ];
-const RECAPTCHA_SCRIPTS = ["https://www.google.com/recaptcha/", "https://www.gstatic.com/recaptcha/"];
+const RECAPTCHA_SCRIPTS = [
+  "https://www.google.com/recaptcha/",
+  "https://www.gstatic.com/recaptcha/",
+];
 const RECAPTCHA_CONNECT = ["https://www.google.com/recaptcha/"];
-const RECAPTCHA_FRAMES = ["https://www.google.com/recaptcha/", "https://recaptcha.google.com/recaptcha/"];
+const RECAPTCHA_FRAMES = [
+  "https://www.google.com/recaptcha/",
+  "https://recaptcha.google.com/recaptcha/",
+];
 
 // The Firebase Auth emulator (local development only). Must look like host:port so
 // nothing else can be smuggled into the policy.
-function authEmulatorOrigin(dev: boolean, host = process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST) {
-  return dev && host && /^(127\.0\.0\.1|localhost):\d{2,5}$/.test(host) ? [`http://${host}`] : [];
+function authEmulatorOrigin(
+  dev: boolean,
+  host = process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST,
+) {
+  return dev && host && /^(127\.0\.0\.1|localhost):\d{2,5}$/.test(host)
+    ? [`http://${host}`]
+    : [];
 }
 
 /**
@@ -29,7 +40,8 @@ function authEmulatorOrigin(dev: boolean, host = process.env.NEXT_PUBLIC_FIREBAS
  * addresses, /f/<link> and the readable /f/<agency>/<form>. An agency's own page,
  * /f/<agency>, has the same shape as a link, so it can't be told apart here.
  */
-export const isHostedFormPath = (pathname: string) => /^\/f\/[^/]+(?:\/[^/]+)?$/.test(pathname);
+export const isHostedFormPath = (pathname: string) =>
+  /^\/f\/[^/]+(?:\/[^/]+)?$/.test(pathname);
 
 export function contentSecurityPolicy(
   nonce: string,
@@ -54,7 +66,12 @@ export function contentSecurityPolicy(
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     // reCAPTCHA Enterprise reports client signals to www.google.com/recaptcha/.
-    ["connect-src 'self'", ...FIREBASE_CONNECT, ...RECAPTCHA_CONNECT, ...authEmulatorOrigin(dev)].join(" "),
+    [
+      "connect-src 'self'",
+      ...FIREBASE_CONNECT,
+      ...RECAPTCHA_CONNECT,
+      ...authEmulatorOrigin(dev),
+    ].join(" "),
     // The certificate review step previews the prepared PDF in a blob: iframe.
     ["frame-src 'self' blob:", ...RECAPTCHA_FRAMES, ...appOrigins].join(" "),
     "object-src 'none'",
@@ -81,7 +98,9 @@ export const appOrigins = (apps: Pick<ConnectedApp, "origin" | "preview">[] = []
 
 function respond(request: NextRequest, appOrigins: string[]) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
-  const callback = /^\/api\/mailbox\/callback\/(gmail|microsoft365)$/.test(request.nextUrl.pathname);
+  const callback = /^\/api\/mailbox\/callback\/(gmail|microsoft365)$/.test(
+    request.nextUrl.pathname,
+  );
   const policy = callback
     ? mailboxCallbackPolicy(nonce)
     : contentSecurityPolicy(nonce, undefined, isHostedFormPath(request.nextUrl.pathname), appOrigins);
@@ -90,7 +109,8 @@ function respond(request: NextRequest, appOrigins: string[]) {
   requestHeaders.set("Content-Security-Policy", policy);
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", policy);
-  if (callback) response.headers.set("Referrer-Policy", "no-referrer");
+  if (callback || request.nextUrl.pathname.startsWith("/portal/"))
+    response.headers.set("Referrer-Policy", "no-referrer");
   // Every deployment is an agency workspace (and its hosted intake links), not for search or AI indexing.
   response.headers.set("X-Robots-Tag", ROBOTS_HEADER);
   return response;
@@ -99,9 +119,10 @@ function respond(request: NextRequest, appOrigins: string[]) {
 export const config = {
   matcher: [
     {
-      // These binary upload routes enforce their own limits. Running them through
-      // the page nonce proxy would buffer and truncate request bodies at 10 MiB.
-      source: "/((?!_next/static|_next/image|favicon.ico|icon.svg|api/carrier-files$|api/agency/carrier-files$).*)",
+      // These binary upload routes enforce their own origin, session and body limits.
+      // Running them through the page nonce proxy would clone the body before upload
+      // admission, and buffer and truncate it at 10 MiB.
+      source: "/((?!api/portal/(?:[a-z][a-z0-9-]{2,39}/)?documents/?$|api/agency/accounts/[^/]+/(?:documents|emails)/?$|api/agency/certificate-templates/?$|api/carrier-files$|api/agency/carrier-files$|_next/static|_next/image|favicon.ico|icon.svg).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

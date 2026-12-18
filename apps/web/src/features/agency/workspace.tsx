@@ -37,6 +37,7 @@ import {
   ClipboardList,
   ClipboardPen,
   CirclePlay,
+  DoorOpen,
   Compass,
   FileCheck2,
   FolderOpen,
@@ -104,6 +105,7 @@ import { useWorkspaceMenu } from "./workspace-menu";
 import { PageHeader } from "./page-header";
 import { SuggestionBox } from "./suggestions";
 import { FormsView } from "./forms";
+import { PortalTeam } from "@/features/portal/portal-team";
 import { useAgencyTheme } from "./theme";
 import {
   PortalHome,
@@ -195,6 +197,7 @@ type View =
   | "audit"
   | "team"
   | "inbox"
+  | "portal"
   | "settings";
 const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "home", label: "My day", icon: Home },
@@ -205,6 +208,7 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "renewals", label: "Renewals", icon: RefreshCw },
   { view: "tasks", label: "Tasks", icon: CheckCheck },
   { view: "services", label: "Service requests", icon: ClipboardList },
+  { view: "portal", label: "Client portal", icon: DoorOpen },
   { view: "policies", label: "Policy terms", icon: Layers3 },
   { view: "policychanges", label: "Scheduled endorsements", icon: ClipboardList },
   { view: "certificates", label: "Certificates", icon: FileCheck2 },
@@ -481,7 +485,8 @@ export function AgencyWorkspace({
                 (item) =>
                   (item.view !== "financials" || session?.readableKinds.includes("invoices")) &&
                   (item.view !== "inbox" || Boolean(session?.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
-                  (item.view !== "forms" || Boolean(session?.formsEnabled)),
+                  (item.view !== "forms" || Boolean(session?.formsEnabled)) &&
+                  (item.view !== "portal" || Boolean(session?.portalEnabled)),
               );
   const placedApps = allowedApps.filter(app => app.position !== undefined);
   const sidebarItems = visibleNavigation.map(({view, label, icon}) => ({view: String(view), label, icon}));
@@ -522,6 +527,7 @@ export function AgencyWorkspace({
     if (session) onReady?.();
   }, [session, onReady]);
   const [book, setBook] = useState<Book>({});
+  const [bookReady, setBookReady] = useState(false);
   const [archived, setArchived] = useState<AmsRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -544,19 +550,21 @@ export function AgencyWorkspace({
   } | null>(null);
   const demoFlight = useRef(false);
   const controller = useRef<AbortController | null>(null);
+  const portalView = view === "portal";
   const refresh = useCallback(() => {
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
     return request<AgencySession>("session", { signal: abort.signal })
-      .then(async (nextSession) => ({
-        nextSession,
-        nextBook: await readBook(nextSession, abort.signal),
-      }))
-      .then(({ nextSession, nextBook }) => {
+      .then(async (nextSession) => {
         if (abort.signal.aborted) return;
         setSession(nextSession);
+        setLoading(true);
+        setBookReady(false);
+        const nextBook = portalView ? {} : await readBook(nextSession, abort.signal);
+        if (abort.signal.aborted) return;
         setBook(nextBook);
+        setBookReady(!portalView);
         setLogin(false);
         setError("");
       })
@@ -574,7 +582,7 @@ export function AgencyWorkspace({
       .finally(() => {
         if (!abort.signal.aborted) setLoading(false);
       });
-  }, []);
+  }, [portalView]);
   useEffect(() => {
     void refresh();
     return () => controller.current?.abort();
@@ -638,8 +646,7 @@ export function AgencyWorkspace({
           .includes(query.toLowerCase()) ||
         (
           findAccount(book, recordAccount(record))?.data as
-            | { name?: string }
-            | undefined
+            { name?: string } | undefined
         )?.name
           ?.toLowerCase()
           .includes(query.toLowerCase())),
@@ -652,8 +659,7 @@ export function AgencyWorkspace({
   }
   function saved(records: AmsRecord[]) {
     const setup = records.find((r) => r.kind === "workspace") as
-      | AmsRecord<"workspace">
-      | undefined;
+      AmsRecord<"workspace"> | undefined;
     if (setup)
       setSession((previous) =>
         previous
@@ -684,7 +690,9 @@ export function AgencyWorkspace({
         next[record.kind] = rows.filter((row) => !row.archivedAt);
         if (record.kind === "accounts")
           next.archivedAccounts = [
-            ...(next.archivedAccounts || []).filter((row) => row.id !== record.id),
+            ...(next.archivedAccounts || []).filter(
+              (row) => row.id !== record.id,
+            ),
             ...(record.archivedAt ? [record as AmsRecord<"accounts">] : []),
           ];
       }
@@ -766,7 +774,9 @@ export function AgencyWorkspace({
       await refresh();
     } catch (failure) {
       setDemoError(
-        failure instanceof Error ? failure.message : "The demo couldn't be prepared. Try again.",
+        failure instanceof Error
+          ? failure.message
+          : "The demo couldn't be prepared. Try again.",
       );
     } finally {
       sandboxFlight.current = false;
@@ -834,18 +844,26 @@ export function AgencyWorkspace({
           <Layers3 size={25} />
         </div>
         <span className="agency-overline">OpenAMS</span>
-        <h1>{demoError ? "The demo couldn't open" : "Preparing your demo agency…"}</h1>
+        <h1>
+          {demoError ? "The demo couldn't open" : "Preparing your demo agency…"}
+        </h1>
         {demoError ? (
           <>
             <p role="alert">{demoError}</p>
-            <button className="agency-button primary" disabled={demoBusy} onClick={() => void openSandbox()}>
+            <button
+              className="agency-button primary"
+              disabled={demoBusy}
+              onClick={() => void openSandbox()}
+            >
               Try again
             </button>
           </>
         ) : (
           <Loader2 className="agency-spin" />
         )}
-        <small>A private copy with fictional records · Nothing here contacts anyone</small>
+        <small>
+          A private copy with fictional records · Nothing here contacts anyone
+        </small>
       </div>
     );
   if (!session)
@@ -975,7 +993,11 @@ export function AgencyWorkspace({
             <span>
               {session.workspaceName}
               <small>
-                {publicDemo ? "Demo" : local ? "Local development" : human(session.actor.role)}
+                {publicDemo
+                  ? "Demo"
+                  : local
+                    ? "Local development"
+                    : human(session.actor.role)}
               </small>
             </span>
           </div>}
@@ -1085,7 +1107,13 @@ export function AgencyWorkspace({
           </div>
         </aside>
         <div className="agency-body">
-          {session.demo && <DemoBanner busy={demoBusy} publicDemo={Boolean(publicDemo)} {...demoActions} />}
+          {session.demo && (
+            <DemoBanner
+              busy={demoBusy}
+              publicDemo={Boolean(publicDemo)}
+              {...demoActions}
+            />
+          )}
           {/* The OpenAMS take has no top bar: pages open on their own heading and the
               person sits at the foot of the sidebar. */}
           {theme !== "brand" && !activeApp && (
@@ -1125,7 +1153,11 @@ export function AgencyWorkspace({
                   <RefreshCw size={16} />
                 </button>
                 <span className="agency-top-role">
-                  {publicDemo ? "Demo · fictional data" : local ? "Local · persistent data" : "Agency workspace"}
+                  {publicDemo
+                    ? "Demo · fictional data"
+                    : local
+                      ? "Local · persistent data"
+                      : "Agency workspace"}
                 </span>
                 <PortalTopActions
                   session={session}
@@ -1180,6 +1212,8 @@ export function AgencyWorkspace({
                 }}
                 onToast={setMessage}
               />
+            ) : !portalView && !bookReady ? (
+              loading && <p role="status">Opening agency records…</p>
             ) : view === "home" ? (
               <HomeView
                 book={book}
@@ -1264,7 +1298,12 @@ export function AgencyWorkspace({
               <Opportunities key={routePath} book={book} session={session} saved={saved}
                 navigate={navigate} open={openRecord} route={accountId} sourceId={accountTab} />
             ) : view === "inbox" ? (
-              <MailboxInbox session={session} book={book} refreshBook={() => void refresh()} openAccount={(id) => navigate(`accounts/${id}`)} />
+              <MailboxInbox
+                session={session}
+                book={book}
+                refreshBook={() => void refresh()}
+                openAccount={(id) => navigate(`accounts/${id}`)}
+              />
             ) : view === "reports" ? (
               <Reports book={book} session={session} navigate={navigate} />
             ) : view === "audit" ? (
@@ -1282,6 +1321,14 @@ export function AgencyWorkspace({
                     : [accountId, accountTab].filter(Boolean)
                 }
                 navigate={navigate}
+              />
+            ) : view === "portal" && session.portalEnabled ? (
+              <PortalTeam
+                key={[session.actor.tenantId, session.actor.userId, accountId].join("/")}
+                role={session.actor.role}
+                route={accountId || ""}
+                navigate={navigate}
+                hosted={Boolean(hosted)}
               />
             ) : view === "team" ? (
               <TeamPage
@@ -1647,7 +1694,9 @@ export function AgencyWorkspace({
               <button
                 className="agency-button primary"
                 disabled={demoBusy}
-                onClick={() => void (publicDemo ? openSandbox() : startDemo(true))}
+                onClick={() =>
+                  void (publicDemo ? openSandbox() : startDemo(true))
+                }
               >
                 {demoBusy ? "Preparing…" : "Start fresh demo"}
               </button>
@@ -1681,12 +1730,21 @@ function DemoBanner({
   publicDemo?: boolean;
 }) {
   return (
-    <div className={`agency-demo-banner${publicDemo ? " public" : ""}`} role={publicDemo ? "status" : undefined}>
+    <div
+      className={`agency-demo-banner${publicDemo ? " public" : ""}`}
+      role={publicDemo ? "status" : undefined}
+    >
       <span>
         <CirclePlay size={15} />
         <span>
           <strong>Demo agency</strong> · Fictional records
-          {publicDemo && <> · A private copy for you; please don&apos;t enter real client information</>}
+          {publicDemo && (
+            <>
+              {" "}
+              · A private copy for you; please don&apos;t enter real client
+              information
+            </>
+          )}
         </span>
       </span>
       <div>
@@ -1876,7 +1934,10 @@ function HomeView({
                 : "An agency administrator or manager sets the agency name and calendar in Settings."}
             </p>
           </div>
-          <button className="agency-button" onClick={() => navigate("settings")}>
+          <button
+            className="agency-button"
+            onClick={() => navigate("settings")}
+          >
             Open settings <ArrowRight size={14} />
           </button>
         </div>
@@ -2189,7 +2250,9 @@ function RecordsTable({
                             onClick={() => open(account)}
                           >
                             {recordTitle(account)}
-                            {account.archivedAt && <small>Archived account</small>}
+                            {account.archivedAt && (
+                              <small>Archived account</small>
+                            )}
                           </button>
                         ) : (
                           "Agency"
@@ -2526,7 +2589,8 @@ function RecordDetail({
         )}
         {formSubmission && (
           <p className="agency-form-note">
-            A client sent this through the form “{formSubmission.data.formName}”.{" "}
+            A client sent this through the form “{formSubmission.data.formName}
+            ”.{" "}
             <a
               href={`#forms/submissions/${formSubmission.id}`}
               onClick={(event) => {
@@ -2704,13 +2768,13 @@ function RecordDetail({
           )}
           {writable &&
             [
-            "accounts",
-            "contacts",
-            "exposures",
-            "tasks",
-            "services",
-            "claims",
-          ].includes(record.kind) &&
+              "accounts",
+              "contacts",
+              "exposures",
+              "tasks",
+              "services",
+              "claims",
+            ].includes(record.kind) &&
             ["admin", "manager"].includes(session.actor.role) &&
             !record.archivedAt && (
               <button

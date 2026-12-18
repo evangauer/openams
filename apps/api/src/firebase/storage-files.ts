@@ -29,14 +29,23 @@ export class CloudStorageAmsFiles implements AmsFiles {
   private quota?: AmsStorageQuota;
   constructor(
     private bucket: AmsBucket,
-    options: { prefix?: string; quota?: AmsStorageQuota } = {},
+    options: {
+      prefix?: string;
+      quota?: AmsStorageQuota;
+      strictRemoval?: boolean;
+      maxReadBytes?: number;
+    } = {},
   ) {
     const prefix = options.prefix ?? "ams-documents";
     if (!prefix.split("/").every((segment) => SEGMENT.test(segment)))
       throw new Error("Invalid Cloud Storage key prefix.");
     this.prefix = prefix;
     this.quota = options.quota;
+    this.strictRemoval = options.strictRemoval ?? false;
+    this.maxReadBytes = options.maxReadBytes;
   }
+  private strictRemoval: boolean;
+  private maxReadBytes?: number;
   private file(key: string) {
     if (typeof key !== "string" || key.length > 1024) throw invalidPath();
     const segments = key.split("/");
@@ -54,8 +63,25 @@ export class CloudStorageAmsFiles implements AmsFiles {
       throw invalidPath();
     return this.bucket.file(key);
   }
+  private async read(file: ReturnType<AmsBucket["file"]>) {
+    if (this.maxReadBytes === undefined) return (await file.download())[0];
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of file.createReadStream()) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += bytes.length;
+      if (total > this.maxReadBytes)
+        throw new AmsError(
+          409,
+          "file_conflict",
+          "Stored file exceeds the upload size limit.",
+        );
+      chunks.push(bytes);
+    }
+    return Buffer.concat(chunks, total);
+  }
   private async compare(file: ReturnType<AmsBucket["file"]>, sha256: string) {
-    const [existing] = await file.download();
+    const existing = await this.read(file);
     if (fileHash(existing) !== sha256)
       throw new AmsError(
         409,
@@ -93,7 +119,9 @@ export class CloudStorageAmsFiles implements AmsFiles {
     } catch (error) {
       // No new object was created here (it already existed, or the write failed). A
       // failed release leaves the agency over-counted rather than failing the request.
-      await this.quota?.release(tenantId, Buffer.byteLength(bytes)).catch(() => undefined);
+      await this.quota
+        ?.release(tenantId, Buffer.byteLength(bytes))
+        .catch(() => undefined);
       if (statusOf(error) !== 412) throw error;
       await this.compare(file, sha256);
     }
@@ -111,17 +139,21 @@ export class CloudStorageAmsFiles implements AmsFiles {
       bytes = Number(metadata.size) || 0;
       await file.delete();
     } catch (error) {
-      if (statusOf(error) === 404 || statusOf(error) === 403) return;
+      if (
+        statusOf(error) === 404 ||
+        (statusOf(error) === 403 && !this.strictRemoval)
+      )
+        return;
       throw error;
     }
     const tenantId = key.split("/")[this.prefix.split("/").length]!;
-    if (bytes) await this.quota?.release(tenantId, bytes).catch(() => undefined);
+    if (bytes)
+      await this.quota?.release(tenantId, bytes).catch(() => undefined);
   }
   async get(key: string) {
     const file = this.file(key);
     try {
-      const [bytes] = await file.download();
-      return bytes;
+      return await this.read(file);
     } catch (error) {
       if (statusOf(error) === 404)
         throw new AmsError(404, "not_found", "Document not found.");
