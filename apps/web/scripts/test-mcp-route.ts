@@ -112,6 +112,23 @@ for (const method of [GET, DELETE]) {
   assert.equal(refused.headers.get("allow"), "POST");
 }
 
+const renewal = {
+  authorization: "Bearer fixture.token.signature",
+  "x-renewal-agency": "fixture",
+  "x-renewal-member": "producer%40example.test",
+};
+delete process.env.AMS_RENEWAL_SERVICE_ACCOUNT;
+assert.equal((await send(renewal)).status, 401);
+process.env.AMS_RENEWAL_SERVICE_ACCOUNT = "fixture@example.test";
+process.env.AMS_RENEWAL_AUDIENCE = address;
+await send({ ...renewal, cookie: "private=fixture" });
+assert.equal(seen.at(-1)?.headers["x-renewal-agency"], "fixture");
+assert.equal(seen.at(-1)?.headers["x-renewal-member"], renewal["x-renewal-member"]);
+assert.equal(seen.at(-1)?.headers.cookie, undefined);
+await send({ ...renewal, authorization: `Bearer ${key}` });
+assert.equal(seen.at(-1)?.headers["x-renewal-agency"], undefined);
+assert.equal((await send({ ...renewal, origin: address })).status, 403);
+
 // With the API unreachable, the client is told the outcome is unknown.
 api.close();
 await once(api, "close");

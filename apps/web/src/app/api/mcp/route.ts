@@ -9,9 +9,9 @@ import { clientAddressHeaders } from "@/lib/server/client-address";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// Machine endpoint for access keys (docs/access-keys.md). No cookie, session or workspace
-// header crosses this boundary: the key alone names the agency. Only a well-formed key
-// and the headers the protocol defines are forwarded, and the API authenticates the key.
+// Machine endpoint. Only a configured renewal service may present agency and
+// member headers. The API authenticates the Google identity before using them.
+// Ordinary access keys continue to determine their own agency.
 const LIMIT = 300 * 1024;
 const PROTOCOL_HEADERS = ["mcp-protocol-version", "mcp-method", "mcp-name"];
 const base = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
@@ -44,7 +44,17 @@ export async function POST(request: Request) {
       message: "Requests from a web page are refused.",
     });
   const authorization = headers.get("authorization") ?? "";
-  if (!/^Bearer oaak_[a-f0-9]{64}$/.test(authorization))
+  const agency = headers.get("x-renewal-agency");
+  const member = headers.get("x-renewal-member");
+  const service = Boolean(
+    process.env.AMS_RENEWAL_SERVICE_ACCOUNT?.trim() &&
+    process.env.AMS_RENEWAL_AUDIENCE?.trim() &&
+    agency && /^[A-Za-z0-9_-]{1,128}$/.test(agency) &&
+    member && member.length <= 1024 &&
+    authorization.length <= 8192 &&
+    /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(authorization)
+  );
+  if (!service && !/^Bearer oaak_[a-f0-9]{64}$/.test(authorization))
     return json(
       401,
       {
@@ -84,6 +94,10 @@ export async function POST(request: Request) {
       chunks.push(chunk.value);
     }
   const forwarded: Record<string, string> = {};
+  if (service && agency && member) {
+    forwarded["x-renewal-agency"] = agency;
+    forwarded["x-renewal-member"] = member;
+  }
   for (const name of PROTOCOL_HEADERS) {
     const value = headers.get(name);
     if (value !== null && value.length <= 512) forwarded[name] = value;
