@@ -1062,6 +1062,26 @@
   line-height: 1.8;
   margin-bottom: 15px;
 }
+.access-keys {
+  display: grid;
+  gap: 18px;
+}
+.access-keys .agency-setup-notice {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.access-keys .agency-setup-notice .connector-command {
+  margin-bottom: 0;
+  background: #fff;
+}
+.access-keys .agency-setup-notice > .agency-button {
+  justify-self: start;
+}
+.access-keys > p {
+  color: #6e7967;
+  font-size: 12px;
+}
 .agency-brand-options {
   display: grid;
   grid-template-columns: 1fr 1fr;

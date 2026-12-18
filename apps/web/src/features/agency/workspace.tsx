@@ -83,6 +83,7 @@ import {
 import { PolicyHistory } from "./policy-history";
 import { StatementImport, StatementReview } from "./statements";
 import { CarrierFiles } from "./carrier-files";
+import { AccessKeys } from "./access-keys";
 import { ImportDialog } from "./import-dialog";
 import { TaskFollowUp, ReminderQueue } from "./task-follow-up";
 import { CorrespondenceDetail } from "./account-correspondence";
@@ -2840,9 +2841,11 @@ function AuditView({ book }: { book: Book }) {
                 <span>by {event.actorName}</span>
               </strong>
               <p>
-                {event.records
-                  .map((r) => `${singular[r.kind]} · revision ${r.revision}`)
-                  .join(" · ")}
+                {event.action.startsWith("accessKey.")
+                  ? `“${String(event.details.name)}” · ${event.details.scope === "write" ? "Read and write" : "Read only"}`
+                  : event.records
+                      .map((r) => `${singular[r.kind]} · revision ${r.revision}`)
+                      .join(" · ")}
               </p>
               {event.reason && <blockquote>{event.reason}</blockquote>}
               <small>
@@ -3133,6 +3136,22 @@ function Settings({
             <ArrowDownToLine size={16} />
             Export agency records
           </a>
+        )}
+        {session.accessKeysEnabled && (
+          <>
+            <h2>Connect an assistant</h2>
+            <p>
+              An access key lets an AI assistant, or a script of your own, look
+              things up and, if you allow it, add and change records. The key
+              acts as the person who creates it, with their role, and every
+              change it makes is recorded in Audit history under the key’s
+              name. Records can hold text written by people outside your
+              agency, such as a form someone filled in or a filed email, and
+              an assistant may act on what it reads. Give write access only
+              where you need it.
+            </p>
+            <AccessKeys session={session} />
+          </>
         )}
         <h2>Replacement readiness</h2>
         <p>

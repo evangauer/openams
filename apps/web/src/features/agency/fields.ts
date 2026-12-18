@@ -403,6 +403,8 @@ export const actionFields: Record<string, FieldSpec[]> = {
   ],
 };
 export const actionLabels: Record<string, string> = {
+  "accessKey.create": "Created an access key",
+  "accessKey.revoke": "Revoked an access key",
   "account.startWorkflow": "Start workflow",
   "account.bulkAssign": "Assign account team",
   "account.consolidate": "Consolidate accounts",

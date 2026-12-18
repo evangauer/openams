@@ -190,7 +190,14 @@ export function agencyRequestLimit(tenant: Tenant, buckets: TokenBuckets): Reque
 }
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 // Background polling and read-only checks sent as POST: the request bucket bounds them.
-const UNCOUNTED = /^\/ams\/(chat\/pulse|chat\/(team|direct\/[^/]+)\/read|import\/validate|upload-check)$/;
+// Ending an access key is not counted either, so a key that used up the day can be stopped.
+const UNCOUNTED =
+  /^\/ams\/(chat\/pulse|chat\/(team|direct\/[^/]+)\/read|import\/validate|upload-check|access-keys\/[^/]+\/revoke)$/;
+const QUOTA_REACHED = {
+  error: "agency_quota_exceeded",
+  message:
+    "Your agency has reached its daily limit of changes. Nothing was saved. The limit resets at midnight UTC.",
+};
 /** After authentication and access control: charges one change to the agency's day. */
 export function agencyWriteLimit(
   tenant: Tenant,
@@ -204,11 +211,15 @@ export function agencyWriteLimit(
     quota.take(id).then((allowed) => {
       if (allowed) return next();
       response.setHeader("Retry-After", String(secondsToMidnightUtc(now())));
-      response.status(429).json({
-        error: "agency_quota_exceeded",
-        message:
-          "Your agency has reached its daily limit of changes. Nothing was saved. The limit resets at midnight UTC.",
-      });
+      response.status(429).json(QUOTA_REACHED);
     }, next);
   };
+}
+/**
+ * Charges one change where the HTTP method does not say whether a request changes
+ * anything (the MCP endpoint, where every call is a POST). Throws once the limit is reached.
+ */
+export async function chargeAgencyWrite(quota: AgencyWriteQuota, tenantId: string) {
+  if (!(await quota.take(tenantId)))
+    throw new AmsError(429, QUOTA_REACHED.error, QUOTA_REACHED.message);
 }

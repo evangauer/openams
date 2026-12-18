@@ -19,6 +19,10 @@ _Last reviewed: November 17, 2026._
 - [Download exceptions](docs/carrier-files.md#manage-download-exceptions) with automatic assignment, staff follow-up and an agency queue for overdue work and manager review
 - [Endorsement and cancellation reconciliation](docs/carrier-files.md#reconcile-endorsements-and-cancellations) for structured batches, including signed premium differences, duplicates and reinstatements
 - CSV import with a dry run before anything is saved, and full export
+- [Access keys](docs/access-keys.md) for AI assistants and scripts: read-only or read and
+  write keys that act as the person who created them, over the Model Context Protocol.
+  Reading, everyday data entry and imports only; policy servicing, certificates and
+  accounting stay in the workspace
 - [Hosted forms](docs/forms.md): public intake forms for 15 lines of business, with
   file uploads, a review queue and one-step filing to an account
 - [Application preparation](docs/application-forms.md) for compatible, authorized
@@ -44,7 +48,7 @@ _Last reviewed: November 17, 2026._
 None of these exist yet.
 
 - Self-hosting with Docker Compose and PostgreSQL
-- Versioned REST API with scoped keys and signed webhooks
+- Versioned REST API and signed webhooks
 - Migration guides from common agency systems
 
 ## Later

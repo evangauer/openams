@@ -3,6 +3,9 @@ import { mountApplicationTemplates } from "./application-templates.js";
 import { mountCarrierFiles, canManageFiles, downloadNumber, changeFile } from "./carrier-files.js";
 import { myCarrierWork } from "./carrier-work.js";
 import type { CarrierStore } from "./carrier-store.js";
+import type { AccessKeyStore } from "./access-key-store.js";
+import { canManageKeys, isAccessKeyEvent, mountAccessKeys } from "./access-keys.js";
+import { mountMcp } from "./mcp.js";
 import { mountCertificateRoutes } from "./certificate-routes.js";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
@@ -60,6 +63,18 @@ export interface AmsRouterDependencies {
     store: CarrierStore;
     issuer?: (tenant: string, id: string) => Promise<AmsMember | null>;
     guard?: RequestHandler;
+  };
+  /** Access keys and the MCP endpoint they open (docs/access-keys.md). Without it both are off. */
+  accessKeys?: {
+    store: AccessKeyStore;
+    issuer?: (tenant: string, id: string) => Promise<AmsMember | null>;
+    /** Runs once a key is accepted, e.g. the agency's request limit. */
+    guard?: RequestHandler;
+    /**
+     * Asked before each tool call: may this agency read or, with `write`, change records
+     * right now? Refuses by throwing an AmsError, which the assistant is shown.
+     */
+    admit?: (actor: AmsActor, write: boolean) => Promise<void>;
   };
   mailboxes?: {
     store: MailboxStore;
@@ -139,6 +154,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       timeZone: deps.timeZone,
     });
   mountCarrierFiles(router, deps, handle);
+  mountAccessKeys(router, deps, handle);
   if (deps.mailboxes)
     mountMailboxRoutes(
       router,
@@ -221,6 +237,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         chatEnabled: Boolean(deps.chat),
         carrierAssignmentsEnabled: actor.role === "member" && carrierWorkEnabled(actor.tenantId),
         carrierFilesEnabled: canManageFiles(deps, actor),
+        accessKeysEnabled: canManageKeys(deps, actor),
         mailboxReviewEnabled: Boolean(deps.mailboxes),
         formsEnabled: Boolean(deps.forms),
         formPublishingEnabled: Boolean(deps.forms && deps.forms.publishing !== false),
@@ -424,7 +441,13 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
               amsCanRead(actor.role, record.kind),
             ),
           }))
-          .filter((event) => event.records.length),
+          // An access key being created or revoked changes no record; those who
+          // manage keys see it all the same.
+          .filter(
+            (event) =>
+              event.records.length ||
+              (isAccessKeyEvent(event) && canManageKeys(deps, actor)),
+          ),
       });
     }),
   );
@@ -476,6 +499,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       importsRunning.delete(actor.tenantId);
     }
   };
+  mountMcp(router, deps, { service, guardedImport });
   router.post(
     "/ams/import/validate",
     handle(async (request, response, actor) => {

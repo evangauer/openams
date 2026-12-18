@@ -32,6 +32,12 @@ The existing limits still apply: each API process admits at most 5,000 agency re
 person has a token bucket (5 requests a second, bursts of 200). The agency bucket is
 charged after authentication, alongside the personal one.
 
+[Access keys](access-keys.md#limits) answer to the same agency limits. A key's requests
+are charged to the agency's request bucket, each call to a tool that changes records
+counts as one of the agency's changes for the day, and each key has its own token bucket
+(2 requests a second, bursts of 120) in place of a personal one. Revoking a key is never
+counted as a change, so a key that used up the day can still be stopped.
+
 ## Client admission limits
 
 The before-authentication limits are kept per client only when the deployment says where

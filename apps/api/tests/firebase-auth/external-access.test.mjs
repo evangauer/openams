@@ -16,6 +16,7 @@ import { getFirestore } from "firebase-admin/firestore";
 import {
   createFirebaseAuthenticate,
   createIdentityRouter,
+  firestoreMember,
   firestoreMembers,
   firestoreTimeZone,
   firestoreWorkspaceName,
@@ -26,6 +27,7 @@ import { amsFormFromCatalog } from "@openams/contracts";
 import { createAmsRouter } from "../../dist/routes.js";
 import { FirestoreFormLinks } from "../../dist/firebase/firestore-form-links.js";
 import { FirestoreMailboxStore } from "../../dist/mailbox-store.js";
+import { FirestoreAccessKeyStore } from "../../dist/access-key-store.js";
 import { SqliteAmsRepository } from "../../dist/sqlite-repository.js";
 import { LocalAmsFiles } from "../../dist/files.js";
 
@@ -100,6 +102,13 @@ before(async () => {
       workspaceName: firestoreWorkspaceName(db),
       timeZone: firestoreTimeZone(db),
       mailboxes: { store: new FirestoreMailboxStore(db) },
+      // As the Firebase server composes it: every MCP call is a POST, so the agency's
+      // access is checked per tool call, by whether the tool changes anything.
+      accessKeys: {
+        store: new FirestoreAccessKeyStore(db),
+        issuer: firestoreMember(db),
+        admit: (actor, write) => control.admit(actor.tenantId, write),
+      },
       // As the Firebase server composes it: only an active agency's forms stay open.
       forms: {
         links: new FirestoreFormLinks(db),
@@ -218,6 +227,60 @@ test("active, read-only and suspended are enforced on every request", async () =
   assert.deepEqual(
     entries.map((e) => [e.beforeAccess, e.afterAccess]).sort(),
     [[null, "active"], ["active", "read_only"], ["read_only", "suspended"], ["suspended", "active"]].sort(),
+  );
+});
+
+test("access keys follow the agency's access, and a key can be ended while read-only", async () => {
+  const id = people.avery.tenantId;
+  const cookie = people.avery.cookie;
+  const mcp = (secret, message) =>
+    fetch(url + "/mcp", {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...message }),
+    });
+  const tool = async (secret, name, args = {}) => {
+    const { result } = await json(await mcp(secret, { method: "tools/call", params: { name, arguments: args } }), 200);
+    return { refused: result.isError === true, text: result.content[0].text };
+  };
+  const newKey = (name) => call("/ams/access-keys", { cookie, body: { name, scope: "write", expiresInDays: 30 } });
+  const bakery = { kind: "accounts", data: { name: "Fixture Bakery LLC" }, reason: "Fixture" };
+  const first = await json(await newKey("Fixture assistant"), 201);
+  const second = await json(await newKey("Fixture reports"), 201);
+  assert.equal(JSON.parse((await tool(first.secret, "whoami")).text).agency, "Harbor Test Agency");
+  assert.equal((await tool(first.secret, "create_record", bakery)).refused, false);
+
+  await json(await setAccess(id, { state: "read_only" }), 200);
+  try {
+    // Reading goes on. A change is refused as the tool's answer, and no key can be made.
+    assert.equal((await tool(first.secret, "list_records", { kind: "accounts" })).refused, false);
+    const change = await tool(first.secret, "create_record", bakery);
+    assert.equal(change.refused, true);
+    assert.match(change.text, /access_read_only/);
+    assert.equal((await json(await newKey("Fixture extra"), 402)).error, "access_read_only");
+    // Ending a key only takes access away, so it stays possible.
+    assert.deepEqual(await json(await call(`/ams/access-keys/${first.key.id}/revoke`, { cookie, body: {} }), 200), { revoked: true });
+    assert.equal((await mcp(first.secret, { method: "tools/list" })).status, 401);
+    assert.deepEqual(
+      (await json(await call("/ams/access-keys", { cookie }), 200)).keys.map((key) => key.name),
+      ["Fixture reports"],
+    );
+
+    await json(await setAccess(id, { state: "suspended" }), 200);
+    // Nothing is readable, by key or by person, so there is nothing left to cut off.
+    const read = await tool(second.secret, "list_records", { kind: "accounts" });
+    assert.equal(read.refused, true);
+    assert.match(read.text, /access_suspended/);
+    assert.equal((await json(await call(`/ams/access-keys/${second.key.id}/revoke`, { cookie, body: {} }), 402)).error, "access_suspended");
+  } finally {
+    await json(await setAccess(id, { state: "active" }), 200);
+  }
+  assert.equal((await tool(second.secret, "list_records", { kind: "accounts" })).refused, false);
+  // Both keys and the revocation are in the agency's own audit trail.
+  const { items } = await json(await call("/ams/audit", { cookie }), 200);
+  assert.deepEqual(
+    items.filter((event) => event.action.startsWith("accessKey.")).map((event) => event.action).sort(),
+    ["accessKey.create", "accessKey.create", "accessKey.revoke"],
   );
 });
 

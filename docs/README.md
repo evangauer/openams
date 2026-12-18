@@ -15,6 +15,7 @@
 - [Carrier downloads](carrier-files.md) covers the file inbox, reconciliation and a fictional renewal exercise.
 - [Incoming mail](mailboxes.md): optional Gmail and Microsoft 365 setup, review workflow and current limits.
 - [Hosted forms](forms.md): public intake forms by line of business, submissions and filing, limits and protections.
+- [Access keys](access-keys.md): let an AI assistant or script read records and do data entry over the Model Context Protocol.
 - [Preview screenshots](preview-screenshots.md): the tool screenshots shown while an agency is pending, and how to capture them.
 
 Start with the [README](../README.md) for local evaluation and the

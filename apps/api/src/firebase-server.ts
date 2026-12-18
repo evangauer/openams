@@ -1,4 +1,5 @@
 import { FirestoreCarrierStore } from "./carrier-store.js";
+import { FirestoreAccessKeyStore } from "./access-key-store.js";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
@@ -55,6 +56,7 @@ import {
   agencyRequestBuckets,
   agencyRequestLimit,
   agencyWriteLimit,
+  chargeAgencyWrite,
   firestoreCounters,
 } from "./firebase/agency-limits.js";
 import {
@@ -261,16 +263,30 @@ const agencyRequests = agencyRequestLimit(
   tenantOf,
   agencyRequestBuckets(agencyLimits),
 );
-const agencyWrites = agencyWriteLimit(
-  tenantOf,
-  new AgencyWriteQuota({ store: counters, limit: agencyLimits.writesPerDay }),
-);
+const writeQuota = new AgencyWriteQuota({
+  store: counters,
+  limit: agencyLimits.writesPerDay,
+});
+const agencyWrites = agencyWriteLimit(tenantOf, writeQuota);
 app.use(
   createAmsRouter({
     carrierFiles: {
       store: new FirestoreCarrierStore(db),
       issuer: firestoreMember(db),
       guard: inSequence(agencyRequests, accessControl.gate, agencyWrites),
+    },
+    // Access keys (docs/access-keys.md) answer to the same limits as a signed-in person:
+    // the agency's request bucket on every request and, because every MCP call is a
+    // POST, the access state and the daily change quota per tool call, by whether the
+    // tool changes anything.
+    accessKeys: {
+      store: new FirestoreAccessKeyStore(db),
+      issuer: firestoreMember(db),
+      guard: agencyRequests,
+      admit: async (actor, write) => {
+        await accessControl.admit(actor.tenantId, write);
+        if (write) await chargeAgencyWrite(writeQuota, actor.tenantId);
+      },
     },
     // 5 requests a second per user with bursts of 200. One workspace load is ~25
     // requests (more for a large book, which pages each record type), so this leaves room
