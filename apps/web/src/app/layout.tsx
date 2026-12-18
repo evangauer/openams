@@ -4,6 +4,7 @@ import { DM_Sans, DM_Serif_Display, Instrument_Sans, Plus_Jakarta_Sans } from "n
 import { themeBootData, themeBootScript } from "@/features/agency/appearance-bootstrap";
 import { AUTH_TENANT_META, runtimeAuthTenantId } from "@/lib/auth-tenant";
 import { SMS_SIGNIN_META, runtimeSmsSignin } from "@/lib/auth-methods";
+import { WORKSPACE_ROBOTS_METADATA } from "@/lib/robots";
 import "./globals.css";
 
 // Typefaces for the design takes under review: Plus Jakarta Sans (broker portal),
@@ -35,6 +36,7 @@ const instrument = Instrument_Sans({
 export const metadata: Metadata = {
   title: "OpenAMS",
   description: "Open-source agency management for independent insurance agencies.",
+  robots: WORKSPACE_ROBOTS_METADATA,
 };
 
 export default async function RootLayout({

@@ -1071,6 +1071,16 @@
   gap: 10px;
   overflow-wrap: anywhere;
 }
+.assistant-steps summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.assistant-steps ol {
+  padding-left: 20px;
+  margin: 10px 0 0;
+  display: grid;
+  gap: 8px;
+}
 .access-keys .agency-setup-notice .connector-command {
   margin-bottom: 0;
   background: #fff;

@@ -189,7 +189,8 @@ the agency in the assertion, and accept it once.
 
 The application server verifies ES256 against the workspace public key from
 `/.well-known/jwks.json`. Pin the trusted issuer and key and verify the
-application origin as the audience. Assertions expire after 60 seconds. Consume
+application origin as the audience. Assertions expire after 60 seconds and are
+issued at most 30 times a minute per person. Consume
 each `jti` exactly once at the application exchange. Keep assertions out of URLs
 and logs. Verify application permissions independently of the identity
 assertion. Honor the assertion's `access` claim for application writes.

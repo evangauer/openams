@@ -114,6 +114,16 @@ test("migration review is read-only, rejects invalid batches and retries without
     imported.outcomes[0].recordId,
   );
   assert.equal(policy.data.status, "draft");
+  const matching = await planImport(actor, policyInput, repository);
+  assert.equal(matching.existing, 1);
+  const different = { ...policyInput, rows: [{ ...policyInput.rows[0], premiumCents: 123455 }] };
+  const conflict = await planImport(actor, different, repository);
+  assert.equal(conflict.errors, 1);
+  assert.match(conflict.rows[0].message, /different premium/);
+  await assert.rejects(
+    applyImport(actor, different, repository, service, conflict.fingerprint),
+    (error) => error.code === "import_invalid",
+  );
   assert.equal(policy.data.accountId, applied.outcomes[0].recordId);
   await assert.rejects(
     planImport({ ...actor, role: "member" }, input, repository),

@@ -1,8 +1,25 @@
-export function readCsvRows(text: string): string[][] {
-  if (text.length > 200_000)
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).byteLength;
+}
+
+export function readCsvRows(
+  text: string,
+  options?: { maxBytes?: number },
+): string[][] {
+  const maxBytes = options?.maxBytes ?? 200_000;
+  if (utf8ByteLength(text) > maxBytes) {
+    const label =
+      maxBytes >= 1024 * 1024
+        ? `${Math.round(maxBytes / (1024 * 1024))} MB`
+        : `${Math.round(maxBytes / 1000)} KB`;
     throw new Error(
-      "Use a CSV under 200 KB and at most 250 rows per reviewed batch.",
+      options?.maxBytes === undefined
+        ? "Use a CSV under 200 KB and at most 250 rows per reviewed batch."
+        : `CSV exceeds the ${label} offline check limit.`,
     );
+  }
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
@@ -50,4 +67,12 @@ export function readCsvRows(text: string): string[][] {
   pushCell();
   if (row.some(Boolean)) rows.push(row);
   return rows;
+}
+
+export function formatCsvCell(value: string): string {
+  return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+}
+
+export function formatCsvRow(cells: readonly string[]): string {
+  return cells.map(formatCsvCell).join(",");
 }

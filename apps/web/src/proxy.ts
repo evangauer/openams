@@ -3,6 +3,7 @@ import { connectedAppSettings, connectedAppsChange, environmentAppSettings } fro
 import { overviewTour } from "./lib/server/overview-tour";
 import { mailboxCallbackPolicy } from "./lib/mailbox-security";
 import { previewFrameOrigins, type ConnectedApp } from "./lib/connected-apps";
+import { ROBOTS_HEADER } from "./lib/robots";
 
 // Firebase Auth and App Check (reCAPTCHA Enterprise) endpoints, allowed ahead of the
 // sign-in work so the policy doesn't need to change when it lands.
@@ -90,8 +91,8 @@ function respond(request: NextRequest, appOrigins: string[]) {
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", policy);
   if (callback) response.headers.set("Referrer-Policy", "no-referrer");
-  // The public demo is a copy of the app with fictional records: not for search results.
-  if (process.env.AMS_PREVIEW === "public") response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  // Every deployment is an agency workspace (and its hosted intake links), not for search or AI indexing.
+  response.headers.set("X-Robots-Tag", ROBOTS_HEADER);
   return response;
 }
 
