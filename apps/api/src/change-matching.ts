@@ -244,6 +244,19 @@ function compare(
         "No recorded cancellation. Verify the notice and carrier confirmation.",
       );
     }
+  } else if (fact.kind === "reinstatement") {
+    for (const r of p.reinstatements)
+      candidates.push({
+        kind: fact.kind,
+        status: "reinstated",
+        reference: r.sourceReference,
+        effectiveDate: r.effectiveDate,
+        delta: null,
+      });
+    if (fact.delta !== null && fact.delta !== 0)
+      issues.push(
+        "Check the reinstatement premium separately. The reinstatement record has no premium adjustment.",
+      );
   } else {
     if (amsPolicyStatusAt(p, date) === "cancelled")
       issues.push("The effective date is in a recorded cancellation interval.");
@@ -277,6 +290,22 @@ function compare(
     (fact.kind === "cancellation" && candidates.length === 1
       ? candidates[0]
       : undefined);
+  if (!event && fact.kind === "reinstatement") {
+    // Only the open cancellation can be reinstated, and only with its evidence.
+    if (p.status !== "cancelled")
+      return exception(
+        "The policy is not cancelled, and no reinstatement is recorded with this reference or effective date.",
+      );
+    if (!p.cancellationDate || date < p.cancellationDate)
+      return exception(
+        "The reinstatement date is before the recorded cancellation.",
+      );
+    if (same && p.cancellationReason && p.sourceReference)
+      row.recordable = true;
+    return exception(
+      "No reinstatement recorded with this reference or effective date.",
+    );
+  }
   if (!event) {
     // Offer to record an endorsement only when nothing else is in doubt.
     if (
@@ -296,9 +325,17 @@ function compare(
   row.recorded = event;
   if (!references.length) issues.push("Carrier reference differs.");
   if (event.effectiveDate !== date) issues.push("Effective date differs.");
-  if (event.status === "reinstated")
+  if (fact.kind === "cancellation" && event.status === "reinstated")
     issues.push(
       "Coverage was recorded as reinstated. Check the timeline before acting.",
+    );
+  if (
+    fact.kind === "reinstatement" &&
+    p.status === "cancelled" &&
+    (p.cancellationDate ?? "") >= event.effectiveDate
+  )
+    issues.push(
+      "Coverage was cancelled again after this reinstatement. Check the timeline before acting.",
     );
   if (fact.kind === "endorsement") {
     if (event.delta !== fact.delta) issues.push("Premium change differs.");

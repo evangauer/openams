@@ -223,6 +223,21 @@ assert.deepEqual(cancelCommand.data, {
   effectiveDate: "2026-02-01",
   sourceReference: "E-12",
 });
+const reinstate = { ...cancel, kind: "reinstatement" as const };
+const reinstating = entryFor(offered({ fact: reinstate }));
+const reinstatePlan = recordPlan(reinstating, "2026-06-01")!;
+assert.deepEqual([reinstatePlan.from, reinstatePlan.to], [100000, 100000]);
+const reinstateCommand = recordCommand(reinstatePlan, reinstate, "Paid", "c4");
+assert.equal(reinstateCommand.action, "policy.reinstate");
+assert.deepEqual(reinstateCommand.data, {
+  effectiveDate: "2026-02-01",
+  sourceReference: "E-12",
+});
+assert.equal(readingLabel(reinstate), "Reinstatement");
+// Whether coverage is in force sorts ahead of other changes of the same age.
+assert.ok(
+  prioritize(entryFor(offered({ fact: reinstate })), endorsement) < 0,
+);
 const renewing = entryFor(offered({ fact: renewed }));
 const renewPlan = recordPlan(renewing, "2026-06-01")!;
 assert.deepEqual([renewPlan.from, renewPlan.to], [100000, 110050]);
@@ -342,3 +357,29 @@ assert.deepEqual(
 );
 assert.deepEqual(readingFiles(sha256, [reading[3]]), []);
 console.log("Layout readings save as paired change files within the row limit.");
+
+import { arrivalSummary } from "../src/features/agency/carrier-change-model";
+const arrived = { at: "2026-12-21T12:00:00.000Z", layout: "Fictional", files: ["f"] };
+assert.equal(
+  arrivalSummary({ ...arrived, changes: 3, unread: 1 }),
+  "3 changes read on arrival and saved for review · 1 transaction not read. Check it on the original",
+);
+assert.equal(
+  arrivalSummary({ ...arrived, changes: 1, unread: 0 }),
+  "1 change read on arrival and saved for review",
+);
+assert.equal(
+  arrivalSummary({ ...arrived, files: [], changes: 0, unread: 2 }),
+  "Read on arrival · 2 transactions not read. Check them on the original",
+);
+assert.equal(
+  arrivalSummary({ ...arrived, files: [], changes: 0, unread: 0 }),
+  "Read on arrival · No transactions found",
+);
+assert.equal(
+  arrivalSummary({ ...arrived, files: [], changes: 0, unread: 0, problem: "Unsupported." }),
+  "Not read on arrival · Unsupported.",
+);
+// The summary describes a reading. It never claims a policy changed.
+assert.doesNotMatch(arrivalSummary({ ...arrived, changes: 3, unread: 0 }), /record|applied|updated/i);
+console.log("Arrival readings are summarised without claiming a policy change.");

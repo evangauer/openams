@@ -148,3 +148,7 @@
 .cc-preview .cc-unread {
   grid-column: 2 / -1;
 }
+.cc-reader .dr-check small {
+  display: block;
+  opacity: 0.8;
+}

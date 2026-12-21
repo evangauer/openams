@@ -17,16 +17,36 @@ export type CarrierFile = {
   bytes: number;
   receivedAt: string;
   receivedBy: string;
-  source: "connector" | "manual" | "direct";
+  /** "reader" marks a change file OpenAMS wrote from a layout reading. */
+  source: "connector" | "manual" | "direct" | "reader";
   feed?: string;
+  /** For a reader file: the download it was read from. */
+  origin?: string;
+  /** What reading this download on arrival produced. */
+  reading?: ArrivalReading;
   reviewedAt: string | null;
   reviewedBy: string | null;
+};
+export type ArrivalReading = {
+  at: string;
+  /** The name of the layout used. */
+  layout: string;
+  /** Transactions that read completely and were saved for review. */
+  changes: number;
+  /** Transactions that yielded no change and need the original. */
+  unread: number;
+  /** The change files written, in order. */
+  files: string[];
+  /** Why the file as a whole could not be read. */
+  problem?: string;
 };
 /** The agency's own description of where facts sit in its download files. */
 export type StoredLayout = {
   layout: Al3Layout;
   savedAt: string;
   savedBy: string;
+  /** Read each download with this layout when it arrives. Off unless set. */
+  onArrival?: boolean;
 };
 export { cursorFor };
 export interface CarrierStore {
@@ -42,6 +62,8 @@ export interface CarrierStore {
   get(tenant: string, hash: string): Promise<CarrierFile | null>;
   list(tenant: string, before: string): Promise<CarrierFile[]>;
   review(tenant: string, hash: string, user: string): Promise<void>;
+  /** Records the arrival reading once. A later call leaves the first. */
+  annotate(tenant: string, hash: string, reading: ArrivalReading): Promise<void>;
 }
 function conflict() {
   return new AmsError(
@@ -162,6 +184,13 @@ export class SqliteCarrierStore implements CarrierStore {
       ).run(new Date().toISOString(), user, tenant, hash);
     });
   }
+  annotate(tenant: string, hash: string, reading: ArrivalReading) {
+    return this.run((db) => {
+      db.prepare(
+        "UPDATE ams_carrier_files SET value=json_set(value,'$.reading',json(?)) WHERE tenant=? AND hash=? AND json_extract(value,'$.reading') IS NULL",
+      ).run(JSON.stringify(reading), tenant, hash);
+    });
+  }
 }
 
 export class FirestoreCarrierStore implements CarrierStore {
@@ -248,6 +277,14 @@ export class FirestoreCarrierStore implements CarrierStore {
           "value.reviewedAt": new Date().toISOString(),
           "value.reviewedBy": user,
         });
+    });
+  }
+  async annotate(tenant: string, hash: string, reading: ArrivalReading) {
+    const ref = this.files(tenant).doc(hash);
+    await this.db.runTransaction(async (tx) => {
+      const doc = await tx.get(ref);
+      if (doc.exists && doc.get("value.reading") === undefined)
+        tx.update(ref, { "value.reading": reading });
     });
   }
 }

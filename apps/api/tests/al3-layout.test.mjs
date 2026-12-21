@@ -305,3 +305,162 @@ test("a manager loads the agency layout, reads a stored original and takes it th
   });
   assert.equal((await call(`carrier-files/${original}/read`)).status, 409);
 });
+
+test("with reading on arrival turned on, an uploaded download is saved as a change file once and no policy changes", async (t) => {
+  const f = await setup(t, { carrierInbox: true });
+  // Other test files share the fixture agency's inbox on the Firestore
+  // emulator, so this one counts files in an agency of its own.
+  const tenant = "arrival_" + randomUUID();
+  const manager = { role: "manager", tenant };
+  const call = async (path, method = "GET", body, headers = manager) => {
+    const response = await fetch(f.url + path, {
+      method,
+      headers: {
+        ...headers,
+        ...(body && { "content-type": "application/json" }),
+      },
+      body: body && JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  const upload = async (bytes, name = "Sample-download.al3") => {
+    const response = await fetch(f.url + "carrier-files", {
+      method: "POST",
+      headers: {
+        ...manager,
+        "content-type": "application/octet-stream",
+        "x-file-name": name,
+      },
+      body: bytes,
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).sha256;
+  };
+  const files = async () => (await call("carrier-files")).body.files;
+  const send = async (command) =>
+    (await f.post("commands", { id: randomUUID(), ...command }, 200, manager))
+      .records;
+  const [account] = await send({
+    kind: "accounts",
+    action: "create",
+    data: { name: "Foxglove Workshop" },
+  });
+  const [draft] = await send({
+    kind: "policies",
+    action: "create",
+    data: {
+      accountId: account.id,
+      number: "GL-3310",
+      line: "General liability",
+      carrier: "Evergreen Fixture",
+      effectiveDate: "2026-02-01",
+      expirationDate: "2027-02-01",
+      premiumCents: 225000,
+    },
+  });
+  const [policy] = await send({
+    kind: "policies",
+    recordId: draft.id,
+    expectedVersion: draft.version,
+    action: "policy.issue",
+    data: { sourceReference: "Policy copy" },
+  });
+
+  // The setting needs a layout, a manager and an explicit choice.
+  const none = await call("carrier-files/layout/arrival", "POST", { on: true });
+  assert.equal(none.status, 409);
+  assert.equal(none.body.error, "no_layout");
+  await call("carrier-files/layout", "POST", layout);
+  const original = await upload(sample);
+  assert.equal((await files()).length, 1);
+  assert.equal((await files())[0].reading, undefined);
+  assert.equal(
+    (await call("carrier-files/layout/arrival", "POST", { on: true }, { role: "member" })).status,
+    403,
+  );
+  assert.equal(
+    (await call("carrier-files/layout/arrival", "POST", { on: "yes" })).status,
+    400,
+  );
+  const on = await call("carrier-files/layout/arrival", "POST", { on: true });
+  assert.equal(on.body.saved.onArrival, true);
+  assert.equal(on.body.saved.layout.name, layout.name);
+
+  // The next arrival is read. Three transactions read and one did not.
+  assert.equal(await upload(sample), original);
+  const [written, download] = await files();
+  assert.equal(download.sha256, original);
+  assert.deepEqual(
+    { ...download.reading, at: null },
+    {
+      at: null,
+      layout: layout.name,
+      changes: 3,
+      unread: 1,
+      files: [written.sha256],
+    },
+  );
+  assert.equal(written.source, "reader");
+  assert.equal(written.origin, original);
+  assert.equal(written.name, `Read-${original.slice(0, 10)}-1.changes.csv`);
+  assert.equal(written.reviewedAt, null);
+  // It is exactly the file a manager would save from the reading by hand.
+  const expected = formatChanges(
+    readChanges(sample, layout, original).flatMap((r) => (r.fact ? [r.fact] : [])),
+  );
+  const content = await fetch(f.url + `carrier-files/${written.sha256}/content`, {
+    headers: manager,
+  });
+  assert.equal(await content.text(), expected);
+  const reading = await call(`carrier-files/${original}/read`);
+  assert.deepEqual(reading.body.arrival, download.reading);
+
+  // A resend adds nothing and keeps the first reading.
+  await upload(sample);
+  assert.deepEqual(await files(), [written, download]);
+
+  // The written file goes through the ordinary check, and nothing is recorded.
+  const [batch] = await send({
+    kind: "carrierchanges",
+    action: "carrier.reconcile",
+    data: { sha256: written.sha256 },
+  });
+  assert.deepEqual(
+    batch.data.rows.map((r) => [r.fact.kind, r.fact.number, r.recordable ?? false]),
+    [
+      ["renewal", "GL-3310", true],
+      ["endorsement", "GL-3310", true],
+      ["cancellation", "BA-7702", false],
+    ],
+  );
+  assert.deepEqual(
+    await f.repository.get(tenant, "policies", policy.id),
+    policy,
+  );
+
+  // A file that is not a download is receipted and left alone. One that
+  // cannot be read keeps its receipt and says why.
+  const notice = await upload(
+    Buffer.from("%PDF-1.4\n% Fictional\n"),
+    "notice.pdf",
+  );
+  const broken = await upload(Buffer.from("not a download"), "broken.al3");
+  const all = await files();
+  assert.equal(all.length, 4);
+  const failed = all.find((r) => r.sha256 === broken).reading;
+  assert.equal(all.find((r) => r.sha256 === notice).reading, undefined);
+  assert.deepEqual([failed.changes, failed.files], [0, []]);
+  assert.match(failed.problem, /incomplete or uses an unsupported/);
+
+  // Replacing the layout turns the setting off until it is chosen again.
+  const replaced = await call("carrier-files/layout", "POST", {
+    ...layout,
+    name: "Second fictional layout",
+  });
+  assert.equal(replaced.body.saved.onArrival, undefined);
+  const later = await upload(altered("REN-3310-27", "REN-3310-28"), "later.al3");
+  assert.equal((await files()).find((r) => r.sha256 === later).reading, undefined);
+  assert.equal((await files()).length, 5);
+  const off = await call("carrier-files/layout/arrival", "POST", { on: false });
+  assert.equal(off.body.saved.onArrival, false);
+});

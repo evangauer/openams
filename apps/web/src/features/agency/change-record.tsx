@@ -126,7 +126,9 @@ export function ChangeRecord({
       ? "Record renewal on policy"
       : fact.kind === "cancellation"
         ? "Record cancellation on policy"
-        : "Record endorsement on policy";
+        : fact.kind === "reinstatement"
+          ? "Record reinstatement on policy"
+          : "Record endorsement on policy";
   if (!open)
     return (
       <div className="cc-record">
@@ -210,6 +212,33 @@ export function ChangeRecord({
               The file shows a premium change of {money(fact.delta)}. A
               cancellation record has no premium field, so handle any return
               premium separately.
+            </p>
+          )}
+        </>
+      )}
+      {fact.kind === "reinstatement" && (
+        <>
+          <p>
+            Reinstates <bdi>{number}</bdi> effective{" "}
+            {dateLabel(fact.effectiveDate)}, reference{" "}
+            <bdi>{fact.reference}</bdi>. The policy becomes active again and
+            keeps the cancellation
+            {term.data.cancellationDate &&
+              " of " + dateLabel(term.data.cancellationDate)}{" "}
+            in its history.
+          </p>
+          {fact.effectiveDate !== term.data.cancellationDate && (
+            <p>
+              The reinstatement date is after the cancellation date, so the
+              history shows a gap in coverage between them. Confirm the gap on
+              the carrier notice.
+            </p>
+          )}
+          {!!fact.delta && (
+            <p>
+              The file shows a premium change of {money(fact.delta)}. A
+              reinstatement record has no premium field, so handle any premium
+              separately.
             </p>
           )}
         </>

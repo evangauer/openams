@@ -7,7 +7,14 @@ import { fileURLToPath } from "node:url";
 import { once } from "node:events";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import express from "express";
 import {
   backend,
@@ -883,4 +890,70 @@ test("direct CLI pins its configuration and verifies real receipts for a test an
     body,
   );
   assert.equal((await (await feeds()).json()).deliveries.length, 2);
+});
+
+test("folder and direct deliveries are read on arrival for the agency that turned it on, and a replay adds nothing", async (t) => {
+  const { feeds, deliver, files, send, store, tenantId, other } =
+    await fixture(t);
+  const example = (name) =>
+    readFile(new URL("../../../docs/examples/" + name, import.meta.url));
+  // Fictional sample with invented positions.
+  const sample = await example("Sample-download.al3");
+  const layout = JSON.parse(await example("Sample-download.layout.json"));
+  const saved = {
+    layout,
+    savedAt: new Date().toISOString(),
+    savedBy: "manager",
+    onArrival: true,
+  };
+  await store.saveLayout(tenantId, saved);
+  const folder = () =>
+    send(
+      { "x-file-sha256": fileHash(sample), "x-file-name": "daily.al3" },
+      sample,
+    );
+  assert.equal((await folder()).status, 200);
+  const first = await store.get(tenantId, fileHash(sample));
+  assert.equal(first.source, "connector");
+  assert.deepEqual(
+    [first.reading.changes, first.reading.unread, first.reading.files.length],
+    [3, 1, 1],
+  );
+  const written = await store.get(tenantId, first.reading.files[0]);
+  assert.deepEqual(
+    [written.source, written.origin, written.receivedBy],
+    ["reader", first.sha256, first.receivedBy],
+  );
+  assert.equal(
+    fileHash(await files.get(`ams-documents/${tenantId}/carrier-files/${written.sha256}`)),
+    written.sha256,
+  );
+  assert.equal((await folder()).status, 200);
+  assert.equal((await store.list(tenantId, "~")).length, 2);
+
+  // A direct sender's file is read after its receipt is confirmed.
+  const grant = await (await feeds({ feed: "daily" })).json();
+  const second = Buffer.from(
+    sample.toString("ascii").replace("REN-3310-27", "REN-3310-28"),
+    "ascii",
+  );
+  const delivered = await deliver(grant, "batch-1", second, {
+    "x-file-name": "direct.al3",
+  });
+  assert.equal(delivered.status, 201);
+  const direct = await store.get(tenantId, fileHash(second));
+  assert.equal(direct.source, "direct");
+  assert.equal(direct.reading.changes, 3);
+  assert.equal((await store.list(tenantId, "~")).length, 4);
+  const replay = await deliver(grant, "batch-1", second, {
+    "x-file-name": "direct.al3",
+  });
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).replayed, true);
+  assert.equal((await store.list(tenantId, "~")).length, 4);
+  assert.deepEqual(await store.get(tenantId, fileHash(second)), direct);
+
+  // Another agency's setting and files are untouched.
+  assert.equal(await store.layout(other), null);
+  assert.deepEqual(await store.list(other, "~"), []);
 });

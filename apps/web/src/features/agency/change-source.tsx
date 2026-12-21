@@ -45,6 +45,8 @@ function PairedEntry({
 }) {
   const [selected, choose] = useState("");
   const [kind, setKind] = useState("");
+  // Neither record carries a premium, so the amount is advice only.
+  const optional = kind === "cancellation" || kind === "reinstatement";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const supported = data.rows.filter((r) => r.number);
@@ -148,6 +150,7 @@ function PairedEntry({
                 <option value="">Choose type</option>
                 <option value="endorsement">Endorsement</option>
                 <option value="cancellation">Cancellation</option>
+                <option value="reinstatement">Reinstatement</option>
                 <option value="renewal">Renewal</option>
               </select>
             </label>
@@ -193,14 +196,14 @@ function PairedEntry({
               <label className="agency-field">
                 <span>
                   Premium change ($)
-                  {kind === "cancellation" ? " · Optional" : ""}
+                  {optional ? " · Optional" : ""}
                 </span>
                 <input
                   key={kind}
                   type="number"
                   step="0.01"
                   name="amount"
-                  required={kind !== "cancellation"}
+                  required={!optional}
                   placeholder="Use a minus sign for a credit"
                 />
               </label>

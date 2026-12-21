@@ -1121,3 +1121,104 @@ test("an endorsement or cancellation is offered only when the policy is active a
   // The amount note stays with a recordable cancellation.
   assert.match(batch.data.rows[5].issues[0], /cancellation premium separately/);
 });
+test("a reinstatement is offered only for the open cancellation, records through the ordinary command and then matches", async (t) => {
+  const f = await fixture(t);
+  const cancelled = await f.cancel(await f.issue(), "2026-05-15", "CAN-24");
+  await f.issue("FX-703");
+  await f.cancel(await f.issue("FX-704"), "2026-06-01", "CAN-27");
+  const text = csv(
+    item("FX-702", "reinstatement", "2026-05-20", "REIN-1", ""),
+    // Not cancelled.
+    item("FX-703", "reinstatement", "2026-05-20", "REIN-2", ""),
+    // Before the recorded cancellation.
+    item("FX-704", "reinstatement", "2026-05-20", "REIN-3", ""),
+    // A premium amount is advice and does not block recording.
+    item("FX-704", "reinstatement", "2026-06-01", "REIN-4", "55.00"),
+    // The line differs from the policy.
+    item("FX-704", "reinstatement", "2026-06-02", "REIN-5", "").replace(
+      line,
+      "General liability",
+    ),
+  );
+  assert.equal(parseChanges(text)[0].kind, "reinstatement");
+  const hash = await f.upload(text);
+  const batch = await f.run(hash);
+  assert.deepEqual(
+    batch.data.rows.map((r) => [r.status, r.recordable ?? false]),
+    [
+      ["exception", true],
+      ["exception", false],
+      ["exception", false],
+      ["exception", true],
+      ["exception", false],
+    ],
+  );
+  assert.match(batch.data.rows[1].issues[0], /not cancelled/);
+  assert.match(batch.data.rows[2].issues[0], /before the recorded cancellation/);
+  assert.match(batch.data.rows[3].issues[0], /reinstatement premium separately/);
+  // Whether coverage is in force is due the same day, like a cancellation.
+  const work = (
+    await f.repository.list("fixture", "carrierwork", { limit: 20 })
+  ).items.filter((w) => w.data.sourceId === batch.id);
+  assert.equal(work.length, 5);
+  for (const w of work) assert.equal(w.data.category, "reinstatement");
+  const first = work.find((w) => w.data.row === 0).data;
+  assert.equal(first.task, "check_cancellation");
+  assert.equal(first.dueDate, today);
+  // The check changed no policy.
+  assert.deepEqual(
+    await f.repository.get("fixture", "policies", cancelled.id),
+    cancelled,
+  );
+
+  const active = await f.update(cancelled, "policy.reinstate", {
+    effectiveDate: "2026-05-20",
+    sourceReference: "REIN-1",
+  });
+  assert.equal(active.data.status, "active");
+  assert.equal(active.data.reinstatements[0].cancellationReference, "CAN-24");
+  const next = await f.run(hash, batch);
+  assert.equal(next.data.rows[0].status, "matched");
+  assert.equal(next.data.rows[0].recorded.status, "reinstated");
+  assert.equal(next.data.rows[0].recorded.effectiveDate, "2026-05-20");
+
+  // The earlier cancellation still shows its reinstatement and needs review.
+  const earlier = await f.run(
+    await f.upload(csv(item("FX-702", "cancellation", "2026-05-15", "CAN-24", ""))),
+  );
+  assert.equal(earlier.data.rows[0].status, "exception");
+  assert.equal(earlier.data.rows[0].recorded.reinstatedOn, "2026-05-20");
+
+  // A different date or reference never passes as the recorded reinstatement.
+  const differs = await f.run(
+    await f.upload(
+      csv(
+        item("FX-702", "reinstatement", "2026-05-21", "REIN-1", ""),
+        item("FX-702", "reinstatement", "2026-05-20", "REIN-9", ""),
+      ),
+    ),
+  );
+  assert.deepEqual(
+    differs.data.rows.map((r) => [r.status, r.issues[0]]),
+    [
+      ["exception", "Effective date differs."],
+      ["exception", "Carrier reference differs."],
+    ],
+  );
+
+  // Cancelled again: the old row keeps its match but flags the timeline, and a
+  // new reinstatement is offered without being confused with the first.
+  await f.cancel(active, "2026-08-01", "CAN-30");
+  const again = await f.run(
+    await f.upload(
+      csv(
+        item("FX-702", "reinstatement", "2026-05-20", "REIN-1", ""),
+        item("FX-702", "reinstatement", "2026-08-03", "REIN-7", ""),
+      ),
+      "again.changes.csv",
+    ),
+  );
+  assert.match(again.data.rows[0].issues.join(" "), /cancelled again/);
+  assert.equal(again.data.rows[1].recordable, true);
+  assert.equal(again.data.rows[1].recorded, undefined);
+});

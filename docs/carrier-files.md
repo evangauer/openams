@@ -253,8 +253,8 @@ independent of the folder connector test below.
 ## Check and record policy changes
 
 In **Documents → Download reconciliation → Policy changes**, a manager or
-administrator can check a batch of renewals, endorsements and cancellations
-against the policies. The folder connector only delivers files. A manager
+administrator can check a batch of renewals, endorsements, cancellations
+and reinstatements against the policies. The folder connector only delivers files. A manager
 starts each run. A check saves a review and any exact links. It changes no
 policy.
 
@@ -278,17 +278,17 @@ double embedded quotes. Preserve leading zeroes and punctuation in numbers.
 | --- | --- |
 | `policy_number` | Exact number as recorded in OpenAMS. For a renewal, the number of the new term |
 | `carrier` and `line` | Recorded carrier and line of business |
-| `transaction_type` | `endorsement`, `cancellation` or `renewal` |
-| `effective_date` | Transaction date in `YYYY-MM-DD` form. For a renewal, the day the new term starts |
+| `transaction_type` | `endorsement`, `cancellation`, `reinstatement` or `renewal` |
+| `effective_date` | Transaction date in `YYYY-MM-DD` form. For a renewal, the day the new term starts. For a reinstatement, the day coverage resumes |
 | `reference` | Carrier reference identifying this change on the term |
-| `premium_delta` | Signed dollar change to two decimal places. Use a minus sign for a credit. Enter a verified zero for a no-cost endorsement. Leave an unknown cancellation amount blank. Leave it blank for a renewal |
+| `premium_delta` | Signed dollar change to two decimal places. Use a minus sign for a credit. Enter a verified zero for a no-cost endorsement. Leave an unknown cancellation or reinstatement amount blank. Leave it blank for a renewal |
 | `expiration_date` | Renewals only. The day the new term ends |
 | `term_premium` | Renewals only. The full premium for the new term, before taxes and fees |
 | `prior_policy_number` | Renewals only, and only when the carrier changed the number. The number of the expiring term |
 
 The last three columns are the renewal template. A file with no renewals may
 use the first seven columns alone, as earlier files do. In the longer
-template, leave the last three blank for endorsements and cancellations.
+template, leave the last three blank for every other change.
 
 Use plain text up to 150 characters for the number, carrier, line and reference.
 Amounts exclude currency signs and thousands separators. Never enter the
@@ -332,9 +332,37 @@ authorized to handle. Do not add a real layout to this repository.
    and record each change after review. Handle **Not read** transactions
    from the original.
 
-Reading happens when a manager opens the file. Files are not read on
-arrival, and nothing is acknowledged to the sender. A local backup includes
-the saved layout. Keep your own copy of the layout file as well.
+Unless you turn on [reading on arrival](#read-downloads-as-they-arrive),
+reading happens when a manager opens the file. Nothing is acknowledged to
+the sender either way. A local backup includes the saved layout. Keep your
+own copy of the layout file as well.
+
+#### Read downloads as they arrive
+
+After checking a few files against their originals, a manager can tick
+**Read each download when it arrives** beside the loaded layout. From then
+on, each new AL3, DAT or numbered file is read with the layout as soon as it
+is stored, whether it was uploaded, picked up by the folder connector or
+sent by a direct sender.
+
+- What reads completely is saved as a change file named
+  `Read-<first ten characters of the checksum>-1.changes.csv`, in files of up
+  to 50 rows. It is the same file **Save changes for review** would write,
+  so saving by hand afterwards adds nothing.
+- The change file appears under **Policy changes → New change files** and in
+  **Carrier files** as **Read from download**. The download's row shows how
+  many changes were read and how many transactions were not.
+- **No policy changes on arrival.** A manager still runs the check and
+  records each change after review. Transactions that were not read stay
+  with the original for a person to handle.
+- A file that cannot be read keeps its receipt and shows the reason. A
+  resend of a file that was already read is not read again.
+- The setting is off until a manager turns it on, and it turns off again
+  when the layout is replaced or removed, because a new layout is untested.
+  Files that arrived while it was off are read when a manager opens them, or
+  when the same file is uploaded again.
+- Only managers and administrators can change the setting. Demo workspaces
+  have no carrier inbox.
 
 #### Layout format
 
@@ -359,7 +387,7 @@ message when the transaction has none. Spaces and `?` are treated as empty.
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `kind` | Yes | Needs a `map` from the file's transaction codes to `renewal`, `endorsement` or `cancellation`. Leave out codes the layout should not read |
+| `kind` | Yes | Needs a `map` from the file's transaction codes to `renewal`, `endorsement`, `cancellation` or `reinstatement`. Leave out codes the layout should not read |
 | `effectiveDate` | Yes | For a renewal, the start of the new term |
 | `carrier`, `line` | Yes | Use a `map` from codes to the names recorded on your policies, or `{ "value": "…" }` when every file is the same |
 | `reference` | No | The carrier's reference for the change. Without it, the type and date are used |
@@ -425,6 +453,14 @@ a cancellation interval, later reinstatements and nonzero cancellation
 adjustments require review. A cancellation record has no premium adjustment
 to compare.
 
+A reinstatement is matched to a reinstatement recorded on the term with the
+same reference or date. Both must agree. If the policy has been cancelled
+again since, the row stays in review so someone checks the timeline. A
+reinstatement for a policy that is not cancelled, or dated before the
+recorded cancellation, stays in review and cannot be recorded from the file.
+A nonzero amount is shown for a separate check, because a reinstatement
+record has no premium field.
+
 The same event or paired transaction can have only one saved match. Repeated
 references on the same number and change type within a file are flagged.
 Policy and schedule searches stop after ten pages of up to 100 records each.
@@ -453,6 +489,7 @@ will be saved, including the premium before and after.
 | --- | --- |
 | Endorsement | The endorsement with the file's date, reference and signed premium change. A future date is saved as a scheduled endorsement, as it is by hand |
 | Cancellation | The cancellation with the file's date and reference and the reason you enter. A premium amount in the file is shown and not saved, because a cancellation record has no premium field |
+| Reinstatement | The reinstatement of the open cancellation, with the file's date and reference and your note. The policy becomes active again and keeps the cancellation in its history. A date after the cancellation date leaves a gap in coverage in the history, and the panel says so. A premium amount is shown and not saved |
 | Renewal | A new term linked to the expiring one, with the file's number, dates and term premium, recorded as issued with the file's reference. Coverages, taxes, fees, commission rate and producer are copied from the expiring term |
 
 Check the insured and the values against the carrier document, tick the
@@ -472,7 +509,8 @@ recorded. The policy history shows the change under your name with your note.
 - Recording a renewed term as issued creates the same expected commission as
   issuing any term.
 
-Reinstatements and new business cannot be sent in a change file yet.
+New business cannot be sent in a change file yet. Use
+[Reconcile an issuance download](#reconcile-an-issuance-download) for it.
 
 ### Rehearse a renewal download
 

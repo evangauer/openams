@@ -17,8 +17,8 @@ _Last reviewed: November 17, 2026._
 - [Carrier file inbox](docs/carrier-files.md) for manual uploads, paired folders and [direct sender uploads](docs/carrier-files.md#receive-direct-deliveries) with receipt and expected delivery checks
 - [Download reconciliation](docs/carrier-files.md#reconcile-an-issuance-download) for new business and renewals, with manager review, holds and resolution history
 - [Download exceptions](docs/carrier-files.md#manage-download-exceptions) with automatic assignment, staff follow-up and an agency queue for overdue work and manager review
-- [Policy changes from carrier files](docs/carrier-files.md#check-and-record-policy-changes): renewals, endorsements and cancellations in structured batches are checked against policies and can be recorded on the policy after a manager's review, with premium differences, duplicates and reinstatements flagged
-- [Download layouts](docs/carrier-files.md#read-changes-from-a-download): an agency-supplied layout lets OpenAMS read each transaction's type, dates and amounts from a stored download. No layout is bundled
+- [Policy changes from carrier files](docs/carrier-files.md#check-and-record-policy-changes): renewals, endorsements, cancellations and reinstatements in structured batches are checked against policies and can be recorded on the policy after a manager's review, with premium differences, duplicates and repeat cancellations flagged
+- [Download layouts](docs/carrier-files.md#read-changes-from-a-download): an agency-supplied layout lets OpenAMS read each transaction's type, dates and amounts from a stored download, [as it arrives](docs/carrier-files.md#read-downloads-as-they-arrive) when a manager turns that on. Readings are saved for review and change no policy. No layout is bundled
 - CSV import with a dry run before anything is saved, and full export
 - [Access keys](docs/access-keys.md) for AI assistants and scripts: read-only or read and
   write keys that act as the person who created them, over the Model Context Protocol.
@@ -58,7 +58,7 @@ These aren't supported yet.
 
 - Agency-bill accounting (invoices, receipts, payables, reconciliation)
 - Automated pickup and acknowledgement through authorized carrier and IVANS connections
-- Reading downloads on arrival, and reinstatements and new business from downloads
+- New business from downloads, and checking read changes without a manager starting each run
 - A bundled ACORD catalog, subject to licensing
 - Claims tracking
 - Reporting: expirations, retention, production and commissions

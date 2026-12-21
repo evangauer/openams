@@ -130,14 +130,14 @@ a resolution before staff record issuance. Only the policy number and position
 come from the supported AL3 layout. Staff verify terms against the original.
 
 [Policy changes from carrier files](docs/carrier-files.md#check-and-record-policy-changes)
-checks renewals, endorsements and cancellations in a change file against the
-policies. Managers can review premium differences, scheduled changes,
-reinstatements and duplicates in one queue. A change that is not on its
+checks renewals, endorsements, cancellations and reinstatements in a change
+file against the policies. Managers can review premium differences, scheduled
+changes and duplicates in one queue. A change that is not on its
 policy yet can be recorded from its row after review. Nothing updates a
 policy without that step. With an agency-supplied
 [download layout](docs/carrier-files.md#read-changes-from-a-download), OpenAMS
-reads those changes from a stored download instead of staff typing them. No
-layout is included.
+reads those changes from a stored download instead of staff typing them, as
+each file arrives if a manager turns that on. No layout is included.
 
 [Download exceptions](docs/carrier-files.md#manage-download-exceptions)
 brings unresolved changes and issuance holds into one daily queue. OpenAMS

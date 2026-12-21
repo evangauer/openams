@@ -1,10 +1,9 @@
 import {
+  changeFiles,
   changeLimit,
-  formatChanges,
   pairedHeader,
   pairedTermHeader,
   parseChanges,
-  type Al3Reading,
   type AmsRecord,
   type ChangeFact,
   type ChangeResult,
@@ -97,12 +96,14 @@ export function changeRows(book: Book, batches: Batch[], historical = false) {
 export type Entry = ReturnType<typeof changeRows>[number];
 export const attention = (entry: Entry) =>
   !["dismissed", "matched"].includes(entry.state);
+/** Changes that decide whether coverage is in force come first. */
+export const inForce = (fact: { kind: string }) =>
+  fact.kind === "cancellation" || fact.kind === "reinstatement";
 export function prioritize(a: Entry, b: Entry) {
   return (
     Number(attention(b)) - Number(attention(a)) ||
     (a.due || "9999").localeCompare(b.due || "9999") ||
-    Number(b.row.fact.kind === "cancellation") -
-      Number(a.row.fact.kind === "cancellation") ||
+    Number(inForce(b.row.fact)) - Number(inForce(a.row.fact)) ||
     b.batch.updatedAt.localeCompare(a.batch.updatedAt) ||
     a.index - b.index
   );
@@ -114,7 +115,7 @@ export function summary(row: ChangeResult) {
   if (row.recordable && row.status === "exception")
     return "Not on the policy yet. Review and record it.";
   if (row.issues.length) return row.issues[0];
-  return row.fact.kind === "cancellation"
+  return inForce(row.fact)
     ? "Date and reference match"
     : row.fact.kind === "renewal"
       ? "Number, dates and term premium match"
@@ -174,6 +175,15 @@ export function recordCommand(
         effectiveDate: fact.effectiveDate,
         expirationDate: fact.expirationDate,
         premiumCents: fact.premium,
+      },
+    };
+  if (fact.kind === "reinstatement")
+    return {
+      ...base,
+      action: "policy.reinstate",
+      data: {
+        effectiveDate: fact.effectiveDate,
+        sourceReference: fact.reference,
       },
     };
   if (fact.kind === "cancellation")
@@ -280,22 +290,30 @@ export function entryCsv(hash: string, row: SourceRow, form: FormData) {
   return csv;
 }
 
-/**
- * The change files to save from a layout reading: every transaction that read
- * cleanly, in file order, split so each file stays within the row limit.
- */
-export function readingFiles(hash: string, rows: Al3Reading[]) {
-  const facts = rows.flatMap((row) => (row.fact ? [row.fact] : []));
-  const files: { name: string; csv: string; changes: number }[] = [];
-  for (let at = 0; at < facts.length; at += changeLimit) {
-    const part = facts.slice(at, at + changeLimit);
-    files.push({
-      name: `Read-${hash.slice(0, 10)}-${files.length + 1}.changes.csv`,
-      csv: formatChanges(part),
-      changes: part.length,
-    });
-  }
-  return files;
+/** The change files to save from a layout reading. */
+export const readingFiles = changeFiles;
+/** What reading a download on arrival produced. */
+export type Arrival = {
+  at: string;
+  layout: string;
+  changes: number;
+  unread: number;
+  files: string[];
+  problem?: string;
+};
+const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
+/** One line for the file list. It never says a policy changed. */
+export function arrivalSummary(reading: Arrival) {
+  if (reading.problem) return "Not read on arrival · " + reading.problem;
+  if (!reading.changes && !reading.unread)
+    return "Read on arrival · No transactions found";
+  const unread = reading.unread
+    ? `${count(reading.unread, "transaction")} not read. Check ${reading.unread === 1 ? "it" : "them"} on the original`
+    : "";
+  return reading.changes
+    ? `${count(reading.changes, "change")} read on arrival and saved for review` +
+        (unread && " · " + unread)
+    : "Read on arrival · " + unread;
 }
 /** One line saying what a transaction's change is. */
 export function readingLabel(fact: ChangeFact) {
@@ -303,5 +321,7 @@ export function readingLabel(fact: ChangeFact) {
     ? `Renewal to ${fact.expirationDate}`
     : fact.kind === "cancellation"
       ? "Cancellation"
-      : "Endorsement";
+      : fact.kind === "reinstatement"
+        ? "Reinstatement"
+        : "Endorsement";
 }

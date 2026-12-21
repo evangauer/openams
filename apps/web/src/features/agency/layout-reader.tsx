@@ -3,16 +3,25 @@ import { useEffect, useRef, useState } from "react";
 import { al3Layout, type Al3Layout, type Al3Reading } from "@openams/contracts";
 import {
   amount,
+  arrivalSummary,
   changePath,
   readingFiles,
   readingLabel,
+  type Arrival,
 } from "./carrier-change-model";
 import { dateLabel, money, request } from "./model";
 
-type Saved = { layout: Al3Layout; savedAt: string; savedBy: string } | null;
+type Saved = {
+  layout: Al3Layout;
+  savedAt: string;
+  savedBy: string;
+  onArrival?: boolean;
+} | null;
 type Reading = {
   name: string;
   layout: { name: string; savedAt: string };
+  /** Set when this file was read as it arrived. */
+  arrival?: Arrival | null;
   rows: Al3Reading[];
 };
 const failed = (e: unknown) =>
@@ -97,6 +106,23 @@ export function LayoutReader({
       setSaved(null);
       setReading(undefined);
     });
+  const arrive = (on: boolean) =>
+    act(async () => {
+      const next = await request<{ saved: Saved }>(
+        "carrier-files/layout/arrival",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ on }),
+        },
+      );
+      setSaved(next.saved);
+    });
+  // Changes saved on arrival with the layout that is still loaded.
+  const arrival =
+    saved && reading?.arrival?.files.length && reading.arrival.at > saved.savedAt
+      ? reading.arrival
+      : null;
   const files = reading ? readingFiles(hash, reading.rows) : [];
   const total = files.reduce((sum, file) => sum + file.changes, 0);
   const save = () =>
@@ -177,6 +203,25 @@ export function LayoutReader({
           </div>
         </div>
       )}
+      {saved && (
+        <label className="dr-check">
+          <input
+            type="checkbox"
+            checked={!!saved.onArrival}
+            disabled={busy}
+            onChange={(e) => void arrive(e.target.checked)}
+          />
+          <span>
+            Read each download when it arrives
+            <small>
+              New AL3, DAT and numbered files are read with this layout and
+              saved as change files under Policy changes. A manager still
+              checks and records each change. No policy changes on arrival, and
+              nothing is acknowledged to the sender.
+            </small>
+          </span>
+        </label>
+      )}
       {saved && !reading && !error && (
         <p role="status">Reading the original…</p>
       )}
@@ -227,7 +272,28 @@ export function LayoutReader({
               )}
             </div>
           ))}
-          {total > 0 && (
+          {arrival && (
+            <div>
+              <p>{arrivalSummary(arrival)}.</p>
+              <button
+                type="button"
+                className="agency-button primary"
+                disabled={busy}
+                onClick={() =>
+                  navigate(
+                    arrival.files.length === 1
+                      ? changePath(arrival.files[0])
+                      : changePath(),
+                  )
+                }
+              >
+                {arrival.files.length === 1
+                  ? "Check the saved changes"
+                  : "Open Policy changes"}
+              </button>
+            </div>
+          )}
+          {total > 0 && !arrival && (
             <div>
               <button
                 type="button"

@@ -106,7 +106,8 @@ review status are independent of the reconciliation.
 A reconciliation never writes a policy. When a row's policy is found and
 nothing is recorded for the change, the server marks the row `recordable`.
 The web app then lets a manager send the ordinary `policy.endorse`,
-`policy.cancel` or `policy.renew` and `policy.issue` commands with the row's
+`policy.cancel`, `policy.reinstate` or `policy.renew` and `policy.issue`
+commands with the row's
 values, followed by another `carrier.reconcile` that links the row to the
 recorded event. Those commands keep their own validation, audit entries and
 expected commission. A client of the API can do the same.
@@ -119,6 +120,15 @@ be read. It writes nothing. The web app saves the result as a paired change
 file through the ordinary inbox upload, so a layout reading enters review the
 same way a hand-prepared file does. The repository contains no layout for
 any real file format. Its sample uses invented positions.
+
+When a manager sets `onArrival` on the saved layout
+(`POST /ams/carrier-files/layout/arrival`), the upload handler reads each new
+download after its receipt is stored, or after a direct delivery is
+confirmed. It writes the same change files with source `reader` and the
+download's digest as `origin`, and records the counts once on the download's
+receipt. A failed reading never fails the receipt. A reading runs no
+reconciliation and writes no policy. Replacing or removing the layout clears
+the setting.
 
 [Download exceptions](carrier-files.md#manage-download-exceptions) use a
 restricted `carrierwork` record keyed by source kind, review ID and row.

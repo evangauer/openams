@@ -14,6 +14,7 @@ import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
 import {
   al3Layout,
+  changeFiles,
   parseChanges,
   readChanges,
   type AmsActor,
@@ -26,7 +27,11 @@ import {
 import { fileHash } from "./files.js";
 import { AmsError } from "./repository.js";
 import type { AmsRouterDependencies } from "./routes.js";
-import { cursorFor } from "./carrier-store.js";
+import {
+  cursorFor,
+  type ArrivalReading,
+  type CarrierStore,
+} from "./carrier-store.js";
 
 const manager = (role: string) => role === "admin" || role === "manager";
 export function canManageFiles(deps: AmsRouterDependencies, actor: AmsActor) {
@@ -128,6 +133,74 @@ function directDelivery(
     reusedOriginal: false,
     conflictAt: null,
   };
+}
+
+/**
+ * Reads a download that has just arrived, when the agency has turned that on
+ * for its layout. What reads cleanly is saved as change files for a manager to
+ * check. No policy changes, and the receipt stands whatever happens here.
+ */
+async function readArrival(
+  deps: AmsRouterDependencies,
+  store: CarrierStore,
+  tenant: string,
+  file: { sha256: string; name: string },
+  bytes: Buffer,
+  by: string,
+) {
+  try {
+    if (!/\.(al3|dat|[0-9]{3})$/i.test(file.name)) return;
+    const saved = await store.layout(tenant);
+    if (!saved?.onArrival) return;
+    // A resend of a file that was already read adds nothing.
+    if ((await store.get(tenant, file.sha256))?.reading) return;
+    const at = new Date().toISOString();
+    let reading: ArrivalReading;
+    try {
+      const rows = readChanges(bytes, saved.layout, file.sha256);
+      const files: string[] = [];
+      let changes = 0;
+      for (const part of changeFiles(file.sha256, rows)) {
+        const body = Buffer.from(part.csv);
+        const sha256 = fileHash(body);
+        await deps.files.put(pathFor(tenant, sha256), body, media);
+        await store.put(tenant, {
+          sha256,
+          name: part.name,
+          bytes: body.length,
+          source: "reader",
+          origin: file.sha256,
+          receivedAt: at,
+          receivedBy: by,
+          reviewedAt: null,
+          reviewedBy: null,
+        });
+        files.push(sha256);
+        changes += part.changes;
+      }
+      reading = {
+        at,
+        layout: saved.layout.name,
+        changes,
+        unread: rows.length - changes,
+        files,
+      };
+    } catch (error) {
+      if (!(error instanceof Al3Error)) throw error;
+      reading = {
+        at,
+        layout: saved.layout.name,
+        changes: 0,
+        unread: 0,
+        files: [],
+        problem: error.message,
+      };
+    }
+    await store.annotate(tenant, file.sha256, reading);
+  } catch {
+    // The original is stored and receipted. A manager can still open it and
+    // read it by hand, so a failed reading must not fail the delivery.
+  }
 }
 
 async function verifiedOriginal(
@@ -507,12 +580,29 @@ export function mountCarrierFiles(
       const layout = parseAms(al3Layout, req.body);
       if (JSON.stringify(layout).length > 60_000)
         throw new AmsError(413, "layout_too_large", "Use a layout under 60 KB.");
+      // A new layout is untested, so reading on arrival starts off again.
       const saved = {
         layout,
         savedAt: new Date().toISOString(),
         savedBy: actor.userId,
       };
       await store.saveLayout(actor.tenantId, saved);
+      res.json({ saved });
+    }),
+  );
+  router.post(
+    base + "/layout/arrival",
+    handle(async (req, res, { tenantId }) => {
+      const { on } = parseAms(z.object({ on: z.boolean() }).strict(), req.body);
+      const current = await store.layout(tenantId);
+      if (!current)
+        throw new AmsError(
+          409,
+          "no_layout",
+          "Load your download layout before reading files on arrival.",
+        );
+      const saved = { ...current, onArrival: on };
+      await store.saveLayout(tenantId, saved);
       res.json({ saved });
     }),
   );
@@ -545,6 +635,7 @@ export function mountCarrierFiles(
         res.json({
           name: file.name,
           layout: { name: saved.layout.name, savedAt: saved.savedAt },
+          arrival: file.reading ?? null,
           rows: readChanges(bytes, saved.layout, file.sha256),
         });
       } catch (error) {
@@ -701,6 +792,15 @@ export function mountCarrierFiles(
             "delivery_unconfirmed",
             "Delivery unconfirmed.",
           );
+        if (!result.replayed)
+          await readArrival(
+            deps,
+            store,
+            actor.tenantId,
+            { sha256, name },
+            body,
+            actor.userId,
+          );
         res
           .status(result.replayed ? 200 : 201)
           .json({
@@ -723,6 +823,14 @@ export function mountCarrierFiles(
         reviewedAt: null,
         reviewedBy: null,
       });
+      await readArrival(
+        deps,
+        store,
+        actor.tenantId,
+        { sha256, name },
+        body,
+        actor.userId,
+      );
       res.json({ sha256, bytes });
     });
   router.post(base, raw, receive("manual"));

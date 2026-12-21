@@ -63,6 +63,10 @@ function fromChange(row: ChangeResult): Source {
   };
 }
 
+// Whether coverage is in force is at stake, so these are due the same day.
+const urgent = (source: Source) =>
+  source.category === "cancellation" || source.category === "reinstatement";
+
 async function routing(ctx: Context, source: Source) {
   const term =
     source.policyId && (await ctx.tx.get("policies", source.policyId));
@@ -87,7 +91,7 @@ async function routing(ctx: Context, source: Source) {
     ? "check_duplicate"
     : !link
       ? "check_identity"
-      : source.category === "cancellation"
+      : urgent(source)
         ? "check_cancellation"
         : source.scheduledFor
           ? "check_schedule"
@@ -174,7 +178,7 @@ export async function syncCarrierWork(
         prior && prior.holdDate === source.holdDate && prior.task === next.task
           ? prior.dueDate
           : (source.holdDate ??
-            (source.category === "cancellation"
+            (urgent(source)
               ? ctx.today
               : source.scheduledFor
                 ? source.scheduledFor > ctx.today

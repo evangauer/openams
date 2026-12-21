@@ -22,7 +22,12 @@ const label = z
   .min(1)
   .max(150)
   .regex(/^[^\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+$/u);
-export const changeKinds = ["endorsement", "cancellation", "renewal"] as const;
+export const changeKinds = [
+  "endorsement",
+  "cancellation",
+  "renewal",
+  "reinstatement",
+] as const;
 const kind = z.enum(changeKinds);
 const premium = z.number().int().min(0).max(100_000_000_000);
 const fact = z

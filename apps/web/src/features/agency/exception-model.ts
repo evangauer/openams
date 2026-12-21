@@ -8,6 +8,7 @@ import {
   attention,
   changePath,
   changeRows,
+  inForce,
   summary,
   type Batch,
 } from "./carrier-change-model";
@@ -30,6 +31,7 @@ export const categories: Record<CarrierWork["category"], string> = {
   cancellation: "Cancellation",
   new_business: "New business",
   renewal: "Renewal",
+  reinstatement: "Reinstatement",
 };
 export function dueLabel(due: string, day: string) {
   if (due === day) return "Due today";
@@ -226,8 +228,8 @@ export function exceptionRows(
       Number(b.overdue) - Number(a.overdue) ||
       Number(b.escalation) - Number(a.escalation) ||
       (a.due || "").localeCompare(b.due || "") ||
-      Number(b.category === "cancellation") -
-        Number(a.category === "cancellation") ||
+      Number(inForce({ kind: b.category })) -
+        Number(inForce({ kind: a.category })) ||
       a.key.localeCompare(b.key),
   );
 }

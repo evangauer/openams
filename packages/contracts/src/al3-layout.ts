@@ -3,6 +3,8 @@ import { readGroups, type Al3Detail, type Al3Group } from "./al3-reader.js";
 import {
   changeFact,
   changeKinds,
+  changeLimit,
+  formatChanges,
   type ChangeFact,
 } from "./carrier-changes.js";
 
@@ -258,4 +260,23 @@ export function readChanges(
       );
     return reading;
   });
+}
+
+/**
+ * The change files to save from a reading: every transaction that read
+ * cleanly, in file order, split so each file stays within the row limit. The
+ * same reading always yields the same files, so saving twice adds nothing.
+ */
+export function changeFiles(sha256: string, rows: Al3Reading[]) {
+  const facts = rows.flatMap((row) => (row.fact ? [row.fact] : []));
+  const files: { name: string; csv: string; changes: number }[] = [];
+  for (let at = 0; at < facts.length; at += changeLimit) {
+    const part = facts.slice(at, at + changeLimit);
+    files.push({
+      name: `Read-${sha256.slice(0, 10)}-${files.length + 1}.changes.csv`,
+      csv: formatChanges(part),
+      changes: part.length,
+    });
+  }
+  return files;
 }

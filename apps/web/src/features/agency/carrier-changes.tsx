@@ -108,6 +108,7 @@ function Rows({
           <option value="">All types</option>
           <option value="cancellation">Cancellations</option>
           <option value="endorsement">Endorsements</option>
+          <option value="reinstatement">Reinstatements</option>
           <option value="renewal">Renewals</option>
         </select>
       </div>
@@ -339,7 +340,8 @@ export function CarrierChanges(props: Props) {
         <div>
           <h1>Policy changes from carrier files</h1>
           <p>
-            Check renewals, endorsements and cancellations against the policies.
+            Check renewals, endorsements, cancellations and reinstatements against
+            the policies.
             A policy changes only when you review a row and choose to record it.
             Nothing is sent to the carrier and no money moves.
           </p>

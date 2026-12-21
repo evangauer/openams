@@ -24,6 +24,7 @@ import type { CarrierDeliveryPage } from "@openams/contracts";
 import { DirectDelivery, loadDeliveries } from "./direct-delivery";
 import { ConnectorSetup, type FolderGrant } from "./connector-setup";
 import { LocalComparison, Comparison } from "./al3-comparison";
+import { arrivalSummary, type Arrival } from "./carrier-change-model";
 import { request, type AgencySession, type AmsRecord } from "./model";
 import { workspaceHeaders } from "./workspace-tenant";
 
@@ -35,8 +36,11 @@ type Original = {
   receivedBy: string;
   reviewedAt: string | null;
   reviewedBy: string | null;
-  source: "manual" | "connector" | "direct";
+  source: "manual" | "connector" | "direct" | "reader";
   feed?: string;
+  /** For a change file OpenAMS wrote from a reading: its download. */
+  origin?: string;
+  reading?: Arrival;
 };
 type Page = {
   connector: FolderGrant | null;
@@ -456,12 +460,18 @@ export function CarrierFiles({
                             ? "Direct · " + file.feed
                             : file.source === "connector"
                               ? "Folder"
-                              : who(file.receivedBy)}{" "}
+                              : file.source === "reader"
+                                ? "Read from download " +
+                                  (file.origin || "").slice(0, 12)
+                                : who(file.receivedBy)}{" "}
                           · {file.bytes.toLocaleString()} bytes ·{" "}
                           <span title={file.sha256}>
                             {file.sha256.slice(0, 12)}
                           </span>
                         </small>
+                        {file.reading && (
+                          <small>{arrivalSummary(file.reading)}</small>
+                        )}
                         {file.reviewedAt && (
                           <small>
                             Reviewed by {who(file.reviewedBy!)} ·{" "}
