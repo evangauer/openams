@@ -12,6 +12,7 @@ import { createAmsRouter } from "./routes.js";
 import { SqliteAmsRepository } from "./sqlite-repository.js";
 import { LocalAmsFiles } from "./files.js";
 import { readWaitingDocuments } from "./document-text.js";
+import { recognizeWaitingScans } from "./scan-reader.js";
 import { AmsService } from "./service.js";
 import { AmsError } from "./repository.js";
 import {
@@ -58,6 +59,8 @@ const roles: AmsRole[] = ["admin", "manager", "member", "accountant", "viewer"];
 if (roles.some((role) => !tokens[role] || tokens[role].length < 40))
   throw new Error("Local development tokens are missing.");
 await mkdir(directory, { recursive: true, mode: 0o700 });
+// Hosted previews are small and open to visitors, so they don't recognize scans.
+const scanText = !hostedPreview && process.env.AMS_SCAN_TEXT !== "0";
 const repository = new SqliteAmsRepository(join(directory, "agency.sqlite"));
 const members: AmsMember[] = roles.map((role) => ({
   id: `local_${role}`,
@@ -261,6 +264,7 @@ app.use(
     enabled: async () => true,
     repository: () => repository,
     files,
+    scanText,
     members: async (tenantId) =>
       tenantId === "local_agency" ? members : demoMembers,
     chat,
@@ -365,6 +369,7 @@ reminderTimer.unref();
 // The text inside filed PDFs is read for search, one file at a time.
 let stopping = false;
 let documentRun: Promise<unknown> | null = null;
+let scanRun: Promise<unknown> | null = null;
 const readDocuments = () => {
   if (documentRun || stopping) return;
   documentRun = (async () => {
@@ -384,6 +389,26 @@ const readDocuments = () => {
       documentRun = null;
     });
 };
+// Recognizing scans is slow, so it runs beside reading and never holds it up.
+const readScans = () => {
+  if (scanRun || stopping || !scanText) return;
+  scanRun = (async () => {
+    for (const tenantId of activeTenants())
+      await recognizeWaitingScans({
+        repository,
+        files,
+        tenantId,
+        deadline: Date.now() + 60_000,
+        limit: 1,
+        stopped: () => stopping,
+      });
+  })()
+    .catch(() => console.error("Recognizing scans failed; it will be retried."))
+    .finally(() => {
+      scanRun = null;
+    });
+};
+setInterval(readScans, 5_000).unref();
 setInterval(readDocuments, 5_000).unref();
 readDocuments();
 // Files attached to a form that was never sent are deleted after two days.
@@ -416,6 +441,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
     server.close(async () => {
       await reminderRun;
       await documentRun;
+      await scanRun;
       repository.close();
       process.exit(0);
     });

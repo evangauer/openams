@@ -76,8 +76,15 @@ export class SqliteAmsRepository implements AmsRepository {
       CREATE INDEX IF NOT EXISTS ams_audit_account ON ams_audit(tenant,json_extract(value,'$.accountId'),sequence);
       CREATE INDEX IF NOT EXISTS ams_audit_accounts ON ams_audit(tenant,sequence) WHERE json_extract(value,'$.accountIds') IS NOT NULL;`);
     // Read from the files themselves (document-text.ts). A PDF without a row is waiting.
+    // `value` is the DocumentText without its text. An earlier layout is read again.
+    const layout = this.db.prepare("PRAGMA table_info(ams_document_text)").all();
+    if (layout.length && !layout.some((column) => column.name === "scan_at"))
+      this.db.exec("DROP TABLE ams_document_text");
     this.db.exec(
-      "CREATE TABLE IF NOT EXISTS ams_document_text(tenant TEXT NOT NULL,id TEXT NOT NULL,state TEXT NOT NULL,pages INTEGER NOT NULL,read_pages INTEGER NOT NULL,text TEXT NOT NULL,attempts INTEGER NOT NULL,retry_at TEXT,PRIMARY KEY(tenant,id))",
+      "CREATE TABLE IF NOT EXISTS ams_document_text(tenant TEXT NOT NULL,id TEXT NOT NULL,state TEXT NOT NULL,value TEXT NOT NULL,text TEXT NOT NULL,attempts INTEGER NOT NULL,retry_at TEXT,scan_at TEXT,PRIMARY KEY(tenant,id))",
+    );
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS ams_document_scans ON ams_document_text(tenant,scan_at) WHERE scan_at IS NOT NULL",
     );
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS ams_account_epochs(tenant TEXT NOT NULL,id TEXT NOT NULL,epoch INTEGER NOT NULL,PRIMARY KEY(tenant,id))",
@@ -202,27 +209,23 @@ export class SqliteAmsRepository implements AmsRepository {
   private text(tenant: string, id: string) {
     const row = this.db
       .prepare(
-        "SELECT state,pages,read_pages,text FROM ams_document_text WHERE tenant=? AND id=? AND state<>'waiting'",
+        "SELECT value,text FROM ams_document_text WHERE tenant=? AND id=? AND state<>'waiting'",
       )
       .get(tenant, id);
     return row
-      ? {
-          state: String(row.state) as DocumentText["state"],
-          pages: Number(row.pages),
-          readPages: Number(row.read_pages),
-          text: String(row.text),
-        }
+      ? ({ ...JSON.parse(String(row.value)), text: String(row.text) } as DocumentText)
       : null;
   }
   /** How many of the PDFs a search covers it can't look inside, or not fully. */
   private unsearched(where: string[], values: (string | number)[]) {
-    const counts = { waiting: 0, incomplete: 0 };
+    const counts = { waiting: 0, scans: 0, incomplete: 0 };
     for (const row of this.db
       .prepare(
-        `SELECT coalesce((SELECT state FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id),'waiting') AS state,count(*) AS n FROM ams_records WHERE ${where.join(" AND ")} AND ${PDF} GROUP BY 1`,
+        `SELECT coalesce((SELECT CASE WHEN scan_at IS NULL THEN state ELSE 'scan' END FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id),'waiting') AS state,count(*) AS n FROM ams_records WHERE ${where.join(" AND ")} AND ${PDF} GROUP BY 1`,
       )
       .all(...values))
       if (row.state === "waiting") counts.waiting += Number(row.n);
+      else if (row.state === "scan") counts.scans += Number(row.n);
       else if (row.state !== "read") counts.incomplete += Number(row.n);
     return counts;
   }
@@ -244,11 +247,47 @@ export class SqliteAmsRepository implements AmsRepository {
     id: string,
     value: DocumentText | { attempts: number; retryAt: string },
   ) {
+    return "retryAt" in value
+      ? this.keepText(tenant, id, ["waiting", "{}", "", value.attempts, value.retryAt, null])
+      : this.saveScanText(tenant, id, value, {
+          attempts: 0,
+          retryAt: new Date().toISOString(),
+        });
+  }
+  saveScanText(
+    tenant: string,
+    id: string,
+    { text, ...value }: DocumentText,
+    next: { attempts: number; retryAt: string },
+  ) {
+    const scanAt = value.scan.pending.length ? next.retryAt : null;
+    return this.keepText(tenant, id, [
+      value.state,
+      JSON.stringify(value),
+      text,
+      scanAt ? next.attempts : 0,
+      null,
+      scanAt,
+    ]);
+  }
+  scansToRead(tenant: string, now: string, limit: number) {
+    return this.serial(() =>
+      this.db
+        .prepare(
+          "SELECT id,attempts FROM ams_document_text WHERE tenant=? AND scan_at<=? ORDER BY scan_at,id LIMIT ?",
+        )
+        .all(tenant, now, limit)
+        .flatMap((row) => {
+          const document = this.read(tenant, "documents", String(row.id));
+          const text = this.text(tenant, String(row.id));
+          return document && text
+            ? [{ document, text, attempts: Number(row.attempts) }]
+            : [];
+        }),
+    );
+  }
+  private keepText(tenant: string, id: string, row: (string | number | null)[]) {
     return this.serial(() => {
-      const row =
-        "retryAt" in value
-          ? ["waiting", 0, 0, "", value.attempts, value.retryAt]
-          : [value.state, value.pages, value.readPages, value.text, 0, null];
       // Only beside a record that still exists: a demo agency may be gone by now.
       this.db
         .prepare(

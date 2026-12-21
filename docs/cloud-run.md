@@ -63,6 +63,7 @@ repository-root `Dockerfile` is a different image, the fictional-data
 | `AMS_FIRESTORE_DATABASE` | for several deployments | Named Firestore database id. Unset or `(default)`: the default database. |
 | `AMS_AUTH_TENANT_ID` | for several deployments | Identity Platform tenant id. Unset: project-level Firebase Authentication. The server verifies sessions against this tenant only, and the browser receives it at runtime through a `<meta name="openams-auth-tenant">` tag. |
 | `AMS_STORAGE_BUCKET` | yes on Cloud Run | Cloud Storage bucket name. Only App Hosting supplies a default bucket (through `FIREBASE_CONFIG`), so the launcher refuses to start without it elsewhere. |
+| `AMS_SCAN_TEXT` | no | `1` recognizes the text in [scanned PDFs](large-agencies.md#scans) during the scheduled run. Deploy with `--memory=2Gi`. Unset: scans are found by name only. |
 | `AMS_STATUS_SERVICE_ACCOUNT` | no | Enables the read-only [status endpoint](instance-status.md) for this service account. Unset or `off`: 404. |
 | `AMS_CLIENT_ADDRESS_DEPTH` | on a public deployment | Where the client address is in `X-Forwarded-For`, counted from the end: `2` behind a Google Cloud external Application Load Balancer, `1` behind one reverse proxy. Unset: all clients share one admission limit; see [limits.md](limits.md#client-admission-limits). |
 | `AMS_INVITATION_DAILY_LIMIT` | no | Invitations per UTC day (default 50). |

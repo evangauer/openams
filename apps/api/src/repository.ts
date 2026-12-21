@@ -9,6 +9,7 @@ import {
   textHasWord,
   type DocumentText,
   type DocumentToRead,
+  type ScanToRead,
 } from "./document-text.js";
 import type {
   AmsAudit,
@@ -105,6 +106,15 @@ export interface AmsRepository {
     tenantId: string,
     documentId: string,
     value: DocumentText | { attempts: number; retryAt: string },
+  ): Promise<void>;
+  /** Files with pages to recognize from their picture that are due, longest waiting first. */
+  scansToRead(tenantId: string, now: string, limit: number): Promise<ScanToRead[]>;
+  /** Keeps what was recognized so far. `next` applies while pages are left. */
+  saveScanText(
+    tenantId: string,
+    documentId: string,
+    text: DocumentText,
+    next: { attempts: number; retryAt: string },
   ): Promise<void>;
 }
 function stable(value: unknown): unknown {

@@ -12,7 +12,7 @@ import {
   type AmsRecord,
   type Book,
 } from "./model";
-import { fileTextNote, type FileTexts } from "./file-text";
+import { fileTextNote, RECOGNIZED, type FileTexts } from "./file-text";
 import "./history-results.css";
 
 type Said = AmsRecord<"notes" | "correspondence" | "documents">;
@@ -96,7 +96,10 @@ export function HistoryResults({
                     <>
                       {inside?.passage && (
                         <p className="history-results-text">
-                          <strong>Page {inside.passage.page}: </strong>
+                          <strong>
+                            Page {inside.passage.page}
+                            {inside.passage.recognized && " (scan)"}:{" "}
+                          </strong>
                           <Parts parts={inside.passage.parts} />
                         </p>
                       )}
@@ -104,6 +107,9 @@ export function HistoryResults({
                         <p className="history-results-text">
                           <Marked text={file.data.description} search={search} length={EXCERPT} />
                         </p>
+                      )}
+                      {inside?.passage?.recognized && (
+                        <p className="history-results-note">{RECOGNIZED}</p>
                       )}
                       {fileTextNote(inside) && (
                         <p className="history-results-note">{fileTextNote(inside)}</p>

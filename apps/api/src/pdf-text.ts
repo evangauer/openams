@@ -1,5 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
-import { getDocumentProxy } from "unpdf";
+import { getDocumentProxy, inspectPages } from "unpdf";
 
 /*
  * Reads one PDF's text in a worker thread (document-text.ts sets its time and memory
@@ -8,9 +8,14 @@ import { getDocumentProxy } from "unpdf";
  */
 export type PdfTextMessage =
   | { pages: number }
-  | { page: string }
+  /** picture: what the page says is, or may be, in a picture. */
+  | { page: string; picture: boolean }
   | { done: true }
   | { error: "locked" | "invalid" };
+
+/** A scan often carries a line of real text, such as a signing service's stamp. */
+const STAMP = 300;
+const MOSTLY_PICTURE = 0.5;
 
 /** Forms hold what was typed into them apart from the page's own text. */
 function fieldText(annotation: Record<string, unknown>): string {
@@ -38,6 +43,7 @@ async function read(port: NonNullable<typeof parentPort>) {
   post({ pages: pdf.numPages });
   for (let number = 1; number <= Math.min(pdf.numPages, maxPages); number++) {
     let text = "";
+    let picture = false;
     try {
       const page = await pdf.getPage(number);
       const content = await page.getTextContent();
@@ -47,11 +53,18 @@ async function read(port: NonNullable<typeof parentPort>) {
         const value = fieldText(annotation);
         if (value) text += `\n${value}`;
       }
+      const length = text.replace(/\s/g, "").length;
+      picture = !length;
+      if (length && length < STAMP) {
+        const { pages: [found] } = await inspectPages(pdf, { pages: [number] });
+        picture = (found?.imageCoverage ?? 0) >= MOSTLY_PICTURE;
+      }
       page.cleanup();
     } catch {
+      picture ||= !text.trim();
       // One damaged page doesn't lose the others: it counts as a page without text.
     }
-    post({ page: text });
+    post({ page: text, picture });
   }
   post({ done: true });
 }

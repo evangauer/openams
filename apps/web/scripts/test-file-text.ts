@@ -10,6 +10,10 @@ assert.match(fileTextNote(info("no_text")), /scan/);
 assert.match(fileTextNote(info("locked")), /Password/);
 assert.equal(fileTextNote(info("partial", 9, 7)), "7 of 9 pages have searchable text.");
 
+assert.equal(fileTextNote({ ...info("partial", 9, 7)!, pendingPages: 2 }), "Scan: 2 of 9 pages still to be recognized.");
+assert.match(fileTextNote({ ...info("read")!, recognizedPages: 1 }), /recognized from scanned pages/);
+assert.match(searchedInside({ unsearched: { waiting: 0, scans: 1, incomplete: 0 } }), /1 scan still to be recognized\.$/);
+
 const base = "Searches names, descriptions and the text inside PDFs.";
 assert.equal(searchedInside({ unsearched: { waiting: 0, incomplete: 0 } }), base);
 assert.match(searchedInside({ unsearched: { waiting: 1, incomplete: 1200 } }), /1 PDF still to be read\. 1,200 PDFs can’t be searched fully/);

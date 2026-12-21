@@ -150,6 +150,11 @@
       "indexes": []
     },
     {
+      "collectionGroup": "document_text",
+      "fieldPath": "value",
+      "indexes": []
+    },
+    {
       "collectionGroup": "revisions",
       "fieldPath": "value",
       "indexes": []

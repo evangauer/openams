@@ -2024,7 +2024,12 @@ export interface AmsPage<T> {
   /** A document search: what is known about the text inside each file found, by id. */
   texts?: Record<string, AmsDocumentTextInfo>;
   /** A document search's first page: PDFs it could not look inside, or not fully. */
-  unsearched?: { waiting: number; incomplete: number };
+  unsearched?: {
+    waiting: number;
+    /** Scans whose pictures are still to be recognized. Not counted as incomplete. */
+    scans?: number;
+    incomplete: number;
+  };
 }
 /**
  * partial: pages without readable text, or a file too long to keep whole.
@@ -2040,11 +2045,16 @@ export type AmsDocumentTextState =
 export interface AmsSearchPassage {
   page: number;
   parts: SearchSegment[];
+  /** Recognized from a picture of the page, so it can have mistakes. */
+  recognized?: true;
 }
 export interface AmsDocumentTextInfo {
   state: AmsDocumentTextState;
   pages: number;
   readPages: number;
+  /** Pages still to be recognized from their picture. */
+  pendingPages?: number;
+  recognizedPages?: number;
   /** Where the search matched inside the file. Without one, its name matched. */
   passage?: AmsSearchPassage;
 }

@@ -134,6 +134,8 @@ const appCheck = appCheckRequired ? getAppCheck(firebase) : undefined;
 // Per-agency protective limits (docs/limits.md). Counters live in identity_limits and are
 // never readable through any API.
 const agencyLimits = agencyLimitsFromEnv();
+// Recognizing scans needs memory a small instance may not have (docs/large-agencies.md).
+const scanText = process.env.AMS_SCAN_TEXT === "1";
 const counters = firestoreCounters(db);
 const repository = new FirestoreAmsRepository(db);
 const files = new CloudStorageAmsFiles(bucket, {
@@ -177,11 +179,12 @@ app.post(
         repository,
         files,
         deadline: started + 150_000,
+        scans: scanText,
       }).catch(() => {
         console.error("Reading filed PDFs for search failed; the next run retries.");
-        return { read: 0 };
+        return { read: 0, pages: 0 };
       });
-      response.json({ ...reminders, documentsRead: documents.read });
+      response.json({ ...reminders, documentsRead: documents.read, pagesRecognized: documents.pages });
     } catch (error) {
       next(error);
     }
@@ -582,6 +585,7 @@ if (mailboxOptions.scheduled) {
 }
 app.use(
   createAmsRouter({
+    scanText,
     carrierFiles: {
       store: new FirestoreCarrierStore(db),
       issuer: firestoreMember(db),

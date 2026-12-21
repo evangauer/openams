@@ -1,7 +1,7 @@
 // Searching the text inside filed PDFs. Runs on both storage adapters.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,7 +9,9 @@ import { PDFDocument, StandardFonts } from "pdf-lib";
 import { AmsListSchema, searchWords, searchWordMatches } from "@openams/contracts";
 import {
   documentText, PAGE_BREAK, readPdfText, readWaitingDocuments, searchPassage, textHasWord, foldedText, TEXT_LIMITS,
+  withoutRecognition,
 } from "../dist/document-text.js";
+import { recognizePages, recognizeWaitingScans } from "../dist/scan-reader.js";
 import { fileHash } from "../dist/files.js";
 import { versioned } from "../dist/repository.js";
 import { openFiles, openRepository } from "./support/backend.mjs";
@@ -142,7 +144,7 @@ test("search finds files by what is inside them and says what it could not look 
     // Before anything is read only names match, and the search says so.
     let page = await search(repository, "hail");
     assert.deepEqual(ids(page), ["sheet", "scan"]);
-    assert.deepEqual(page.unsearched, { waiting: 4, incomplete: 0 });
+    assert.deepEqual(page.unsearched, { waiting: 4, scans: 0, incomplete: 0 });
     assert.equal(page.texts.scan.state, "waiting");
 
     const run = () => readWaitingDocuments({ repository, files, tenantId: tenant, deadline: Date.now() + 60_000 });
@@ -151,7 +153,7 @@ test("search finds files by what is inside them and says what it could not look 
 
     page = await search(repository, "hail");
     assert.deepEqual(ids(page), ["sheet", "dec", "scan", "loss"], "newest first, names and text together");
-    assert.deepEqual(page.unsearched, { waiting: 1, incomplete: 1 });
+    assert.deepEqual(page.unsearched, { waiting: 1, scans: 1, incomplete: 0 });
     assert.equal(page.texts.loss.passage.page, 2);
     assert.equal(shown(page, "loss"), "Claim 88213: hail damage to the garage roof");
     assert.equal(page.texts.scan.state, "no_text");
@@ -165,7 +167,7 @@ test("search finds files by what is inside them and says what it could not look 
       ...AmsListSchema.parse({ order: "recent", search: "hail" }), accountIds: ["acct-b"],
     });
     assert.deepEqual(ids(scoped), ["dec"]);
-    assert.deepEqual(scoped.unsearched, { waiting: 0, incomplete: 0 });
+    assert.deepEqual(scoped.unsearched, { waiting: 0, scans: 0, incomplete: 0 });
 
     // Page by page gives the same files, without repeating the counts.
     const first = await search(repository, "hail", { limit: 2 });
@@ -195,7 +197,7 @@ test("search finds files by what is inside them and says what it could not look 
     await repository.saveDocumentText(tenant, "lost", { attempts: 3, retryAt: "2026-01-01T00:00:00.000Z" });
     assert.equal(await run(), 1);
     assert.equal(await later(), undefined);
-    assert.deepEqual((await search(repository, "hail")).unsearched, { waiting: 0, incomplete: 2 });
+    assert.deepEqual((await search(repository, "hail")).unsearched, { waiting: 0, scans: 1, incomplete: 1 });
     if (repository.reindex) {
       await repository.reindex(tenant);
       assert.equal(await later(), undefined, "reindexing doesn't read files again");
@@ -224,4 +226,102 @@ test("a file whose bytes don't match its record is not searched", async () => {
     repository.close?.();
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+// Page 1 is text. 2 is a scan, 3 a sideways scan under a signing stamp, 4 is blank, 5 a photo.
+const scans = await readFile(new URL("./fixtures/scans.pdf", import.meta.url));
+
+test("scanned pages are recognized on this computer, the right way up", async () => {
+  const read = await readPdfText(scans);
+  assert.equal(read.state, "partial");
+  assert.deepEqual(read.scan.pending, [2, 3, 4, 5], "a stamp on a scan doesn't make it readable");
+  assert.equal(read.readPages, 1);
+  const { pages, end } = await recognizePages(scans, read.scan.pending);
+  assert.equal(end, "done");
+  assert.match(pages.get(2).text, /Zeppelin Hangar Rentals/);
+  assert.match(pages.get(2).text, /FIC-204418/);
+  assert.match(pages.get(3).text, /sprinkler system must stay in service/);
+  assert.deepEqual(pages.get(4), { text: null, blank: true });
+  assert.deepEqual(pages.get(5), { text: null, blank: false }, "a photo gives no made-up words");
+});
+
+test("scans are searched once recognized, resume where they stopped, and never block the queue", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "openams-scan-"));
+  const repository = openRepository(":memory:");
+  const files = openFiles(folder);
+  const run = (recognize) =>
+    recognizeWaitingScans({ repository, files, tenantId: tenant, deadline: Date.now() + 60_000, recognize });
+  const state = async (id) => (await search(repository, id)).texts[id];
+  try {
+    const rows = [doc("first", 1, scans), doc("second", 2, scans)];
+    for (const row of rows) await files.put(row.data.storageKey, scans, "application/pdf");
+    await save(repository, ...rows);
+    await readWaitingDocuments({ repository, files, tenantId: tenant, deadline: Date.now() + 60_000 });
+
+    let page = await search(repository, "sprinkler");
+    assert.deepEqual(ids(page), []);
+    assert.deepEqual(page.unsearched, { waiting: 0, scans: 2, incomplete: 0 });
+    assert.equal((await state("first")).pendingPages, 4);
+    const off = withoutRecognition(await search(repository, "first"));
+    assert.deepEqual(off.unsearched, { waiting: 0, incomplete: 2 }, "nothing is promised while it is off");
+    assert.equal(off.texts.first.pendingPages, undefined);
+
+    // An engine that can't start says nothing about the files.
+    assert.equal(await run(async () => ({ pages: new Map(), end: "unavailable" })), 0);
+    assert.equal((await search(repository, "sprinkler")).unsearched.scans, 2);
+
+    // Stopped part-way: what was found is kept and searchable.
+    const asked = [];
+    await run(async (_bytes, pages) => {
+      asked.push(pages);
+      return { pages: new Map([[2, { text: "hail sprinkler report", blank: false }]]), end: "stopped" };
+    });
+    assert.deepEqual(asked, [[2, 3, 4, 5], [2, 3, 4, 5]]);
+    page = await search(repository, "sprinkler");
+    assert.deepEqual(ids(page), ["second", "first"]);
+    assert.equal(page.texts.first.passage.recognized, true);
+    assert.equal(page.texts.first.passage.page, 2);
+    assert.deepEqual(page.unsearched, { waiting: 0, scans: 2, incomplete: 0 });
+    assert.equal((await search(repository, "cover letter")).texts.first.passage.recognized, undefined);
+
+    // Page 3 stops the engine twice, so it is left out and the rest goes on.
+    const breaks = async (_bytes, [next]) =>
+      next === 3
+        ? { pages: new Map(), end: "broke" }
+        : { pages: new Map([[4, { text: null, blank: true }], [5, { text: "photo caption", blank: false }]]), end: "done" };
+    await run(breaks);
+    assert.equal((await state("first")).pendingPages, 3);
+    await run(breaks);
+    assert.equal((await state("first")).pendingPages, 2);
+    await run(breaks);
+    const done = await search(repository, "caption");
+    assert.deepEqual(ids(done), ["second", "first"]);
+    assert.deepEqual(done.unsearched, { waiting: 0, scans: 0, incomplete: 2 });
+    assert.deepEqual(
+      [done.texts.first.state, done.texts.first.readPages, done.texts.first.recognizedPages],
+      ["partial", 4, 2],
+    );
+    assert.equal(await run(() => assert.fail("nothing is left to recognize")), 0);
+
+    // With every page accounted for, blank ones included, the file is fully searchable.
+    const whole = doc("whole", 3, scans);
+    await files.put(whole.data.storageKey, scans, "application/pdf");
+    await save(repository, whole);
+    await readWaitingDocuments({ repository, files, tenantId: tenant, deadline: Date.now() + 60_000 });
+    await run(async (_bytes, pages) => ({
+      pages: new Map(pages.map((n) => [n, n === 4 ? { text: null, blank: true } : { text: "words", blank: false }])),
+      end: "done",
+    }));
+    assert.equal((await state("whole")).state, "read");
+  } finally {
+    repository.close?.();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("a page that takes too long ends the engine, not the server", async () => {
+  const { pages, end } = await recognizePages(scans, [2, 3], { pageMs: 1 });
+  assert.ok(end === "broke" || end === "unavailable");
+  assert.equal(pages.size, 0);
+  assert.equal((await recognizePages(scans, [2, 3], { stopped: () => true })).end, "stopped");
 });

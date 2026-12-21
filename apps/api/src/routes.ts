@@ -1,3 +1,4 @@
+import { withoutRecognition } from "./document-text.js";
 import { randomUUID } from "node:crypto";
 import { mountSubmissionRoutes } from "./submission-routes.js";
 import { mountApplicationTemplates } from "./application-templates.js";
@@ -67,6 +68,8 @@ export interface AmsRouterDependencies {
   enabled: (tenantId: string) => Promise<boolean>;
   repository: () => AmsRepository;
   files: AmsFiles;
+  /** Whether this deployment recognizes text in scans (docs/large-agencies.md). */
+  scanText?: boolean;
   members: (tenantId: string) => Promise<AmsMember[]>;
   workspaceName: (tenantId: string) => Promise<string>;
   certificateTemplates?: (tenantId: string) => Promise<string[]>;
@@ -441,12 +444,11 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
             options.accountId,
           )
         : undefined;
-      response.json(
-        await deps.repository().list(actor.tenantId, kind, {
-          ...options,
-          ...(accountIds ? { accountIds } : {}),
-        }),
-      );
+      const page = await deps.repository().list(actor.tenantId, kind, {
+        ...options,
+        ...(accountIds ? { accountIds } : {}),
+      });
+      response.json(deps.scanText ? page : withoutRecognition(page));
     }),
   );
   router.get(

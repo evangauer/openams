@@ -2,6 +2,7 @@ import type { RequestHandler } from "express";
 import { OAuth2Client } from "google-auth-library";
 import { FieldPath, type Firestore } from "firebase-admin/firestore";
 import { readWaitingDocuments } from "../document-text.js";
+import { recognizeWaitingScans } from "../scan-reader.js";
 import type { AmsFiles } from "../files.js";
 import type { AmsRepository } from "../repository.js";
 import type { AmsService } from "../service.js";
@@ -124,27 +125,40 @@ export async function runRemindersForAllAgencies(input: {
 
 /**
  * Reads the text inside filed PDFs for search, a few files per agency at a time, and goes
- * round again while there is time and something was read.
+ * round again while there is time and something was read. With `scans`, the rest of the
+ * time goes to recognizing scanned pages the same way.
  */
 export async function readDocumentsForAllAgencies(input: {
   db: Firestore;
   repository: AmsRepository;
   files: AmsFiles;
   deadline: number;
+  scans?: boolean;
 }) {
   const { db, repository, files, deadline } = input;
-  let read = 0;
-  let before: number;
-  do {
-    before = read;
-    await visitAgencies({
-      db,
-      cursor: "documents_cursor",
-      deadline,
-      visit: async (tenantId) => {
-        read += await readWaitingDocuments({ repository, files, tenantId, deadline, limit: 10 });
-      },
-    });
-  } while (read > before && Date.now() < deadline);
-  return { read };
+  const rounds = async (cursor: string, work: (tenantId: string) => Promise<number>) => {
+    let done = 0;
+    let before: number;
+    do {
+      before = done;
+      await visitAgencies({
+        db,
+        cursor,
+        deadline,
+        visit: async (tenantId) => {
+          done += await work(tenantId);
+        },
+      });
+    } while (done > before && Date.now() < deadline);
+    return done;
+  };
+  const read = await rounds("documents_cursor", (tenantId) =>
+    readWaitingDocuments({ repository, files, tenantId, deadline, limit: 10 }),
+  );
+  const pages = input.scans
+    ? await rounds("scans_cursor", (tenantId) =>
+        recognizeWaitingScans({ repository, files, tenantId, deadline, limit: 1 }),
+      )
+    : 0;
+  return { read, pages };
 }

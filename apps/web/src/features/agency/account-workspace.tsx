@@ -1840,7 +1840,8 @@ function AccountSearch({
                   </small>
                   {inside.texts?.[record.id]?.passage && (
                     <small className="account-result-passage">
-                      Page {inside.texts[record.id].passage!.page}:{" "}
+                      Page {inside.texts[record.id].passage!.page}
+                      {inside.texts[record.id].passage!.recognized && " (scan, check the page)"}:{" "}
                       <Parts parts={inside.texts[record.id].passage!.parts} />
                     </small>
                   )}

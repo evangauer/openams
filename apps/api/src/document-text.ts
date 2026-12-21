@@ -5,6 +5,7 @@ import {
   searchWords,
   type AmsDocumentTextInfo,
   type AmsDocumentTextState,
+  type AmsPage,
   type AmsRecord,
   type AmsSearchPassage,
 } from "@openams/contracts";
@@ -32,6 +33,15 @@ export interface DocumentText {
   pages: number;
   readPages: number;
   text: string;
+  /** Pages the text goes up to. Fewer than `pages` when the file is too long. */
+  keptPages: number;
+  /** Page numbers whose words are in a picture (scan-reader.ts). */
+  scan: { pending: number[]; recognized: number[]; unreadable: number[] };
+}
+export interface ScanToRead {
+  document: AmsRecord<"documents">;
+  text: DocumentText;
+  attempts: number;
 }
 export interface DocumentToRead {
   document: AmsRecord<"documents">;
@@ -43,12 +53,15 @@ export const isReadable = (document: AmsRecord) =>
   (document as AmsRecord<"documents">).data.mediaType === "application/pdf";
 
 /** Joins pages up to the limits, so the stored text and its index always cover the same words. */
-export function documentText(pages: string[], total: number, complete = true): DocumentText {
+export function documentText(
+  pages: string[],
+  total: number,
+  options: { complete?: boolean; scan?: Partial<DocumentText["scan"]> } = {},
+): DocumentText {
   const tokens = new Set<string>();
   const kept: string[] = [];
   let bytes = 0;
-  let empty = 0;
-  let whole = complete && pages.length >= total;
+  const complete = options.complete !== false && pages.length >= total;
   let dropped = false;
   for (const raw of pages) {
     const page = raw
@@ -57,11 +70,9 @@ export function documentText(pages: string[], total: number, complete = true): D
       .replace(/\s+/gu, " ")
       .replace(/[\x00-\x1f\x7f]/g, "")
       .trim();
-    if (!page) empty += 1;
     const next = Buffer.byteLength(page) + 1;
     const added = wordTokens(searchWords(page)).filter((token) => !tokens.has(token));
     if (bytes + next > TEXT_LIMITS.bytes || tokens.size + added.length > TEXT_LIMITS.tokens) {
-      whole = false;
       dropped = true;
       break;
     }
@@ -69,11 +80,26 @@ export function documentText(pages: string[], total: number, complete = true): D
     added.forEach((token) => tokens.add(token));
     kept.push(page);
   }
+  const within = (numbers: number[] = []) => numbers.filter((number) => number <= kept.length);
+  const scan = {
+    pending: within(options.scan?.pending),
+    recognized: within(options.scan?.recognized),
+    unreadable: within(options.scan?.unreadable),
+  };
+  const missing = scan.pending.length + scan.unreadable.length;
   return {
-    state: !tokens.size && !dropped ? "no_text" : whole && !empty ? "read" : "partial",
+    // Pages that are neither missing nor hold text are blank: nothing on them was missed.
+    state:
+      complete && !dropped && !missing
+        ? "read"
+        : !tokens.size && !dropped
+          ? "no_text"
+          : "partial",
     pages: total,
-    readPages: kept.filter(Boolean).length,
+    readPages: kept.length - missing,
     text: tokens.size ? kept.join(PAGE_BREAK) : "",
+    keptPages: kept.length,
+    scan,
   };
 }
 
@@ -110,7 +136,47 @@ export function documentTextInfo(
     state: found.state,
     pages: found.pages,
     readPages: found.readPages,
-    ...(passage ? { passage } : {}),
+    ...(found.scan.pending.length ? { pendingPages: found.scan.pending.length } : {}),
+    ...(found.scan.recognized.length ? { recognizedPages: found.scan.recognized.length } : {}),
+    ...(passage
+      ? {
+          passage: found.scan.recognized.includes(passage.page)
+            ? { ...passage, recognized: true }
+            : passage,
+        }
+      : {}),
+  };
+}
+
+const unread = (state: "locked" | "failed", pages = 0): DocumentText => ({
+  state,
+  pages,
+  readPages: 0,
+  text: "",
+  keptPages: 0,
+  scan: { pending: [], recognized: [], unreadable: [] },
+});
+
+/** Without recognition nothing is on its way: pictures simply can't be searched. */
+export function withoutRecognition<T>(page: AmsPage<T>): AmsPage<T> {
+  const { texts, unsearched } = page;
+  return {
+    ...page,
+    ...(texts
+      ? {
+          texts: Object.fromEntries(
+            Object.entries(texts).map(([id, { pendingPages: _pending, ...info }]) => [id, info]),
+          ),
+        }
+      : {}),
+    ...(unsearched
+      ? {
+          unsearched: {
+            waiting: unsearched.waiting,
+            incomplete: unsearched.incomplete + (unsearched.scans ?? 0),
+          },
+        }
+      : {}),
   };
 }
 
@@ -120,6 +186,7 @@ export async function readPdfText(
   { timeoutMs = 30_000, lastTry = false } = {},
 ): Promise<DocumentText | null> {
   const pages: string[] = [];
+  const pictures: number[] = [];
   let total = 0;
   let size = 0;
   const outcome = await new Promise<"done" | "locked" | "invalid" | "interrupted">(
@@ -142,6 +209,7 @@ export async function readPdfText(
         if ("pages" in message) total = message.pages;
         else if ("page" in message) {
           pages.push(message.page);
+          if (message.picture) pictures.push(pages.length);
           size += message.page.length;
           // Past the limit nothing more would be kept.
           if (size > TEXT_LIMITS.bytes * 2) finish("done");
@@ -152,13 +220,15 @@ export async function readPdfText(
     },
   );
   if (outcome === "locked" || outcome === "invalid")
-    return { state: outcome === "locked" ? "locked" : "failed", pages: 0, readPages: 0, text: "" };
+    return unread(outcome === "locked" ? "locked" : "failed");
   if (outcome === "interrupted") {
     if (!lastTry) return null;
-    if (!pages.some((page) => page.trim()))
-      return { state: "failed", pages: total, readPages: 0, text: "" };
+    if (!pages.some((page) => page.trim())) return unread("failed", total);
   }
-  return documentText(pages, total, outcome === "done");
+  return documentText(pages, total, {
+    complete: outcome === "done",
+    scan: { pending: pictures },
+  });
 }
 
 /**
@@ -192,10 +262,10 @@ export async function readWaitingDocuments(input: {
       result =
         bytes && fileHash(bytes) === data.sha256
           ? await readPdfText(bytes, { lastTry })
-          : { state: "failed", pages: 0, readPages: 0, text: "" };
+          : unread("failed");
     } catch {
       // The store didn't answer. Later, unless it never does.
-      if (lastTry) result = { state: "failed", pages: 0, readPages: 0, text: "" };
+      if (lastTry) result = unread("failed");
     }
     await repository.saveDocumentText(
       tenantId,

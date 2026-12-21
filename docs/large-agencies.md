@@ -42,8 +42,8 @@ into a fillable form. A result shows the page and passage that matched.
   file is searchable after the next one (every 15 minutes in the documented setup).
   Until then the file is found by its name.
 - **What a search missed.** Every document search says how many PDFs are still to be read,
-  and how many can't be searched fully: scans, pages without text, password-protected or
-  damaged files, and very long ones. A file's text is kept up to 500,000 bytes, roughly 150
+  how many scans are still to be recognized, and how many can't be searched fully: pages
+  nothing could be read from, password-protected or damaged files, and very long ones. A file's text is kept up to 500,000 bytes, roughly 150
   dense pages. A result says how many of its pages have searchable text.
 - **Where it is kept.** Beside the document's record in the agency's own database, never
   in the record, its history or an export. It can always be read again from the file. The
@@ -52,6 +52,32 @@ into a fillable form. A result shows the page and passage that matched.
 - **Safety.** Files are untrusted. Each is read in its own worker with a memory limit and
   30 seconds, checked against its recorded fingerprint first. A file that fails for a
   passing reason is tried four times.
+
+### Scans
+
+A scan is a picture, so its text has to be recognized. OpenAMS does this on the same
+server that runs it, with [Tesseract](https://github.com/tesseract-ocr/tesseract). The
+engine and its English data are installed with OpenAMS: no page leaves the server and
+nothing is downloaded while it runs.
+
+- **Which pages.** Pages without text, and pages that are mostly a picture with only a
+  line or two of text, such as a signing service's stamp. Sideways and upside-down pages
+  are turned. Blank pages count as read.
+- **How good it is.** Clear scans read well. Faint, small or fax-quality ones can have
+  wrong letters or numbers. A result found this way says so: check the page before relying
+  on a number. A page the engine isn't confident about is reported as unreadable, not
+  guessed at.
+- **Turning it on.** Local evaluation has it on; `AMS_SCAN_TEXT=0` turns it off. A Firebase
+  deployment has it off until `AMS_SCAN_TEXT=1`. It uses up to about 600 MB of memory while
+  it runs, so give the service 2 GiB. Hosted previews and the public demo never use it.
+  While it is off, scans are counted as files that can't be searched fully.
+- **How fast.** About two seconds a page on a current laptop, and slower on a small cloud
+  instance. The scheduled run spends what is left of its 150 seconds on it, one file at a
+  time per agency, and a long scan continues in the next run. For a large backlog, run
+  `scripts/read-documents.mjs` with `--scans` from another computer.
+- **Safety.** Each file is recognized in its own low-priority process that gets none of the
+  server's settings and is ended afterwards. A page that takes over a minute or stops the
+  engine twice is left out.
 
 ## Storage indexes
 
@@ -78,7 +104,7 @@ lists are not in date order. To index it:
 
 4. PDFs filed earlier are now waiting to be read. The scheduled run works through them. To
    finish a large backlog sooner, run
-   `node scripts/read-documents.mjs PROJECT DATABASE BUCKET AGENCY`.
+   `node scripts/read-documents.mjs PROJECT DATABASE BUCKET AGENCY [--scans]`.
 
 It can run while people work, and can be repeated. Indexed reads stay off until it
 finishes. **After rolling back to a release without these fields and then upgrading
@@ -97,6 +123,7 @@ that looks complete. The web server allows ten minutes for it.
   of each. Earlier notes, tasks, contacts and exposures are found by their import key.
 - Working records are held in the browser. Opening time grows with them, not with history.
 - Notes, filed email and documents are searched separately, one tab each.
-- Only PDFs are read. Pictures, Word, Excel, text and email files are found by name and
-  description. Scans have no text to read: OpenAMS does not recognize text in pictures.
+- Only PDFs are read. Picture, Word, Excel, text and email files are found by name and
+  description.
+- Scans are recognized in English only. Handwriting is not recognized.
 - Access keys' `query` filter matches any text by scanning, 1,000 records per call.

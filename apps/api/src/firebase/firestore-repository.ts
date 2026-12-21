@@ -54,9 +54,9 @@ import {
  *
  *   {root}/{tenantId}/kinds/{kind}/records/i_{id}   { id, kind, queueKey, value,
  *                                                     accountId, recentAt, status, words }
- *                                                   documents also: { textState, textPages, textReadPages,
- *                                                     textQueue, textAttempts, textWords }
- *   {root}/{tenantId}/document_text/i_{id}         { text }             (what was read inside a file)
+ *                                                   documents also: { textState, textQueue, textAttempts,
+ *                                                     scanning, scanQueue, scanAttempts, textWords }
+ *   {root}/{tenantId}/document_text/i_{id}         { text, value }      (what was read inside a file)
  *   {root}/{tenantId}/revisions/{kind}_{id}_{rev}   { value }            (create-only)
  *   {root}/{tenantId}/receipts/{i_<id> | h_<sha>}   { id, value }        (create-only)
  *   {root}/{tenantId}/audit/{sequence:016}          { sequence, value, accounts }  (create-only)
@@ -74,6 +74,7 @@ import {
  * accountId, recentAt, status and words (and an audit entry's accounts) only narrow a query; `value` stays the record.
  * The text fields come from the stored file (document-text.ts), not from the record, so
  * saving a document keeps them: textQueue is when to read it, null once it was read.
+ * scanQueue is when to recognize pages that are pictures, null when none are left.
  * Records written before these fields existed lack them, and a query would silently
  * leave those out. So indexed queries run only once meta/record-index says every record
  * of the agency has them: from the first write of a new agency, or after
@@ -169,8 +170,12 @@ const textFields = (record: AmsRecord) =>
     : isReadable(record)
       ? { textState: "waiting", textQueue: record.createdAt, textAttempts: 0, textWords: [] }
       : { textState: null, textQueue: null, textAttempts: 0, textWords: [] };
+const storedText = (doc: DocumentSnapshot): DocumentText => ({
+  ...JSON.parse(String(doc.get("value"))),
+  text: String(doc.get("text")),
+});
 /** Read to list records. The word lists only narrow the query and can be long. */
-const LIST_FIELDS = ["id", "recentAt", "value", "textState", "textPages", "textReadPages"];
+const LIST_FIELDS = ["id", "recentAt", "value", "textState"];
 /** Files whose text one step of a search reads, and the most text one request reads. */
 const TEXT_BATCH_SIZE = 20;
 const TEXT_BYTE_BUDGET = 16 * 1024 * 1024;
@@ -415,12 +420,7 @@ export class FirestoreAmsRepository implements AmsRepository {
     return new Map<string, DocumentText>(
       read.map((doc, index) => [
         String(doc.get("id")),
-        {
-          state: doc.get("textState"),
-          pages: Number(doc.get("textPages") ?? 0),
-          readPages: Number(doc.get("textReadPages") ?? 0),
-          text: String(stored[index].get("text") ?? ""),
-        },
+        storedText(stored[index]),
       ]),
     );
   }
@@ -434,12 +434,16 @@ export class FirestoreAmsRepository implements AmsRepository {
     if (accounts) scope = scope.where("accountId", "in", accounts);
     if (options.includeArchived === "only") scope = scope.where("status", "==", "archived");
     if (options.includeArchived === "false") scope = scope.where("status", "==", "");
-    const count = async (state: string) =>
-      (await scope.where("textState", "==", state).count().get()).data().count;
-    const [waiting, ...rest] = await Promise.all(
-      ["waiting", "partial", "no_text", "locked", "failed"].map(count),
-    );
-    return { waiting, incomplete: rest.reduce((sum, n) => sum + n, 0) };
+    const count = async (query: Query) => (await query.count().get()).data().count;
+    const [waiting, scans, ...rest] = await Promise.all([
+      count(scope.where("textState", "==", "waiting")),
+      count(scope.where("scanning", "==", true)),
+      ...["partial", "no_text", "locked", "failed"].map((state) =>
+        count(scope.where("textState", "==", state)),
+      ),
+    ]);
+    // Every file waiting for recognition is also partial or without text.
+    return { waiting, scans, incomplete: rest.reduce((sum, n) => sum + n, 0) - scans };
   }
   async documentsToRead(tenantId: string, now: string, limit: number) {
     const { docs } = await this.records(tenantId, "documents")
@@ -463,16 +467,46 @@ export class FirestoreAmsRepository implements AmsRepository {
       await record.update({ textQueue: value.retryAt, textAttempts: value.attempts });
       return;
     }
+    await this.saveScanText(tenantId, documentId, value, {
+      attempts: 0,
+      retryAt: new Date().toISOString(),
+    });
+  }
+  async saveScanText(
+    tenantId: string,
+    documentId: string,
+    { text, ...value }: DocumentText,
+    next: { attempts: number; retryAt: string },
+  ) {
+    const scanning = value.scan.pending.length > 0;
     const batch = this.db.batch();
-    batch.set(this.textRef(tenantId, documentId), { text: value.text });
-    batch.update(record, {
+    batch.set(this.textRef(tenantId, documentId), { text, value: JSON.stringify(value) });
+    batch.update(this.recordRef(tenantId, "documents", documentId), {
       textState: value.state,
-      textPages: value.pages,
-      textReadPages: value.readPages,
       textQueue: null,
-      textWords: wordTokens(searchWords(value.text)),
+      scanning,
+      scanQueue: scanning ? next.retryAt : null,
+      scanAttempts: scanning ? next.attempts : 0,
+      textWords: wordTokens(searchWords(text)),
     });
     await batch.commit();
+  }
+  async scansToRead(tenantId: string, now: string, limit: number) {
+    const { docs } = await this.records(tenantId, "documents")
+      .where("scanQueue", "<=", now)
+      .orderBy("scanQueue")
+      .limit(limit)
+      .select("id", "value", "scanAttempts")
+      .get();
+    if (!docs.length) return [];
+    const stored = await this.db.getAll(
+      ...docs.map((doc) => this.textRef(tenantId, String(doc.get("id")))),
+    );
+    return docs.map((doc, index) => ({
+      document: hydrate<"documents">(String(doc.get("value"))),
+      text: storedText(stored[index]),
+      attempts: Number(doc.get("scanAttempts") ?? 0),
+    }));
   }
   private async recordIndexReady(tenantId: string) {
     const doc = await this.refs(tenantId).recordIndex.get();
