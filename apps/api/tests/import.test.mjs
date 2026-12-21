@@ -357,3 +357,184 @@ for (const adapter of ["sqlite"])
       ),
     );
   });
+
+test("an imported book is owned from its file and accepted in reviewed sets of up to 50 drafts, all or none", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const member = (id, role, active = true) => ({
+    id,
+    role,
+    active,
+    name: id,
+    email: id + "@example.test",
+  });
+  const team = async () => [
+    member("pat", "member"),
+    member("sam", "manager"),
+    member("former", "member", false),
+  ];
+  const service = new AmsService({ repository, members: team });
+  const source = "Legacy fixture";
+  const run = async (input, withTeam = team) => {
+    const plan = await planImport(actor, input, repository, withTeam);
+    assert.equal(plan.errors, 0, JSON.stringify(plan.rows.find((r) => r.status === "error")));
+    return applyImport(actor, input, repository, service, plan.fingerprint, withTeam);
+  };
+  const accounts = {
+    source,
+    kind: "accounts",
+    rows: Array.from({ length: 6 }, (_, i) => ({
+      externalId: "ACC-" + i,
+      name: "Fictional client " + i,
+      status: "active",
+      serviceOwnerEmail: "Sam@Example.test",
+      ...(i % 2 && { producerEmail: "pat@example.test" }),
+    })),
+  };
+  // Owner emails resolve to active team members and nothing else is accepted.
+  for (const [patch, reason] of [
+    [{ producerEmail: "former@example.test" }, /matches no active team member/],
+    [{ serviceOwnerEmail: "nobody@example.test" }, /matches no active team member/],
+    [{ producerId: "pat" }, /external user IDs are not agency identities/],
+  ]) {
+    const bad = await planImport(
+      actor,
+      { ...accounts, rows: [{ ...accounts.rows[0], ...patch }] },
+      repository,
+      team,
+    );
+    assert.match(bad.rows[0].message, reason);
+    assert.doesNotMatch(bad.rows[0].message, /example\.test/);
+  }
+  const offline = await planImport(actor, accounts, repository);
+  assert.match(offline.rows[0].message, /running workspace/);
+  const saved = await run(accounts);
+  const first = await repository.get(actor.tenantId, "accounts", saved.outcomes[1].recordId);
+  assert.deepEqual([first.data.serviceOwnerId, first.data.producerId], ["sam", "pat"]);
+  assert.equal(
+    (await repository.get(actor.tenantId, "accounts", saved.outcomes[0].recordId)).data.producerId,
+    null,
+  );
+
+  const total = 120;
+  const terms = {
+    source,
+    kind: "policies",
+    rows: Array.from({ length: total }, (_, i) => ({
+      accountExternalId: "ACC-" + (i % 6),
+      number: "FX-" + String(i).padStart(4, "0"),
+      line: "General liability",
+      carrier: "Evergreen Fixture",
+      effectiveDate: "2026-03-01",
+      expirationDate: "2027-03-01",
+      premiumCents: 100000 + i,
+      commissionBps: 1200,
+      producerEmail: "pat@example.test",
+    })),
+  };
+  const imported = await run(terms);
+  assert.equal(imported.created, total);
+  const list = async (kind) => {
+    const items = [];
+    let cursor;
+    do {
+      const page = await repository.list(
+        actor.tenantId,
+        kind,
+        AmsListSchema.parse({ limit: 100, ...(cursor && { cursor }) }),
+      );
+      items.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return items;
+  };
+  const drafts = (await list("policies")).sort((a, b) =>
+    a.data.number.localeCompare(b.data.number),
+  );
+  assert.equal(drafts.length, total);
+  assert.ok(drafts.every((p) => p.data.status === "draft" && p.data.producerId === "pat"));
+  const accept = (set, as = actor, reason = "Compared with the source totals") =>
+    service.execute(as, {
+      id: randomUUID(),
+      kind: "policies",
+      action: "policy.issueMany",
+      recordId: set[0].id,
+      expectedVersion: set[0].version,
+      data: { policies: set.map((p) => ({ id: p.id, version: p.version })) },
+      reason,
+    });
+  const refs = (p) => ({ id: p.id, version: p.version });
+  // Only a manager, with a reason, for a distinct set of at most 50.
+  await assert.rejects(
+    accept(drafts.slice(0, 2), { ...actor, userId: "pat", role: "member" }),
+    (e) => e.code === "manager_required",
+  );
+  await assert.rejects(accept(drafts.slice(0, 2), actor, ""), (e) => e.code === "reason_required");
+  await assert.rejects(accept(drafts.slice(0, 51)), (e) => e.status === 400);
+  await assert.rejects(
+    service.execute(actor, {
+      id: randomUUID(),
+      kind: "policies",
+      action: "policy.issueMany",
+      recordId: drafts[0].id,
+      expectedVersion: drafts[0].version,
+      data: { policies: [refs(drafts[1]), refs(drafts[1])] },
+      reason: "Fictional",
+    }),
+    (e) => e.code === "invalid_selection",
+  );
+  // One stale term stops the whole set, and nothing in it is recorded.
+  await assert.rejects(
+    service.execute(actor, {
+      id: randomUUID(),
+      kind: "policies",
+      action: "policy.issueMany",
+      recordId: drafts[0].id,
+      expectedVersion: drafts[0].version,
+      data: {
+        policies: [refs(drafts[0]), { id: drafts[1].id, version: "0".repeat(64) }],
+      },
+      reason: "Fictional",
+    }),
+    (e) => e.code === "stale_record",
+  );
+  assert.equal(
+    (await repository.get(actor.tenantId, "policies", drafts[0].id)).data.status,
+    "draft",
+  );
+  assert.equal((await list("commissions")).length, 0);
+
+  for (let at = 0; at < total; at += 50) {
+    const result = await accept(drafts.slice(at, at + 50));
+    assert.equal(
+      result.records.filter((r) => r.kind === "policies").length,
+      Math.min(50, total - at),
+    );
+  }
+  const issued = await list("policies");
+  assert.ok(issued.every((p) => p.data.status === "active"));
+  // The import stays the evidence on each term.
+  assert.ok(
+    issued.every((p) => /^Imported from Legacy fixture; account ACC-\d$/.test(p.data.sourceReference)),
+  );
+  const expected = await list("commissions");
+  assert.equal(expected.length, total);
+  assert.equal(
+    expected.reduce((sum, c) => sum + c.data.expectedCents, 0),
+    issued.reduce((sum, p) => sum + Math.round(p.data.premiumCents * 0.12), 0),
+  );
+  assert.ok(expected.every((c) => c.data.producerId === "pat" && c.data.transaction === "new_business"));
+  // An accepted term cannot be accepted again, and a draft with no source
+  // reference needs its own evidence on the policy.
+  await assert.rejects(accept(issued.slice(0, 1)), (e) => e.code === "invalid_policy_state");
+  const bare = (
+    await service.execute(actor, {
+      id: randomUUID(),
+      kind: "policies",
+      action: "create",
+      reason: "",
+      data: { ...issued[0].data, number: "HAND-1", status: "draft", sourceReference: "" },
+    })
+  ).records[0];
+  await assert.rejects(accept([bare]), (e) => e.code === "evidence_required");
+});

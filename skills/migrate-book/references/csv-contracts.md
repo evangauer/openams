@@ -64,8 +64,8 @@ Other matching rules:
 ## accounts
 
 ```csv
-external_id,name,legal_name,dba,status,industry,naics,email,phone,website,address,city,state,zip
-example-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215
+external_id,name,legal_name,dba,status,industry,naics,email,phone,website,address,city,state,zip,service_owner_email,producer_email
+example-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215,,
 ```
 
 | Column | Required | Format and rules |
@@ -84,16 +84,23 @@ example-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturin
 | `city` | no | Up to 500 characters |
 | `state` | no | Up to 2 characters |
 | `zip` | no | Up to 20 characters |
+| `service_owner_email` | no | The email an active team member signs in to OpenAMS with. Blank assigns nobody. The column can be left out. |
+| `producer_email` | no | As above, for the account's producer. |
 
-Not importable: producer, service owner, tags, custom fields, the person/business type
-(imported accounts are businesses until edited) and archival. There are no columns for
-them. Staff assign team members after the import.
+An owner email must match exactly one active team member who can work on accounts
+(not a read-only or accounting-only role). Otherwise the row is an error and the
+message does not repeat the address. A user ID or name from the previous system is
+never accepted. The offline check cannot see the team, so it only counts these emails
+and checks their shape.
+
+Not importable: tags, custom fields, the person/business type (imported accounts are
+businesses until edited) and archival. There are no columns for them.
 
 ## policies
 
 ```csv
-account_external_id,policy_number,line,carrier,effective_date,expiration_date,billing,premium,tax,fee,commission_rate
-example-001,EXAMPLE-GL-001,General liability,Example Mutual,2026-01-01,2027-01-01,direct,12500,0,0,15
+account_external_id,policy_number,line,carrier,effective_date,expiration_date,billing,premium,tax,fee,commission_rate,producer_email
+example-001,EXAMPLE-GL-001,General liability,Example Mutual,2026-01-01,2027-01-01,direct,12500,0,0,15,
 ```
 
 | Column | Required | Format and rules |
@@ -109,12 +116,14 @@ example-001,EXAMPLE-GL-001,General liability,Example Mutual,2026-01-01,2027-01-0
 | `tax` | no | Money, `0` to `1000000000`. Blank means `0`. |
 | `fee` | no | Money, `0` to `1000000000`. Blank means `0`. |
 | `commission_rate` | no | Percent from `0` to `100`. `15` means 15%. Blank means `0`. |
+| `producer_email` | no | The email the term's producer signs in to OpenAMS with, as on accounts. Blank assigns nobody. The column can be left out. |
 
 Every imported term is a **draft**. There is no status column, and an import cannot
-record a cancellation, a nonrenewal, a previous term, a producer, a carrier connection,
-coverages or exposure links. Staff review each term against its source evidence and
-record issuance separately. Each term's source reference is set to the source name and
-account external ID.
+record a cancellation, a nonrenewal, a previous term, a carrier connection, coverages
+or exposure links. Issuance is recorded separately after review: one term at a time,
+or by a manager for all the terms that still agree with their source rows (see
+`docs/migration-reconciliation.md`). Each term's source reference is set to the source
+name and account external ID.
 
 Each term of a policy is its own row: a renewal has the same number and carrier and a
 different `effective_date`.

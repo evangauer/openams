@@ -19,7 +19,8 @@ _Last reviewed: November 17, 2026._
 - [Download exceptions](docs/carrier-files.md#manage-download-exceptions) with automatic assignment, staff follow-up and an agency queue for overdue work and manager review
 - [Policy changes from carrier files](docs/carrier-files.md#check-and-record-policy-changes): new business, renewals, endorsements, cancellations and reinstatements in structured batches are checked against policies and can be recorded on the policy after a manager's review, with premium differences, duplicates and repeat cancellations flagged. New business is added only to an account a manager chooses
 - [Download layouts](docs/carrier-files.md#read-changes-from-a-download): an agency-supplied layout lets OpenAMS read each transaction's type, dates and amounts from a stored download, and [read and check it as it arrives](docs/carrier-files.md#read-downloads-as-they-arrive) when a manager turns that on. A reading or a check changes no policy. No layout is bundled
-- CSV import with a dry run before anything is saved, and full export
+- CSV import with a dry run before anything is saved, owners named by their sign-in email, and full export
+- [Accepting an imported book](docs/migration-reconciliation.md#accept-imported-terms): a manager records issuance for the draft terms that agree with their source rows, in sets of 50 saved whole or not at all
 - [Access keys](docs/access-keys.md) for AI assistants and scripts: read-only or read and
   write keys that act as the person who created them, over the Model Context Protocol.
   Reading, everyday data entry and imports only; policy servicing, certificates and

@@ -61,8 +61,8 @@ yours to keep:
 - Revoke the write key when the import is finished.
 
 An import through a key follows the same rules as one in the browser: rows already
-imported are kept and never updated, policies arrive as drafts, and a policy row must
-state its premium. An explicit `0` is a valid premium; a missing one is refused.
+imported are kept and never updated, policies arrive as drafts, an owner email must
+match an active team member, and a policy row must state its premium. An explicit `0` is a valid premium; a missing one is refused.
 
 ## Create a key
 

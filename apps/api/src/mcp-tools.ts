@@ -275,12 +275,14 @@ export function mcpTools(
       name: "validate_import",
       title: "Check rows before importing",
       description:
-        "A dry run that saves nothing. Checks up to 250 rows and reports, row by row, which are ready, which already exist and which have errors, with a `fingerprint` for apply_import. Imported policies begin as drafts. Show the result and wait for explicit human approval of this exact batch before applying.",
+        "A dry run that saves nothing. Checks up to 250 rows and reports, row by row, which are ready, which already exist and which have errors, with a `fingerprint` for apply_import. Imported policies begin as drafts. An account row may name its team with `serviceOwnerEmail` and `producerEmail`, and a policy row its producer with `producerEmail`: the sign-in email of an active team member. Show the result and wait for explicit human approval of this exact batch before applying.",
       write: false,
       input: z.object(importRows).strict(),
       run: (args, { actor }) =>
         support.guardedImport(actor, () =>
-          planImport(actor, args, repository()),
+          planImport(actor, args, repository(), () =>
+            deps.members(actor.tenantId),
+          ),
         ),
     }),
     tool({
@@ -303,6 +305,7 @@ export function mcpTools(
             repository(),
             support.service(),
             fingerprint,
+            () => deps.members(actor.tenantId),
           ),
         ),
     }),

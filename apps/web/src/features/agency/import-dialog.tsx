@@ -334,8 +334,9 @@ export function ImportDialog({
                 {result
                   ? `Created ${result.created} draft policy ${result.created === 1 ? "term" : "terms"}.`
                   : `New terms start as drafts. Ready premium is ${money(plan.premiumCents)}.`}{" "}
-                Review each term and record carrier-confirmed issuance before
-                treating it as active.
+                Record carrier-confirmed issuance before treating a term as
+                active. To accept the terms that agree with this file together,
+                use Reports → Migration reconciliation.
               </p>
             )}
             <p>

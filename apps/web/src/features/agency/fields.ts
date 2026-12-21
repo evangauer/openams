@@ -407,6 +407,7 @@ export const actionLabels: Record<string, string> = {
   "accessKey.revoke": "Revoked an access key",
   "account.startWorkflow": "Start workflow",
   "account.bulkAssign": "Assign account team",
+  "policy.issueMany": "Accept draft terms",
   "account.consolidate": "Consolidate accounts",
   "account.undoConsolidation": "Undo account consolidation",
   "policyChange.apply": "Apply due endorsement",

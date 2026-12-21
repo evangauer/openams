@@ -83,6 +83,9 @@ const accountHeaders = [
   "city",
   "state",
   "zip",
+  // Optional. The OpenAMS sign-in emails of the account's team.
+  "service_owner_email",
+  "producer_email",
 ];
 const policyHeaders = [
   "account_external_id",
@@ -96,6 +99,8 @@ const policyHeaders = [
   "tax",
   "fee",
   "commission_rate",
+  // Optional. The OpenAMS sign-in email of the term's producer.
+  "producer_email",
 ];
 
 export const importHeaders: Record<ImportKind, readonly string[]> = {
@@ -127,10 +132,10 @@ export const requiredImportHeaders: Record<ImportKind, readonly string[]> = {
 export const importTemplates: Record<ImportKind, string> = {
   accounts:
     accountHeaders.join(",") +
-    "\nexample-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215\n",
+    "\nexample-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215,,\n",
   policies:
     policyHeaders.join(",") +
-    "\nexample-001,EXAMPLE-GL-001,General liability,Example Mutual,2026-01-01,2027-01-01,direct,12500,0,0,15\n",
+    "\nexample-001,EXAMPLE-GL-001,General liability,Example Mutual,2026-01-01,2027-01-01,direct,12500,0,0,15,\n",
   contacts:
     contactHeaders.join(",") +
     "\ncontact-001,example-001,2025-01-10T15:00:00Z,Previous team,Jordan Example,Office manager,jordan@example.test,555-0101,,true,100 Example Way,Columbus,OH,43215,Primary renewal contact\n",
@@ -206,6 +211,11 @@ export function parseImportCsv(
           postalCode: r.zip || "",
           country: "US",
         },
+        // Only when supplied, so a file without these columns reads as before.
+        ...(r.service_owner_email && {
+          serviceOwnerEmail: r.service_owner_email,
+        }),
+        ...(r.producer_email && { producerEmail: r.producer_email }),
       };
     if (kind !== "policies") {
       const common = {
@@ -304,6 +314,7 @@ export function parseImportCsv(
       taxCents: decimal("tax"),
       feeCents: decimal("fee"),
       commissionBps: decimal("commission_rate"),
+      ...(r.producer_email && { producerEmail: r.producer_email }),
     };
   });
 }

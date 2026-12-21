@@ -539,7 +539,9 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
     handle(async (request, response, actor) => {
       response.json(
         await guardedImport(actor, () =>
-          planImport(actor, request.body, deps.repository()),
+          planImport(actor, request.body, deps.repository(), () =>
+            deps.members(actor.tenantId),
+          ),
         ),
       );
     }),
@@ -564,6 +566,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
             deps.repository(),
             service(),
             body.fingerprint,
+            () => deps.members(actor.tenantId),
           ),
         ),
       );

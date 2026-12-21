@@ -5,7 +5,9 @@ import {
   AMS_DATA_SCHEMAS,
   AmsImportOriginSchema,
   AmsListSchema,
+  amsCanWrite,
   type AmsActor,
+  type AmsMember,
   type AmsRecord,
   type AmsPage,
 } from "@openams/contracts";
@@ -73,10 +75,13 @@ async function all(
   } while (cursor);
   return records;
 }
+/** The agency's team, to resolve owner emails. Without it, emails are refused. */
+export type ImportTeam = () => Promise<AmsMember[]>;
 export async function planImport(
   actor: AmsActor,
   input: unknown,
   repository: AmsRepository,
+  team?: ImportTeam,
 ): Promise<AmsImportPlan> {
   if (!["admin", "manager"].includes(actor.role))
     throw new AmsError(
@@ -93,12 +98,39 @@ export async function planImport(
     ? await all(repository, actor.tenantId, request.kind)
     : [];
   const seen = new Set<string>();
+  // An owner is named by the email they sign in to OpenAMS with. A previous
+  // system's user ID is not an agency identity and is never accepted.
+  const emails = request.rows.some(
+    (row) => row.serviceOwnerEmail || row.producerEmail,
+  );
+  const members = emails && team ? await team() : null;
+  const owner = (email: unknown, role: string) => {
+    if (email === undefined || email === "") return null;
+    if (!members)
+      throw new Error(
+        "Team emails are resolved by the running workspace. Leave the owner columns out of this check.",
+      );
+    const wanted = typeof email === "string" ? email.trim().toLowerCase() : "";
+    const found = members.filter(
+      (m) =>
+        m.active &&
+        amsCanWrite(m.role, "accounts") &&
+        m.email.toLowerCase() === wanted,
+    );
+    // Never repeat a cell in a diagnostic.
+    if (found.length !== 1)
+      throw new Error(
+        `The ${role} email matches no active team member. Invite them in Settings first, or leave it blank and assign the team after import.`,
+      );
+    return found[0].id;
+  };
   const rows: AmsImportRow[] = request.rows.map((raw, index) => {
     const line = index + 2;
     try {
       if (request.kind === "accounts") {
+        const { serviceOwnerEmail, producerEmail, ...fields } = raw;
         const data = parseAms(AmsAccountSchema, {
-          ...raw,
+          ...fields,
           source: request.source,
         });
         if (!data.externalId)
@@ -113,6 +145,8 @@ export async function planImport(
           );
         if (data.email && !z.string().email().safeParse(data.email).success)
           throw new Error("Correct the email address.");
+        data.serviceOwnerId = owner(serviceOwnerEmail, "service owner");
+        data.producerId = owner(producerEmail, "producer");
         if (data.status === "archived")
           throw new Error(
             "Import active, inactive or prospect relationships; archival requires a separate reviewed action.",
@@ -257,8 +291,9 @@ export async function planImport(
           data,
         };
       }
+      const { producerEmail, ...term } = values;
       const data = parseAms(AmsPolicySchema, {
-        ...values,
+        ...term,
         accountId: account.id,
       });
       if (
@@ -275,6 +310,7 @@ export async function planImport(
         throw new Error(
           "Link agency team members, carrier connections and exposures after import.",
         );
+      data.producerId = owner(producerEmail, "producer");
       const identity = `${accountExternalId}:${data.carrier.toLowerCase()}:${data.number.toLowerCase()}:${data.effectiveDate}`;
       if (seen.has(identity))
         throw new Error("Duplicate policy term inside this file.");
@@ -344,8 +380,9 @@ export async function applyImport(
   repository: AmsRepository,
   service: AmsService,
   expectedFingerprint: unknown,
+  team?: ImportTeam,
 ) {
-  const plan = await planImport(actor, input, repository);
+  const plan = await planImport(actor, input, repository, team);
   if (plan.fingerprint !== expectedFingerprint)
     throw new AmsError(
       409,

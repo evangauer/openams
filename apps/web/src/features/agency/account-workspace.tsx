@@ -1558,6 +1558,7 @@ function AccountActivity({
                 archive: "Record archived",
                 restore: "Record restored",
                 "policy.issue": "Policy issued",
+                "policy.issueMany": "Policy issued with other imported terms",
                 "policy.endorse": "Endorsement recorded",
                 "renewal.review": "Renewal review updated",
                 "task.complete": "Task completed",

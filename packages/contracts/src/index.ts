@@ -2014,6 +2014,7 @@ export const AmsCommandSchema = z
       "account.consolidate",
       "account.undoConsolidation",
       "policy.issue",
+      "policy.issueMany",
       "policy.service",
       "service.progress",
       "policy.endorse",

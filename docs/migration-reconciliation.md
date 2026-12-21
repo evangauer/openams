@@ -14,10 +14,25 @@ The source name is case-insensitive. Account and related record IDs are case-sen
 
 ## Check ownership and files
 
-- Account and task files flag missing or inactive service and open-task owners. Draft terms need separate issuance review. These follow-ups can appear even when imported values match.
-- Download the optional **owners.csv** template. Supply the account external ID, expected active service owner email and optional producer email. Use the team’s OpenAMS emails. A blank producer skips that comparison. The file never assigns staff.
+- Account and task files flag missing or inactive service and open-task owners. Draft terms need issuance review, one at a time or [together](#accept-imported-terms). These follow-ups can appear even when imported values match.
+- An accounts file can name each account's team in the optional `service_owner_email` and `producer_email` columns, and a policies file can name each term's producer in `producer_email`. Use the email each person signs in to OpenAMS with. The dry run refuses a row whose email matches no active team member who can work on accounts, without repeating the address. A blank cell assigns nobody. The comparison flags a saved owner or producer that differs from the file.
+- To check owners without putting them in the import, download the optional **owners.csv** template. Supply the account external ID, expected active service owner email and optional producer email. Use the team’s OpenAMS emails. A blank producer skips that comparison. The file never assigns staff.
 - Download the optional **documents.csv** template. Supply the account external ID, file name, original byte count and SHA-256. Include all three policy fields for a term file or leave them blank for an account file. Multiple records with the same name and link need manual review. This check compares metadata only. It neither uploads nor retrieves file contents.
 - Without these inventories, the report cannot confirm the expected assignees or document set. An empty review list does not approve a cutover.
+
+## Accept imported terms
+
+Imported terms are drafts. A manager or administrator can record issuance for many of them at once from a full comparison, instead of opening each policy.
+
+1. Choose the import source and select the complete files, as above. **Accept imported terms** counts the draft terms that agree with their source rows in every mapped field and raise no other check, with their base premium.
+2. Compare that count and premium with the previous system's own totals. The comparison proves the terms match the files. It cannot prove the files were complete, or that the previous system showed each term as issued. Leave out of the files, or accept by hand, any term that was quoted or never issued.
+3. Choose **Review and accept**, enter a note saying how you confirmed the terms, and confirm. The note is saved in each policy's history.
+
+Terms are saved in sets of up to 50. A set is saved whole or not at all, so a term someone changed in the meantime stops its set and every later set, and earlier sets stay saved. Refresh, compare again and continue. Each term keeps its import reference as the evidence of issuance, and expected commission is created as it is when a term is issued by hand. Nothing is sent to a carrier or a client.
+
+A draft that differs from its source row, sits outside the selected files, was added by hand or has an owner question is never accepted this way. Choose **Draft terms** in the review list and open each one. Staff cannot accept terms together.
+
+The automated fictional rehearsal imports 40 accounts and 500 terms from CSV with owner emails, accepts 499 in ten sets and checks the commissions and history. Run it from a built checkout with `node --import tsx --test scripts/bulk-acceptance.test.mjs`. It also runs during `npm run check`.
 
 ## Check an export and rehearse recovery
 

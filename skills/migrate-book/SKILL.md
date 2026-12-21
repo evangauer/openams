@@ -77,12 +77,18 @@ rules that decide the shape of a migration:
   and in the web form. A different name later creates duplicates instead of matches.
 - **Accounts** need a stable `external_id` from the previous system and a `name`.
   `status` is `active`, `inactive` or `prospect`; blank means `prospect`. `archived` is
-  refused. An import cannot set the producer or service owner: the previous system's user
-  IDs are not people in this agency. Staff assign team members after the import.
+  refused. The previous system's user IDs are not people in this agency and are never
+  accepted. The optional `service_owner_email` and `producer_email` columns name the
+  account's team by the email each person signs in to OpenAMS with; the workspace
+  refuses a row whose email matches no active team member. Leave them blank or out
+  and staff assign team members after the import. The offline check cannot see the
+  team: it counts the emails and checks their shape only.
 - **Policy terms always arrive as drafts.** There is no status column. An import cannot
   create an active, cancelled, nonrenewed or expired term, and cannot record a
-  cancellation. After import, staff check each term against its source evidence and
-  record issuance as a separate, reviewed step. `premium`, `tax`, `fee` and
+  cancellation. After import, a manager records issuance as a separate, reviewed
+  step: one term at a time, or together for the terms that still agree with their
+  source rows. The optional `producer_email` column names the term's producer as on
+  accounts. `premium`, `tax`, `fee` and
   `commission_rate` are plain decimals with at most two decimal places: no `$`, no `%`,
   no thousands separators.
 - **Every policy row states its premium.** An explicit `0` is valid, for a term that
@@ -264,8 +270,11 @@ the model that calls them. Give the user this order and stay available for error
 
 Remind the user what the import deliberately leaves for people:
 
-- Assign producers, service owners and task owners.
-- Review each draft policy term against its source evidence and record issuance.
+- Assign task owners, and any producer or service owner the files left blank.
+- Record issuance for the draft policy terms. A manager can accept the terms that agree
+  with their source rows together in **Reports → Migration reconciliation**, after
+  comparing the count and premium with the previous system's own totals. Only terms
+  the previous system showed as issued belong there; the rest are opened one by one.
 - Link exposures and carrier connections to policies where needed.
 - Decide how long to keep the raw exports and batches, then delete them from the
   workstation in line with the agency's retention policy.

@@ -1328,7 +1328,7 @@ export function AgencyWorkspace({
                 openAccount={(id) => navigate(`accounts/${id}`)}
               />
             ) : view === "reports" && accountId === "migration" && ["admin", "manager"].includes(session.actor.role) ? (
-              <MigrationReport key={session.actor.tenantId} book={book} session={session} navigate={navigate} openRecord={setSelected} />
+              <MigrationReport key={session.actor.tenantId} book={book} session={session} navigate={navigate} openRecord={setSelected} saved={saved} />
             ) : view === "reports" && accountId === "agency-bill" && amsCanRead(session.actor.role, "journals") ? (
               <AgencyBillReport book={book} session={session} navigate={navigate} openRecord={openRecord} />
             ) : view === "reports" && accountId === "renewals" && canViewRenewalReport(session) ? (

@@ -79,7 +79,9 @@ to see a dry run before anything is saved.
 For a CSV with different headers, review the suggested field for each column.
 Choose which columns to ignore. The browser sends only the mapped rows when you
 validate. Keep the same source name across batches. Import accounts first, then
-policy terms, then dependent records. Imported terms start as drafts.
+policy terms, then dependent records. Imported terms start as drafts. A manager
+can accept the ones that agree with their source rows together from the
+[migration comparison](docs/migration-reconciliation.md#accept-imported-terms).
 
 To check a whole mapped book on your computer, compare the files with counts and
 base premium from the source system. Try these totals from the fictional sample:

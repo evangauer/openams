@@ -1882,34 +1882,98 @@ export class AmsService {
         original?.kind === "policies"
       ) {
         const policy = original as AmsRecord<"policies">;
-        if (command.action === "policy.issue") {
-          if (policy.data.status !== "draft")
+        const issueDraft = async (
+          draft: AmsRecord<"policies">,
+          evidence: { sourceReference: string; sourceDocumentId?: string | null },
+        ) => {
+          if (draft.data.status !== "draft")
             throw new AmsError(
               409,
               "invalid_policy_state",
               "Only a draft can be recorded as issued.",
             );
-          await requireDownloadClearance(servicing, policy);
-          const evidence = parseAms(
+          await requireDownloadClearance(servicing, draft);
+          await save(
+            "policies",
+            { ...draft.data, ...evidence, status: "active" },
+            draft,
+          );
+          await expectedCommission(
+            draft,
+            draft.data.premiumCents,
+            draft.data.effectiveDate,
+            draft.data.previousPolicyId ? "renewal" : "new_business",
+          );
+        };
+        if (command.action === "policy.issue") {
+          await issueDraft(
+            policy,
+            parseAms(
+              z
+                .object({
+                  sourceReference: text,
+                  sourceDocumentId: AmsId.nullable().optional(),
+                })
+                .strict(),
+              command.data,
+            ),
+          );
+        } else if (command.action === "policy.issueMany") {
+          // Issuance for a reviewed set of drafts, each on the evidence it
+          // already carries. All of them are recorded or none.
+          if (!["admin", "manager"].includes(actor.role))
+            throw new AmsError(
+              403,
+              "manager_required",
+              "An agency administrator or manager must accept draft terms together.",
+            );
+          reason();
+          const input = parseAms(
             z
               .object({
-                sourceReference: text,
-                sourceDocumentId: AmsId.nullable().optional(),
+                policies: z
+                  .array(
+                    z
+                      .object({
+                        id: AmsId,
+                        version: z.string().regex(/^[a-f0-9]{64}$/),
+                      })
+                      .strict(),
+                  )
+                  .min(1)
+                  .max(50),
               })
               .strict(),
             command.data,
           );
-          await save(
-            "policies",
-            { ...policy.data, ...evidence, status: "active" },
-            policy,
-          );
-          await expectedCommission(
-            policy,
-            policy.data.premiumCents,
-            policy.data.effectiveDate,
-            policy.data.previousPolicyId ? "renewal" : "new_business",
-          );
+          if (
+            new Set(input.policies.map((item) => item.id)).size !==
+              input.policies.length ||
+            !input.policies.some((item) => item.id === policy.id)
+          )
+            throw new AmsError(
+              422,
+              "invalid_selection",
+              "Review a distinct set of selected draft terms.",
+            );
+          for (const selected of input.policies) {
+            const draft = await requireRecord("policies", selected.id);
+            if (draft.version !== selected.version)
+              throw new AmsError(
+                409,
+                "stale_record",
+                "A term changed. Refresh and review the selected terms before accepting them.",
+              );
+            if (!draft.data.sourceReference.trim())
+              throw new AmsError(
+                422,
+                "evidence_required",
+                `Term ${draft.data.number} has no source reference. Record its issuance on the policy with its evidence.`,
+              );
+            await issueDraft(draft, {
+              sourceReference: draft.data.sourceReference,
+            });
+          }
         } else if (command.action === "policy.endorse") {
           if (policy.data.status !== "active")
             throw new AmsError(

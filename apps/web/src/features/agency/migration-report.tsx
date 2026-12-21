@@ -19,6 +19,7 @@ import {
   reconcileMigration,
   type MigrationRow,
 } from "./migration-model";
+import { MigrationAccept } from "./migration-accept";
 import "./renewal-report.css";
 import "./migration-report.css";
 
@@ -48,10 +49,13 @@ export function MigrationResults({
   book,
   session,
   openRecord,
+  saved,
 }: Props & {
   source: string;
   files: MigrationFile[];
   openRecord?: (record: AmsRecord) => void;
+  /** Called with changed records. Without it, terms cannot be accepted here. */
+  saved?: (records: AmsRecord[]) => void;
 }) {
   const scope = openRecord ? "source" : "batch";
   const report = useMemo(
@@ -123,6 +127,7 @@ export function MigrationResults({
           : "This check covers the selected batch only."}{" "}
         {premium && "Premium excludes taxes and fees."}
       </p>
+      {saved && <MigrationAccept source={source} rows={rows} saved={saved} />}
       <section className="rr-box rr-cases">
         <div className="rr-tools">
           <select
@@ -341,9 +346,11 @@ export function MigrationReport({
   session,
   navigate,
   openRecord,
+  saved,
 }: Props & {
   navigate: (path: string) => void;
   openRecord: (record: AmsRecord) => void;
+  saved?: (records: AmsRecord[]) => void;
 }) {
   const sources = useMemo(
     () =>
@@ -476,6 +483,7 @@ export function MigrationReport({
           source={source.trim()}
           files={files}
           openRecord={openRecord}
+          saved={saved}
         />
       )}
     </section>

@@ -1,5 +1,11 @@
 import { amsCanWrite, type AmsRole } from "@openams/contracts";
-import { human, type AgencySession, type AmsRecord, type Book } from "./model";
+import {
+  human,
+  type AgencySession,
+  type AmsCommand,
+  type AmsRecord,
+  type Book,
+} from "./model";
 import {
   migrationKinds,
   type MigrationFile,
@@ -91,6 +97,9 @@ function differences(
     externalId,
     sourceCreatedAt,
     sourceAuthor,
+    // Owner emails are checked against the team, not against a saved field.
+    serviceOwnerEmail: _serviceOwner,
+    producerEmail: _producer,
     ...fields
   } = raw;
   if (kind === "owners") return [];
@@ -288,16 +297,31 @@ export function reconcileMigration(
         const producer = members.get(d.producerId ?? "");
         if (!owner?.active || !amsCanWrite(owner.role, "accounts"))
           checks.push("Needs active service owner");
-        else if (kind === "owners" && lower(owner.email) !== raw.serviceOwner)
+        else if (
+          (kind === "owners" && lower(owner.email) !== raw.serviceOwner) ||
+          (raw.serviceOwnerEmail &&
+            lower(owner.email) !== lower(raw.serviceOwnerEmail))
+        )
           checks.push("Service owner differs");
         if (
           (d.producerId || raw.producer) &&
           (!producer?.active || !amsCanWrite(producer.role, "accounts"))
         )
           checks.push("Needs active producer");
-        else if (raw.producer && lower(producer?.email) !== raw.producer)
+        else if (
+          (raw.producer && lower(producer?.email) !== raw.producer) ||
+          (raw.producerEmail &&
+            lower(producer?.email) !== lower(raw.producerEmail))
+        )
           checks.push("Producer differs");
       }
+      if (
+        record?.kind === "policies" &&
+        raw.producerEmail &&
+        lower(members.get((record as Policy).data.producerId ?? "")?.email) !==
+          lower(raw.producerEmail)
+      )
+        checks.push("Producer differs");
       if (record?.kind === "tasks") {
         const task = (record as AmsRecord<"tasks">).data;
         const owner = members.get(task.ownerId ?? "");
@@ -357,6 +381,58 @@ export function reconcileMigration(
           saved: savedPremium,
         }
       : null,
+  };
+}
+
+/** The most draft terms one acceptance saves. Each set is saved whole or not at all. */
+export const ACCEPT_SET = 50;
+/**
+ * Draft terms that can be accepted together: the saved term agrees with its
+ * source row in every mapped field and raises no other check. A term that
+ * differs, sits outside the files or has an owner question is left for a
+ * person to open.
+ */
+export function acceptableDrafts(rows: MigrationRow[]) {
+  const seen = new Set<string>();
+  return rows.flatMap((row) => {
+    const term = row.record as Policy | undefined;
+    if (
+      row.kind !== "policies" ||
+      row.outcome !== "Matched" ||
+      term?.kind !== "policies" ||
+      term.data.status !== "draft" ||
+      !term.data.sourceReference.trim() ||
+      row.checks.some((check) => check !== "Review draft term") ||
+      seen.has(term.id)
+    )
+      return [];
+    seen.add(term.id);
+    return [term];
+  });
+}
+/** Draft terms in the comparison that cannot be accepted together. */
+export const heldDrafts = (rows: MigrationRow[]) =>
+  new Set(
+    rows.flatMap((row) =>
+      row.record?.kind === "policies" &&
+      (row.record as Policy).data.status === "draft"
+        ? [row.record.id]
+        : [],
+    ),
+  ).size - acceptableDrafts(rows).length;
+export function acceptCommand(
+  terms: Policy[],
+  note: string,
+  id: string,
+): AmsCommand {
+  return {
+    id,
+    kind: "policies",
+    action: "policy.issueMany",
+    recordId: terms[0].id,
+    expectedVersion: terms[0].version,
+    data: { policies: terms.map(({ id, version }) => ({ id, version })) },
+    reason: note,
   };
 }
 
