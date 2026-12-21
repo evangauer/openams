@@ -1,6 +1,6 @@
 "use client";
-import { Mail, NotebookText } from "lucide-react";
-import { searchExcerpt } from "@openams/contracts";
+import { FileText, Mail, NotebookText } from "lucide-react";
+import { searchExcerpt, type SearchSegment } from "@openams/contracts";
 import { canonicalAccountId } from "./account-identity-model";
 import {
   dateLabel,
@@ -12,21 +12,26 @@ import {
   type AmsRecord,
   type Book,
 } from "./model";
+import { fileTextNote, type FileTexts } from "./file-text";
 import "./history-results.css";
 
-type Said = AmsRecord<"notes" | "correspondence">;
+type Said = AmsRecord<"notes" | "correspondence" | "documents">;
 const EXCERPT = 240;
 
 function Marked({ text, search, length }: { text: string; search: string; length?: number }) {
-  return searchExcerpt(text, search, length).map((part, index) =>
+  return <Parts parts={searchExcerpt(text, search, length)} />;
+}
+export function Parts({ parts }: { parts: SearchSegment[] }) {
+  return parts.map((part, index) =>
     part.hit ? <mark key={index}>{part.text}</mark> : <span key={index}>{part.text}</span>,
   );
 }
-/** Notes or filed email with the words that matched, newest first. */
+/** Notes, filed email or documents with the words that matched, newest first. */
 export function HistoryResults({
   records,
   count,
   search,
+  texts,
   book,
   session,
   open,
@@ -34,6 +39,7 @@ export function HistoryResults({
   records: Said[];
   count: string;
   search: string;
+  texts?: FileTexts;
   book: Book;
   session: AgencySession;
   open: (record: AmsRecord) => void;
@@ -54,7 +60,10 @@ export function HistoryResults({
               record.kind === "correspondence"
                 ? (record as AmsRecord<"correspondence">)
                 : null;
-            const note = email ? null : (record as AmsRecord<"notes">);
+            const file =
+              record.kind === "documents" ? (record as AmsRecord<"documents">) : null;
+            const note = email || file ? null : (record as AmsRecord<"notes">);
+            const inside = file ? texts?.[file.id] : undefined;
             // Copied people are shown only when they are why it matched.
             const copied =
               email?.data.cc &&
@@ -62,22 +71,56 @@ export function HistoryResults({
             return (
               <li key={record.id}>
                 <span className="history-results-icon" aria-hidden>
-                  {email ? <Mail size={17} /> : <NotebookText size={17} />}
+                  {email ? (
+                    <Mail size={17} />
+                  ) : file ? (
+                    <FileText size={17} />
+                  ) : (
+                    <NotebookText size={17} />
+                  )}
                 </span>
                 <div>
                   <button className="history-results-title" onClick={() => open(record)}>
                     <Marked
-                      text={email ? email.data.subject : human(note!.data.category)}
+                      text={
+                        email
+                          ? email.data.subject
+                          : file
+                            ? file.data.name
+                            : human(note!.data.category)
+                      }
                       search={search}
                     />
                   </button>
-                  <p className="history-results-text">
-                    <Marked
-                      text={record.data.body || "No readable text. Open it for the original."}
-                      search={record.data.body ? search : ""}
-                      length={EXCERPT}
-                    />
-                  </p>
+                  {file ? (
+                    <>
+                      {inside?.passage && (
+                        <p className="history-results-text">
+                          <strong>Page {inside.passage.page}: </strong>
+                          <Parts parts={inside.passage.parts} />
+                        </p>
+                      )}
+                      {file.data.description && (
+                        <p className="history-results-text">
+                          <Marked text={file.data.description} search={search} length={EXCERPT} />
+                        </p>
+                      )}
+                      {fileTextNote(inside) && (
+                        <p className="history-results-note">{fileTextNote(inside)}</p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="history-results-text">
+                      <Marked
+                        text={
+                          (email ?? note!).data.body ||
+                          "No readable text. Open it for the original."
+                        }
+                        search={(email ?? note!).data.body ? search : ""}
+                        length={EXCERPT}
+                      />
+                    </p>
+                  )}
                   <p className="history-results-facts">
                     {account ? (
                       <button className="account-text-button" onClick={() => open(account)}>
@@ -91,7 +134,7 @@ export function HistoryResults({
                       {dateLabel(
                         email
                           ? email.data.messageAt || email.createdAt
-                          : note!.data.occurredAt,
+                          : (note?.data.occurredAt ?? record.createdAt),
                       )}
                     </time>
                     {email ? (
@@ -111,7 +154,9 @@ export function HistoryResults({
                         )}
                       </span>
                     ) : (
-                      <span>{noteAuthor(note!, session)}</span>
+                      <span>
+                        {file ? human(file.data.category) : noteAuthor(note!, session)}
+                      </span>
                     )}
                   </p>
                 </div>

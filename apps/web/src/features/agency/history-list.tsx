@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDownToLine, Search } from "lucide-react";
 import type { AmsPage } from "@openams/contracts";
+import { searchedInside, type FileTexts } from "./file-text";
 import {
   human,
   readAll,
@@ -42,6 +43,8 @@ export async function readSome(
   const items: AmsRecord[] = [];
   let cursor = from;
   let unordered = false;
+  let texts: FileTexts;
+  let unsearched: AmsPage<AmsRecord>["unsearched"];
   do {
     const query = new URLSearchParams({
       ...filters,
@@ -54,8 +57,10 @@ export async function readSome(
     items.push(...page.items);
     cursor = page.nextCursor;
     unordered ||= Boolean(page.unordered);
+    if (page.texts) texts = { ...texts, ...page.texts };
+    unsearched ??= page.unsearched;
   } while (cursor && items.length < wanted);
-  return { items, cursor, unordered };
+  return { items, cursor, unordered, texts, unsearched };
 }
 
 /** The whole agency's notes, email, files or reminders: a page at a time, newest first. */
@@ -75,7 +80,12 @@ export function HistoryList({
   book: Book;
   status: string;
   setStatus: (status: string) => void;
-  table: (records: AmsRecord[], count: string, search: string) => ReactNode;
+  table: (
+    records: AmsRecord[],
+    count: string,
+    search: string,
+    texts: FileTexts,
+  ) => ReactNode;
   exportRecords: (records: AmsRecord[]) => void;
   openAccount: (account: AmsRecord) => void;
   /** Kept by the caller, so a search survives leaving the page and coming back. */
@@ -89,6 +99,8 @@ export function HistoryList({
     items: AmsRecord[];
     cursor: string | null;
     unordered: boolean;
+    texts: FileTexts;
+    unsearched: AmsPage<AmsRecord>["unsearched"];
   } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -147,7 +159,12 @@ export function HistoryList({
         ).values(),
       ];
       shown.current = items.length;
-      setPage({ ...current, items, cursor: next.cursor });
+      setPage({
+        ...current,
+        items,
+        cursor: next.cursor,
+        texts: { ...current.texts, ...next.texts },
+      });
     } catch (failure) {
       if (!signal.aborted)
         setError(failure instanceof Error ? failure.message : "Couldn’t load more.");
@@ -257,6 +274,9 @@ export function HistoryList({
           These aren’t in date order. Your agency’s older records still need indexing.
         </p>
       )}
+      {kind === "documents" && search && current && (
+        <p className="agency-history-status">{searchedInside(current)}</p>
+      )}
       {error && (
         <p role="alert" className="agency-history-status">
           {error}{" "}
@@ -272,6 +292,7 @@ export function HistoryList({
               ? `${current.unordered ? "First" : "Newest"} ${counted(current.items.length)}`
               : counted(current.items.length),
             search,
+            current.texts,
           )
         : busy && (
             <p role="status" className="agency-history-status">

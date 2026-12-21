@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
-import { runRemindersForAllAgencies } from "../../dist/firebase/scheduler.js";
+import { readDocumentsForAllAgencies, runRemindersForAllAgencies } from "../../dist/firebase/scheduler.js";
 
 const PROJECT = "demo-openams-auth";
 const FIRESTORE_HOST = process.env.FIRESTORE_EMULATOR_HOST;
@@ -53,4 +53,28 @@ test("a run that runs out of time resumes after the last agency it served", asyn
   assert.equal(stopped.incomplete, true);
   assert.deepEqual(none, []);
   assert.equal((await db.collection("identity_limits").doc("reminders_cursor").get()).get("after"), "agency_c");
+});
+
+test("reading filed PDFs goes round every agency until nothing is waiting", async () => {
+  const db = getFirestore(app);
+  const agencies = (await db.collection("identity_agencies").get()).docs.map((doc) => doc.id);
+  assert.ok(agencies.length > 1);
+  const waiting = new Map(agencies.map((id, n) => [id, n === 0 ? 25 : 1]));
+  const visits = [];
+  const repository = {
+    documentsToRead: async (tenant, _now, limit) => {
+      const count = Math.min(limit, waiting.get(tenant));
+      if (count) visits.push(tenant);
+      waiting.set(tenant, waiting.get(tenant) - count);
+      return Array.from({ length: count }, (_, n) => ({
+        attempts: 0,
+        document: { id: `${tenant}-${n}`, data: { storageKey: "elsewhere", sha256: "" } },
+      }));
+    },
+    saveDocumentText: async () => {},
+  };
+  const files = { get: async () => assert.fail("a file outside the agency is never opened") };
+  const result = await readDocumentsForAllAgencies({ db, repository, files, deadline: Date.now() + 60_000 });
+  assert.equal(result.read, 25 + agencies.length - 1);
+  assert.equal(new Set(visits.slice(0, agencies.length)).size, agencies.length, "a large backlog waits for the others");
 });

@@ -11,6 +11,7 @@ import type { AmsActor, AmsMember, AmsRole } from "@openams/contracts";
 import { createAmsRouter } from "./routes.js";
 import { SqliteAmsRepository } from "./sqlite-repository.js";
 import { LocalAmsFiles } from "./files.js";
+import { readWaitingDocuments } from "./document-text.js";
 import { AmsService } from "./service.js";
 import { AmsError } from "./repository.js";
 import {
@@ -340,14 +341,15 @@ if (mailboxOptions?.scheduled) {
   setInterval(tick, 60_000).unref();
   void tick();
 }
+const activeTenants = () =>
+  sandboxes
+    ? sandboxes.tenants()
+    : ["local_agency", ...(demo.info() ? [demo.info()!.tenantId] : [])];
 let reminderRun: Promise<unknown> | null = null;
 const runReminders = () => {
   if (reminderRun) return;
   reminderRun = Promise.all(
-    (sandboxes
-      ? sandboxes.tenants()
-      : ["local_agency", ...(demo.info() ? [demo.info()!.tenantId] : [])]
-    ).map((tenantId) => reminderService.processDueReminders(tenantId)),
+    activeTenants().map((tenantId) => reminderService.processDueReminders(tenantId)),
   )
     .catch(() => {
       console.error(
@@ -360,6 +362,30 @@ const runReminders = () => {
 };
 const reminderTimer = setInterval(runReminders, 10_000);
 reminderTimer.unref();
+// The text inside filed PDFs is read for search, one file at a time.
+let stopping = false;
+let documentRun: Promise<unknown> | null = null;
+const readDocuments = () => {
+  if (documentRun || stopping) return;
+  documentRun = (async () => {
+    for (const tenantId of activeTenants())
+      await readWaitingDocuments({
+        repository,
+        files,
+        tenantId,
+        deadline: Date.now() + 30_000,
+        stopped: () => stopping,
+      });
+  })()
+    .catch(() =>
+      console.error("Reading filed PDFs for search failed; it will be retried."),
+    )
+    .finally(() => {
+      documentRun = null;
+    });
+};
+setInterval(readDocuments, 5_000).unref();
+readDocuments();
 // Files attached to a form that was never sent are deleted after two days.
 const sweepUploads = () =>
   files
@@ -385,9 +411,11 @@ const server = app.listen(
 );
 for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.on(signal, () => {
+    stopping = true;
     clearInterval(reminderTimer);
     server.close(async () => {
       await reminderRun;
+      await documentRun;
       repository.close();
       process.exit(0);
     });

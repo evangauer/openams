@@ -19,7 +19,8 @@ there are more, and **Export all matching** reads every match before it writes t
 
 Agency-wide search matches the beginnings of words: `roof` finds "Roofing", and every
 word typed must match. Words of one or two letters match whole words only. It covers a
-note's text, an email's subject, people and body, and a document's name and description.
+note's text, an email's subject, people and body, a document's name and description, and
+the text inside PDFs.
 The account directory uses it too, so searching for something said in a note finds the
 account. When there are more than 200 matches of a type it uses the newest and says so.
 
@@ -31,6 +32,27 @@ can match on a person who was only copied; the result then says so.
 
 Search inside one account still matches any part of a word.
 
+## Text inside PDFs
+
+Every PDF filed on an account is read for search, however it arrived: uploaded, attached to
+an email, sent through the portal, or produced by OpenAMS. That includes what was typed
+into a fillable form. A result shows the page and passage that matched.
+
+- **When.** Locally, within seconds. On Firebase, in the scheduled reminder run, so a new
+  file is searchable after the next one (every 15 minutes in the documented setup).
+  Until then the file is found by its name.
+- **What a search missed.** Every document search says how many PDFs are still to be read,
+  and how many can't be searched fully: scans, pages without text, password-protected or
+  damaged files, and very long ones. A file's text is kept up to 500,000 bytes, roughly 150
+  dense pages. A result says how many of its pages have searchable text.
+- **Where it is kept.** Beside the document's record in the agency's own database, never
+  in the record, its history or an export. It can always be read again from the file. The
+  same roles that can read documents can search their text. Nothing is sent to another
+  service.
+- **Safety.** Files are untrusted. Each is read in its own worker with a memory limit and
+  30 seconds, checked against its recorded fingerprint first. A file that fails for a
+  passing reason is tried four times.
+
 ## Storage indexes
 
 SQLite (local evaluation) builds its indexes when it opens an existing file. The first
@@ -39,7 +61,8 @@ for common words is immediate, but one for a word few records contain reads the 
 can take a few seconds among 100,000 notes.
 
 Firestore keeps `accountId`, `recentAt`, `status` and `words` beside each record, and
-`accounts` beside each change-log entry. They only narrow a query. The stored record is
+`accounts` beside each change-log entry. A document also has the words of its file
+(`textWords`), with the text itself in `document_text`. They only narrow a query. The stored record is
 still what is returned and checked. Deploy
 `apps/api/src/firebase/firestore.indexes.json` **before** the new API release.
 
@@ -52,6 +75,10 @@ lists are not in date order. To index it:
    the fields.
 3. From the built distribution, under a maintenance identity, run
    `node scripts/index-records.mjs PROJECT DATABASE AGENCY`.
+
+4. PDFs filed earlier are now waiting to be read. The scheduled run works through them. To
+   finish a large backlog sooner, run
+   `node scripts/read-documents.mjs PROJECT DATABASE BUCKET AGENCY`.
 
 It can run while people work, and can be repeated. Indexed reads stay off until it
 finishes. **After rolling back to a release without these fields and then upgrading
@@ -69,6 +96,7 @@ that looks complete. The web server allows ten minutes for it.
 - An import reads all accounts, and all policy terms when it links to them, up to 250,000
   of each. Earlier notes, tasks, contacts and exposures are found by their import key.
 - Working records are held in the browser. Opening time grows with them, not with history.
-- Notes and filed email are searched separately, one tab each. Attached files are not read:
-  a document is found by its name and description.
+- Notes, filed email and documents are searched separately, one tab each.
+- Only PDFs are read. Pictures, Word, Excel, text and email files are found by name and
+  description. Scans have no text to read: OpenAMS does not recognize text in pictures.
 - Access keys' `query` filter matches any text by scanning, 1,000 records per call.

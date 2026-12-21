@@ -6,13 +6,16 @@ import {
   AmsCertificateSchema,
   AmsPolicySchema,
   AmsTaskSchema,
+  searchWords,
   type AmsAudit,
+  type AmsDocumentTextInfo,
   type AmsKind,
   type AmsPage,
   type AmsRecord,
 } from "@openams/contracts";
 import {
   FieldPath,
+  Filter,
   type CollectionReference,
   type DocumentReference,
   type DocumentSnapshot,
@@ -38,13 +41,22 @@ import {
   type AmsRepository,
   type AmsTransaction,
   type CursorPosition,
+  wordTokens,
 } from "../repository.js";
+import {
+  documentTextInfo,
+  isReadable,
+  type DocumentText,
+} from "../document-text.js";
 
 /*
  * Firestore layout (all documents live under one tenant document):
  *
  *   {root}/{tenantId}/kinds/{kind}/records/i_{id}   { id, kind, queueKey, value,
  *                                                     accountId, recentAt, status, words }
+ *                                                   documents also: { textState, textPages, textReadPages,
+ *                                                     textQueue, textAttempts, textWords }
+ *   {root}/{tenantId}/document_text/i_{id}         { text }             (what was read inside a file)
  *   {root}/{tenantId}/revisions/{kind}_{id}_{rev}   { value }            (create-only)
  *   {root}/{tenantId}/receipts/{i_<id> | h_<sha>}   { id, value }        (create-only)
  *   {root}/{tenantId}/audit/{sequence:016}          { sequence, value, accounts }  (create-only)
@@ -60,6 +72,8 @@ import {
  * neither needs a composite index.
  *
  * accountId, recentAt, status and words (and an audit entry's accounts) only narrow a query; `value` stays the record.
+ * The text fields come from the stored file (document-text.ts), not from the record, so
+ * saving a document keeps them: textQueue is when to read it, null once it was read.
  * Records written before these fields existed lack them, and a query would silently
  * leave those out. So indexed queries run only once meta/record-index says every record
  * of the agency has them: from the first write of a new agency, or after
@@ -148,6 +162,19 @@ const indexFields = (record: AmsRecord) => ({
   words: searchTokens(record),
 });
 
+/** A new document's place in the reading queue. Later saves leave these fields alone. */
+const textFields = (record: AmsRecord) =>
+  record.kind !== "documents"
+    ? {}
+    : isReadable(record)
+      ? { textState: "waiting", textQueue: record.createdAt, textAttempts: 0, textWords: [] }
+      : { textState: null, textQueue: null, textAttempts: 0, textWords: [] };
+/** Read to list records. The word lists only narrow the query and can be long. */
+const LIST_FIELDS = ["id", "recentAt", "value", "textState", "textPages", "textReadPages"];
+/** Files whose text one step of a search reads, and the most text one request reads. */
+const TEXT_BATCH_SIZE = 20;
+const TEXT_BYTE_BUDGET = 16 * 1024 * 1024;
+
 /** Documents read per Firestore query while paging. */
 const LIST_BATCH_SIZE = 200;
 /** Most documents one list request may scan before returning a cursor. */
@@ -194,6 +221,9 @@ export class FirestoreAmsRepository implements AmsRepository {
       .doc(kind)
       .collection("records");
   }
+  private textRef(tenantId: string, id: string) {
+    return this.tenant(tenantId).collection("document_text").doc(recordDocId(id));
+  }
   private recordRef(tenantId: string, kind: AmsKind, id: string) {
     return this.records(tenantId, kind).doc(recordDocId(id));
   }
@@ -229,7 +259,9 @@ export class FirestoreAmsRepository implements AmsRepository {
   async get<K extends AmsKind>(tenantId: string, kind: K, id: string) {
     const ref = this.records(tenantId, kind);
     if (typeof id !== "string" || !SAFE_ID.test(id)) return null;
-    const doc = await ref.doc(recordDocId(id)).get();
+    const [doc] = await this.db.getAll(ref.doc(recordDocId(id)), {
+      fieldMask: ["value"],
+    });
     return doc.exists ? hydrate<K>(String(doc.get("value"))) : null;
   }
   async list<K extends AmsKind>(
@@ -288,12 +320,20 @@ export class FirestoreAmsRepository implements AmsRepository {
     if (accounts && !accounts.length) return { items: [], nextCursor: null };
     const token = options.search ? searchToken(options.search) : null;
     if (options.search && !token) return { items: [], nextCursor: null };
+    const inside = kind === "documents" && options.search ? options.search : null;
     let base: Query = collection;
     // One filter per query, the most selective: matches() applies the rest.
     if (indexed) {
       if (accounts) base = base.where("accountId", "in", accounts);
       else if (token && SEARCHABLE.has(kind))
-        base = base.where("words", "array-contains", token);
+        base = inside
+          ? base.where(
+              Filter.or(
+                Filter.where("words", "array-contains", token),
+                Filter.where("textWords", "array-contains", token),
+              ),
+            )
+          : base.where("words", "array-contains", token);
       else if (options.includeArchived === "only")
         base = base.where("status", "==", "archived");
       else if (options.status && options.includeArchived === "false")
@@ -304,6 +344,14 @@ export class FirestoreAmsRepository implements AmsRepository {
           .orderBy("recentAt", "desc")
           .orderBy(FieldPath.documentId(), "desc")
       : base.orderBy(FieldPath.documentId());
+    base = base.select(...LIST_FIELDS);
+    const texts: Record<string, AmsDocumentTextInfo> = {};
+    // Counted only when every document has its fields; "unordered" says so otherwise.
+    const unsearched =
+      inside && indexed && !after
+        ? await this.unsearched(collection, accounts, options)
+        : undefined;
+    const budget = inside ? TEXT_BYTE_BUDGET : LIST_BYTE_BUDGET;
     const items: AmsRecord<K>[] = [];
     let last: CursorPosition | null = after;
     let scanned = 0;
@@ -312,13 +360,15 @@ export class FirestoreAmsRepository implements AmsRepository {
       items,
       nextCursor,
       ...(unordered ? { unordered: true as const } : {}),
+      ...(inside ? { texts } : {}),
+      ...(unsearched ? { unsearched } : {}),
     });
     // Read in small batches and stop as soon as the page is full, so a page of
     // 25 never reads 1,000 documents. Scans that filter heavily are bounded by
     // a document count and a byte budget per request.
-    while (scanned < LIST_SCAN_LIMIT && bytes < LIST_BYTE_BUDGET) {
+    while (scanned < LIST_SCAN_LIMIT && bytes < budget) {
       const want = Math.min(
-        LIST_BATCH_SIZE,
+        inside ? TEXT_BATCH_SIZE : LIST_BATCH_SIZE,
         Math.max(options.limit - items.length + 1, 10),
         LIST_SCAN_LIMIT - scanned,
       );
@@ -328,6 +378,7 @@ export class FirestoreAmsRepository implements AmsRepository {
           ? base.startAfter(last.at ?? "", recordDocId(last.id))
           : base.startAfter(recordDocId(last.id));
       const { docs } = await query.limit(want).get();
+      const found = inside ? await this.texts(tenantId, docs) : null;
       for (const doc of docs) {
         scanned += 1;
         last = {
@@ -337,13 +388,91 @@ export class FirestoreAmsRepository implements AmsRepository {
         const value = String(doc.get("value"));
         bytes += value.length;
         const record = hydrate<K>(value);
-        if (matches(record, options)) items.push(record);
+        const text = found?.get(record.id) ?? null;
+        bytes += text?.text.length ?? 0;
+        if (matches(record, options, text?.text)) {
+          items.push(record);
+          if (inside && isReadable(record))
+            texts[record.id] = documentTextInfo(text, inside);
+        }
         if (items.length === options.limit)
           return page(encodeCursor(last, fingerprint));
       }
       if (docs.length < want) return page(null);
     }
     return page(last === null ? null : encodeCursor(last, fingerprint));
+  }
+  /** The stored text of the files among these documents that have been read. */
+  private async texts(tenantId: string, docs: DocumentSnapshot[]) {
+    const read = docs.filter(
+      (doc) => doc.get("textState") && doc.get("textState") !== "waiting",
+    );
+    const stored = read.length
+      ? await this.db.getAll(
+          ...read.map((doc) => this.textRef(tenantId, String(doc.get("id")))),
+        )
+      : [];
+    return new Map<string, DocumentText>(
+      read.map((doc, index) => [
+        String(doc.get("id")),
+        {
+          state: doc.get("textState"),
+          pages: Number(doc.get("textPages") ?? 0),
+          readPages: Number(doc.get("textReadPages") ?? 0),
+          text: String(stored[index].get("text") ?? ""),
+        },
+      ]),
+    );
+  }
+  /** How many of the PDFs a search covers it can't look inside, or not fully. */
+  private async unsearched(
+    collection: CollectionReference,
+    accounts: string[] | null,
+    options: AmsQuery,
+  ) {
+    let scope: Query = collection;
+    if (accounts) scope = scope.where("accountId", "in", accounts);
+    if (options.includeArchived === "only") scope = scope.where("status", "==", "archived");
+    if (options.includeArchived === "false") scope = scope.where("status", "==", "");
+    const count = async (state: string) =>
+      (await scope.where("textState", "==", state).count().get()).data().count;
+    const [waiting, ...rest] = await Promise.all(
+      ["waiting", "partial", "no_text", "locked", "failed"].map(count),
+    );
+    return { waiting, incomplete: rest.reduce((sum, n) => sum + n, 0) };
+  }
+  async documentsToRead(tenantId: string, now: string, limit: number) {
+    const { docs } = await this.records(tenantId, "documents")
+      .where("textQueue", "<=", now)
+      .orderBy("textQueue")
+      .limit(limit)
+      .select("value", "textAttempts")
+      .get();
+    return docs.map((doc) => ({
+      document: hydrate<"documents">(String(doc.get("value"))),
+      attempts: Number(doc.get("textAttempts") ?? 0),
+    }));
+  }
+  async saveDocumentText(
+    tenantId: string,
+    documentId: string,
+    value: DocumentText | { attempts: number; retryAt: string },
+  ) {
+    const record = this.recordRef(tenantId, "documents", documentId);
+    if ("retryAt" in value) {
+      await record.update({ textQueue: value.retryAt, textAttempts: value.attempts });
+      return;
+    }
+    const batch = this.db.batch();
+    batch.set(this.textRef(tenantId, documentId), { text: value.text });
+    batch.update(record, {
+      textState: value.state,
+      textPages: value.pages,
+      textReadPages: value.readPages,
+      textQueue: null,
+      textWords: wordTokens(searchWords(value.text)),
+    });
+    await batch.commit();
   }
   private async recordIndexReady(tenantId: string) {
     const doc = await this.refs(tenantId).recordIndex.get();
@@ -360,7 +489,7 @@ export class FirestoreAmsRepository implements AmsRepository {
     let records = 0;
     const fill = async (
       collection: CollectionReference,
-      fields: (value: string) => Record<string, unknown>,
+      fields: (value: string, doc: DocumentSnapshot) => Record<string, unknown>,
     ) => {
       let after: string | null = null;
       for (;;) {
@@ -372,7 +501,7 @@ export class FirestoreAmsRepository implements AmsRepository {
           const current = await tx.getAll(...docs.map((doc) => doc.ref));
           for (const doc of current)
             if (doc.exists)
-              tx.update(doc.ref, fields(String(doc.get("value"))));
+              tx.update(doc.ref, fields(String(doc.get("value")), doc));
         });
         after = docs.at(-1)!.id;
         records += docs.length;
@@ -380,9 +509,14 @@ export class FirestoreAmsRepository implements AmsRepository {
       }
     };
     for (const kind of AMS_KINDS)
-      await fill(this.records(tenantId, kind), (value) =>
-        indexFields(hydrate(value)),
-      );
+      await fill(this.records(tenantId, kind), (value, doc) => {
+        const record = hydrate(value);
+        return {
+          ...indexFields(record),
+          // Files that were already read stay read.
+          ...(doc.get("textState") === undefined ? textFields(record) : {}),
+        };
+      });
     await fill(this.tenant(tenantId).collection("audit"), (value) =>
       auditFields(JSON.parse(value) as AmsAudit),
     );
@@ -675,7 +809,9 @@ class BufferedAttempt {
     }
     if (this.consumedPromotion) tx.delete(this.consumedPromotion);
     for (const { record, value } of this.records.values())
-      tx.set(this.recordRef(record.kind, record.id), {
+      tx.set(
+        this.recordRef(record.kind, record.id),
+        {
         id: record.id,
         kind: record.kind,
         queueKey:
@@ -684,7 +820,13 @@ class BufferedAttempt {
             : null,
         value,
         ...indexFields(record),
-      });
+        ...(this.revisions.has(revisionKey({ ...record, revision: 1 }))
+          ? textFields(record)
+          : {}),
+        },
+        // What was read inside a document's file outlives a change to its record.
+        { merge: record.kind === "documents" },
+      );
     // An agency's first change: nothing was stored before it, so nothing lacks the fields.
     if (this.audits.size && !this.storedSequence)
       tx.set(refs.recordIndex, { version: RECORD_INDEX_VERSION });

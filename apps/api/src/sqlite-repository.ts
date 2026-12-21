@@ -1,11 +1,17 @@
 import { DatabaseSync } from "node:sqlite";
 import {
+  documentTextInfo,
+  isReadable,
+  type DocumentText,
+} from "./document-text.js";
+import {
   AmsAccountSchema,
   AmsCertificateSchema,
   AmsPolicySchema,
   AmsTaskSchema,
   searchWords,
   type AmsAudit,
+  type AmsDocumentTextInfo,
   type AmsKind,
   type AmsPage,
   type AmsRecord,
@@ -45,6 +51,7 @@ const RECENT =
   "coalesce(CASE kind WHEN 'notes' THEN json_extract(value,'$.data.occurredAt') WHEN 'correspondence' THEN json_extract(value,'$.data.messageAt') END,json_extract(value,'$.createdAt'))";
 const ARCHIVED = "json_extract(value,'$.archivedAt')";
 const STATUS = `CASE WHEN ${ARCHIVED} IS NOT NULL THEN 'archived' ELSE coalesce(json_extract(value,'$.data.status'),json_extract(value,'$.data.stage'),'') END`;
+const PDF = "json_extract(value,'$.data.mediaType')='application/pdf'";
 /** Most records one list request checks before returning a cursor. */
 const LIST_SCAN_LIMIT = 1000;
 /** Durable isolated-development adapter. Never selected by production's repository factory. */
@@ -68,6 +75,10 @@ export class SqliteAmsRepository implements AmsRepository {
       CREATE INDEX IF NOT EXISTS ams_records_status ON ams_records(tenant,kind,${STATUS},${RECENT},id);
       CREATE INDEX IF NOT EXISTS ams_audit_account ON ams_audit(tenant,json_extract(value,'$.accountId'),sequence);
       CREATE INDEX IF NOT EXISTS ams_audit_accounts ON ams_audit(tenant,sequence) WHERE json_extract(value,'$.accountIds') IS NOT NULL;`);
+    // Read from the files themselves (document-text.ts). A PDF without a row is waiting.
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS ams_document_text(tenant TEXT NOT NULL,id TEXT NOT NULL,state TEXT NOT NULL,pages INTEGER NOT NULL,read_pages INTEGER NOT NULL,text TEXT NOT NULL,attempts INTEGER NOT NULL,retry_at TEXT,PRIMARY KEY(tenant,id))",
+    );
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS ams_account_epochs(tenant TEXT NOT NULL,id TEXT NOT NULL,epoch INTEGER NOT NULL,PRIMARY KEY(tenant,id))",
     );
@@ -114,6 +125,7 @@ export class SqliteAmsRepository implements AmsRepository {
       const fingerprint = listFingerprint(tenant, kind, options);
       const after = decodeCursor(options.cursor, fingerprint);
       const recent = options.order === "recent";
+      const inside = kind === "documents" && options.search ? options.search : null;
       // SQL narrows to candidates through an index; matches() below decides.
       const where = ["tenant=?", "kind=?"];
       const values: (string | number)[] = [tenant, kind];
@@ -125,17 +137,23 @@ export class SqliteAmsRepository implements AmsRepository {
         );
         values.push(...accounts);
       }
-      if (options.includeArchived === "only") where.push(`${STATUS}='archived'`);
+            if (options.includeArchived === "only") where.push(`${STATUS}='archived'`);
       else if (options.status && options.includeArchived === "false") {
         where.push(`${STATUS}=?`);
         values.push(options.status);
       } else if (options.includeArchived === "false")
         where.push(`${ARCHIVED} IS NULL`);
+      const unsearched =
+        inside && !after ? this.unsearched(where, values) : undefined;
       for (const word of searchWords(options.search ?? ""))
         // LIKE ignores case for ASCII only; other words are left to matches().
         if (/^[a-z0-9]+$/.test(word)) {
-          where.push("value LIKE ?");
-          values.push(`%${word}%`);
+          where.push(
+            inside
+              ? "(value LIKE ? OR EXISTS(SELECT 1 FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id AND t.text LIKE ?))"
+              : "value LIKE ?",
+          );
+          values.push(...Array(inside ? 2 : 1).fill(`%${word}%`));
         }
       if (after && recent) {
         where.push(`(${RECENT},id) < (?,?)`);
@@ -151,7 +169,14 @@ export class SqliteAmsRepository implements AmsRepository {
         .iterate(...values);
       const items: AmsRecord<K>[] = [];
       let last: AmsRecord<K> | null = null;
+      const texts: Record<string, AmsDocumentTextInfo> = {};
       let scanned = 0;
+      const page = (nextCursor: string | null): AmsPage<AmsRecord<K>> => ({
+        items,
+        nextCursor,
+        ...(inside ? { texts } : {}),
+        ...(unsearched ? { unsearched } : {}),
+      });
       const next = () =>
         last &&
         encodeCursor(
@@ -161,13 +186,75 @@ export class SqliteAmsRepository implements AmsRepository {
       for (const row of rows) {
         // Another row exists past a full page or a finished scan.
         if (items.length === options.limit || scanned === LIST_SCAN_LIMIT)
-          return { items, nextCursor: next() };
+          return page(next());
         scanned += 1;
         const record: AmsRecord<K> = hydrate<K>(String(row.value));
         last = record;
-        if (matches(record, options)) items.push(record);
+        const text = inside && isReadable(record) ? this.text(tenant, record.id) : null;
+        if (!matches(record, options, text?.text)) continue;
+        items.push(record);
+        if (inside && isReadable(record))
+          texts[record.id] = documentTextInfo(text, inside);
       }
-      return { items, nextCursor: null };
+      return page(null);
+    });
+  }
+  private text(tenant: string, id: string) {
+    const row = this.db
+      .prepare(
+        "SELECT state,pages,read_pages,text FROM ams_document_text WHERE tenant=? AND id=? AND state<>'waiting'",
+      )
+      .get(tenant, id);
+    return row
+      ? {
+          state: String(row.state) as DocumentText["state"],
+          pages: Number(row.pages),
+          readPages: Number(row.read_pages),
+          text: String(row.text),
+        }
+      : null;
+  }
+  /** How many of the PDFs a search covers it can't look inside, or not fully. */
+  private unsearched(where: string[], values: (string | number)[]) {
+    const counts = { waiting: 0, incomplete: 0 };
+    for (const row of this.db
+      .prepare(
+        `SELECT coalesce((SELECT state FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id),'waiting') AS state,count(*) AS n FROM ams_records WHERE ${where.join(" AND ")} AND ${PDF} GROUP BY 1`,
+      )
+      .all(...values))
+      if (row.state === "waiting") counts.waiting += Number(row.n);
+      else if (row.state !== "read") counts.incomplete += Number(row.n);
+    return counts;
+  }
+  documentsToRead(tenant: string, now: string, limit: number) {
+    return this.serial(() =>
+      this.db
+        .prepare(
+          `SELECT value,(SELECT attempts FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id) AS attempts FROM ams_records WHERE tenant=? AND kind='documents' AND NOT EXISTS(SELECT 1 FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id AND (t.retry_at IS NULL OR t.retry_at>?)) AND ${PDF} ORDER BY ${RECENT},id LIMIT ?`,
+        )
+        .all(tenant, now, limit)
+        .map((row) => ({
+          document: hydrate<"documents">(String(row.value)),
+          attempts: Number(row.attempts ?? 0),
+        })),
+    );
+  }
+  saveDocumentText(
+    tenant: string,
+    id: string,
+    value: DocumentText | { attempts: number; retryAt: string },
+  ) {
+    return this.serial(() => {
+      const row =
+        "retryAt" in value
+          ? ["waiting", 0, 0, "", value.attempts, value.retryAt]
+          : [value.state, value.pages, value.readPages, value.text, 0, null];
+      // Only beside a record that still exists: a demo agency may be gone by now.
+      this.db
+        .prepare(
+          "INSERT OR REPLACE INTO ams_document_text SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM ams_records WHERE tenant=? AND kind='documents' AND id=?)",
+        )
+        .run(tenant, id, ...row, tenant, id);
     });
   }
   history(

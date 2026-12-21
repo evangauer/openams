@@ -49,6 +49,11 @@
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
+.history-results-note {
+  margin: 4px 0 8px;
+  font-size: 13px;
+  color: var(--color-ink-subtle);
+}
 .history-results-facts {
   display: flex;
   flex-wrap: wrap;
@@ -59,7 +64,8 @@
   color: var(--color-ink-subtle);
   overflow-wrap: anywhere;
 }
-.history-results mark {
+.history-results mark,
+.account-result-passage mark {
   padding: 0 1px;
   border-radius: 3px;
   background: #fbe39a;
@@ -68,4 +74,13 @@
 .history-results-none {
   padding: 24px 4px;
   font-size: 14px;
+}
+.account-search-results .account-result-passage {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.agency-history-status.account-search-coverage {
+  padding-inline: 24px;
 }

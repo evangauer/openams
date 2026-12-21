@@ -4,6 +4,12 @@ import {
   searchWordMatches,
   searchWords,
 } from "@openams/contracts";
+import {
+  foldedText,
+  textHasWord,
+  type DocumentText,
+  type DocumentToRead,
+} from "./document-text.js";
 import type {
   AmsAudit,
   AmsCommandResult,
@@ -88,6 +94,18 @@ export interface AmsRepository {
     tenantId: string,
     action: (transaction: AmsTransaction) => Promise<T>,
   ): Promise<T>;
+  /** PDFs whose text nobody has read yet and that are due, oldest first. */
+  documentsToRead(
+    tenantId: string,
+    now: string,
+    limit: number,
+  ): Promise<DocumentToRead[]>;
+  /** Keeps a file's text for search, or when to try again. The record doesn't change. */
+  saveDocumentText(
+    tenantId: string,
+    documentId: string,
+    value: DocumentText | { attempts: number; retryAt: string },
+  ): Promise<void>;
 }
 function stable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stable);
@@ -186,9 +204,11 @@ export function recordWords(record: AmsRecord): string[] {
 const PREFIX_MAX = 8;
 /** Index entries for a record's words: each word's beginnings, or the whole short word. */
 export function searchTokens(record: AmsRecord): string[] {
-  if (!SEARCH_FIELDS[record.kind]) return [];
+  return SEARCH_FIELDS[record.kind] ? wordTokens(recordWords(record)) : [];
+}
+export function wordTokens(words: string[]): string[] {
   const tokens = new Set<string>();
-  for (const word of recordWords(record)) {
+  for (const word of words) {
     const letters = [...word];
     if (letters.length < SEARCH_PREFIX_MIN) tokens.add(word);
     for (let n = SEARCH_PREFIX_MIN; n <= Math.min(letters.length, PREFIX_MAX); n++)
@@ -203,13 +223,17 @@ export function searchToken(search: string): string | null {
   );
   return longest ? [...longest].slice(0, PREFIX_MAX).join("") : null;
 }
-export function matchesSearch(record: AmsRecord, search: string): boolean {
+/** `text` is what was read inside the record's file, if it has one. */
+export function matchesSearch(record: AmsRecord, search: string, text = ""): boolean {
   const wanted = searchWords(search);
   const words = recordWords(record);
+  const inside = foldedText(text);
   return (
     wanted.length > 0 &&
-    wanted.every((term) =>
-      words.some((word) => searchWordMatches(term, word)),
+    wanted.every(
+      (term) =>
+        words.some((word) => searchWordMatches(term, word)) ||
+        (inside !== "" && textHasWord(inside, term)),
     )
   );
 }
@@ -234,7 +258,7 @@ export const statusKey = (record: AmsRecord) => {
     ? "archived"
     : String(data.status ?? data.stage ?? "");
 };
-export function matches(record: AmsRecord, options: AmsQuery): boolean {
+export function matches(record: AmsRecord, options: AmsQuery, text = ""): boolean {
   if (record.archivedAt && options.includeArchived === "false") return false;
   if (!record.archivedAt && options.includeArchived === "only") return false;
   const data = record.data as AmsData & Record<string, unknown>;
@@ -249,7 +273,8 @@ export function matches(record: AmsRecord, options: AmsQuery): boolean {
     (data.ownerId ?? data.serviceOwnerId ?? data.producerId) !== options.ownerId
   )
     return false;
-  if (options.search && !matchesSearch(record, options.search)) return false;
+  if (options.search && !matchesSearch(record, options.search, text))
+    return false;
   if (
     options.query &&
     !JSON.stringify(data)

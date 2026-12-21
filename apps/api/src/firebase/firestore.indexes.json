@@ -75,6 +75,20 @@
       ]
     },
     {
+      "collectionGroup": "records",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "textWords",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "recentAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "audit",
       "queryScope": "COLLECTION",
       "fields": [
@@ -119,6 +133,21 @@
           "queryScope": "COLLECTION"
         }
       ]
+    },
+    {
+      "collectionGroup": "records",
+      "fieldPath": "textWords",
+      "indexes": [
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "document_text",
+      "fieldPath": "text",
+      "indexes": []
     },
     {
       "collectionGroup": "revisions",

@@ -76,6 +76,7 @@ import {
 } from "./firebase/agency-limits.js";
 import {
   createSchedulerAuthorization,
+  readDocumentsForAllAgencies,
   runRemindersForAllAgencies,
 } from "./firebase/scheduler.js";
 
@@ -167,7 +168,20 @@ app.post(
   async (_request, response, next) => {
     try {
       response.setHeader("Cache-Control", "no-store");
-      response.json(await runRemindersForAllAgencies({ db, service }));
+      const started = Date.now();
+      const reminders = await runRemindersForAllAgencies({ db, service });
+      // Reading files uses what is left of the first 150 seconds: Cloud Scheduler waits
+      // three minutes by default. Its failure must not look like a failed reminder run.
+      const documents = await readDocumentsForAllAgencies({
+        db,
+        repository,
+        files,
+        deadline: started + 150_000,
+      }).catch(() => {
+        console.error("Reading filed PDFs for search failed; the next run retries.");
+        return { read: 0 };
+      });
+      response.json({ ...reminders, documentsRead: documents.read });
     } catch (error) {
       next(error);
     }

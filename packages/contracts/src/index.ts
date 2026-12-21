@@ -19,6 +19,7 @@ export * from "./carrier-changes.js";
 export * from "./al3-layout.js";
 export * from "./pipeline-report.js";
 export * from "./carriers.js";
+import type { SearchSegment } from "./search.js";
 export * from "./search.js";
 import { AmsCarrierSchema } from "./carriers.js";
 import { carrierBatch } from "./carrier-changes.js";
@@ -2020,6 +2021,32 @@ export interface AmsPage<T> {
   nextCursor: string | null;
   /** Newest first was asked for, but this agency's history is not indexed yet. */
   unordered?: true;
+  /** A document search: what is known about the text inside each file found, by id. */
+  texts?: Record<string, AmsDocumentTextInfo>;
+  /** A document search's first page: PDFs it could not look inside, or not fully. */
+  unsearched?: { waiting: number; incomplete: number };
+}
+/**
+ * partial: pages without readable text, or a file too long to keep whole.
+ * no_text: usually a scan. locked: needs a password.
+ */
+export type AmsDocumentTextState =
+  | "waiting"
+  | "read"
+  | "partial"
+  | "no_text"
+  | "locked"
+  | "failed";
+export interface AmsSearchPassage {
+  page: number;
+  parts: SearchSegment[];
+}
+export interface AmsDocumentTextInfo {
+  state: AmsDocumentTextState;
+  pages: number;
+  readPages: number;
+  /** Where the search matched inside the file. Without one, its name matched. */
+  passage?: AmsSearchPassage;
 }
 /**
  * Records that build up for as long as an agency works: its history. No screen loads

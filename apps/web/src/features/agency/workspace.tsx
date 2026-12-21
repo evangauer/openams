@@ -407,6 +407,8 @@ export function FreeAgencyWorkspace({
 
 /** Read and searched together, on one page. */
 const searchKinds: AmsKind[] = ["notes", "correspondence"];
+/** The same search moves between these pages. */
+const searchTabs: AmsKind[] = [...searchKinds, "documents"];
 const financeKinds: AmsKind[] = [
   "commissions",
   "statements",
@@ -570,7 +572,6 @@ export function AgencyWorkspace({
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
   const [said, setSaid] = useState("");
-  const [filesSaid, setFilesSaid] = useState("");
   const [status, setStatus] = useState("all");
   const theme = useAgencyTheme();
   const [intent, setIntent] = useState<EditIntent | null>(null);
@@ -802,7 +803,6 @@ export function AgencyWorkspace({
       setSession(null);
       setBook({});
       setSaid("");
-      setFilesSaid("");
       setSelected(null);
       setIntent(null);
       setLoading(true);
@@ -831,7 +831,6 @@ export function AgencyWorkspace({
       setSession(null);
       setBook({});
       setSaid("");
-      setFilesSaid("");
       setSelected(null);
       setIntent(null);
       setResetDemo(false);
@@ -1577,9 +1576,9 @@ export function AgencyWorkspace({
                     )}
                   </PageHeader>
                 )}
-                {searchKinds.includes(activeKind!) && !accountId && (
-                  <nav className="agency-tabs" aria-label="Notes and email">
-                    {searchKinds
+                {searchTabs.includes(activeKind!) && !accountId && (
+                  <nav className="agency-tabs" aria-label="Notes, email and documents">
+                    {searchTabs
                       .filter((kind) => session.readableKinds.includes(kind))
                       .map((kind) => (
                         <button
@@ -1640,21 +1639,23 @@ export function AgencyWorkspace({
                 )}
                 {activeKind && paged && (
                   <HistoryList
-                    // One search box for both, so a search carries from notes to email.
-                    key={searchKinds.includes(activeKind) ? "notes-email" : activeKind}
-                    text={searchKinds.includes(activeKind) ? said : filesSaid}
-                    setText={searchKinds.includes(activeKind) ? setSaid : setFilesSaid}
+                    // One search box, so a search carries from notes to email to documents.
+                    key={searchTabs.includes(activeKind) ? "said" : activeKind}
+                    text={said}
+                    setText={setSaid}
                     kind={activeKind}
                     book={book}
                     status={status}
                     setStatus={setStatus}
                     exportRecords={(rows) => downloadCsv(rows, book)}
                     openAccount={openRecord}
-                    table={(rows, count, search) => searchKinds.includes(activeKind) ? (
+                    table={(rows, count, search, texts) => searchKinds.includes(activeKind) ||
+                      (activeKind === "documents" && search) ? (
                       <HistoryResults
-                        records={rows as AmsRecord<"notes" | "correspondence">[]}
+                        records={rows as AmsRecord<"notes" | "correspondence" | "documents">[]}
                         count={count}
                         search={search}
+                        texts={texts}
                         book={book}
                         session={session}
                         open={openRecord}

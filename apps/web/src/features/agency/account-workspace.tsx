@@ -47,6 +47,9 @@ import {
 import { AccountWorkflowLauncher } from "./account-workflows";
 import { AccountProfile } from "./account-profile";
 import { AccountHistory, useAccountHistory } from "./history";
+import { historyFilters, readSome } from "./history-list";
+import { Parts } from "./history-results";
+import { searchedInside } from "./file-text";
 import { AccountCorrespondence } from "./account-correspondence";
 import { EmailComposer, UnfinishedEmail } from "./email-composer";
 import type { EmailStart } from "./email-model";
@@ -564,6 +567,7 @@ export function AccountWorkspace({
         {searching ? (
           <AccountHistory accountId={account.id}>
           <AccountSearch
+            accountId={account.id}
             archive={archive}
             key={`${query}:${kind}`}
             book={scoped}
@@ -1736,7 +1740,35 @@ function RelatedSummary({
     </div>
   );
 }
+/** This account's files that match a search, with the passage inside each. */
+function useFileMatches(accountId: string, query: string, wanted: boolean) {
+  const search = wanted ? query.trim() : "";
+  const key = `${accountId} ${search}`;
+  const [found, setFound] = useState<
+    ({ key: string } & Partial<Awaited<ReturnType<typeof readSome>>>) | null
+  >(null);
+  useEffect(() => {
+    if (!search) return;
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      readSome("documents", { accountId, ...historyFilters(search, "all") }, 100, null, abort.signal)
+        .then((page) => {
+          if (!abort.signal.aborted) setFound({ key, ...page });
+        })
+        .catch(() => {
+          // No items: the search says that files were not looked in.
+          if (!abort.signal.aborted) setFound({ key });
+        });
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [accountId, search, key]);
+  return { looking: Boolean(search) && found?.key !== key, ...(found?.key === key ? found : {}) };
+}
 function AccountSearch({
+  accountId,
   archive,
   book,
   query,
@@ -1746,6 +1778,7 @@ function AccountSearch({
   open,
   date,
 }: {
+  accountId: string;
   archive: Props["archive"];
   book: Book;
   query: string;
@@ -1755,7 +1788,18 @@ function AccountSearch({
   open: Props["open"];
   date: string;
 }) {
-  const records = searchAccount(book, query, kind);
+  const named = searchAccount(book, query, kind);
+  // The text inside files is not in the browser: the server finds those.
+  const inside = useFileMatches(
+    accountId,
+    query,
+    kinds.includes("documents") && (kind === "all" || kind === "documents"),
+  );
+  const listed = new Set(named.map((record) => record.id));
+  const records = [
+    ...named,
+    ...(inside.items || []).filter((record) => !listed.has(record.id)),
+  ];
   const [visible, setVisible] = useState(20);
   return (
     <Section
@@ -1794,6 +1838,12 @@ function AccountSearch({
                         "",
                     )}
                   </small>
+                  {inside.texts?.[record.id]?.passage && (
+                    <small className="account-result-passage">
+                      Page {inside.texts[record.id].passage!.page}:{" "}
+                      <Parts parts={inside.texts[record.id].passage!.parts} />
+                    </small>
+                  )}
                 </span>
                 <AccountBadge value={accountStatus(record, date)} />
                 <ArrowRight size={15} />
@@ -1801,7 +1851,7 @@ function AccountSearch({
             </li>
           ))}
         </ul>
-      ) : (
+      ) : inside.looking ? null : (
         <Empty>
           {query
             ? "No matching records in this account. Try a name, policy number, carrier, or phrase."
@@ -1809,6 +1859,15 @@ function AccountSearch({
         </Empty>
       )}
       <More total={records.length} visible={visible} setVisible={setVisible} />
+      {(inside.looking || inside.key) && (
+        <p role="status" className="agency-history-status account-search-coverage">
+          {inside.looking
+            ? "Looking inside this account’s PDFs…"
+            : inside.items
+              ? searchedInside(inside)
+              : "The text inside this account’s PDFs couldn’t be searched. Try the search again."}
+        </p>
+      )}
       {kind !== "all" && (
         <div className="account-section-footer">
           <button className="account-text-button" onClick={() => archive(kind)}>
