@@ -9,7 +9,7 @@ agency works. OpenAMS calls these an agency's **history**. No screen loads all o
 | --- | --- |
 | Accounts, policies, renewals, tasks, opportunities, service work, billing | All of them when the workspace opens, with no ceiling. Queues, reports and pickers total them. |
 | Notes, email, documents and reminders of one account | When a screen needs that account. The screen waits for the complete set. |
-| Documents across the agency | 50 at a time, newest first, with search on the server. |
+| Notes, filed email and documents across the agency | 50 at a time, newest first, with search on the server. |
 | Notes, email and documents a migration check compares | In full, for that check only. |
 
 A count or total is never shown from part of a set. A paged list says "Newest 50" while
@@ -23,12 +23,20 @@ note's text, an email's subject, people and body, and a document's name and desc
 The account directory uses it too, so searching for something said in a note finds the
 account. When there are more than 200 matches of a type it uses the newest and says so.
 
+**Notes & email** (under Tools) searches everything written down or filed across every
+account. Each result shows the passage that matched, with the words marked, and who wrote
+it or who the email was between. A search carries over from notes to filed email. The
+marking uses the same rules as the search (`packages/contracts/src/search.ts`). An email
+can match on a person who was only copied; the result then says so.
+
 Search inside one account still matches any part of a word.
 
 ## Storage indexes
 
 SQLite (local evaluation) builds its indexes when it opens an existing file. The first
-start after an upgrade takes longer for a large file.
+start after an upgrade takes longer for a large file. It has no index of words: a search
+for common words is immediate, but one for a word few records contain reads the text and
+can take a few seconds among 100,000 notes.
 
 Firestore keeps `accountId`, `recentAt`, `status` and `words` beside each record, and
 `accounts` beside each change-log entry. They only narrow a query. The stored record is
@@ -61,6 +69,6 @@ that looks complete. The web server allows ten minutes for it.
 - An import reads all accounts, and all policy terms when it links to them, up to 250,000
   of each. Earlier notes, tasks, contacts and exposures are found by their import key.
 - Working records are held in the browser. Opening time grows with them, not with history.
-- Notes and filed email have no agency-wide page. They are reached through the account or
-  the directory search.
+- Notes and filed email are searched separately, one tab each. Attached files are not read:
+  a document is found by its name and description.
 - Access keys' `query` filter matches any text by scanning, 1,000 records per call.

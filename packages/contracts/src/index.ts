@@ -19,6 +19,7 @@ export * from "./carrier-changes.js";
 export * from "./al3-layout.js";
 export * from "./pipeline-report.js";
 export * from "./carriers.js";
+export * from "./search.js";
 import { AmsCarrierSchema } from "./carriers.js";
 import { carrierBatch } from "./carrier-changes.js";
 

@@ -433,3 +433,13 @@ export function mergeRecords(book: Book, kind: AmsKind, records: AmsRecord[]) {
   }
   return [...rows.values()].filter((row) => !row.archivedAt);
 }
+
+/** Who wrote a note: the source system's author for imported history. */
+export function noteAuthor(record: AmsRecord<"notes">, session: Pick<AgencySession, "members">) {
+  const origin = record.data.importOrigin;
+  if (origin) return origin.sourceAuthor || `Imported from ${origin.source}`;
+  return (
+    session.members.find((member) => member.id === record.createdBy)?.name ||
+    "Former teammate"
+  );
+}

@@ -67,19 +67,23 @@ export function HistoryList({
   table,
   exportRecords,
   openAccount,
+  text,
+  setText,
   children,
 }: {
   kind: AmsKind;
   book: Book;
   status: string;
   setStatus: (status: string) => void;
-  table: (records: AmsRecord[], count: string) => ReactNode;
+  table: (records: AmsRecord[], count: string, search: string) => ReactNode;
   exportRecords: (records: AmsRecord[]) => void;
   openAccount: (account: AmsRecord) => void;
+  /** Kept by the caller, so a search survives leaving the page and coming back. */
+  text: string;
+  setText: (text: string) => void;
   children?: ReactNode;
 }) {
-  const [text, setText] = useState("");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(text.trim());
   const [page, setPage] = useState<{
     key: string;
     items: AmsRecord[];
@@ -173,7 +177,9 @@ export function HistoryList({
       setExporting(null);
     }
   }
-  const noun = titles[kind].toLowerCase();
+  const noun = kind === "correspondence" ? "filed emails" : titles[kind].toLowerCase();
+  const counted = (total: number) =>
+    `${total} ${total === 1 && noun.endsWith("s") ? noun.slice(0, -1) : noun}`;
   const words = search.toLowerCase();
   const named =
     words.length > 2
@@ -263,8 +269,9 @@ export function HistoryList({
         ? table(
             current.items,
             current.cursor
-              ? `${current.unordered ? "First" : "Newest"} ${current.items.length} ${noun}`
-              : `${current.items.length} ${noun}`,
+              ? `${current.unordered ? "First" : "Newest"} ${counted(current.items.length)}`
+              : counted(current.items.length),
+            search,
           )
         : busy && (
             <p role="status" className="agency-history-status">

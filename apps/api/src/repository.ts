@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import {
+  SEARCH_PREFIX_MIN,
+  searchWordMatches,
+  searchWords,
+} from "@openams/contracts";
 import type {
   AmsAudit,
   AmsCommandResult,
@@ -166,15 +171,6 @@ const SEARCH_FIELDS: Partial<Record<AmsKind, readonly string[]>> = {
   reminders: ["title", "detail"],
   marketactivities: ["carrier"],
 };
-export const searchWords = (text: string) => [
-  ...new Set(
-    text
-      .normalize("NFC")
-      .toLocaleLowerCase("en-US")
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter(Boolean),
-  ),
-];
 export function recordWords(record: AmsRecord): string[] {
   const data = record.data as Record<string, unknown>;
   const fields = SEARCH_FIELDS[record.kind];
@@ -186,8 +182,7 @@ export function recordWords(record: AmsRecord): string[] {
           .join(" "),
   );
 }
-/** Prefix lengths kept in the index. Shorter searches match whole words only. */
-const PREFIX_MIN = 3;
+/** The longest word beginning kept in the index. */
 const PREFIX_MAX = 8;
 /** Index entries for a record's words: each word's beginnings, or the whole short word. */
 export function searchTokens(record: AmsRecord): string[] {
@@ -195,8 +190,8 @@ export function searchTokens(record: AmsRecord): string[] {
   const tokens = new Set<string>();
   for (const word of recordWords(record)) {
     const letters = [...word];
-    if (letters.length < PREFIX_MIN) tokens.add(word);
-    for (let n = PREFIX_MIN; n <= Math.min(letters.length, PREFIX_MAX); n++)
+    if (letters.length < SEARCH_PREFIX_MIN) tokens.add(word);
+    for (let n = SEARCH_PREFIX_MIN; n <= Math.min(letters.length, PREFIX_MAX); n++)
       tokens.add(letters.slice(0, n).join(""));
   }
   return [...tokens];
@@ -214,9 +209,7 @@ export function matchesSearch(record: AmsRecord, search: string): boolean {
   return (
     wanted.length > 0 &&
     wanted.every((term) =>
-      [...term].length < PREFIX_MIN
-        ? words.includes(term)
-        : words.some((word) => word.startsWith(term)),
+      words.some((word) => searchWordMatches(term, word)),
     )
   );
 }

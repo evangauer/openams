@@ -46,6 +46,7 @@ import {
   History,
   Home,
   Inbox,
+  NotebookText,
   Landmark,
   Layers3,
   Loader2,
@@ -99,6 +100,7 @@ import { canonicalAccountId, sameAccount } from "./account-identity-model";
 import { matchingAccountIds } from "./account-model";
 import { AccountHistory, HistoryProvider, useAccountHistory } from "./history";
 import { HistoryList, useMentions } from "./history-list";
+import { HistoryResults } from "./history-results";
 import { useRowWindow } from "./row-window";
 import { AccountDraftProvider } from "./account-drafts";
 import { AgencyProfileForm, workspaceRecord } from "./agency-profile";
@@ -229,6 +231,7 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "home", label: "My day", icon: Home },
   { view: "accounts", label: "Accounts", icon: UsersRound },
   { view: "inbox", label: "Incoming mail", icon: Inbox },
+  { view: "notes", label: "Notes & email", icon: NotebookText },
   { view: "forms", label: "Forms", icon: ClipboardPen },
   { view: "opportunities", label: "Opportunities", icon: BriefcaseBusiness },
   { view: "carriers", label: "Carriers & markets", icon: Building2 },
@@ -402,6 +405,8 @@ export function FreeAgencyWorkspace({
   );
 }
 
+/** Read and searched together, on one page. */
+const searchKinds: AmsKind[] = ["notes", "correspondence"];
 const financeKinds: AmsKind[] = [
   "commissions",
   "statements",
@@ -501,6 +506,7 @@ export function AgencyWorkspace({
     "certificatetemplates",
     "formsubmissions",
     "settings",
+    "correspondence",
     ...financeKinds,
   ].includes(path as View)
     ? (path as View)
@@ -511,6 +517,7 @@ export function AgencyWorkspace({
   const visibleNavigation = nav.filter(
                 (item) =>
                   (item.view !== "financials" || session?.readableKinds.includes("invoices")) &&
+                  (item.view !== "notes" || searchKinds.some((kind) => session?.readableKinds.includes(kind))) &&
                   (item.view !== "inbox" || Boolean(session?.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
                   (item.view !== "forms" || Boolean(session?.formsEnabled)) &&
                   (item.view !== "portal" || Boolean(session?.portalEnabled)),
@@ -562,6 +569,8 @@ export function AgencyWorkspace({
   const [statementImport, setStatementImport] = useState(false);
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
+  const [said, setSaid] = useState("");
+  const [filesSaid, setFilesSaid] = useState("");
   const [status, setStatus] = useState("all");
   const theme = useAgencyTheme();
   const [intent, setIntent] = useState<EditIntent | null>(null);
@@ -792,6 +801,8 @@ export function AgencyWorkspace({
       });
       setSession(null);
       setBook({});
+      setSaid("");
+      setFilesSaid("");
       setSelected(null);
       setIntent(null);
       setLoading(true);
@@ -819,6 +830,8 @@ export function AgencyWorkspace({
       });
       setSession(null);
       setBook({});
+      setSaid("");
+      setFilesSaid("");
       setSelected(null);
       setIntent(null);
       setResetDemo(false);
@@ -1059,7 +1072,7 @@ export function AgencyWorkspace({
             <BrandNav
               items={sidebarChoices}
               isCurrent={(target) => activePreview ? false : activeApp ? target === `app/${activeApp.id}` :
-                view === target || (target === "financials" && financeKinds.includes(view as AmsKind))}
+                view === target || (target === "notes" && view === "correspondence") || (target === "financials" && financeKinds.includes(view as AmsKind))}
               navigate={navigate}
               taskCount={
                 (book.tasks || []).filter(
@@ -1075,6 +1088,7 @@ export function AgencyWorkspace({
                     key={target}
                     aria-current={
                       (activePreview ? false : activeApp ? target === `app/${activeApp.id}` : view === target ||
+                        (target === "notes" && view === "correspondence") ||
                         (target === "financials" && financeKinds.includes(view as AmsKind)))
                         ? "page"
                         : undefined
@@ -1514,9 +1528,11 @@ export function AgencyWorkspace({
                     title={
                       view === "financials"
                         ? "Financials"
-                        : activeKind
-                          ? titles[activeKind]
-                          : ""
+                        : searchKinds.includes(activeKind!)
+                          ? "Notes & email"
+                          : activeKind
+                            ? titles[activeKind]
+                            : ""
                     }
                     description={
                       activeKind === "renewals"
@@ -1527,6 +1543,8 @@ export function AgencyWorkspace({
                             ? "Distinct policy terms, carrier evidence, and a durable transaction history."
                             : activeKind === "invoices"
                               ? "Agency-bill invoicing and a traceable record of receipts and remittances."
+                              : searchKinds.includes(activeKind!)
+                              ? "Search what was said, across every account."
                               : `Manage your agency’s ${activeKind ? titles[activeKind].toLowerCase() : ""}.`
                     }
                   >
@@ -1558,6 +1576,21 @@ export function AgencyWorkspace({
                       </button>
                     )}
                   </PageHeader>
+                )}
+                {searchKinds.includes(activeKind!) && !accountId && (
+                  <nav className="agency-tabs" aria-label="Notes and email">
+                    {searchKinds
+                      .filter((kind) => session.readableKinds.includes(kind))
+                      .map((kind) => (
+                        <button
+                          key={kind}
+                          aria-current={activeKind === kind ? "page" : undefined}
+                          onClick={() => navigate(kind)}
+                        >
+                          {kind === "correspondence" ? "Filed email" : titles[kind]}
+                        </button>
+                      ))}
+                  </nav>
                 )}
                 {financeKinds.includes(activeKind!) && !accountId && (
                   <div className="agency-tabs" aria-label="Financial sections">
@@ -1607,14 +1640,26 @@ export function AgencyWorkspace({
                 )}
                 {activeKind && paged && (
                   <HistoryList
-                    key={activeKind}
+                    // One search box for both, so a search carries from notes to email.
+                    key={searchKinds.includes(activeKind) ? "notes-email" : activeKind}
+                    text={searchKinds.includes(activeKind) ? said : filesSaid}
+                    setText={searchKinds.includes(activeKind) ? setSaid : setFilesSaid}
                     kind={activeKind}
                     book={book}
                     status={status}
                     setStatus={setStatus}
                     exportRecords={(rows) => downloadCsv(rows, book)}
                     openAccount={openRecord}
-                    table={(rows, count) => (
+                    table={(rows, count, search) => searchKinds.includes(activeKind) ? (
+                      <HistoryResults
+                        records={rows as AmsRecord<"notes" | "correspondence">[]}
+                        count={count}
+                        search={search}
+                        book={book}
+                        session={session}
+                        open={openRecord}
+                      />
+                    ) : (
                       <RecordsTable
                         kind={activeKind}
                         records={rows}
@@ -2814,9 +2859,11 @@ function RecordDetail({
         )}
         {record.kind === "correspondence" && !archivedAccount && !record.archivedAt &&
           session.writableKinds.includes("renewals") && (
-            <button className="agency-button" onClick={() => navigate("renewals/intake/mail/" + record.id)}>
-              Route to renewal
-            </button>
+            <div className="agency-detail-actions">
+              <button className="agency-button" onClick={() => navigate("renewals/intake/mail/" + record.id)}>
+                Route to renewal
+              </button>
+            </div>
           )}
         {record.kind === "correspondence" && (
           <CorrespondenceDetail
