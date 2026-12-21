@@ -81,7 +81,7 @@ export function MigrationResults({
           <strong role="status">{review} to review</strong>
         </div>
         <div className="agency-table-scroll">
-          <table>
+          <table data-narrow="columns">
             <thead>
               <tr>
                 <th>Record type</th>
@@ -310,7 +310,7 @@ function ExportCheck({ book, session }: Props) {
             </div>
           )}
           <div className="agency-table-scroll">
-            <table>
+            <table data-narrow="columns">
               <thead>
                 <tr>
                   <th>Record type</th>

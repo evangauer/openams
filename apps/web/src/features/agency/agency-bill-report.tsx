@@ -14,6 +14,16 @@ import { useAgencyDay } from "./exception-day";
 import { agencyBill, billCsv, type BillRow } from "./agency-bill-model";
 import "./renewal-report.css";
 
+/** The table's headings. On a phone each row stacks and its cells carry these as labels. */
+const columns = [
+  "Invoice / client due",
+  "Account / policy",
+  "Client balance",
+  "Carrier payable",
+  "Source checks",
+  "Payments",
+];
+
 export function AgencyBillReport({
   book,
   session,
@@ -147,17 +157,10 @@ export function AgencyBillReport({
           </button>
         </div>
         <div className="agency-table-scroll">
-          <table>
+          <table data-narrow="stack">
             <thead>
               <tr>
-                {[
-                  "Invoice / client due",
-                  "Account / policy",
-                  "Client balance",
-                  "Carrier payable",
-                  "Source checks",
-                  "Payments",
-                ].map((h) => (
+                {columns.map((h) => (
                   <th key={h}>{h}</th>
                 ))}
               </tr>
@@ -178,23 +181,23 @@ export function AgencyBillReport({
                         : r.invoice.data.status}
                     </small>
                   </td>
-                  <td>
+                  <td data-label={columns[1]}>
                     {r.account}
                     <small>
                       {r.policy} · {r.carrierName}
                     </small>
                   </td>
-                  <td>
+                  <td data-label={columns[2]}>
                     {money(r.client)}
                     {r.overdue && <small>Overdue</small>}
                   </td>
-                  <td>{money(r.carrier)}</td>
-                  <td>
+                  <td data-label={columns[3]}>{money(r.carrier)}</td>
+                  <td data-label={columns[4]}>
                     {r.issues.length
                       ? r.issues.map((issue) => <div key={issue}>{issue}</div>)
                       : "Matched"}
                   </td>
-                  <td>
+                  <td data-label={columns[5]}>
                     {r.items.length ? (
                       <details>
                         <summary>{r.items.length} recorded</summary>

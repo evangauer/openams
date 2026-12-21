@@ -1048,7 +1048,7 @@ function Coverage({
           role="region"
           aria-label="Policy coverage table"
         >
-          <table className="account-coverage-table">
+          <table className="account-coverage-table" data-narrow="stack">
             <thead>
               <tr>
                 <th>Coverage / policy #</th>
@@ -1070,7 +1070,7 @@ function Coverage({
                       <small>{record.data.number}</small>
                     </button>
                   </td>
-                  <td>
+                  <td data-label="Carrier">
                     {record.data.carrier}
                     <small>
                       {record.data.billing === "direct"
@@ -1078,14 +1078,14 @@ function Coverage({
                         : "Agency bill"}
                     </small>
                   </td>
-                  <td>
+                  <td data-label="Term">
                     {dateLabel(record.data.effectiveDate)}
                     <small>to {dateLabel(record.data.expirationDate)}</small>
                   </td>
-                  <td className="account-money">
+                  <td className="account-money" data-label="Term premium">
                     {money(record.data.premiumCents)}
                   </td>
-                  <td>
+                  <td data-label="Status">
                     <AccountBadge value={accountStatus(record, date)} />
                     {record.data.nonrenewal && (
                       <small className="account-policy-warning">

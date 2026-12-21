@@ -81,7 +81,10 @@ export function RequestsPage({
         />
       </div>
       <div className="cp-table-wrap">
-        <table className={`cp-table ${team ? "" : "cp-phone-requests"}`}>
+        <table
+          className={`cp-table ${team ? "" : "cp-phone-requests"}`}
+          data-narrow={team ? "stack" : undefined}
+        >
           <thead>
             <tr>
               <th>Request</th>
@@ -106,15 +109,19 @@ export function RequestsPage({
                     {team && ` · ${r.clientName}`}
                   </small>
                 </td>
-                {team && <td>{accountName(data, r.accountId)}</td>}
-                <td>
+                {team && (
+                  <td data-label="Account">{accountName(data, r.accountId)}</td>
+                )}
+                <td data-label="Status">
                   <Status status={r.status} team={team} />
                 </td>
-                <td>
+                <td data-label={team ? "Assigned to" : "With"}>
                   {data.members.find((m) => m.id === r.ownerId)?.name ||
                     (team ? "Unassigned" : "Your agency team")}
                 </td>
-                <td className="cp-nowrap">{date(r.updatedAt)}</td>
+                <td className="cp-nowrap" data-label="Updated">
+                  {date(r.updatedAt)}
+                </td>
                 <td>
                   <button
                     className="cp-icon-button"
@@ -308,7 +315,10 @@ export function DocumentsPage({
             progress. Showing the latest 50 uploads awaiting review or removal.
           </p>
           <div className="cp-table-wrap">
-            <table className="cp-table">
+            <table
+              className="cp-table"
+              data-narrow={team ? "stack" : undefined}
+            >
               <thead>
                 <tr>
                   <th>File</th>
@@ -324,8 +334,12 @@ export function DocumentsPage({
                   .map((row) => (
                     <tr key={row.id}>
                       <td>{row.name}</td>
-                      {team && <td>{accountName(data, row.accountId)}</td>}
-                      <td>
+                      {team && (
+                        <td data-label="Account">
+                          {accountName(data, row.accountId)}
+                        </td>
+                      )}
+                      <td data-label="Status">
                         {
                           {
                             uploading:
@@ -348,7 +362,10 @@ export function DocumentsPage({
         </section>
       )}
       <div className="cp-table-wrap">
-        <table className={`cp-table ${team ? "" : "cp-phone-documents"}`}>
+        <table
+          className={`cp-table ${team ? "" : "cp-phone-documents"}`}
+          data-narrow={team ? "stack" : undefined}
+        >
           <thead>
             <tr>
               <th>Document</th>
@@ -370,10 +387,16 @@ export function DocumentsPage({
                     <strong>{d.name}</strong>
                   </div>
                 </td>
-                {team && <td>{accountName(data, d.accountId)}</td>}
-                <td className="cp-capitalize">{d.category}</td>
-                <td className="cp-nowrap">{date(d.createdAt)}</td>
-                <td>
+                {team && (
+                  <td data-label="Account">{accountName(data, d.accountId)}</td>
+                )}
+                <td className="cp-capitalize" data-label="Type">
+                  {d.category}
+                </td>
+                <td className="cp-nowrap" data-label="Added">
+                  {date(d.createdAt)}
+                </td>
+                <td data-label={team ? "Client visibility" : "Size"}>
                   {team ? (
                     <button
                       className={`cp-share-button ${d.shared ? "cp-shared" : ""}`}
@@ -556,7 +579,7 @@ export function AccessPage({
         </p>
       )}
       <div className="cp-table-wrap">
-        <table className="cp-table">
+        <table className="cp-table" data-narrow="stack">
           <thead>
             <tr>
               <th>Client</th>
@@ -573,11 +596,11 @@ export function AccessPage({
                   <strong>{g.name}</strong>
                   <small>{g.email}</small>
                 </td>
-                <td>{accountName(data, g.accountId)}</td>
-                <td>
+                <td data-label="Account">{accountName(data, g.accountId)}</td>
+                <td data-label="Access">
                   <Status status={g.state} />
                 </td>
-                <td className="cp-nowrap">
+                <td className="cp-nowrap" data-label="Expires">
                   {date(
                     ["pending", "invite_expired"].includes(g.state)
                       ? g.inviteExpiresAt

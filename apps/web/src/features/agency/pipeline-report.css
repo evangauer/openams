@@ -37,39 +37,47 @@
 .pr-wide {
   grid-column: 1 / -1;
 }
-.pr .pr-table table {
-  font-size: 13px;
-}
-/* The workspace's table defaults are for full-page lists. */
-.pr .pr-table th,
-.pr .pr-table td {
-  background: none;
-  color: inherit;
-  font-size: 13px;
-  padding: 9px 0 9px 12px;
-}
-.pr .pr-table thead th {
-  font-size: 12px;
-  color: var(--color-ink-muted);
-  padding-top: 0;
-}
-.pr .pr-table td,
-.pr .pr-table thead th + th {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.pr .pr-table td,
-.pr .pr-table tbody th {
-  border-top: 1px solid var(--color-border);
-}
-.pr .pr-table tbody th {
-  font-weight: 550;
-  letter-spacing: 0;
-}
-.pr .pr-table tr > :first-child {
-  padding-left: 0;
-  white-space: normal;
-  min-width: 140px;
+/*
+ * Small plain tables. The workspace's and the theme's table defaults are row cards for
+ * full-page lists, so these selectors are written to outrank them. On a phone the tables
+ * fold instead (data-narrow in themes/portal.css).
+ */
+@media (min-width: 641px) {
+  .agency-app .pr .pr-table .agency-table-scroll table {
+    border-collapse: collapse;
+    border-spacing: 0;
+    margin-top: 0;
+    font-size: 13px;
+  }
+  .agency-app .pr .pr-table .agency-table-scroll :is(th, td) {
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+    font-size: 13px;
+    padding: 9px 0 9px 12px;
+  }
+  .agency-app .pr .pr-table .agency-table-scroll thead th {
+    font-size: 12px;
+    color: var(--color-ink-muted);
+    padding-top: 0;
+  }
+  .agency-app .pr .pr-table .agency-table-scroll :is(td, thead th + th) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .agency-app .pr .pr-table .agency-table-scroll tbody :is(th, td) {
+    border-top: 1px solid var(--color-border);
+  }
+  .agency-app .pr .pr-table .agency-table-scroll tbody th {
+    font-weight: 550;
+    letter-spacing: 0;
+  }
+  .agency-app .pr .pr-table .agency-table-scroll tr > :first-child {
+    padding-left: 0;
+    white-space: normal;
+    min-width: 120px;
+  }
 }
 .pr-table tbody th button {
   text-align: left;

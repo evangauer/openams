@@ -112,7 +112,7 @@ export function PipelineReport({
       <h2>{title}</h2>
       {groups.length ? (
         <div className="agency-table-scroll">
-          <table>
+          <table data-narrow="columns">
             <thead>
               <tr>
                 <th scope="col">{name}</th>
@@ -308,7 +308,7 @@ export function PipelineReport({
               <h2>By carrier</h2>
               {view.byCarrier.length ? (
                 <div className="agency-table-scroll">
-                  <table>
+                  <table data-narrow="columns">
                     <thead>
                       <tr>
                         <th scope="col">Carrier</th>

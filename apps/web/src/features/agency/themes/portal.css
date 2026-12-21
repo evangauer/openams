@@ -2873,6 +2873,38 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
     max-width: 210px;
   }
 }
+/*
+ * On a laptop the account list gives up a little room so "Open account" stays in view:
+ * coverage and the next step wrap onto a second line instead of holding their width.
+ */
+@media (min-width: 1101px) and (max-width: 1440px) {
+  html:is([data-theme="portal"], [data-theme="brand"]) .account-directory td:nth-last-child(5) {
+    white-space: normal;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .account-directory .account-directory-next strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .account-directory :is(th, td) {
+    padding-inline: 10px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .account-directory td.account-directory-checkbox + td,
+  html:is([data-theme="portal"], [data-theme="brand"]) .account-directory td:first-child:not(.account-directory-checkbox) {
+    min-width: 160px;
+  }
+}
+/* Medium widths: My day's rows wrap instead of scrolling; status and action stay whole. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-rows td {
+    padding-inline: 12px;
+    white-space: normal;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-rows td:nth-last-child(-n + 2) {
+    white-space: nowrap;
+  }
+}
 /* Medium widths: each row becomes a two-line card instead of scrolling sideways. */
 @media (min-width: 641px) and (max-width: 1100px) {
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-records table,
@@ -3384,5 +3416,142 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
   
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-audit-list {
     padding: 4px 18px;
+  }
+}
+
+/* A table marked data-narrow wraps its text before it makes anyone scroll sideways. */
+html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow] {
+  white-space: normal;
+}
+/* Beside the sidebar, the staff portal's tables give up their roomy cells to fit. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) .cp-table[data-narrow] > * > tr > :is(th, td) {
+    padding-inline: 9px;
+    white-space: normal;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) .cp-table[data-narrow] > tbody > tr > td:first-child {
+    min-width: 0;
+  }
+}
+/*
+ * Tables on a phone. A table marked data-narrow gives up its fixed columns at this width,
+ * so nothing has to be reached by scrolling sideways:
+ * - "columns": the first cell of each row takes a line of its own and the figures sit in
+ *   columns beneath it, shared by every row so they still line up down the page.
+ * - "stack": each row becomes a block. Every cell after the first shows its column's
+ *   heading (data-label) beside its value; a cell without one takes the full width.
+ */
+@media (max-width: 640px) {
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow] {
+    width: 100%;
+    min-width: 0;
+    margin-top: 0;
+    border-spacing: 0;
+    white-space: normal;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow] > * > tr > :is(th, td) {
+    display: block;
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+  /* One track for each figure: never narrower than its longest word or number. */
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"] {
+    display: grid;
+    grid-template-columns: repeat(var(--narrow-figures, 3), minmax(min-content, 1fr));
+    column-gap: 10px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"]:has(> thead > tr > :nth-child(3):last-child) {
+    --narrow-figures: 2;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"]:has(> thead > tr > :nth-child(5):last-child) {
+    --narrow-figures: 4;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"]:has(> thead > tr > :nth-child(6):last-child) {
+    --narrow-figures: 5;
+    column-gap: 8px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"] > :is(thead, tbody, tfoot),
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"] > * > tr {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"] > * > tr {
+    row-gap: 4px;
+    padding: 12px;
+    border-top: 1px solid var(--portal-hairline);
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"] > * > tr > :is(th, td) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"] > * > tr > :first-child {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"] > :is(thead, tfoot) > tr {
+    padding-block: 10px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--portal-band);
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"] > thead > tr > th {
+    font-size: 12.5px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="columns"] > tbody > tr:first-child {
+    border-top: 0;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="stack"],
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="stack"] > tbody,
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="stack"] > tbody > tr {
+    display: block;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="stack"] > thead {
+    display: none;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="stack"] > tbody > tr {
+    padding: 14px 2px;
+    border-top: 1px solid var(--portal-hairline);
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="stack"] > tbody > tr:first-child {
+    border-top: 0;
+  }
+  /* Boxes whose table ran edge to edge: the stacked rows need the box's own margin. */
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) .rr-cases > .agency-table-scroll:has(> table[data-narrow="stack"]),
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) .cp-table-wrap:has(> table[data-narrow="stack"]) {
+    padding-inline: 16px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="stack"] > tbody > tr > td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    column-gap: 12px;
+    margin-top: 8px;
+    text-align: left;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="stack"] > tbody > tr > td[data-label] > * {
+    grid-column: 2;
+    justify-self: start;
+  }
+  /* A closing cell without a heading holds the row's actions. */
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="stack"] > tbody > tr > td:not([data-label]):not(:first-child) {
+    margin-top: 10px;
+    text-align: right;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="stack"] > tbody > tr > td:not([data-label]):empty {
+    display: none;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-dialog) table[data-narrow="stack"] > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    grid-column: 1;
+    color: var(--portal-muted);
+    font-size: 13px;
+    font-weight: 500;
   }
 }

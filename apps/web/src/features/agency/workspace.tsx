@@ -3153,7 +3153,7 @@ function Reports({
             </button>
           </div>
           <div className="agency-table-scroll">
-            <table>
+            <table data-narrow="columns">
               <thead>
                 <tr>
                   <th>Account</th>
@@ -3387,7 +3387,7 @@ function ProducerReport({
         <small>All recorded transactions</small>
       </div>
       <div className="agency-table-scroll">
-        <table>
+        <table data-narrow="columns">
           <thead>
             <tr>
               <th>Producer</th>
