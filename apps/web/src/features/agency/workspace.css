@@ -298,6 +298,12 @@
   gap: 20px;
   margin-bottom: 29px;
 }
+.agency-page-header:has(.agency-report-actions),
+.agency-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
 .agency-overline {
   font-size: 10px;
   font-weight: 600;

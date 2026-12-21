@@ -99,6 +99,10 @@
   font-weight: 650;
   line-height: 1.15;
 }
+.rr-metrics strong.agency-money-metric {
+  font-size: clamp(16px, 1.45vw, 22px);
+  font-variant-numeric: tabular-nums;
+}
 .rr-metrics small {
   font-weight: 400;
 }

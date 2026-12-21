@@ -3,7 +3,7 @@
 import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
 import dynamic from "next/dynamic";
-import { isRenewalClosed } from "@openams/contracts";
+import { amsCanRead, isRenewalClosed } from "@openams/contracts";
 import { exportRows } from "./csv-export";
 import { canViewRenewalReport } from "./renewal-report-model";
 import { marketingPath } from "./renewal-model";
@@ -185,6 +185,9 @@ const CarrierChanges = dynamic(() =>
 );
 const DownloadReconciliation = dynamic(() =>
   import("./download-reconciliation").then((m) => m.DownloadReconciliation),
+);
+const AgencyBillReport = dynamic(() =>
+  import("./agency-bill-report").then((m) => m.AgencyBillReport),
 );
 const RenewalReport = dynamic(() =>
   import("./renewal-report").then((m) => m.RenewalReport),
@@ -1321,6 +1324,8 @@ export function AgencyWorkspace({
                   ? id => navigate("renewals/intake/mail/" + id) : undefined}
                 openAccount={(id) => navigate(`accounts/${id}`)}
               />
+            ) : view === "reports" && accountId === "agency-bill" && amsCanRead(session.actor.role, "journals") ? (
+              <AgencyBillReport book={book} session={session} navigate={navigate} openRecord={openRecord} />
             ) : view === "reports" && accountId === "renewals" && canViewRenewalReport(session) ? (
               <RenewalReport book={book} session={session} navigate={navigate} />
             ) : view === "reports" ? (
@@ -3021,13 +3026,20 @@ function Reports({
       <PageHeader
         eyebrow="YOUR BOOK, IN FOCUS"
         title="Agency reports"
-        description="Calculated from saved agency records. Active status reflects recorded carrier activity and you should review effective dates when assessing coverage."
+        description="Active status reflects recorded carrier activity. Review effective dates when assessing coverage."
       >
-        {canViewRenewalReport(session) && (
-          <button className="agency-button primary" onClick={() => navigate("reports/renewals")}>
-            Renewal operations <ArrowRight size={16} />
-          </button>
-        )}
+        <div className="agency-report-actions">
+          {book.journals && amsCanRead(session.actor.role, "journals") && (
+            <button className="agency-button" onClick={() => navigate("reports/agency-bill")}>
+              Agency-bill reconciliation <ArrowRight size={16} />
+            </button>
+          )}
+          {canViewRenewalReport(session) && (
+            <button className="agency-button primary" onClick={() => navigate("reports/renewals")}>
+              Renewal operations <ArrowRight size={16} />
+            </button>
+          )}
+        </div>
       </PageHeader>
       <div className="agency-metrics">
         <button onClick={() => navigate("policies")}>
