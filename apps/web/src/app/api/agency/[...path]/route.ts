@@ -10,10 +10,10 @@ export const dynamic = "force-dynamic";
 const id = "[A-Za-z0-9_-]{1,128}";
 const chatThread = `chat/(team|direct/${id})`;
 const readPath = new RegExp(
-  `^(access-keys|carrier-work|carrier-files(/direct|/${id}/(content|preview|changes))?|(certificate|application)-templates/${id}/content|certificates/${id}/email-draft|session|audit|export|records/${id}(/${id}(/revisions/[1-9][0-9]*)?)?|documents/${id}/content|${chatThread}/messages|mailboxes|mailboxes/messages|mailboxes/messages/${id}(/original)?|mailboxes/${id}/events|form-submissions/${id}/files/[a-z][a-z0-9_]{0,39}|forms/address)$`,
+  `^(access-keys|carrier-work|carrier-files(/direct|/layout|/${id}/(content|preview|changes|read))?|(certificate|application)-templates/${id}/content|certificates/${id}/email-draft|session|audit|export|records/${id}(/${id}(/revisions/[1-9][0-9]*)?)?|documents/${id}/content|${chatThread}/messages|mailboxes|mailboxes/messages|mailboxes/messages/${id}(/original)?|mailboxes/${id}/events|form-submissions/${id}/files/[a-z][a-z0-9_]{0,39}|forms/address)$`,
 );
 const writePath = new RegExp(
-  `^(access-keys(/${id}/revoke)?|carrier-files(/(key|revoke|direct(/(revoke|check))?|${id}/(review|preview)))?|(certificate|application)-templates|certificates/${id}/prepare|opportunities/${id}/(review|prepare)|commands|import/(validate|apply)|accounts/${id}/(documents|emails)|reminders/process|demo/start|chat/pulse|${chatThread}/(messages|read|reactions)|mailboxes/connect|mailboxes/authorize/(gmail|microsoft365)|mailboxes/${id}/(folders|select-folder|sync|schedule|disconnect|reset)|mailboxes/messages/${id}/(file|dismiss|retry)|forms/${id}/publish|forms/address)$`,
+  `^(access-keys(/${id}/revoke)?|carrier-files(/(key|revoke|layout(/(arrival|remove))?|direct(/(revoke|check|replace))?|${id}/(review|preview)))?|(certificate|application)-templates|certificates/${id}/prepare|opportunities/${id}/(review|prepare)|commands|import/(validate|apply)|accounts/${id}/(documents|emails)|reminders/process|demo/start|chat/pulse|${chatThread}/(messages|read|reactions)|mailboxes/connect|mailboxes/authorize/(gmail|microsoft365)|mailboxes/${id}/(folders|select-folder|sync|schedule|disconnect|reset)|mailboxes/messages/${id}/(file|dismiss|retry)|forms/${id}/publish|forms/address)$`,
 );
 async function proxy(
   request: Request,
