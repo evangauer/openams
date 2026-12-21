@@ -195,11 +195,31 @@ assert.deepEqual(report.byLossReason.map((g) => [g.key, g.label, g.lost]), [
   ["", "No reason chosen", 1],
   ["price", "Price", 1],
 ]);
+const unlisted = { carrierId: null, type: null };
 assert.deepEqual(report.byCarrier, [
-  { key: "example mutual", label: "Example Mutual", approached: 2, quoted: 2, declined: 0, bound: 1 },
-  { key: "fixture casualty", label: "Fixture Casualty", approached: 1, quoted: 1, declined: 0, bound: 0 },
-  { key: "sample specialty", label: "Sample Specialty", approached: 1, quoted: 0, declined: 1, bound: 0 },
+  { key: "example mutual", label: "Example Mutual", ...unlisted, approached: 2, quoted: 2, declined: 0, bound: 1 },
+  { key: "fixture casualty", label: "Fixture Casualty", ...unlisted, approached: 1, quoted: 1, declined: 0, bound: 0 },
+  { key: "sample specialty", label: "Sample Specialty", ...unlisted, approached: 1, quoted: 0, declined: 1, bound: 0 },
 ]);
+// With a directory, the names an entry answers to are one row under its own name and type.
+const listedAs = pipelineReport({
+  ...input,
+  carriers: [
+    {
+      id: "car_1",
+      archivedAt: null,
+      data: { name: "Example Mutual Insurance", type: "mga", aliases: ["Example Mutual", "Fixture Casualty"] },
+    },
+    { id: "car_2", archivedAt: "2026-01-01T00:00:00.000Z", data: { name: "Sample Specialty", type: "wholesaler", aliases: [] } },
+  ] as never,
+}).byCarrier;
+assert.deepEqual(
+  listedAs.map((c) => [c.key, c.label, c.carrierId, c.type, c.approached, c.quoted, c.bound]),
+  [
+    ["carrier:car_1", "Example Mutual Insurance", "car_1", "mga", 3, 3, 1],
+    ["sample specialty", "Sample Specialty", null, null, 1, 0, 0],
+  ],
+);
 // Lost business by next expiration covers every loss, whatever the period.
 assert.deepEqual([report.expiring.from, report.expiring.to], ["2027-01-01", "2027-12-31"]);
 assert.deepEqual(

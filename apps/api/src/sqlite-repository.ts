@@ -250,6 +250,13 @@ export class SqliteAmsRepository implements AmsRepository {
               )
               .run(tenant, key, recordId);
           },
+          release: async (key, recordId) => {
+            this.db
+              .prepare(
+                "DELETE FROM ams_keys WHERE tenant=? AND key=? AND record_id=?",
+              )
+              .run(tenant, key, recordId);
+          },
           releaseDraftDownload: async (key, policyId) => {
             const { changes } = this.db
               .prepare(

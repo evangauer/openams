@@ -1,0 +1,115 @@
+.cd .agency-page-header {
+  align-items: flex-start;
+}
+.cd-tools {
+  justify-content: space-between;
+}
+.cd-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cd-types button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 20px;
+  font-size: 13px;
+}
+.cd-types button span {
+  font-size: 11.5px;
+  color: var(--color-ink-muted);
+}
+.cd .cd-types button[aria-pressed="true"] {
+  background: var(--color-surface-subtle);
+  border-color: var(--color-ink);
+  box-shadow: none;
+  font-weight: 600;
+}
+.cd-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 200px;
+  max-width: 340px;
+  height: 40px;
+  padding: 0 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-surface);
+  color: var(--color-ink-muted);
+}
+.cd-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--color-ink);
+  font-size: 13px;
+}
+.cd-search:focus-within {
+  outline: 2px solid currentColor;
+  outline-offset: -1px;
+}
+.cd .cd-line {
+  grid-template-columns: 1.15fr 1.35fr 1.25fr 0.95fr 16px;
+}
+.cd .cd-head {
+  grid-template-columns: 1.15fr 1.35fr 1.25fr 0.95fr 16px;
+}
+.cd .cd-unlisted {
+  grid-template-columns: 1.4fr 1fr auto;
+}
+.cd .rr-cases > .rr-tools + p {
+  padding: 0 20px 14px;
+  max-width: 85ch;
+}
+.cd .rr-gaps > .cd-unlisted:first-of-type {
+  border-top: 1px solid var(--color-border);
+}
+/* How to reach a market, shown beside a submission. */
+.cd-reach {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--color-surface-subtle);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.cd-reach span {
+  color: var(--color-ink-muted);
+}
+.cd-reach a {
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cd-reach .op-link {
+  justify-self: start;
+  margin-top: 3px;
+}
+p.cd-reach-none {
+  margin: 0;
+  color: var(--color-ink-muted);
+}
+@media (max-width: 780px) {
+  .cd .cd-line {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .cd .cd-unlisted {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .cd .cd-unlisted > span:nth-child(2) {
+    grid-row: 2;
+  }
+  .cd-search {
+    max-width: none;
+    flex-basis: 100%;
+  }
+}

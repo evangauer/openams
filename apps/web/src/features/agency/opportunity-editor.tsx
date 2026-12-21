@@ -1,7 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { amsCanWrite, AMS_OPEN_OPPORTUNITY_STAGES } from "@openams/contracts";
+import {
+  amsCanWrite,
+  AMS_OPEN_OPPORTUNITY_STAGES,
+  carrierIndex,
+} from "@openams/contracts";
+import { carrierNameOptions, type Carrier } from "./carrier-model";
 import {
   Dialog,
   DialogBody,
@@ -60,6 +65,8 @@ export function OpportunityEditor(props: Props) {
   } = props;
   const mutation = useAccountCommand(saved);
   const d = record?.data;
+  const directory = carrierIndex(book.carriers as Carrier[] | undefined);
+  const directoryNames = carrierNameOptions(book);
   const binding = d && currentBinding(d);
   const renewal = d?.renewal;
   const reviewWarning =
@@ -478,6 +485,8 @@ export function OpportunityEditor(props: Props) {
                         name="currentCarrier"
                         readOnly={!!renewal}
                         maxLength={500}
+                        list="op-market-names"
+                        autoComplete="off"
                         defaultValue={
                           d?.currentCarrier || prefill.currentCarrier
                         }
@@ -577,6 +586,8 @@ export function OpportunityEditor(props: Props) {
                   currentPremium={premium}
                   today={day}
                   readOnly={readOnly}
+                  directory={directory}
+                  directoryNames={directoryNames}
                   update={(value) => {
                     setDirty(true);
                     setMarkets(value);

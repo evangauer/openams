@@ -17,6 +17,8 @@ import { carrierWork } from "./carrier-work.js";
 export * from "./carrier-changes.js";
 export * from "./al3-layout.js";
 export * from "./pipeline-report.js";
+export * from "./carriers.js";
+import { AmsCarrierSchema } from "./carriers.js";
 import { carrierBatch } from "./carrier-changes.js";
 
 export const AMS_SCHEMA_VERSION = 1;
@@ -1912,6 +1914,7 @@ export const AMS_KINDS = [
   "carrierchanges",
   "downloadreviews",
   "marketactivities",
+  "carriers",
   "renewals",
   "tasks",
   "notes",
@@ -1947,6 +1950,7 @@ export const AMS_DATA_SCHEMAS = {
   carrierchanges: carrierBatch,
   downloadreviews: downloadReview,
   marketactivities: AmsMarketActivitySchema,
+  carriers: AmsCarrierSchema,
   renewals: AmsRenewalSchema,
   tasks: AmsTaskSchema,
   notes: AmsNoteSchema,

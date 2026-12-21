@@ -322,23 +322,29 @@ export function mcpTools(
             "invalid_period",
             "Choose an end date on or after the start date.",
           );
-        const opportunities: AmsRecord<"opportunities">[] = [];
-        let cursor: string | null = null;
-        do {
-          const page: AmsPage<AmsRecord> = await repository().list(
-            actor.tenantId,
-            "opportunities",
-            parseAms(AmsListSchema, { limit: 100, ...(cursor ? { cursor } : {}) }),
-          );
-          opportunities.push(...(page.items as AmsRecord<"opportunities">[]));
-          cursor = page.nextCursor;
-          if (opportunities.length > 50_000)
-            throw new AmsError(
-              413,
-              "report_too_large",
-              "This agency has more opportunities than one report can read.",
+        const every = async <K extends "opportunities" | "carriers">(wanted: K) => {
+          const records: AmsRecord<K>[] = [];
+          let cursor: string | null = null;
+          do {
+            const page: AmsPage<AmsRecord> = await repository().list(
+              actor.tenantId,
+              wanted,
+              parseAms(AmsListSchema, { limit: 100, ...(cursor ? { cursor } : {}) }),
             );
-        } while (cursor);
+            records.push(...(page.items as AmsRecord<K>[]));
+            cursor = page.nextCursor;
+            if (records.length > 50_000)
+              throw new AmsError(
+                413,
+                "report_too_large",
+                "This agency has more records than one report can read.",
+              );
+          } while (cursor);
+          return records;
+        };
+        const opportunities = await every("opportunities");
+        // The directory gathers a market's other names into one row.
+        const carriers = await every("carriers");
         // Only the issued terms the wins point to are read.
         const wanted = [
           ...new Set(
@@ -360,6 +366,7 @@ export function mcpTools(
         const report = pipelineReport({
           opportunities,
           policies,
+          carriers,
           timeZone,
           today,
           ...range,

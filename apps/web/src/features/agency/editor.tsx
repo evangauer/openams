@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { AMS_DATA_SCHEMAS } from "@openams/contracts";
 import { fields, actionFields, actionLabels, type FieldSpec } from "./fields";
+import { carrierNameOptions } from "./carrier-model";
 import {
   AgencyRequestError,
   command,
@@ -1381,15 +1382,27 @@ function Field({
           />
         </div>
       ) : (
-        <input
-          id={id}
-          type={type}
-          required={spec.required}
-          value={String(value || "")}
-          onChange={(e) =>
-            set(type === "date" ? e.target.value || null : e.target.value)
-          }
-        />
+        <>
+          <input
+            id={id}
+            type={type}
+            required={spec.required}
+            value={String(value || "")}
+            // A carrier is typed as before, with the directory's names offered.
+            list={spec.key === "carrier" ? `${id}-names` : undefined}
+            autoComplete={spec.key === "carrier" ? "off" : undefined}
+            onChange={(e) =>
+              set(type === "date" ? e.target.value || null : e.target.value)
+            }
+          />
+          {spec.key === "carrier" && (
+            <datalist id={`${id}-names`}>
+              {carrierNameOptions(book).map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          )}
+        </>
       )}
       {quick.length > 0 && (
         <div

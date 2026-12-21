@@ -43,6 +43,8 @@ export interface AmsTransaction {
   nextSequence(): Promise<number>;
   keyOwner(key: string): Promise<string | null>;
   unique(key: string, recordId: string): Promise<void>;
+  /** Give a key back when this record holds it. Never in the command that claims it. */
+  release(key: string, recordId: string): Promise<void>;
   releaseDraftDownload(
     key: `carrier-download:${string}`,
     policyId: string,

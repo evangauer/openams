@@ -192,6 +192,9 @@ const MigrationReport = dynamic(() =>
 const AgencyBillReport = dynamic(() =>
   import("./agency-bill-report").then((m) => m.AgencyBillReport),
 );
+const Carriers = dynamic(() =>
+  import("./carriers").then((m) => m.Carriers),
+);
 const PipelineReport = dynamic(() =>
   import("./pipeline-report").then((m) => m.PipelineReport),
 );
@@ -222,6 +225,7 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "inbox", label: "Incoming mail", icon: Inbox },
   { view: "forms", label: "Forms", icon: ClipboardPen },
   { view: "opportunities", label: "Opportunities", icon: BriefcaseBusiness },
+  { view: "carriers", label: "Carriers & markets", icon: Building2 },
   { view: "renewals", label: "Renewals", icon: RefreshCw },
   { view: "tasks", label: "Tasks", icon: CheckCheck },
   { view: "services", label: "Service requests", icon: ClipboardList },
@@ -1318,6 +1322,9 @@ export function AgencyWorkspace({
             ) : view === "opportunities" ? (
               <Opportunities key={routePath} book={book} session={session} saved={saved}
                 navigate={navigate} open={openRecord} route={accountId} sourceId={accountTab} />
+            ) : view === "carriers" ? (
+              <Carriers key={accountId || "list"} book={book} session={session} saved={saved}
+                route={accountId} navigate={navigate} edit={setIntent} />
             ) : view === "inbox" ? (
               <MailboxInbox
                 session={session}

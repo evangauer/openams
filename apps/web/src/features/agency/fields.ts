@@ -129,6 +129,7 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
   downloadreviews: [], // Managers review the verified original in Carrier files.
   marketactivities: [], // Recorded through the opportunity workflow.
   opportunities: [], // Dedicated editor with market submissions and outcomes.
+  carriers: [], // Dedicated directory page and editor.
   renewals: [
     account,
     f("title", "Renewal name", "text", true),

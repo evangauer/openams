@@ -23,6 +23,82 @@ export const DEMO_CARRIERS = {
 } as const;
 export type DemoCarrier = keyof typeof DEMO_CARRIERS;
 
+/**
+ * The fictional agency's carrier and market directory. Two carriers on the book
+ * are left out on purpose, so the directory shows names still to be added.
+ */
+export const DEMO_DIRECTORY: {
+  carrier: DemoCarrier;
+  type: "carrier" | "wholesaler" | "mga";
+  [field: string]: unknown;
+}[] = [
+  {
+    carrier: "lakeshore",
+    type: "carrier",
+    aliases: ["Lakeshore Mutual Insurance Company"],
+    naic: "00001",
+    agencyCode: "LM-4471",
+    lines: ["Business owners", "General liability", "Commercial auto", "Liquor liability"],
+    submissionEmail: "newbusiness@lakeshoremutual.example.test",
+    portalUrl: "https://agents.lakeshoremutual.example.test",
+    submissionNotes: "ACORD 125 and 126 with three years of loss runs. Quotes in three business days.",
+    newCommissionBps: 1500,
+    renewalCommissionBps: 1250,
+    contacts: [
+      { id: "underwriter", name: "Dana Whitfield", role: "Commercial underwriter", email: "dana.whitfield@lakeshoremutual.example.test", phone: "555-0161" },
+      { id: "rep", name: "Marcus Bell", role: "Marketing representative", email: "marcus.bell@lakeshoremutual.example.test", phone: "555-0162" },
+    ],
+  },
+  {
+    carrier: "northwoods",
+    type: "carrier",
+    naic: "00002",
+    agencyCode: "NW-20318",
+    lines: ["Commercial auto", "General liability", "Inland marine", "Cyber"],
+    portalUrl: "https://portal.northwoodscasualty.example.test",
+    submissionNotes: "Submit in the portal. Fleets over ten units need driver lists and MVRs.",
+    newCommissionBps: 1200,
+    renewalCommissionBps: 1200,
+    contacts: [
+      { id: "underwriter", name: "Priya Raman", role: "Fleet underwriter", email: "priya.raman@northwoodscasualty.example.test", phone: "555-0171" },
+    ],
+  },
+  {
+    carrier: "summit",
+    type: "wholesaler",
+    aliases: ["Summit Specialty"],
+    lines: ["Professional liability", "Cyber", "Liquor liability", "Product recall"],
+    submissionEmail: "submissions@summitspecialty.example.test",
+    submissionNotes: "Excess and surplus lines. Send the declination list with each submission. Minimum premium $2,500.",
+    newCommissionBps: 1000,
+    renewalCommissionBps: 1000,
+    commissionNotes: "Broker fee billed to the insured where permitted.",
+    contacts: [
+      { id: "broker", name: "Elena Marsh", role: "Broker", email: "elena.marsh@summitspecialty.example.test", phone: "555-0181", notes: "Cyber and professional lines" },
+    ],
+  },
+  {
+    carrier: "comp",
+    type: "carrier",
+    naic: "00003",
+    lines: ["Workers compensation", "NY disability & paid family leave"],
+    portalUrl: "https://agents.adirondackcomp.example.test",
+    newCommissionBps: 800,
+    renewalCommissionBps: 800,
+    contacts: [],
+  },
+  {
+    carrier: "prairie",
+    type: "carrier",
+    naic: "00004",
+    lines: ["Business owners", "Commercial property", "Commercial umbrella"],
+    submissionEmail: "quotes@fingerlakesinsurance.example.test",
+    contacts: [
+      { id: "underwriter", name: "Tom Okafor", role: "Underwriter", email: "tom.okafor@fingerlakesinsurance.example.test", phone: "555-0191" },
+    ],
+  },
+];
+
 type Coverage = { name: string; limit?: string; deductible?: string };
 
 /** Typical coverage lines per line of business, so each policy has believable terms. */

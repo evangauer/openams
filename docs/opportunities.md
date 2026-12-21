@@ -101,6 +101,11 @@ has happened. Record the submission date, reference and response. Submitted mark
 stay on the opportunity. Use **Withdrawn** to retire one. Use **Declined** for a
 carrier that passes on the risk, even if another carrier quotes.
 
+The market name suggests entries from the
+[carrier and market directory](carriers-and-markets.md) as you type. When the name
+matches an entry, the row shows its submission email, portal, agency code and
+contacts. Any name can still be typed, and nothing is sent from here.
+
 **Submitted** requires a dated submission. **Quoted** and **Presented** require
 at least one current quote with a premium. The comparison lists current quotes in
 price order, with the difference from the incumbent and the terms the team recorded.
@@ -221,7 +226,9 @@ placements are in **Reports → Renewal operations**.
    opportunities. Sources and lines are grouped by their spelling without regard to
    capitals, so keep them consistent. **By carrier** counts the markets on those
    opportunities as last recorded: approached, quoted, declined, and bound for the
-   carrier on each win's issued term.
+   carrier on each win's issued term. A market in the
+   [carrier and market directory](carriers-and-markets.md) is one row under its
+   directory name, whichever of its names was typed.
 4. Open any opportunity from **Closed opportunities**, or choose **Export CSV** for the
    rows shown.
 

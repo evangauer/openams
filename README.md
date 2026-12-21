@@ -116,6 +116,9 @@ renewal preparation. **My day** shows each person their due reviews.
 The [pipeline report](docs/opportunities.md#report-on-results-by-period) gives the
 hit ratio for any period, wins and losses by producer, source, line, loss reason
 and carrier, and lost business by the month it next expires.
+The [carrier and market directory](docs/carriers-and-markets.md) keeps each
+carrier, wholesaler and MGA's contacts, submission address, lines and commission
+terms in one place, and shows them wherever that market is named.
 In the fictional demo, open **Tools → Opportunities → Taproom expansion →
 Prepare submission** to try it. Nothing is sent automatically.
 

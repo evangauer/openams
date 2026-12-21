@@ -95,6 +95,7 @@ import {
   recordMarketActivity,
   verifyMarketPacket,
 } from "./market-activity.js";
+import { guardCarrier } from "./carrier-directory.js";
 import {
   checkOpportunityEdit,
   closeOpportunity,
@@ -967,6 +968,15 @@ export class AmsService {
             businessDate,
           );
         }
+        if (kind === "carriers")
+          await guardCarrier(
+            tx,
+            actor,
+            data as AmsData<"carriers">,
+            previous as AmsRecord<"carriers"> | undefined,
+            id,
+            options.archivedAt,
+          );
         const previousTask =
           kind === "tasks"
             ? (previous as AmsRecord<"tasks"> | undefined)

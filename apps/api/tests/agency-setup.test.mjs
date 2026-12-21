@@ -245,12 +245,22 @@ test("demo resumes after restart and reset creates an isolated copy while preser
   const results = pipelineReport({
     opportunities: await f.list(first.tenantId, "opportunities"),
     policies: await f.list(first.tenantId, "policies"),
+    carriers: await f.list(first.tenantId, "carriers"),
     timeZone: "America/New_York",
     today: day,
     ...pipelinePeriod("last_12_months", day),
   });
   assert.deepEqual([results.won, results.lost], [1, 2]);
   assert.ok(results.wonPremiumCents > 0);
+  // Each market on those opportunities is found in the demo's directory.
+  assert.equal((await f.list(first.tenantId, "carriers")).length, 5);
+  assert.deepEqual(
+    results.byCarrier.map((c) => [c.label, c.type, c.quoted, c.declined, c.bound]),
+    [
+      ["Summit Specialty (E&S)", "wholesaler", 1, 0, 1],
+      ["Lakeshore Mutual", "carrier", 0, 1, 0],
+    ],
+  );
   assert.deepEqual(
     results.byLossReason.map((g) => g.key).sort(),
     ["incumbent", "price"],

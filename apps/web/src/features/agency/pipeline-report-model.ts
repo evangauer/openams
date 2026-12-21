@@ -44,6 +44,7 @@ export function pipelineView(
   const report = pipelineReport({
     opportunities: (book.opportunities ?? []) as AmsRecord<"opportunities">[],
     policies: (book.policies ?? []) as AmsRecord<"policies">[],
+    carriers: (book.carriers ?? []) as AmsRecord<"carriers">[],
     timeZone: session.timeZone || "UTC",
     today,
     ...range,

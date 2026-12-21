@@ -4,9 +4,14 @@ import { useEffect, useState } from "react";
 import {
   availableMarketActions,
   amsCalendarDate,
+  carrierIndex,
+  findCarrier,
   type AmsMarketAction,
   type AmsPage,
 } from "@openams/contracts";
+import { CarrierReach } from "./carrier-reach";
+import type { Carrier } from "./carrier-model";
+import "./carriers.css";
 import {
   Dialog,
   DialogBody,
@@ -475,6 +480,15 @@ export function MarketActivity({
               )}
               {d.closedAt && <span>Opportunity closed · {human(d.stage)}</span>}
             </div>
+            {(book.carriers?.length ?? 0) > 0 && (
+              <CarrierReach
+                entry={findCarrier(
+                  carrierIndex(book.carriers as Carrier[]),
+                  market.carrier,
+                )}
+                name={market.carrier}
+              />
+            )}
             {draft && <Draft text={draft} />}
             {writable && (
               <fieldset disabled={locked}>

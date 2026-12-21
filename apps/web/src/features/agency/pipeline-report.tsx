@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { ArrowDownToLine, ArrowLeft, ChevronRight, X } from "lucide-react";
 import {
+  CARRIER_TYPES,
   PIPELINE_PERIODS,
   hitRatio,
   pipelinePeriod,
@@ -320,7 +321,12 @@ export function PipelineReport({
                     <tbody>
                       {view.byCarrier.map((c) => (
                         <tr key={c.key}>
-                          <th scope="row">{c.label}</th>
+                          <th scope="row">
+                            {c.label}
+                            {c.type && c.type !== "carrier" && (
+                              <small>{CARRIER_TYPES[c.type]}</small>
+                            )}
+                          </th>
                           <td>{c.approached}</td>
                           <td>{c.quoted}</td>
                           <td>{c.declined}</td>

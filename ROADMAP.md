@@ -14,6 +14,7 @@ _Last reviewed: November 17, 2026._
 - Renewals with owner, stage, due dates and follow-ups
 - Servicing tasks and requests with assignment and due dates
 - [Pipeline report](docs/opportunities.md#report-on-results-by-period) for any period: hit ratio, wins and losses by producer, source, line, loss reason and carrier, and lost business by the month it next expires
+- [Carrier and market directory](docs/carriers-and-markets.md): carriers, wholesalers and MGAs with contacts, submission address, lines and commission terms, suggested on submissions and policies and used to group the pipeline report
 - Documents and correspondence filed to the account, with history
 - [Carrier file inbox](docs/carrier-files.md) for manual uploads, paired folders and [direct sender uploads](docs/carrier-files.md#receive-direct-deliveries) with receipt and expected delivery checks
 - [Download reconciliation](docs/carrier-files.md#reconcile-an-issuance-download) for new business and renewals, with manager review, holds and resolution history

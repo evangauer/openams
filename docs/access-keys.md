@@ -254,7 +254,8 @@ that were validated, not to a person's approval
 
 ### What is not here
 
-A key can read every record type its creator can, and add and change accounts, contacts,
+A key can read every record type its creator can, including the
+[carrier and market directory](carriers-and-markets.md), and add and change accounts, contacts,
 exposures, draft policies, opportunities, tasks and notes. The rest stays in the
 workspace, where a person reviews it:
 

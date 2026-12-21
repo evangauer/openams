@@ -4,6 +4,7 @@ import {
   type AmsLossReason,
   type AmsRecord,
 } from "./index.js";
+import { carrierIndex, carrierKey, findCarrier, type CarrierType } from "./carriers.js";
 
 /**
  * New-business results for a date range, worked out from saved opportunities.
@@ -68,6 +69,9 @@ export interface PipelineGroup {
 export interface PipelineCarrier {
   key: string;
   label: string;
+  /** The directory entry the name belongs to, when there is one. */
+  carrierId: string | null;
+  type: CarrierType | null;
   approached: number;
   quoted: number;
   declined: number;
@@ -114,6 +118,8 @@ export interface PipelineInput {
   opportunities: Opportunity[];
   /** Issued terms, for the premium and carrier of each win. */
   policies: Policy[];
+  /** The carrier and market directory. Its entries gather their other names into one row. */
+  carriers?: AmsRecord<"carriers">[];
   timeZone: string;
   today: string;
   from: string;
@@ -164,11 +170,22 @@ export function pipelineReport(input: PipelineInput) {
 
   const outcomes: PipelineOutcome[] = [];
   const carriers = new Map<string, PipelineCarrier>();
+  const directory = carrierIndex(input.carriers);
   const carrier = (name: string) => {
-    const key = fold(name);
+    const entry = findCarrier(directory, name);
+    const key = entry ? `carrier:${entry.id}` : carrierKey(name);
     let row = carriers.get(key);
     if (!row) {
-      row = { key, label: name.trim(), approached: 0, quoted: 0, declined: 0, bound: 0 };
+      row = {
+        key,
+        label: entry?.data.name ?? name.trim(),
+        carrierId: entry?.id ?? null,
+        type: entry?.data.type ?? null,
+        approached: 0,
+        quoted: 0,
+        declined: 0,
+        bound: 0,
+      };
       carriers.set(key, row);
     }
     return row;

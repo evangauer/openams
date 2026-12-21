@@ -330,6 +330,7 @@ class BufferedAttempt {
   private revisions = new Map<string, string>();
   private receipts = new Map<string, string>();
   private audits = new Map<number, string>();
+  /** Keys given back in this transaction: draft downloads and directory names. */
   private releasedDownloads = new Set<string>();
   private keys = new Map<string, string>();
   private epochs = new Map<string, number>();
@@ -464,6 +465,11 @@ class BufferedAttempt {
         const existing = await this.keyOwner(key);
         if (existing !== null && existing !== recordId) throw duplicate();
         if (existing === null) this.keys.set(key, recordId);
+      },
+      release: async (key, recordId) => {
+        const doc = await this.read(this.refs.key(key));
+        if (doc.exists && doc.get("recordId") === recordId)
+          this.releasedDownloads.add(key);
       },
       releaseDraftDownload: async (key, policyId) => {
         const doc = await this.read(this.refs.key(key));

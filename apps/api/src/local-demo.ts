@@ -25,6 +25,7 @@ import { formSubmissionId, type AmsFormLinks } from "./form-links.js";
 import {
   DEMO_BOOK,
   DEMO_CARRIERS,
+  DEMO_DIRECTORY,
   DEMO_COVERAGES,
   DEMO_WORK,
   demoPolicyNumber,
@@ -335,6 +336,11 @@ export class LocalAmsDemo {
           await run(`${key}:stage`, "renewals", "update", { stage }, renewal);
       }
     }
+    for (const { carrier, ...entry } of DEMO_DIRECTORY)
+      await create(`directory:${carrier}`, "carriers", {
+        name: DEMO_CARRIERS[carrier],
+        ...entry,
+      });
     const on = (account: string, line?: string) => ({
       accountId: accounts.get(account)!,
       ...(line ? { policyId: policies.get(`${account}:${line}`)! } : {}),
