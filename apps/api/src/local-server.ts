@@ -23,6 +23,7 @@ import {
 import { directConversation, SqliteAmsChat } from "./chat.js";
 import { DemoSandboxes } from "./demo-sandboxes.js";
 import { SqliteMailboxStore } from "./mailbox-store.js";
+import { Mailboxes } from "./mailboxes.js";
 import { mailboxRuntime } from "./mailbox-oauth.js";
 import { FORM_PENDING_PREFIX, SqliteFormLinks } from "./form-links.js";
 
@@ -186,6 +187,13 @@ if (sandboxes)
       )
       .catch(next);
   });
+const mailboxOptions = sandboxes
+  ? undefined
+  : {
+      store: new SqliteMailboxStore(repository),
+      ...mailboxRuntime(),
+      scheduled: !hostedPreview && process.env.AMS_MAILBOX_AUTO_SYNC === "1",
+    };
 app.use(
   createAmsRouter({
     portal,
@@ -258,14 +266,7 @@ app.use(
     // Files a client attaches wait beside the documents folder until the form is sent.
     forms: { links: formLinks, pending: files, publishing: !publicDemo },
     // The public demo connects to no mailbox.
-    ...(sandboxes
-      ? {}
-      : {
-          mailboxes: {
-            store: new SqliteMailboxStore(repository),
-            ...mailboxRuntime(),
-          },
-        }),
+    mailboxes: mailboxOptions,
     demo: {
       info: demoInfo,
       start: async (input) => {
@@ -313,6 +314,32 @@ const reminderService = new AmsService({
     tenantId === "local_agency" ? members : demoMembers,
   timeZone: async () => process.env.AMS_LOCAL_TIME_ZONE || "America/Chicago",
 });
+if (mailboxOptions?.scheduled) {
+  const worker = new Mailboxes({
+    ...mailboxOptions,
+    repository,
+    files,
+    service: () => reminderService,
+    members: async () => members,
+    allowedSchedule: (tenant) => tenant === "local_agency",
+  });
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      await worker.runDue(async () => {}, 45_000);
+    } catch {
+      console.error(
+        "Automatic mailbox sync interrupted. Retrying on the next check.",
+      );
+    } finally {
+      busy = false;
+    }
+  };
+  setInterval(tick, 60_000).unref();
+  void tick();
+}
 let reminderRun: Promise<unknown> | null = null;
 const runReminders = () => {
   if (reminderRun) return;

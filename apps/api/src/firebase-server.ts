@@ -26,6 +26,7 @@ import { FirestorePortalUploads } from "./firebase/portal-uploads.js";
 import { portalDeadline } from "./portal-deadline.js";
 import { AmsService } from "./service.js";
 import { FirestoreMailboxStore } from "./mailbox-store.js";
+import { Mailboxes } from "./mailboxes.js";
 import { mailboxRuntime } from "./mailbox-oauth.js";
 import { AmsError } from "./repository.js";
 import { FirestoreAmsRepository } from "./firebase/firestore-repository.js";
@@ -514,15 +515,57 @@ const authenticateWithLimit = rateLimitedAuthenticate(
 );
 const tenantOf = (response: express.Response) =>
   (response.locals.amsActor as AmsActor | undefined)?.tenantId;
-const agencyRequests = agencyRequestLimit(
-  tenantOf,
-  agencyRequestBuckets(agencyLimits),
-);
+const agencyBuckets = agencyRequestBuckets(agencyLimits);
+const agencyRequests = agencyRequestLimit(tenantOf, agencyBuckets);
 const writeQuota = new AgencyWriteQuota({
   store: counters,
   limit: agencyLimits.writesPerDay,
 });
 const agencyWrites = agencyWriteLimit(tenantOf, writeQuota);
+const mailboxOptions = {
+  store: new FirestoreMailboxStore(db),
+  ...mailboxRuntime(),
+  scheduled:
+    process.env.AMS_MAILBOX_AUTO_SYNC === "1" &&
+    Boolean(appOrigin && process.env.AMS_SCHEDULER_SERVICE_ACCOUNT),
+};
+if (mailboxOptions.scheduled) {
+  const worker = new Mailboxes({
+    ...mailboxOptions,
+    repository,
+    files,
+    members,
+    service,
+  });
+  app.post(
+    "/internal/mailboxes/run",
+    rateLimit(requestLimitOptions(20)),
+    createSchedulerAuthorization({
+      serviceAccount: process.env.AMS_SCHEDULER_SERVICE_ACCOUNT,
+      audience: appOrigin + "/api/internal/mailboxes",
+    }),
+    async (_request, response, next) => {
+      response.setHeader("Cache-Control", "no-store");
+      try {
+        await worker.runDue(async (tenant) => {
+          if (!agencyBuckets.take(tenant))
+            throw new AmsError(429, "rate_limited", "Try again later.");
+          await accessControl.admit(tenant, true);
+          await chargeAgencyWrite(writeQuota, tenant);
+        });
+        response.status(204).end();
+      } catch {
+        next(
+          new AmsError(
+            503,
+            "mailbox_worker_interrupted",
+            "Mailbox checks were interrupted.",
+          ),
+        );
+      }
+    },
+  );
+}
 app.use(
   createAmsRouter({
     carrierFiles: {
@@ -587,7 +630,7 @@ app.use(
         ((await accessControl.access(agencyId))?.state ?? "active") ===
         "active",
     },
-    mailboxes: { store: new FirestoreMailboxStore(db), ...mailboxRuntime() },
+    mailboxes: mailboxOptions,
     workspaceName: firestoreWorkspaceName(db),
     timeZone,
   }),

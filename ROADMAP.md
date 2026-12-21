@@ -34,8 +34,8 @@ _Last reviewed: November 17, 2026._
 - Direct-bill commission statements: expected vs received, matching and exceptions
   that need review
 - Email filing to accounts: optional read-only Gmail and Microsoft 365 connections
-  with a shared review and filing queue. Sync is manual, it needs provider setup, and
-  it should be piloted before use with real correspondence
+  with a shared review queue, manual sync and opt-in scheduled recovery.
+  Provider setup and a pilot with authorized test mailboxes are still required
   ([setup and current limits](docs/mailboxes.md))
 - Firebase self-hosting with email-link sign-in, Firestore and Cloud Storage
   ([deployment options](docs/self-hosting-options.md))

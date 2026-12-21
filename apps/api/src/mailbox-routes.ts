@@ -196,6 +196,23 @@ export function mountMailboxRoutes(
     }),
   );
   router.post(
+    "/ams/mailboxes/:id/schedule",
+    handle(async (request, response, actor) => {
+      const input = parseAms(
+        bodyRevision.extend({ enabled: z.boolean() }),
+        request.body,
+      );
+      response.json(
+        await mailboxes.schedule(
+          actor,
+          parseAms(AmsId, request.params.id),
+          input.expectedRevision,
+          input.enabled,
+        ),
+      );
+    }),
+  );
+  router.post(
     "/ams/mailboxes/:id/sync",
     handle(async (request, response, actor) => {
       parseAms(z.object({}).strict(), request.body);

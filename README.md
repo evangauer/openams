@@ -145,8 +145,10 @@ save answers, review the filled PDF and include it in a market packet. OpenAMS
 distributes no licensed ACORD forms.
 
 Optional [Incoming mail](docs/mailboxes.md) supports read-only Gmail and Microsoft
-365 connections with a shared review and filing queue. Provider credentials and
-consent are required; the local demo leaves live connections disabled.
+365 connections with a shared review and filing queue. Managers can enable
+[automatic sync and recovery](docs/mailboxes.md#automatic-sync-and-recovery)
+for an approved folder on a configured deployment. The local demo leaves live
+connections disabled.
 
 [Hosted forms](docs/forms.md) let clients send you their information and files from a
 link. In the demo agency, open **Tools → Forms**: a sample form is live with two

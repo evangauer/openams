@@ -150,6 +150,10 @@ export async function createLocalBackup(source, output) {
         snapshot.exec("DROP TABLE IF EXISTS ams_carrier_keys");
         snapshot.exec("DROP TABLE IF EXISTS ams_carrier_feed_keys");
         snapshot.exec("DROP TABLE IF EXISTS ams_access_keys");
+        // Restoring older consent must not start unattended mail import.
+        if (snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ams_mailbox'").get())
+          snapshot.exec(`UPDATE ams_mailbox SET value=json_set(value,'$.automation',NULL,'$.lease',NULL)
+            WHERE kind='connections'`);
       } finally {
         snapshot.close();
       }

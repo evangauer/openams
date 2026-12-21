@@ -84,7 +84,7 @@ async function fixture(t, provider = "gmail") {
           (await firebaseServices()).firestore,
           `mbworkflow_${randomUUID().replaceAll("-", "")}`,
         )
-      : new SqliteMailboxStore(repository);
+      : new SqliteMailboxStore(repository, owner.tenantId);
   const files = openFiles(join(directory, "files"));
   let now = new Date("2026-11-12T04:00:00Z");
   const members = async (tenant) =>
@@ -621,11 +621,13 @@ test(`${backend}: import failures are visible and retryable, dismissal is revers
   };
   await f.mailboxes.sync(member, f.connection.id);
   const error = (await f.list("error"))[0];
+  assert.deepEqual((await f.mailboxes.list(member)).attention, ["error"]);
   assert.equal(error.originalAvailable, false);
   await rejected(f.mailboxes.original(member, error.id), "not_found");
   f.client.original = download;
   const retried = await f.mailboxes.retry(member, error.id, error.revision);
   assert.equal(retried.status, "review");
+  assert.deepEqual((await f.mailboxes.list(member)).attention, []);
   const dismissed = await f.mailboxes.dismiss(
     member,
     retried.id,
@@ -846,4 +848,292 @@ test(`${backend}: changing the selected folder requires renewed sharing and reta
   assert.equal(saved.cursor, null);
   assert.equal(saved.pending, null);
   assert.equal((await f.list()).length, 3);
+});
+
+const workerFor = (f, overrides = {}) =>
+  new Mailboxes({ ...f.deps, scheduled: true, ...overrides });
+const admit = async (tenant) => assert.equal(tenant, owner.tenantId);
+async function scheduled(t, provider) {
+  const f = await fixture(t, provider);
+  const worker = workerFor(f);
+  const selected = await f.select();
+  const connection = await worker.schedule(
+    manager,
+    selected.id,
+    selected.revision,
+    true,
+  );
+  const inspect = async () => (await worker.list(member)).items[0];
+  const tick = async (minutes = 0) => {
+    f.advance(minutes * 60_000);
+    // Construct a fresh service for each pass to simulate restarting between checks.
+    await workerFor(f).runDue(admit);
+    return inspect();
+  };
+  return { ...f, worker, connection, inspect, tick };
+}
+
+for (const provider of ["gmail", "microsoft365"]) {
+  test(`${backend}/${provider}: automatic intake resumes the interrupted ID, respects throttle and keeps one original per message`, async (t) => {
+    const f = await scheduled(t, provider);
+    const original = f.client.original;
+    let failure = true;
+    f.client.original = async (id, selection) => {
+      assert.deepEqual(selection, { folderId: "Carriers", since });
+      if (id === "mail2" && failure)
+        throw new MailboxProviderError("mailbox_throttled", "Slow down", 180);
+      return original(id, selection);
+    };
+    await Promise.all([f.worker.runDue(admit), workerFor(f).runDue(admit)]);
+    const failed = await f.inspect();
+    assert.equal(failed.pendingCount, 3);
+    assert.equal(failed.automation.failures, 1);
+    assert.equal(failed.automation.dueAt, "2026-11-12T04:03:00.000Z");
+    assert.equal(failed.lastSyncedAt, null);
+    assert.deepEqual(f.calls.originals, ["mail1"]);
+    failure = false;
+    await f.tick(2);
+    assert.equal((await f.list()).length, 1);
+    const done = await f.tick(1);
+    assert.equal(done.automation.failures, 0);
+    assert.equal(done.pendingCount, 0);
+    assert.equal(done.lastSyncedAt, f.now().toISOString());
+    assert.equal(done.automation.dueAt, "2026-11-12T04:18:00.000Z");
+    assert.equal(f.calls.pages.length, 1);
+    assert.equal((await f.list()).length, 4);
+    assert.equal((await f.tick(14)).lastSyncedAt, done.lastSyncedAt);
+    assert.equal((await f.tick(1)).pendingCount, 1);
+    await f.tick(1);
+    assert.deepEqual(f.calls.originals, ["mail1", "mail2", "mail3", "mail4"]);
+    assert.equal((await f.list()).length, 4);
+    assert.ok(
+      (await f.worker.events(manager, done.id)).items.some(
+        (e) => e.action === "sync_recovered",
+      ),
+    );
+    assert.doesNotMatch(
+      JSON.stringify(done),
+      /refresh-token|providerMessageId|deltatoken|access-token/,
+    );
+  });
+  test(`${backend}/${provider}: one expired checkpoint rescan preserves decisions and does not widen the folder or loop`, async (t) => {
+    const f = await scheduled(t, provider);
+    await f.tick();
+    await f.tick(1);
+    const [first, second] = await f.list();
+    await f.worker.dismiss(
+      member,
+      first.id,
+      first.revision,
+      "Fictional duplicate",
+    );
+    await f.worker.file(member, second.id, f.filing(second));
+    let scans = 0;
+    f.client.page = async (selection, cursor) => {
+      assert.deepEqual(selection, { folderId: "Carriers", since });
+      if (cursor)
+        throw new MailboxProviderError("mailbox_sync_reset", "Expired");
+      scans++;
+      return {
+        messageIds: ["mail1", "mail2", "mail5"],
+        cursor: f.cursor,
+        more: scans === 2,
+      };
+    };
+    assert.equal((await f.tick(15)).automation.rescanning, true);
+    assert.equal((await f.tick(1)).automation.rescanning, false);
+    assert.equal((await f.list()).length, 3);
+    assert.equal((await f.list("filed")).length, 1);
+    assert.equal((await f.list("dismissed")).length, 1);
+    await f.tick(15);
+    await f.tick(1);
+    const paused = await f.tick(1);
+    assert.equal(paused.automation.dueAt, null);
+    assert.match(paused.automation.pauseReason, /restart sync/);
+    await f.tick(90);
+    assert.equal(scans, 2);
+    assert.equal(f.calls.originals.length, 5);
+  });
+}
+test(`${backend}: automation requires deployment opt-in, active manager consent and current folder revision`, async (t) => {
+  const f = await fixture(t);
+  const worker = workerFor(f);
+  const selected = await f.select();
+  const { id, revision } = selected;
+  const enable = (m, actor = manager, r = revision) =>
+    m.schedule(actor, id, r, true);
+  await rejected(enable(f.mailboxes), "mailbox_schedule_disabled");
+  await rejected(
+    enable(workerFor(f, { allowedSchedule: () => false })),
+    "mailbox_schedule_disabled",
+  );
+  for (const actor of [member, viewer])
+    await rejected(enable(worker, actor), "permission_denied");
+  await worker.runDue(admit);
+  assert.equal(f.calls.pages.length, 0);
+  const enabled = await enable(worker);
+  await rejected(enable(worker), "mailbox_changed");
+  await f.mailboxes.runDue(admit);
+  await worker.runDue(async () => {
+    throw new MailboxProviderError("mailbox_unavailable", "Disabled");
+  });
+  assert.equal(f.calls.pages.length, 0);
+  f.advance(300_000);
+  await workerFor(f, {
+    members: async (t) =>
+      (await f.deps.members(t)).filter((m) => m.id !== manager.userId),
+  }).runDue(admit);
+  const paused = (await worker.list(member)).items[0];
+  assert.equal(paused.automation.dueAt, null);
+  assert.match(paused.automation.pauseReason, /active manager/);
+  assert.equal(f.calls.pages.length, 0);
+  await rejected(
+    worker.schedule(owner, id, enabled.revision, false),
+    "mailbox_changed",
+  );
+  await enable(worker, owner, paused.revision);
+  const different = await worker.selectFolder(owner, id, {
+    folderId: "Other",
+    since,
+    shareWithAgency: true,
+    replaceSelection: true,
+  });
+  assert.equal(different.automation, null);
+  await enable(worker, manager, different.revision);
+  const reconnected = await f.connect();
+  assert.equal(reconnected.automation, null);
+  const on = await enable(worker, manager, reconnected.revision);
+  await worker.disconnect(manager, id, on.revision);
+  await worker.runDue(admit);
+  assert.equal(f.calls.pages.length, 0);
+});
+test(`${backend}: a manager can stop a leased import without admitting its next message`, async (t) => {
+  const f = await scheduled(t);
+  const start = Promise.withResolvers(),
+    resume = Promise.withResolvers();
+  const original = f.client.original;
+  f.client.original = async (id) => {
+    start.resolve();
+    await resume.promise;
+    return original(id);
+  };
+  const running = f.tick();
+  await start.promise;
+  const current = await f.inspect();
+  assert.equal(current.syncing, true);
+  await rejected(f.worker.sync(member, current.id), "mailbox_busy");
+  await f.worker.schedule(owner, current.id, current.revision, false);
+  resume.resolve();
+  await running;
+  assert.equal((await f.list()).length, 0);
+  assert.equal((await f.tick(20)).automation, null);
+  const manual = await f.worker.sync(member, current.id);
+  assert.equal(manual.imported, 3);
+  assert.equal(f.calls.pages.length, 1);
+});
+test(`${backend}: automatic retries back off and pause, reconnect errors stop immediately`, async (t) => {
+  const f = await scheduled(t);
+  let code = "mailbox_unavailable";
+  let attempts = 0;
+  f.client.page = async () => {
+    attempts++;
+    throw new MailboxProviderError(code, "Check access");
+  };
+  for (const delay of [1, 2, 4, 8]) {
+    const state = await f.tick();
+    assert.equal(
+      Date.parse(state.automation.dueAt) - f.now().getTime(),
+      delay * 60_000,
+    );
+    f.advance(delay * 60_000);
+  }
+  const stopped = await f.tick();
+  assert.equal(stopped.automation.dueAt, null);
+  await f.tick(30);
+  assert.equal(attempts, 5);
+  await f.worker.schedule(manager, stopped.id, stopped.revision, true);
+  code = "mailbox_reconnect_required";
+  const revoked = await f.tick();
+  assert.match(revoked.automation.pauseReason, /Reconnect/);
+  await f.tick(30);
+  assert.equal(attempts, 6);
+});
+test(`${backend}: expired worker leases resume without losing the saved position or repeating the page`, async (t) => {
+  const f = await scheduled(t);
+  const first = await f.tick();
+  assert.equal(first.pendingCount, 1);
+  const c = await f.store.get(owner.tenantId, "connections", first.id);
+  await f.store.commit(owner.tenantId, [
+    {
+      kind: "connections",
+      expectedRevision: c.revision,
+      value: {
+        ...c,
+        revision: c.revision + 1,
+        lease: {
+          id: randomUUID(),
+          until: new Date(f.now().getTime() + 120_000).toISOString(),
+        },
+      },
+    },
+  ]);
+  assert.equal((await f.tick(1)).pendingCount, 1);
+  const done = await f.tick(1);
+  assert.equal(done.pendingCount, 0);
+  assert.equal(done.syncing, false);
+  assert.equal(f.calls.pages.length, 1);
+  assert.equal((await f.list()).length, 4);
+});
+
+test(`${backend}: an interrupted original write retries safely before advancing the checkpoint`, async (t) => {
+  const f = await scheduled(t);
+  const put = f.files.put.bind(f.files);
+  let interrupted = true;
+  f.files.put = async (...args) => {
+    await put(...args);
+    if (interrupted) {
+      interrupted = false;
+      throw new Error("Fictional lost write response");
+    }
+  };
+  const partial = await f.tick();
+  assert.equal(partial.error.code, "mailbox_sync_failed");
+  assert.equal(partial.pendingCount, 4);
+  assert.equal((await f.list()).length, 0);
+  await f.tick(1);
+  await f.tick(1);
+  const items = await f.list();
+  assert.equal(items.length, 4);
+  assert.equal(f.calls.pages.length, 1);
+  const first = items.find((m) => m.subject.endsWith("mail1"));
+  assert.deepEqual(
+    await f.worker.original(member, first.id),
+    original("mail1"),
+  );
+});
+test(`${backend}: removal during an automatic download stops the original before storage`, async (t) => {
+  const f = await scheduled(t);
+  let writes = 0;
+  f.files.put = async () => {
+    writes++;
+  };
+  const read = f.client.original;
+  f.client.original = async (id) => {
+    f.deps.members = async () => [];
+    return read(id);
+  };
+  const worker = new Mailboxes({
+    ...f.deps,
+    scheduled: true,
+    members: (tenant) => f.deps.members(tenant),
+  });
+  await worker.runDue(admit);
+  assert.equal(writes, 0);
+  const current = await f.store.get(
+    owner.tenantId,
+    "connections",
+    f.connection.id,
+  );
+  assert.equal(current.automation.dueAt, null);
+  assert.equal(current.pending.ids.length, 4);
 });

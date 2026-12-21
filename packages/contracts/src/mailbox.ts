@@ -16,6 +16,16 @@ export interface AmsMailbox {
     consentAt: string;
   } | null;
   hasMore: boolean;
+  pendingCount: number;
+  automation: {
+    enabledBy: string;
+    enabledAt: string;
+    dueAt: string | null;
+    lastRunAt: string | null;
+    failures: number;
+    rescanning: boolean;
+    pauseReason: string | null;
+  } | null;
   syncing: boolean;
   lastAttemptAt: string | null;
   lastSyncedAt: string | null;
@@ -50,7 +60,8 @@ export interface AmsMailboxList {
   items: AmsMailbox[];
   nextCursor: string | null;
   providers: { provider: AmsMailboxProvider; configured: boolean }[];
-  syncMode: "manual";
+  attention: AmsMailboxMessageStatus[];
+  syncMode: "manual" | "scheduled";
 }
 export interface AmsMailboxFolderPage {
   folders: { id: string; name: string; hasChildren: boolean }[];

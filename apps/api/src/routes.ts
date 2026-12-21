@@ -83,6 +83,7 @@ export interface AmsRouterDependencies {
     admit?: (actor: AmsActor, write: boolean) => Promise<void>;
   };
   mailboxes?: {
+    scheduled?: boolean;
     store: MailboxStore;
     vault?: MailboxVault;
     oauth?: MailboxOAuth;
@@ -173,6 +174,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       router,
       new Mailboxes({
         ...deps.mailboxes,
+        allowedSchedule: (tenant) => !deps.demo?.info(tenant),
         repository: deps.repository(),
         files: deps.files,
         service,

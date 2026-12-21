@@ -45,6 +45,19 @@ export const MailboxConnectionSchema = z
       })
       .strict()
       .nullable(),
+    automation: z
+      .object({
+        enabledBy: AmsId,
+        enabledAt: at,
+        dueAt: at.nullable(),
+        lastRunAt: at.nullable(),
+        failures: z.number().int().min(0).max(5),
+        rescanning: z.boolean(),
+        pauseReason: z.string().max(500).nullable(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
     lease: z.object({ id: z.string().uuid(), until: at }).strict().nullable(),
     lastAttemptAt: at.nullable(),
     lastSyncedAt: at.nullable(),
@@ -119,6 +132,10 @@ export const MailboxEventSchema = z
       "folder_selected",
       "disconnected",
       "sync_reset",
+      "schedule_enabled",
+      "schedule_paused",
+      "rescan_started",
+      "sync_recovered",
       "message_filed",
       "message_dismissed",
       "message_retried",
@@ -160,7 +177,10 @@ export type MailboxPage = {
   cursor?: string;
   limit?: number;
 };
+export type MailboxJob = { tenant: string; id: string; revision: number };
 export interface MailboxStore {
+  /** Internal scheduler only. No caller supplies a tenant or connection ID. */
+  due(now: string): AsyncIterable<MailboxJob>;
   get<K extends Kind>(
     tenantId: string,
     kind: K,
@@ -318,7 +338,10 @@ function result<K extends Kind>(
 /** Shares the agency SQLite queue/file, so ordinary local backups retain mailbox state. */
 export class SqliteMailboxStore implements MailboxStore {
   private ready: Promise<void>;
-  constructor(private database: SqliteExclusive) {
+  constructor(
+    private database: SqliteExclusive,
+    private workerTenant = "local_agency",
+  ) {
     this.ready = database.exclusive((db) => {
       db.exec(`
       CREATE TABLE IF NOT EXISTS ams_mailbox(tenant TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,queue_key TEXT NOT NULL,connection_queue_key TEXT NOT NULL,PRIMARY KEY(tenant,kind,id));
@@ -329,6 +352,25 @@ export class SqliteMailboxStore implements MailboxStore {
   }
   private run<T>(work: (db: DatabaseSync) => T) {
     return this.ready.then(() => this.database.exclusive(work));
+  }
+  async *due(now: string) {
+    yield* await this.run((db) =>
+      db
+        .prepare(
+          `
+      SELECT id, json_extract(value,'$.revision') AS revision,
+        max(json_extract(value,'$.automation.dueAt'),coalesce(json_extract(value,'$.lease.until'),''),coalesce(json_extract(value,'$.nextAttemptAt'),'')) AS due
+      FROM ams_mailbox WHERE tenant=? AND kind='connections' AND due<=?
+      ORDER BY due,id LIMIT 20
+    `,
+        )
+        .all(this.workerTenant, now)
+        .map((row) => ({
+          tenant: this.workerTenant,
+          id: String(row.id),
+          revision: Number(row.revision),
+        })),
+    );
   }
   async get<K extends Kind>(
     tenant: string,
@@ -436,6 +478,35 @@ export class FirestoreMailboxStore implements MailboxStore {
       .doc(tenant)
       .collection(`mailbox_${kind}`);
   }
+  // The private work index carries no message contents, cursor or credentials.
+  // Recheck consent and revision on the actual tenant connection before any IO.
+  private jobs() {
+    return this.db.collection(this.root + "_mailbox_due");
+  }
+  async *due(now: string) {
+    const page = await this.jobs()
+      .where("dueAt", "<=", now)
+      .orderBy("dueAt")
+      .limit(20)
+      .get();
+    for (const doc of page.docs) {
+      const { tenant, id, revision } = doc.data();
+      identity(tenant, "connections", id);
+      if (doc.id !== digest([tenant, id])) continue;
+      // Move skipped and inaccessible entries behind other work. A connection
+      // commit supersedes this reservation, even if this worker crashes.
+      try {
+        await doc.ref.update(
+          { dueAt: new Date(Date.parse(now) + 300_000).toISOString() },
+          { lastUpdateTime: doc.updateTime },
+        );
+        yield { tenant, id, revision };
+      } catch (error) {
+        if (![5, 9].includes((error as { code?: number }).code ?? -1))
+          throw error;
+      }
+    }
+  }
   async get<K extends Kind>(
     tenant: string,
     kind: K,
@@ -493,12 +564,27 @@ export class FirestoreMailboxStore implements MailboxStore {
         throw conflict();
       for (const [i, change] of batch.entries())
         if (storedRevision(i) !== change.expectedRevision) throw conflict();
-      for (const [i, change] of batch.entries())
+      for (const [i, change] of batch.entries()) {
         tx.set(refs[i]!, {
           value: change.json,
           queueKey: change.queueKey,
           connectionQueueKey: change.connectionQueueKey,
         });
+        if (change.kind === "connections") {
+          const c = change.value as MailboxConnection;
+          const ref = this.jobs().doc(digest([tenant, c.id]));
+          if (c.automation?.dueAt) {
+            const dueAt = [
+              c.automation.dueAt,
+              c.lease?.until ?? "",
+              c.nextAttemptAt ?? "",
+            ]
+              .sort()
+              .at(-1)!;
+            tx.set(ref, { tenant, id: c.id, revision: c.revision, dueAt });
+          } else tx.delete(ref);
+        }
+      }
     });
   }
 }
