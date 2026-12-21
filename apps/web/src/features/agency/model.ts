@@ -20,6 +20,8 @@ export interface AgencySession {
   carrierFilesEnabled?: boolean;
   /** Carrier file keys that are refusing uploads (issuer lost access, or expired). */
   carrierKeysPaused?: number;
+  /** Change files among the latest receipts that no one has checked yet. */
+  carrierChangesWaiting?: number;
   /** This person can create and revoke access keys (docs/access-keys.md). */
   accessKeysEnabled?: boolean;
   mailboxReviewEnabled?: boolean;

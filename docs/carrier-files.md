@@ -352,6 +352,9 @@ sent by a direct sender.
 - The change file appears under **Policy changes → New change files** and in
   **Carrier files** as **Read from download**. The download's row shows how
   many changes were read and how many transactions were not.
+- A manager's home page says how many change files are waiting to be
+  checked, with a link to **Policy changes**. This counts every unchecked
+  change file among the latest 50 receipts, however it arrived.
 - **No policy changes on arrival.** A manager still runs the check and
   records each change after review. Transactions that were not read stay
   with the original for a person to handle.

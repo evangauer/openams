@@ -25,7 +25,7 @@ import {
   type ChangeFact,
 } from "@openams/contracts";
 import { fileHash } from "./files.js";
-import { AmsError } from "./repository.js";
+import { AmsError, digest } from "./repository.js";
 import type { AmsRouterDependencies } from "./routes.js";
 import {
   cursorFor,
@@ -77,6 +77,27 @@ export async function pausedCarrierKeys(
     [...(grant ? [grant] : []), ...feeds].map(pause),
   );
   return states.filter(Boolean).length;
+}
+/**
+ * Change files among the latest 50 receipts that no one has checked against
+ * the policies yet. The same window the Policy changes page lists.
+ */
+export async function waitingChangeFiles(
+  deps: AmsRouterDependencies,
+  tenant: string,
+) {
+  const store = deps.carrierFiles?.store;
+  if (!store) return 0;
+  const files = (await store.list(tenant, "~"))
+    .slice(0, 50)
+    .filter((file) => /\.changes\.csv$/i.test(file.name));
+  const repository = deps.repository();
+  const checks = await Promise.all(
+    files.map((file) =>
+      repository.get(tenant, "carrierchanges", "changes_" + digest(file.sha256)),
+    ),
+  );
+  return checks.filter((check) => !check).length;
 }
 const keyHash = (key: string) => fileHash(Buffer.from(key));
 const pathFor = (tenant: string, hash: string) =>

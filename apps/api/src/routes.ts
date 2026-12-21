@@ -1,6 +1,6 @@
 import { mountSubmissionRoutes } from "./submission-routes.js";
 import { mountApplicationTemplates } from "./application-templates.js";
-import { mountCarrierFiles, canManageFiles, downloadNumber, changeFile, pausedCarrierKeys } from "./carrier-files.js";
+import { mountCarrierFiles, canManageFiles, downloadNumber, changeFile, pausedCarrierKeys, waitingChangeFiles } from "./carrier-files.js";
 import { myCarrierWork } from "./carrier-work.js";
 import type { CarrierStore } from "./carrier-store.js";
 import type { AccessKeyStore } from "./access-key-store.js";
@@ -256,6 +256,9 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         carrierFilesEnabled: canManageFiles(deps, actor),
         carrierKeysPaused: canManageFiles(deps, actor)
           ? await pausedCarrierKeys(deps, actor.tenantId)
+          : 0,
+        carrierChangesWaiting: canManageFiles(deps, actor)
+          ? await waitingChangeFiles(deps, actor.tenantId)
           : 0,
         accessKeysEnabled: canManageKeys(deps, actor),
         mailboxReviewEnabled: Boolean(deps.mailboxes),

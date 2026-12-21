@@ -415,6 +415,12 @@ test("with reading on arrival turned on, an uploaded download is saved as a chan
   const reading = await call(`carrier-files/${original}/read`);
   assert.deepEqual(reading.body.arrival, download.reading);
 
+  // The manager's home counts the file as waiting. Staff are told nothing.
+  const waiting = async (headers = manager) =>
+    (await call("session", "GET", undefined, headers)).body.carrierChangesWaiting;
+  assert.equal(await waiting(), 1);
+  assert.equal(await waiting({ role: "member", tenant }), 0);
+
   // A resend adds nothing and keeps the first reading.
   await upload(sample);
   assert.deepEqual(await files(), [written, download]);
@@ -437,6 +443,8 @@ test("with reading on arrival turned on, an uploaded download is saved as a chan
     await f.repository.get(tenant, "policies", policy.id),
     policy,
   );
+  // Once checked, the file no longer counts as waiting.
+  assert.equal(await waiting(), 0);
 
   // A file that is not a download is receipted and left alone. One that
   // cannot be read keeps its receipt and says why.

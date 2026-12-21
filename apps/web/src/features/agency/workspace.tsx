@@ -1995,6 +1995,17 @@ function HomeView({
           <button onClick={() => navigate("documents")}>Open Documents</button>
         </div>
       )}
+      {!!session.carrierChangesWaiting && (
+        <div className="agency-alert" role="status">
+          {session.carrierChangesWaiting === 1
+            ? "1 carrier change file is waiting to be checked against the policies."
+            : `${session.carrierChangesWaiting} carrier change files are waiting to be checked against the policies.`}{" "}
+          No policy has changed.
+          <button onClick={() => navigate("documents/changes")}>
+            Open Policy changes
+          </button>
+        </div>
+      )}
       <MyServiceReviews book={book} session={session} navigate={navigate} />
       <MyBindingReviews book={book} session={session} navigate={navigate} />
       <MyMarketFollowUps book={book} session={session} navigate={navigate} />
