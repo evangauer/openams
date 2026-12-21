@@ -391,6 +391,7 @@ export function RequestConversation({
   onSaved,
   refresh,
   refreshError,
+  routeRenewal,
   attachmentDraft,
 }: {
   request: PortalRequest;
@@ -402,6 +403,7 @@ export function RequestConversation({
   /** Reloads the conversation in place. */
   refresh?: () => Promise<unknown>;
   refreshError?: string;
+  routeRenewal?: () => void;
   attachmentDraft?: AttachmentDraft;
 }) {
   const [body, setBody] = useState("");
@@ -530,6 +532,12 @@ export function RequestConversation({
         <div className="cp-request-meta">
           <Status status={request.status} team={team} />
           <span>#{request.id.slice(0, 8)}</span>
+          {team && routeRenewal && !data.portal?.readOnly && (
+            <button type="button" className="cp-text-button" disabled={busy || editing || !!files.length || !!body}
+              onClick={routeRenewal}>
+              Route to renewal
+            </button>
+          )}
         </div>
         {policy && (
           <p className="cp-request-policy">

@@ -180,6 +180,7 @@ const text = z.string().trim().min(1).max(2000);
 export interface AmsServiceDependencies {
   repository: AmsRepository;
   members: (tenantId: string) => Promise<AmsMember[]>;
+  portalEnabled?: (actor: AmsActor) => boolean;
   carrierWorkEnabled?: (tenantId: string) => boolean;
   changeFile?: (actor: AmsActor, sha256: string) => Promise<ChangeFile>;
   downloadNumber?: (
@@ -1189,6 +1190,7 @@ export class AmsService {
         by: actor.userId,
         at: now,
         canonicalAccount,
+        portalEnabled: this.deps.portalEnabled?.(actor) ?? false,
         members,
         sameAccount,
       };
@@ -2530,14 +2532,12 @@ export class AmsService {
         );
       } else if (
         command.action === "renewal.review" &&
-        original?.kind === "renewals"
+        (original?.kind === "renewals" || original?.kind === "policies")
       ) {
-        const renewal = original as AmsRecord<"renewals">;
-        const data = await reviewPremium(
-          servicing, save, renewal, parseAms(AmsPremiumReviewSchema, command.data),
-          reason(), createId,
+        await reviewPremium(
+          servicing, save, original as AmsRecord<"renewals"> | AmsRecord<"policies">,
+          parseAms(AmsPremiumReviewSchema, command.data), reason(), createId,
         );
-        await save("renewals", data, renewal);
       } else if (
         command.action === "renewal.market" &&
         original?.kind === "renewals"

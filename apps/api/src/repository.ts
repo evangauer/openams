@@ -7,6 +7,7 @@ import type {
   AmsList,
   AmsPage,
   AmsRecord,
+  PortalRequest,
 } from "@openams/contracts";
 
 export class AmsError extends Error {
@@ -25,6 +26,8 @@ export interface AmsReceipt {
 }
 export type AmsQuery = AmsList & { accountIds?: string[] };
 export interface AmsTransaction {
+  /** Read the same tenant's conversation in the transaction that records a staff handoff. */
+  portalRequest?(id: string): Promise<PortalRequest | null>;
   consumeFormPromotion?(attempt: string, submissionId: string): Promise<void>;
   accountEpoch(id: string): Promise<number>;
   advanceAccountEpoch(id: string): Promise<number>;

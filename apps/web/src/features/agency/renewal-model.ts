@@ -115,6 +115,9 @@ export function renewalCases(book: Book) {
     const closed = isRenewalClosed(d.stage);
     const dates = [d.followUpDate || d.expirationDate];
     const offers = new Map(d.premiumReview?.offers.map((o) => [o.policyId, o]));
+    const intakePolicies = new Set(
+      d.premiumReview?.intake?.map((i) => i.policyId),
+    );
     const placements = new Map(d.marketing?.map((m) => [m.policyId, m]));
     let quotes = 0,
       premium = 0;
@@ -165,6 +168,13 @@ export function renewalCases(book: Book) {
         );
       } else if (!policy?.data.premiumCents) {
         comparison = manual("The expiring premium is missing or zero.");
+      } else if (
+        intakePolicies.has(id) &&
+        d.premiumReview?.status !== "reviewed"
+      ) {
+        comparison = manual(
+          "Check the linked evidence and record the renewal terms.",
+        );
       } else if (comparedPolicy) {
         comparison = comparePremium(
           policy,

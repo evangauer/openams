@@ -245,6 +245,87 @@ async function fixture(t, provider = "gmail") {
 }
 
 for (const provider of ["gmail", "microsoft365"]) {
+  test(`${backend}/${provider}: only a filed message can start a renewal and resync preserves its task`, async (t) => {
+    const f = await fixture(t, provider);
+    await f.select();
+    await f.mailboxes.sync(member, f.connection.id);
+    const [mail] = await f.list();
+    const run = (input) =>
+      f.service.execute(member, { id: randomUUID(), ...input });
+    const draft = (
+      await run({
+        kind: "policies",
+        action: "create",
+        data: {
+          accountId: f.account.id,
+          number: "TEST-95",
+          premiumCents: 125000,
+          carrier: "Example Mutual",
+          line: "Equipment",
+          effectiveDate: "2026-01-01",
+          expirationDate: "2027-01-01",
+        },
+      })
+    ).records.find((r) => r.kind === "policies");
+    const policy = (
+      await run({
+        kind: "policies",
+        action: "policy.issue",
+        recordId: draft.id,
+        expectedVersion: draft.version,
+        reason: "Fixture issue",
+        data: { sourceReference: "Schedule" },
+      })
+    ).records.find((r) => r.kind === "policies");
+    const route = ({ id, version }) =>
+      run({
+        kind: "policies",
+        action: "renewal.review",
+        recordId: policy.id,
+        expectedVersion: policy.version,
+        reason: "Review the proposed schedule",
+        data: {
+          type: "intake",
+          source: { kind: "mail", id, version },
+          ownerId: manager.userId,
+          dueDate: "2026-12-01",
+          nextAction: "Check schedule",
+          policyId: policy.id,
+          policyVersion: policy.version,
+        },
+      });
+    await rejected(route({ id: mail.id, version: "unfiled" }), "not_found");
+    const filed = await f.mailboxes.file(
+      member,
+      mail.id,
+      f.filing(mail, { direction: "inbound" }),
+    );
+    const email = await f.repository.get(
+      owner.tenantId,
+      "correspondence",
+      filed.correspondenceId,
+    );
+    const result = await route(email);
+    const renewal = result.records.find((r) => r.kind === "renewals");
+    const task = result.records.find((r) => r.kind === "tasks");
+    assert.equal(renewal.data.premiumReview.intake[0].source.id, email.id);
+    assert.equal(task.data.ownerId, manager.userId);
+    assert.equal(email.data.documentIds.length, 2);
+    await f.mailboxes.sync(member, f.connection.id);
+    assert.equal((await f.mailboxes.sync(member, f.connection.id)).imported, 0);
+    for (const record of [renewal, task, email]) {
+      const { items } = await f.repository.list(
+        owner.tenantId,
+        record.kind,
+        AmsListSchema.parse({}),
+      );
+      assert.deepEqual(
+        items.map((r) => r.version),
+        [record.version],
+      );
+    }
+  });
+
   test(`${backend}/${provider}: consent, bounded sync, restart, review, original and filing form one durable workflow`, async (t) => {
     const f = await fixture(t, provider);
     assert.equal(f.connection.state, "choose_folder");

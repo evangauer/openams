@@ -34,6 +34,10 @@ The history records connection, folder selection and review decisions. Uncertain
 filings retain a stable command ID so the original reviewer can retry safely.
 Identical originals cannot silently be filed to different accounts.
 
+After filing, administrators, managers and members can choose **Route to
+renewal** to [assign a review](renewal-handoffs.md#start-from-incoming-work).
+Sync alone never creates a renewal or assigns a task.
+
 ## Deployment settings
 
 Set these **server-only** environment variables on the API process. Never commit

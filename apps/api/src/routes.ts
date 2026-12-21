@@ -149,9 +149,16 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
     };
   const carrierWorkEnabled = (tenant: string) =>
     Boolean(deps.carrierFiles && !deps.demo?.info(tenant));
+  const portalEnabled = (actor: AmsActor) =>
+    Boolean(
+      deps.portal &&
+      (!deps.portal.hosted || deps.portal.hosted.enabled(actor.tenantId)) &&
+      ["admin", "manager", "member"].includes(actor.role),
+    );
   const service = () =>
     new AmsService({
       carrierWorkEnabled,
+      portalEnabled,
       changeFile: (actor, sha256) => changeFile(deps, actor, sha256),
       downloadNumber: (actor, input) => downloadNumber(deps, actor, input),
       repository: deps.repository(),
@@ -233,11 +240,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       ]);
       response.json({
         actor,
-        portalEnabled: Boolean(
-          deps.portal &&
-          (!deps.portal.hosted || deps.portal.hosted.enabled(actor.tenantId)) &&
-          ["admin", "manager", "member"].includes(actor.role),
-        ),
+        portalEnabled: portalEnabled(actor),
         ...(sessionSecondsLeft === undefined ? {} : { sessionSecondsLeft }),
         members,
         workspaceName: setup?.data.name ?? workspaceName,

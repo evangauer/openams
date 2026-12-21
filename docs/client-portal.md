@@ -104,6 +104,10 @@ The gateway integration test runs with `npm test`, or directly with
 8. In the workspace, open Client portal → **Self-service**. Turn the certificate or the
    ID cards off and reload the client view: the client is offered a request instead.
 
+For a renewal, staff can [route a request to an expiring policy](renewal-handoffs.md#start-from-incoming-work)
+and assign an internal review. The portal conversation keeps its own owner and
+status. Routing does not send a client update.
+
 ## What clients can do on their own
 
 Both are the agency's standing choice per record, made under **Self-service**, and both

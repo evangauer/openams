@@ -170,6 +170,12 @@ export class SqliteAmsRepository implements AmsRepository {
               .get(tenant, id)?.epoch ?? 0,
           );
         const result = await action({
+          portalRequest: async (id) => {
+            const row = this.db
+              .prepare("SELECT value FROM ams_portal WHERE tenant=? AND bucket='requests' AND id=?")
+              .get(tenant, id);
+            return row ? JSON.parse(String(row.value)) : null;
+          },
           accountEpoch: async (id) => epoch(id),
           advanceAccountEpoch: async (id) => {
             const next = epoch(id) + 1;

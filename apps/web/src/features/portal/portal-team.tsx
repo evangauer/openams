@@ -26,12 +26,14 @@ type Section = keyof typeof sections;
 
 export function PortalTeam({
   route,
+  requestId,
   navigate,
   hosted,
   role,
 }: {
   /** The part of the address after "portal/", for example "documents". */
   route: string;
+  requestId?: string;
   navigate: (view: string) => void;
   hosted: boolean;
   role: string;
@@ -47,7 +49,7 @@ export function PortalTeam({
   const [loadedKey, setLoadedKey] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [selected, setSelected] = useState<PortalRequest | null>(null);
+  const [selected, setSelected] = useState<Pick<PortalRequest, "id"> | null>(requestId ? { id: requestId } : null);
   const [detail, setDetail] = useState<PortalStaffPage | null>(null);
   const selectedId = selected?.id;
   const loadSequence = useRef(0);
@@ -184,7 +186,7 @@ export function PortalTeam({
             </button>
           </div>
         )}
-        {loadedKey !== pageKey && !error && (
+        {!selected && loadedKey !== pageKey && !error && (
           <p role="status">Opening the client portal…</p>
         )}
         <div hidden={loadedKey !== pageKey}>
@@ -245,8 +247,10 @@ export function PortalTeam({
           refresh={refresh}
           refreshError={error}
           team
-          onClose={() => setSelected(null)}
+          routeRenewal={() => navigate("renewals/intake/portal/" + selected.id)}
+          onClose={() => requestId ? navigate("portal") : setSelected(null)}
           onSaved={async () => {
+            if (requestId) return navigate("portal");
             setSelected(null);
             setNotice("Your update has been saved.");
           }}

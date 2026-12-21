@@ -46,6 +46,11 @@
   align-items: start;
   gap: 20px;
 }
+@media (min-width: 1101px) {
+  .rm-layout.rm-intake {
+    grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr);
+  }
+}
 .rm-stack,
 .rm-panel,
 .rm-review {

@@ -64,11 +64,13 @@ export function MailboxInbox({
   session,
   book,
   refreshBook,
+  routeRenewal,
   openAccount,
 }: {
   session: AgencySession;
   book: Book;
-  refreshBook: () => void;
+  refreshBook: (id: string | null) => void;
+  routeRenewal?: (id: string) => void;
   openAccount: (id: string) => void;
 }) {
   const [connections, setConnections] = useState<AmsMailboxList | null>(null);
@@ -548,10 +550,11 @@ export function MailboxInbox({
           book={book}
           close={() => setSelected(null)}
           openAccount={openAccount}
+          routeRenewal={routeRenewal}
           changed={(value) => {
             setSelected(value);
             reload();
-            if (value.status === "filed") refreshBook();
+            if (value.status === "filed") refreshBook(value.correspondenceId);
           }}
         />
       )}
@@ -861,7 +864,9 @@ function MessageReview({
   close,
   changed,
   openAccount,
+  routeRenewal,
 }: {
+  routeRenewal?: (id: string) => void;
   message: AmsIncomingMessage;
   mailbox?: AmsMailbox;
   book: Book;
@@ -1148,6 +1153,11 @@ function MessageReview({
           <div className="mailbox-filed">
             <Check size={18} />
             <span>Filed as shared account correspondence.</span>
+            {routeRenewal && message.correspondenceId && (
+              <button className="agency-button" onClick={() => routeRenewal(message.correspondenceId!)}>
+                Route to renewal
+              </button>
+            )}
             {message.accountId && (
               <button
                 className="agency-button"

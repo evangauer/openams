@@ -7,6 +7,7 @@ import { sameAccount } from "./account-identity-model";
 import { dateLabel, human, money, type AmsRecord } from "./model";
 import type { OpportunityProps } from "./opportunities";
 import type { Case, Line } from "./renewal-model";
+import { LinkedRequest } from "./renewal-intake";
 import { increaseThreshold } from "./premium-comparison";
 
 const actions = {
@@ -16,7 +17,7 @@ const actions = {
   wait: "Request information",
   resolve: "Record decision",
 };
-type Mode = PremiumReviewInput["type"];
+type Mode = Exclude<PremiumReviewInput["type"], "intake">;
 
 export function PremiumHandoff({
   current,
@@ -67,6 +68,12 @@ export function PremiumHandoff({
       sameAccount(book, m.data.accountId, account.id) &&
       (!m.data.policyId || m.data.policyId === policy.id),
   );
+  const intake =
+    review?.intake?.filter(
+      (i) =>
+        i.policyId === policy.id &&
+        (i.source.kind === "mail" || session.portalEnabled),
+    ) ?? [];
   const premium = offer
     ? offer.premiumCents
     : comparedPolicy?.data.premiumCents;
@@ -135,8 +142,9 @@ export function PremiumHandoff({
         </div>
       ) : (
         <p>
-          Record the renewal offer, including any missing terms, to start a team
-          review.
+          {intake.length
+            ? "No renewal offer recorded for this term."
+            : "Record the renewal offer, including any missing terms, to start a team review."}
         </p>
       )}
       {review && (
@@ -169,7 +177,10 @@ export function PremiumHandoff({
                 <p key={i}>
                   <strong>
                     {e.type === "duplicate" ? "Repeat receipt" : human(e.type)}{" "}
-                    · {owner(e.by)} → {owner(e.ownerId)}
+                    {e.source?.kind === "portal" &&
+                      `· Portal revision ${e.source.version} `}
+                    {e.source?.kind === "mail" && "· Filed email "}·{" "}
+                    {owner(e.by)} → {owner(e.ownerId)}
                   </strong>
                   <br />
                   {new Date(e.at).toLocaleString()} · {e.reason}
@@ -182,6 +193,58 @@ export function PremiumHandoff({
             )}
           </details>
         </>
+      )}
+      {!!intake.length && (
+        <div className="rm-stack">
+          <strong>Linked evidence</strong>
+          {intake.map((link) => {
+            const { source } = link;
+            if (source.kind === "portal")
+              return (
+                <LinkedRequest
+                  key={source.id}
+                  link={link}
+                  navigate={props.navigate}
+                  closed={current.closed}
+                  files={files}
+                  open={open}
+                />
+              );
+            const mail = messages.find((m) => m.id === source.id);
+            return mail ? (
+              <div className="rm-review" key={source.id}>
+                <button className="op-link" onClick={() => open(mail)}>
+                  {mail.data.subject}
+                </button>
+                <small>
+                  Filed email ·{" "}
+                  {dateLabel(mail.data.messageAt || mail.createdAt)} ·{" "}
+                  {mail.data.attachmentCount}{" "}
+                  {mail.data.attachmentCount === 1
+                    ? "attachment"
+                    : "attachments"}
+                </small>
+                {files
+                  .filter(
+                    (f) =>
+                      mail.data.documentIds.includes(f.id) &&
+                      f.id !== mail.data.originalDocumentId,
+                  )
+                  .map((f) => (
+                    <button
+                      className="op-link"
+                      key={f.id}
+                      onClick={() => open(f)}
+                    >
+                      {f.data.name} · Revision {f.revision}
+                    </button>
+                  ))}
+              </div>
+            ) : (
+              <p key={source.id}>Filed email unavailable.</p>
+            );
+          })}
+        </div>
       )}
       <details className="rm-disclosure">
         <summary>
@@ -441,7 +504,7 @@ export function PremiumHandoff({
             )}
             <p>
               {mode === "resolve"
-                ? "Complete this review task for all recorded offers. The renewal stays open."
+                ? "Complete the review for all linked evidence and offers. The renewal stays open."
                 : "One shared follow-up for this renewal. No message will be sent."}
             </p>
             <div className="rm-actions">

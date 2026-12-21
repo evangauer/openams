@@ -160,6 +160,8 @@ export class FirestoreAmsRepository implements AmsRepository {
     const tenant = this.tenant(tenantId);
     return {
       tenantId,
+      portalRequest: (id: string) =>
+        this.db.collection("portal_agencies").doc(tenantId).collection("requests").doc(id),
       promotion: (id: string) => this.db.collection("form_promotions").doc(id),
       revision: (key: string) => tenant.collection("revisions").doc(key),
       receipt: (id: string) =>
@@ -364,6 +366,11 @@ class BufferedAttempt {
   }
   api(): AmsTransaction {
     return {
+      portalRequest: async (id) => {
+        if (!SAFE_ID.test(id) || RESERVED_ID.test(id)) return null;
+        const doc = await this.read(this.refs.portalRequest(id));
+        return doc.exists ? JSON.parse(String(doc.get("value"))) : null;
+      },
       consumeFormPromotion: async (attempt, submissionId) => {
         const ref = this.refs.promotion(attempt);
         const entry = await this.read(ref);

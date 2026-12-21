@@ -1083,7 +1083,24 @@ const reviewAssignment = z.object({
   dueDate: AmsDate,
   nextAction: AmsText,
 }).strict();
+const intakeSource = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("mail"), id: AmsId, version: AmsText }).strict(),
+  z.object({ kind: z.literal("portal"), id: AmsId, version: z.number().int().positive() }).strict(),
+]);
+export type RenewalIntakeSource = z.infer<typeof intakeSource>;
+const intakeLink = z.object({
+  source: intakeSource,
+  policyId: AmsId,
+  clientMessageId: AmsId.optional(),
+}).strict();
+export type RenewalIntakeLink = z.infer<typeof intakeLink>;
 export const AmsPremiumReviewSchema = z.discriminatedUnion("type", [
+  reviewAssignment.extend({
+    type: z.literal("intake"),
+    source: intakeSource,
+    policyId: AmsId,
+    policyVersion: AmsText,
+  }),
   reviewAssignment.extend({ type: z.literal("receive"), offer: renewalOffer }),
   reviewAssignment.extend({ type: z.literal("assign") }),
   z.object({ type: z.literal("accept") }).strict(),
@@ -1094,9 +1111,11 @@ export type PremiumReviewInput = z.infer<typeof AmsPremiumReviewSchema>;
 const premiumReview = z.object({
   taskId: AmsId,
   status: z.enum(["assigned", "accepted", "waiting", "reviewed"]),
-  offers: z.array(renewalOffer).min(1).max(100),
+  offers: z.array(renewalOffer).max(100),
+  intake: z.array(intakeLink).max(100).optional(),
   history: z.array(z.object({
-    type: z.enum(["receive", "duplicate", "assign", "accept", "wait", "resolve"]),
+    type: z.enum(["intake", "receive", "duplicate", "assign", "accept", "wait", "resolve"]),
+    source: intakeSource.optional(),
     at: z.string().datetime(),
     by: AmsId,
     ownerId: AmsId,

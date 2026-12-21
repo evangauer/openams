@@ -184,6 +184,9 @@ const CarrierChanges = dynamic(() =>
 const DownloadReconciliation = dynamic(() =>
   import("./download-reconciliation").then((m) => m.DownloadReconciliation),
 );
+const RenewalIntake = dynamic(() =>
+  import("./renewal-intake").then((m) => m.RenewalIntake),
+);
 const RenewalMarketing = dynamic(() =>
   import("./renewal-marketing").then((m) => m.RenewalMarketing),
 );
@@ -551,7 +554,7 @@ export function AgencyWorkspace({
   const demoFlight = useRef(false);
   const controller = useRef<AbortController | null>(null);
   const portalView = view === "portal";
-  const refresh = useCallback(() => {
+  const refresh = useCallback((onLoaded?: (book: Book) => void) => {
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
@@ -567,6 +570,7 @@ export function AgencyWorkspace({
         setBookReady(!portalView);
         setLogin(false);
         setError("");
+        onLoaded?.(nextBook);
       })
       .catch((failure: unknown) => {
         if (abort.signal.aborted) return;
@@ -1271,6 +1275,9 @@ export function AgencyWorkspace({
                 target={accountTab}
                 file={termId}
               />
+            ) : view === "renewals" && accountId === "intake" ? (
+              <RenewalIntake key={routePath} kind={accountTab} id={termId}
+                session={session} book={book} open={openRecord} saved={saved} navigate={navigate} />
             ) : view === "renewals" && accountId === "marketing" ? (
               <RenewalMarketing
                 key={routePath}
@@ -1301,7 +1308,12 @@ export function AgencyWorkspace({
               <MailboxInbox
                 session={session}
                 book={book}
-                refreshBook={() => void refresh()}
+                refreshBook={(id) => void refresh(next => {
+                  const filed = next?.correspondence?.find(r => r.id === id);
+                  if (filed && getHash().startsWith("#inbox")) openRecord(filed);
+                })}
+                routeRenewal={session.writableKinds.includes("renewals")
+                  ? id => navigate("renewals/intake/mail/" + id) : undefined}
                 openAccount={(id) => navigate(`accounts/${id}`)}
               />
             ) : view === "reports" ? (
@@ -1324,7 +1336,8 @@ export function AgencyWorkspace({
               />
             ) : view === "portal" && session.portalEnabled ? (
               <PortalTeam
-                key={[session.actor.tenantId, session.actor.userId, accountId].join("/")}
+                key={[session.actor.tenantId, session.actor.userId, routePath].join("/")}
+                requestId={accountId === "inbox" ? accountTab : undefined}
                 role={session.actor.role}
                 route={accountId || ""}
                 navigate={navigate}
@@ -2647,6 +2660,12 @@ function RecordDetail({
             saved={saved}
           />
         )}
+        {record.kind === "correspondence" && !archivedAccount && !record.archivedAt &&
+          session.writableKinds.includes("renewals") && (
+            <button className="agency-button" onClick={() => navigate("renewals/intake/mail/" + record.id)}>
+              Route to renewal
+            </button>
+          )}
         {record.kind === "correspondence" && (
           <CorrespondenceDetail
             record={record as AmsRecord<"correspondence">}
