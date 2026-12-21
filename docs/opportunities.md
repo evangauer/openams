@@ -182,6 +182,10 @@ the reason for the decision.
 - **Won** links an issued policy term on this account for an opportunity that
   never used **Proposal to bind**. For a tracked choice, record the win through
   issued term review. Record issuance separately in **Policy terms**.
+- **Lost** asks for the main reason (price, coverage or terms, stayed with the current
+  agent or carrier, service or relationship, no market would quote, client stopped
+  responding, timing, agency chose not to pursue, or other) and for what happened in
+  your own words. The pipeline report counts losses by that reason.
 - **Lost** can create one producer task with a reminder on its due date. Confirm the
   next expiration and choose a lead time (90 days by default). If the review window
   has started, the task is due today in the agency calendar. For an unknown expiration,
@@ -198,6 +202,46 @@ Choose a revision under **Saved history** to review how the opportunity changed.
 The pipeline's win rate is wins divided by wins plus losses for the selected account,
 search, year and producer. Open opportunities and carrier declines are excluded.
 New business does not affect renewal retention.
+
+## Report on results by period
+
+Open **Reports → Pipeline report**, or choose **Report by period** on the pipeline.
+Everyone who can see opportunities can open it. It covers new business. Renewal
+placements are in **Reports → Renewal operations**.
+
+1. Choose a period (last 12 months, this or last month, quarter or year) or enter
+   your own dates. Both end dates count. An opportunity belongs to the period in which
+   its outcome was recorded, on the agency's calendar. Choose a producer to see one
+   person's results.
+2. Read the totals. **Hit ratio** is wins divided by wins plus losses. **Quoted hit
+   ratio** counts only opportunities that still had a quote when they closed.
+   **Received** counts opportunities started in the period and shows where they stand
+   today. **Won** shows the base premium now on the issued terms, excluding taxes and fees.
+3. Compare results by loss reason, producer, source and line. Choose a row to list its
+   opportunities. Sources and lines are grouped by their spelling without regard to
+   capitals, so keep them consistent. **By carrier** counts the markets on those
+   opportunities as last recorded: approached, quoted, declined, and bound for the
+   carrier on each win's issued term.
+4. Open any opportunity from **Closed opportunities**, or choose **Export CSV** for the
+   rows shown.
+
+**Lost business coming up for renewal** lists every lost opportunity by its next
+expiration over the coming twelve months, whenever it was lost. The dates chosen
+above do not limit it. Choose a month to answer what was lost that expires then.
+
+- **Confirmed** is the next expiration recorded with the loss, when it is still ahead.
+- **From the opportunity** is the expiration on the opportunity, still ahead.
+- **Estimated** is a past expiration moved forward a year at a time. It assumes an
+  annual term. Check the date with the client before relying on it.
+- **Do not contact** is shown on the row so the account is not approached by mistake.
+- A loss with a later attempt is left out, because the newer opportunity carries the
+  account forward. A loss with no expiration recorded is counted in the note above the
+  list and left out of it.
+
+A loss recorded before reasons were added, or through an access key that named none,
+shows as **No reason chosen**. A win whose issued term is archived or unavailable is
+counted without its premium, and the total says so. The report reads the records loaded
+in this tab; refresh if someone else has been working. Nothing is sent to anyone.
 
 ## Service an issued policy
 

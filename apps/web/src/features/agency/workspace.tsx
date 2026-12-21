@@ -192,6 +192,9 @@ const MigrationReport = dynamic(() =>
 const AgencyBillReport = dynamic(() =>
   import("./agency-bill-report").then((m) => m.AgencyBillReport),
 );
+const PipelineReport = dynamic(() =>
+  import("./pipeline-report").then((m) => m.PipelineReport),
+);
 const RenewalReport = dynamic(() =>
   import("./renewal-report").then((m) => m.RenewalReport),
 );
@@ -1333,6 +1336,8 @@ export function AgencyWorkspace({
               <AgencyBillReport book={book} session={session} navigate={navigate} openRecord={openRecord} />
             ) : view === "reports" && accountId === "renewals" && canViewRenewalReport(session) ? (
               <RenewalReport book={book} session={session} navigate={navigate} />
+            ) : view === "reports" && accountId === "pipeline" && book.opportunities ? (
+              <PipelineReport book={book} session={session} navigate={navigate} />
             ) : view === "reports" ? (
               <Reports book={book} session={session} navigate={navigate} />
             ) : view === "audit" ? (
@@ -3073,6 +3078,11 @@ function Reports({
           {book.journals && amsCanRead(session.actor.role, "journals") && (
             <button className="agency-button" onClick={() => navigate("reports/agency-bill")}>
               Agency-bill reconciliation <ArrowRight size={16} />
+            </button>
+          )}
+          {book.opportunities && (
+            <button className="agency-button" onClick={() => navigate("reports/pipeline")}>
+              Pipeline report <ArrowRight size={16} />
             </button>
           )}
           {canViewRenewalReport(session) && (

@@ -113,6 +113,9 @@ request and written confirmation through review of the issued policy.
 [Post-bind servicing](docs/opportunities.md#service-an-issued-policy) connects
 the issued term to delivery, outstanding requirements, endorsement requests and
 renewal preparation. **My day** shows each person their due reviews.
+The [pipeline report](docs/opportunities.md#report-on-results-by-period) gives the
+hit ratio for any period, wins and losses by producer, source, line, loss reason
+and carrier, and lost business by the month it next expires.
 In the fictional demo, open **Tools → Opportunities → Taproom expansion →
 Prepare submission** to try it. Nothing is sent automatically.
 

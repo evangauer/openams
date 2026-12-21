@@ -31,6 +31,7 @@ const READ_TOOLS = [
   "describe_kind",
   "list_records",
   "get_record",
+  "pipeline_report",
   "validate_import",
 ];
 const WRITE_TOOLS = [
@@ -613,6 +614,42 @@ test("tools read and change records as the key's creator, within the key's scope
   const [outcome] = lost.value.records.filter((record) => record.id === deal.id);
   assert.equal(outcome.data.stage, "lost");
   assert.equal(outcome.data.outcomeReason, "Stayed with the current carrier on price");
+  // A caller that names no loss reason still closes the opportunity. The report shows the gap.
+  assert.equal(outcome.data.lossReason, null);
+  const second = (await call(writer, "create_record", { kind: "opportunities", data: { ...opportunity, title: "Cyber", line: "Cyber", source: "Referral" } })).value.records[0];
+  const priced = await call(writer, "record_action", {
+    action: "opportunity.close",
+    kind: "opportunities",
+    id: second.id,
+    expectedVersion: second.version,
+    data: { stage: "lost", followUp: { mode: "expiration", nextExpiration: new Date(Date.parse(me.today) + 200 * 86400000).toISOString().slice(0, 10), leadDays: 60 }, lossReason: "price" },
+    reason: "Incumbent renewal came in lower",
+  });
+  assert.equal(priced.refused, false, priced.text);
+  // The same figures as the workspace report, for the agency's own calendar.
+  const report = (await call(reader, "pipeline_report", { period: "this_month" })).value;
+  assert.equal(report.timeZone, "America/Chicago");
+  assert.equal(report.from, me.today.slice(0, 8) + "01");
+  assert.deepEqual(report.received, { total: 2, open: 0, won: 0, lost: 2 });
+  assert.deepEqual([report.won, report.lost, report.hitRatio, report.wonPremiumCents], [0, 2, 0, 0]);
+  assert.deepEqual(
+    report.byLossReason.map((g) => [g.key, g.label, g.lost]).sort(),
+    [["", "No reason chosen", 1], ["price", "Price", 1]],
+  );
+  assert.deepEqual(report.byProducer, [{ key: "lead", label: "Test Manager", won: 0, lost: 2, wonPremiumCents: 0 }]);
+  assert.deepEqual(report.bySource.map((g) => g.label).sort(), ["No source recorded", "Referral"]);
+  assert.deepEqual(report.outcomes.map((o) => o.id).sort(), [deal.id, second.id].sort());
+  assert.equal(report.outcomesOmitted, 0);
+  // The loss with a confirmed expiration is coming up. The other has no date to go by.
+  assert.deepEqual(report.expiring.rows.map((e) => [e.id, e.basis, e.doNotContact]), [[second.id, "confirmed", false]]);
+  assert.equal(report.expiring.undated, 1);
+  assert.equal((await call(reader, "pipeline_report", { from: "2020-01-01", to: "2020-12-31" })).value.lost, 0);
+  assert.equal((await call(reader, "pipeline_report", { period: "this_year", producerId: "staff" })).value.lost, 0);
+  for (const args of [{}, { from: me.today }, { period: "this_month", to: me.today }, { from: "2027-02-01", to: "2027-01-01" }]) {
+    const refused = await call(reader, "pipeline_report", args);
+    assert.equal(refused.refused, true);
+    assert.match(refused.text, /\(invalid_period\)$/);
+  }
   const policy = await call(writer, "create_record", {
     kind: "policies",
     data: { accountId: account.id, number: "GL-TEST-1", line: "General liability", carrier: "Example Carrier", premiumCents: 100000, effectiveDate: "2027-01-01", expirationDate: "2028-01-01" },

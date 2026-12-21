@@ -65,6 +65,11 @@
   color: var(--color-ink);
   margin-left: 5px;
 }
+.op-scope .op-report {
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .op-filters {
   padding-block: 14px;
 }

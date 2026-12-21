@@ -16,6 +16,7 @@ export * from "./carrier-work.js";
 import { carrierWork } from "./carrier-work.js";
 export * from "./carrier-changes.js";
 export * from "./al3-layout.js";
+export * from "./pipeline-report.js";
 import { carrierBatch } from "./carrier-changes.js";
 
 export const AMS_SCHEMA_VERSION = 1;
@@ -397,6 +398,22 @@ export const AMS_OPEN_OPPORTUNITY_STAGES = [
   "quoted",
   "presented",
 ] as const;
+/** Why new business was lost, for reporting. The written reason stays on the record. */
+export const AMS_LOSS_REASONS = {
+  price: "Price",
+  coverage: "Coverage or terms",
+  incumbent: "Stayed with current agent or carrier",
+  service: "Service or relationship",
+  no_market: "No market would quote",
+  no_response: "Client stopped responding",
+  timing: "Timing",
+  not_pursued: "Agency chose not to pursue",
+  other: "Other",
+} as const;
+export const AmsLossReasonSchema = z.enum(
+  Object.keys(AMS_LOSS_REASONS) as [AmsLossReason, ...AmsLossReason[]],
+);
+export type AmsLossReason = keyof typeof AMS_LOSS_REASONS;
 export const AmsOpportunityFollowUpSchema = z.discriminatedUnion("mode", [
   z
     .object({
@@ -1012,6 +1029,7 @@ export const AmsOpportunitySchema = z
     markets: z.array(AmsMarketSubmissionSchema).max(30).default([]),
     policyId: reference,
     outcomeReason: z.string().trim().max(2000).default(""),
+    lossReason: AmsLossReasonSchema.nullable().default(null),
     closedAt: z.string().datetime().nullable().default(null),
     followUpTaskId: reference,
     followUp: AmsOpportunityFollowUpSchema.nullable().default(null),

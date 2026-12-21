@@ -299,6 +299,15 @@ export function Opportunities(
                   : "—"}
               </strong>
             </span>
+            {!accountId && (
+              <button
+                type="button"
+                className="op-report"
+                onClick={() => navigate("reports/pipeline")}
+              >
+                Report by period
+              </button>
+            )}
           </div>
           <div className="op-filters">
             <label>

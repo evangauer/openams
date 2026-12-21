@@ -233,11 +233,12 @@ it from `.mcp.json`; keep the key in an environment variable rather than in the 
 | `describe_kind` | Read | The fields of one record type as JSON Schema. |
 | `list_records` | Read | Records of one type, a page at a time, filtered by text, account, status or owner. |
 | `get_record` | Read | One record, with the version needed to change it. |
+| `pipeline_report` | Read | New-business results for a period, as in **Reports → Pipeline report**: hit ratio, wins and losses by producer, source, line, loss reason and carrier, and lost business by next expiration. |
 | `validate_import` | Read | A dry run of up to 250 rows: which are ready, already exist or have errors. Saves nothing. |
 | `apply_import` | Write | Imports exactly the rows the dry run checked. Rows already imported are kept. |
 | `create_record` | Write | Creates one account, contact, exposure, policy (as a draft), opportunity, task or note. |
 | `update_record` | Write | Changes fields of one of those records. Needs the record's current version, so it never overwrites someone else's change. |
-| `record_action` | Write | Completes or reopens a task, records an opportunity as won or lost, or archives or restores a record. |
+| `record_action` | Write | Completes or reopens a task, records an opportunity as won or lost (a loss can name its main reason), or archives or restores a record. |
 
 The tools run the same code as the workspace, with the same role checks and the same
 rules. A tool that is refused says why in words the assistant can pass on. Write tools

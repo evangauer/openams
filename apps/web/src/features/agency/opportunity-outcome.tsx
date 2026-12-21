@@ -3,6 +3,7 @@
 import { servicingPath } from "./servicing-model";
 import { useState } from "react";
 import {
+  AMS_LOSS_REASONS,
   AmsOpportunityFollowUpSchema,
   amsCanWrite,
   opportunityDueDate,
@@ -106,6 +107,19 @@ export function OutcomeFields({ record, book, session, today, task }: Props) {
       )}
       {stage === "lost" && (
         <>
+          {!task && (
+            <label className="agency-field agency-span">
+              <span>Main reason for the loss</span>
+              <select required name="lossReason" defaultValue="">
+                <option value="">Choose the closest reason</option>
+                {Object.entries(AMS_LOSS_REASONS).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="agency-field agency-span">
             <span>Follow-up</span>
             <select
@@ -183,7 +197,7 @@ export function OutcomeFields({ record, book, session, today, task }: Props) {
           {task
             ? "Reason for change"
             : stage === "lost"
-              ? "Loss reason"
+              ? "What happened"
               : "Outcome reason"}
         </span>
         <textarea rows={3} maxLength={2000} name="reason" required />
@@ -208,7 +222,7 @@ export function outcomeData(form: FormData, task?: Task) {
         : { mode };
   return task
     ? { taskVersion: task.version, ownerId: form.get("ownerId"), followUp }
-    : { stage: "lost", followUp };
+    : { stage: "lost", followUp, lossReason: form.get("lossReason") || null };
 }
 
 export function OutcomeHistory({
@@ -228,7 +242,11 @@ export function OutcomeHistory({
   return (
     <section className="op-notice">
       <strong>
-        {d.stage === "won" ? "Won" : "Lost"} · {dateLabel(d.closedAt)}
+        {d.stage === "won" ? "Won" : "Lost"}
+        {d.stage === "lost" && d.lossReason
+          ? ` · ${AMS_LOSS_REASONS[d.lossReason]}`
+          : ""}{" "}
+        · {dateLabel(d.closedAt)}
       </strong>
       <p>{d.outcomeReason}</p>
       {policy && (

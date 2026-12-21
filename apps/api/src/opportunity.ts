@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   AmsId,
+  AmsLossReasonSchema,
   AmsOpportunityFollowUpSchema,
   opportunityDueDate,
   type AmsData,
@@ -15,6 +16,8 @@ export const closeOpportunity = z.discriminatedUnion("stage", [
     .object({
       stage: z.literal("lost"),
       followUp: AmsOpportunityFollowUpSchema,
+      // Optional so earlier callers keep working. Reports show the gap.
+      lossReason: AmsLossReasonSchema.nullable().default(null),
     })
     .strict(),
 ]);

@@ -1,0 +1,123 @@
+.pr-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.pr-metrics > div {
+  padding: 17px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 550;
+  font-size: 13px;
+}
+.pr-metrics > div + div {
+  border-left: 1px solid var(--color-border);
+}
+.pr-metrics strong {
+  font-size: 30px;
+  letter-spacing: -0.04em;
+  font-weight: 650;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.pr-metrics small {
+  font-weight: 400;
+}
+.pr-grid {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pr-table {
+  padding: 19px 21px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pr-wide {
+  grid-column: 1 / -1;
+}
+.pr .pr-table table {
+  font-size: 13px;
+}
+/* The workspace's table defaults are for full-page lists. */
+.pr .pr-table th,
+.pr .pr-table td {
+  background: none;
+  color: inherit;
+  font-size: 13px;
+  padding: 9px 0 9px 12px;
+}
+.pr .pr-table thead th {
+  font-size: 12px;
+  color: var(--color-ink-muted);
+  padding-top: 0;
+}
+.pr .pr-table td,
+.pr .pr-table thead th + th {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pr .pr-table td,
+.pr .pr-table tbody th {
+  border-top: 1px solid var(--color-border);
+}
+.pr .pr-table tbody th {
+  font-weight: 550;
+  letter-spacing: 0;
+}
+.pr .pr-table tr > :first-child {
+  padding-left: 0;
+  white-space: normal;
+  min-width: 140px;
+}
+.pr-table tbody th button {
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.pr-bars button {
+  display: grid;
+  grid-template-columns: 1.2fr 1.4fr 32px;
+  gap: 9px;
+  width: 100%;
+  align-items: center;
+  text-align: left;
+  padding: 9px 0;
+  font-size: 13px;
+}
+.pr-bars strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pr-bars .rr-track span {
+  background: var(--late);
+}
+.pr .rr-cases > .rr-tools + p {
+  padding: 0 20px 14px;
+}
+@media (max-width: 1120px) {
+  .pr-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pr-metrics > div {
+    padding: 12px;
+  }
+}
+@media (max-width: 780px) {
+  .pr-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pr-metrics > div + div {
+    border-left: 0;
+  }
+  .pr-metrics > div {
+    border-bottom: 1px solid var(--color-border);
+  }
+  .pr-metrics > div:last-child {
+    grid-column: span 2;
+  }
+  .pr-table {
+    padding: 15px;
+  }
+}

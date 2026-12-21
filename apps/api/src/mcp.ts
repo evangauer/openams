@@ -32,6 +32,7 @@ const INSTRUCTIONS = [
   "- Start with whoami for the agency, your role, today's date there and the team.",
   "- Call describe_kind before create_record or update_record. Money is whole cents; dates are YYYY-MM-DD.",
   "- list_records with accountId shows everything on one account.",
+  "- pipeline_report answers questions about new-business results for a period: hit ratio, wins and losses by producer, source, line, loss reason and carrier, and lost business coming up for renewal. Use it instead of adding up records yourself.",
   "- Before a write, show the proposed changes and wait for explicit human approval. For imports, use validate_import and show the result. Only call apply_import for the exact approved rows and fingerprint. Ask again if anything changes.",
   "- Record only what the person or their documents state. Never guess a premium, date or policy number; leave it out or ask.",
   "- Policies are created as drafts. Issuing, endorsing, cancelling and renewing policies, certificates, invoices and payments are done in the OpenAMS workspace.",

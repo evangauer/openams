@@ -9,7 +9,12 @@ import { AmsError } from "../dist/repository.js";
 import { DEMO_BOOK } from "../dist/demo-book.js";
 import { LocalAmsDemo, localDemoToken } from "../dist/local-demo.js";
 import { openRepository, openFiles } from "./support/backend.mjs";
-import { AmsListSchema } from "@openams/contracts";
+import {
+  AmsListSchema,
+  amsCalendarDate,
+  pipelinePeriod,
+  pipelineReport,
+} from "@openams/contracts";
 import express from "express";
 import { createAmsRouter } from "../dist/routes.js";
 
@@ -235,11 +240,35 @@ test("demo resumes after restart and reset creates an isolated copy while preser
     /Morgan Chen/,
   );
   assert.equal(email.data.documentIds.length, 2);
-  assert.equal(
-    (await f.list(first.tenantId, "reminders")).find(
-      (r) => r.data.type === "due",
-    ).data.status,
-    "ready",
+  // The demo has closed new business, so the pipeline report opens with results.
+  const day = amsCalendarDate(new Date(), "America/New_York");
+  const results = pipelineReport({
+    opportunities: await f.list(first.tenantId, "opportunities"),
+    policies: await f.list(first.tenantId, "policies"),
+    timeZone: "America/New_York",
+    today: day,
+    ...pipelinePeriod("last_12_months", day),
+  });
+  assert.deepEqual([results.won, results.lost], [1, 2]);
+  assert.ok(results.wonPremiumCents > 0);
+  assert.deepEqual(
+    results.byLossReason.map((g) => g.key).sort(),
+    ["incumbent", "price"],
+  );
+  assert.deepEqual(
+    results.expiring.rows.map((e) => [e.basis, e.doNotContact]),
+    [
+      ["recorded", true],
+      ["confirmed", false],
+    ],
+  );
+  // The walkthrough's reminder is due now. The lost opportunity's review is months away.
+  assert.deepEqual(
+    (await f.list(first.tenantId, "reminders"))
+      .filter((r) => r.data.type === "due")
+      .map((r) => r.data.status)
+      .sort(),
+    ["ready", "scheduled"],
   );
   demo = new LocalAmsDemo(f.dir, f.repository, f.files, f.members);
   await demo.load();
