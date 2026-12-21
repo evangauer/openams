@@ -192,6 +192,14 @@ deliveries still need a separate check against the source.
    clearance. The separate issuance step can advance a cleared draft once.
    A later endorsement does not rewrite a completed review.
 
+Managers and administrators can also use **Renewal marketing → Download
+issues** for open renewals with a hold or a clearance that needs another
+check. The affected term shows the download assignment, its history and
+the reported premium alongside the proposal. This difference compares
+the download with the proposal only. Use **Review source** to check the
+original transaction and record the decision. Reassigning this work
+leaves the renewal owner and premium review task unchanged.
+
 One file digest, message and transaction can be reserved for only one policy
 at a time in the agency. If the wrong draft was selected, choose **Recheck
 download → Withdraw review**, verify the mistake and record a reason. This

@@ -50,6 +50,11 @@ type Source = {
   held: boolean;
   due?: string;
   open: boolean;
+  download?: {
+    opportunityId: string;
+    proposal: number;
+    reported: number | null;
+  };
 };
 
 function caseRow(
@@ -168,6 +173,11 @@ export function exceptionRows(
             : "Issuance review cleared.",
       reference: deal.data.title,
       path: downloadPath(deal.id),
+      download: {
+        opportunityId: review.data.opportunityId,
+        proposal: row.binding.premiumCents,
+        reported: review.data.facts.premiumCents,
+      },
       held: state === "held",
       stale: state === "stale",
       due: review.data.followUpOn || undefined,

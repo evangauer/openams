@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   AmsPolicySchema,
+  AmsRenewalSchema,
   compareDownload,
   downloadCurrent,
   type AmsBinding,
@@ -15,6 +16,7 @@ import {
   type Term,
 } from "../src/features/agency/download-model";
 import { bindingDue, bindingTask } from "../src/features/agency/binding-model";
+import { renewalCases } from "../src/features/agency/renewal-model";
 import type { Book } from "../src/features/agency/model";
 
 const version = "a".repeat(64);
@@ -216,6 +218,112 @@ assert.equal(
     issued,
   ).state,
   "complete",
+);
+// A review on the second term must lead the manager back to that term,
+// even when the assignment is due before the hold itself.
+const checks = {
+  day: "2027-04-14",
+  members: [
+    {
+      id: "desk",
+      name: "Fixture Desk",
+      role: "member" as const,
+      active: true,
+      email: "desk@example.test",
+    },
+  ],
+};
+const work = {
+  id: "work",
+  data: {
+    source: "downloadreviews",
+    sourceId: link.reviewId,
+    row: 0,
+    category: "renewal",
+    ownerId: "desk",
+    status: "open",
+    task: "check_terms",
+    link: { accountId: account.id, policyId: term.id },
+    dueDate: "2027-04-13",
+  },
+} as AmsRecord<"carrierwork">;
+function forRenewal(b: AmsBinding, p = term, assignment = work) {
+  const record = {
+    id: "case",
+    data: AmsRenewalSchema.parse({
+      title: "Fixture renewal",
+      accountId: account.id,
+      stage: "review",
+      expirationDate: quoted.effectiveDate,
+      replacementPolicyIds: [],
+      policyIds: ["overlap", "prior"],
+      marketing: [{ policyId: "prior", opportunityId: deal.id }],
+    }),
+  } as AmsRecord<"renewals">;
+  return {
+    ...book,
+    renewals: [record],
+    policies: [...book.policies!.filter((t) => t.id !== p.id), p],
+    opportunities: [
+      {
+        ...deal,
+        data: {
+          ...deal.data,
+          renewal: { ...deal.data.renewal!, caseId: record.id },
+          binding: b,
+          markets: [],
+        },
+      },
+    ],
+    downloadreviews: [
+      {
+        id: link.reviewId,
+        data: {
+          opportunityId: deal.id,
+          kind: "renewal",
+          number,
+          facts: { ...facts, premiumCents: null },
+          differences: ["Premium"],
+          followUpOn: b.download?.followUpOn,
+        },
+      } as AmsRecord<"downloadreviews">,
+    ],
+    carrierwork: [assignment],
+  };
+}
+const withHold = forRenewal(held);
+const [review] = renewalCases(withHold, checks);
+assert.equal(review.download?.id, "prior");
+assert.equal(review.download?.downloadIssue?.owner?.id, "desk");
+assert.equal(review.download?.downloadIssue?.path, downloadPath(deal.id));
+assert.equal(review.download?.downloadIssue?.overdue, true);
+assert.equal(review.download?.downloadIssue?.download?.reported, null);
+assert.equal(
+  review.download?.downloadIssue?.download?.proposal,
+  quoted.premiumCents,
+);
+assert.equal(review.due, work.data.dueDate);
+assert.equal(renewalCases(withHold)[0].download, undefined);
+assert.equal(
+  renewalCases(withHold, { ...checks, members: [] })[0].download?.downloadIssue
+    ?.needsOwner,
+  true,
+);
+assert.equal(renewalCases(forRenewal(cleared), checks)[0].download, undefined);
+const closedWork = {
+  ...work,
+  data: { ...work.data, status: "closed" as const },
+};
+const [stale] = renewalCases(forRenewal(cleared, edited, closedWork), checks);
+assert.equal(stale.download?.downloadIssue?.status, "Recheck required");
+assert.equal(stale.download?.downloadIssue?.owner, undefined);
+assert.equal(
+  renewalCases(forRenewal(cleared, issued, closedWork), checks)[0].download,
+  undefined,
+);
+assert.equal(
+  renewalCases({ ...withHold, downloadreviews: [] }, checks)[0].download,
+  undefined,
 );
 console.log(
   "Download reconciliation passed for exact term selection, cent differences, hold dates and stale reviews.",

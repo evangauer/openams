@@ -2,6 +2,7 @@ import {
   isRenewalClosed,
   isRenewalItem,
   outstandingRequirements,
+  type AmsMember,
   type AmsRenewalMarketing,
   type RenewalOffer,
 } from "@openams/contracts";
@@ -13,6 +14,7 @@ import {
   replacementEvidence,
   type Comparison,
 } from "./premium-comparison";
+import { exceptionRows, type ExceptionRow } from "./exception-model";
 import { bindingDue, currentBinding } from "./binding-model";
 import { quotedMarkets, type Opportunity } from "./opportunity-model";
 
@@ -28,6 +30,7 @@ export type Line = {
   comparison?: Comparison;
   offer?: RenewalOffer;
   comparedPolicy?: Policy;
+  downloadIssue?: ExceptionRow;
 };
 export type Case = {
   record: Renewal;
@@ -38,6 +41,7 @@ export type Case = {
   premium: number;
   closed: boolean;
   attention?: Line;
+  download?: Line;
   outcome?: "renewed" | "lost" | "partial";
 };
 export const marketingPath = (caseId?: string, policyId?: string) =>
@@ -73,7 +77,20 @@ export function premiumChange(quote: number, current: number) {
   return direction + money(Math.abs(delta)) + percent;
 }
 
-export function renewalCases(book: Book) {
+export function renewalCases(
+  book: Book,
+  carrier?: { members: AmsMember[]; day: string },
+) {
+  // Use the same assignments and stale-clearance rules as Download exceptions.
+  // An orphaned assignment has no verified route back to a renewal.
+  const downloads = new Map(
+    (carrier && book.downloadreviews?.length
+      ? exceptionRows(book, carrier.members, carrier.day)
+      : []
+    )
+      .filter((row) => row.category === "renewal" && row.open && !row.closed)
+      .map((row) => [row.key, row]),
+  );
   const threshold = increaseThreshold(book);
   const files = new Map(
     (book.documents || [])
@@ -136,7 +153,14 @@ export function renewalCases(book: Book) {
         root(candidate.data.accountId) === account.id
           ? candidate
           : undefined;
+      let downloadIssue: ExceptionRow | undefined;
       if (deal && !deal.data.closedAt) {
+        const link = deal.data.binding?.download;
+        const issue = link && downloads.get(link.reviewId + "/0");
+        if (issue?.download?.opportunityId === deal.id) {
+          downloadIssue = issue;
+          if (issue.due) dates.push(issue.due);
+        }
         quotes += quotedMarkets(deal.data.markets).length;
         for (const item of outstandingRequirements(deal.data.preparation))
           if (item.dueDate) dates.push(item.dueDate);
@@ -192,6 +216,7 @@ export function renewalCases(book: Book) {
         offer,
         comparison,
         comparedPolicy,
+        downloadIssue,
         deal,
         draft: policyFor(ref?.draftId),
         issued: candidates,
@@ -213,6 +238,15 @@ export function renewalCases(book: Book) {
     const won = lines.filter((l) => l.deal?.data.stage === "won").length;
     results.push({
       record,
+      download: closed
+        ? undefined
+        : lines
+            .filter((line) => line.downloadIssue)
+            .sort((a, b) =>
+              (a.downloadIssue?.due || "").localeCompare(
+                b.downloadIssue?.due || "",
+              ),
+            )[0],
       attention: closed
         ? undefined
         : lines.find(

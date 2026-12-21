@@ -15,7 +15,7 @@ import {
   outstandingRequirements,
   type AmsRenewalMarketing,
 } from "@openams/contracts";
-import { dateLabel, human, money, today, type AmsRecord } from "./model";
+import { dateLabel, human, money, type AmsRecord } from "./model";
 import { bindingTask, currentBinding } from "./binding-model";
 import { quotedMarkets } from "./opportunity-model";
 import type { OpportunityProps } from "./opportunities";
@@ -32,6 +32,11 @@ import {
   type Line,
 } from "./renewal-model";
 import { servicingPath } from "./servicing-model";
+import { useAgencyDay } from "./exception-day";
+import { ExceptionDetail } from "./exception-detail";
+import { dueLabel } from "./exception-model";
+import "./download-reconciliation.css";
+import "./download-exceptions.css";
 import "./renewal-marketing.css";
 
 type Mode = AmsRenewalMarketing["type"];
@@ -50,14 +55,17 @@ function status(row: Case) {
 
 function Queue({
   rows,
+  day,
   threshold,
   navigate,
   session,
-}: { rows: Case[]; threshold: number } & Pick<Props, "navigate" | "session">) {
+}: { rows: Case[]; day: string; threshold: number } & Pick<
+  Props,
+  "navigate" | "session"
+>) {
   const [filter, pick] = useState("open");
   const [query, search] = useState("");
   const [mine, assign] = useState(false);
-  const day = today(session.timeZone);
   const q = query.trim().toLowerCase();
   const id = session.actor.userId;
   const names = new Map(
@@ -67,7 +75,10 @@ function Queue({
     (c) =>
       (!mine ||
         c.record.data.ownerId === id ||
-        c.lines.some((l) => l.deal?.data.producerId === id)) &&
+        c.lines.some(
+          (l) =>
+            l.deal?.data.producerId === id || l.downloadIssue?.owner?.id === id,
+        )) &&
       (!q ||
         [
           c.record.data.title,
@@ -106,14 +117,24 @@ function Queue({
     [
       "unassigned",
       "Unassigned",
-      open.filter((r) => !names.has(r.record.data.ownerId || "")),
+      open.filter(
+        (r) =>
+          !names.has(r.record.data.ownerId || "") ||
+          r.lines.some((l) => l.downloadIssue?.needsOwner),
+      ),
     ],
     ["due", "Due now", open.filter((r) => r.due <= day)],
     ["quoted", "With quotes", open.filter((r) => r.quotes)],
     ["finish", "Ready to finish", open.filter((r) => r.outcome)],
     ["closed", "Completed", visible.filter((r) => r.closed)],
   ];
-  const results = groups.find(([value]) => value === filter)![2];
+  if (session.carrierFilesEnabled)
+    groups.splice(2, 0, [
+      "downloads",
+      "Download issues",
+      open.filter((r) => r.download),
+    ]);
+  const results = groups.find(([value]) => value === filter)?.[2] ?? open;
   return (
     <section className="op-pipeline rm" aria-label="Renewal marketing">
       <header className="agency-page-header">
@@ -171,7 +192,14 @@ function Queue({
             className="rm-row"
             key={c.record.id}
             onClick={() =>
-              navigate(marketingPath(c.record.id, c.attention?.id))
+              navigate(
+                marketingPath(
+                  c.record.id,
+                  filter === "downloads"
+                    ? c.download?.id
+                    : (c.attention?.id ?? c.download?.id),
+                ),
+              )
             }
           >
             <span>
@@ -190,6 +218,12 @@ function Queue({
                         ? human(c.record.data.premiumReview.status)
                         : status(c)}
               </strong>
+              {c.download?.downloadIssue && (
+                <small>
+                  Download · {c.download.downloadIssue.status} ·{" "}
+                  {c.download.downloadIssue.owner?.name || "Unassigned"}
+                </small>
+              )}
               {c.attention?.comparison && (
                 <small>
                   {c.attention.comparison.reason ||
@@ -696,13 +730,25 @@ function Placement({
   );
 }
 
-function CaseView({ current, props }: { current: Case; props: Props }) {
+function CaseView({
+  current,
+  props,
+  day,
+}: {
+  current: Case;
+  props: Props;
+  day: string;
+}) {
   const { navigate, open, session } = props;
   const [dialog, start] = useState<Mode>();
   const { account, record, lines, closed } = current;
   const d = record.data;
   const line =
-    lines.find((l) => l.id === props.policyId) || current.attention || lines[0];
+    lines.find((l) => l.id === props.policyId) ||
+    current.attention ||
+    current.download ||
+    lines[0];
+  const download = line.downloadIssue?.download;
   const write = !closed && session.writableKinds.includes("renewals");
   const owner = (id?: string | null) =>
     session.members.find((m) => m.id === id)?.name || "Unassigned";
@@ -758,6 +804,7 @@ function CaseView({ current, props }: { current: Case; props: Props }) {
           >
             {l.policy?.data.line || "Term unavailable"} ·{" "}
             {l.policy?.data.number}
+            {!closed && l.downloadIssue && <small>Download issue</small>}
             {l.deal && (
               <small>
                 {l.deal.data.stage === "won"
@@ -768,6 +815,43 @@ function CaseView({ current, props }: { current: Case; props: Props }) {
           </button>
         ))}
       </div>
+      {!closed && session.carrierFilesEnabled && line.downloadIssue && (
+        <section
+          className="ex dr rm-panel rm-download"
+          aria-label="Carrier download"
+        >
+          <div className="rm-flex">
+            <h2>Carrier download · {line.downloadIssue.status}</h2>
+            <strong>
+              {line.downloadIssue.owner?.name || "Unassigned"}
+              {line.downloadIssue.due &&
+                " · " + dueLabel(line.downloadIssue.due, day)}
+            </strong>
+          </div>
+          {download && (
+            <p>
+              Proposal premium {money(download.proposal)} ·{" "}
+              {download.reported === null ? (
+                "Reported premium missing"
+              ) : (
+                <>
+                  Reported premium {money(download.reported)} · Difference{" "}
+                  {download.reported > download.proposal ? "+" : ""}
+                  {money(download.reported - download.proposal)}
+                </>
+              )}
+            </p>
+          )}
+          <ExceptionDetail
+            key={line.downloadIssue.key + line.downloadIssue.work?.version}
+            row={line.downloadIssue}
+            session={session}
+            day={day}
+            saved={props.saved}
+            navigate={navigate}
+          />
+        </section>
+      )}
       <div className="rm-layout">
         <div className="rm-stack">
           <PremiumHandoff
@@ -805,12 +889,22 @@ function CaseView({ current, props }: { current: Case; props: Props }) {
 }
 
 export function RenewalMarketing(props: Props) {
-  const cases = useMemo(() => renewalCases(props.book), [props.book]);
+  const { carrierFilesEnabled, members, timeZone } = props.session;
+  const day = useAgencyDay(timeZone);
+  const cases = useMemo(
+    () =>
+      renewalCases(
+        props.book,
+        carrierFilesEnabled ? { members, day } : undefined,
+      ),
+    [props.book, carrierFilesEnabled, members, day],
+  );
   if (!props.caseId)
     return (
       <Queue
         threshold={increaseThreshold(props.book) / 100}
         rows={cases}
+        day={day}
         navigate={props.navigate}
         session={props.session}
       />
@@ -828,5 +922,5 @@ export function RenewalMarketing(props: Props) {
         </button>
       </div>
     );
-  return <CaseView current={current} props={props} />;
+  return <CaseView day={day} current={current} props={props} />;
 }

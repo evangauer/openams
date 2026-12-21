@@ -183,6 +183,7 @@
   background: var(--color-accent-soft, #fff4d4);
   color: var(--color-accent-ink);
 }
+.rm-download,
 .rm-result {
   margin-bottom: 16px;
 }
