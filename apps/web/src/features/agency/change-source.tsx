@@ -7,6 +7,7 @@ import { Download, FileCheck2 } from "lucide-react";
 import { downloadOriginal, saveCarrierFile } from "./carrier-files";
 import { changePath, entryCsv, pairedTemplate } from "./carrier-change-model";
 import { dateLabel, human, money, request } from "./model";
+import { LayoutReader } from "./layout-reader";
 
 export const message = (e: unknown) =>
   e instanceof Error ? e.message : "Refresh and try again.";
@@ -70,11 +71,12 @@ function PairedEntry({
   }
   return (
     <>
-      <h2>Pair a change with this AL3 original</h2>
+      <LayoutReader hash={hash} navigate={navigate} />
+      <h2>Enter a change by hand</h2>
       <p>
-        The reader supplies the transaction position and number. Enter the other
-        fields from the original or prepare a change file for the whole batch.
-        Verify the insured separately.
+        Without a layout, OpenAMS supplies only the transaction position and
+        number. Enter the other fields from the original or prepare a change
+        file for the whole batch. Verify the insured separately.
       </p>
       <div className="dr-between">
         <span>

@@ -134,7 +134,10 @@ checks renewals, endorsements and cancellations in a change file against the
 policies. Managers can review premium differences, scheduled changes,
 reinstatements and duplicates in one queue. A change that is not on its
 policy yet can be recorded from its row after review. Nothing updates a
-policy without that step.
+policy without that step. With an agency-supplied
+[download layout](docs/carrier-files.md#read-changes-from-a-download), OpenAMS
+reads those changes from a stored download instead of staff typing them. No
+layout is included.
 
 [Download exceptions](docs/carrier-files.md#manage-download-exceptions)
 brings unresolved changes and issuance holds into one daily queue. OpenAMS

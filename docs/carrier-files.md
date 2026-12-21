@@ -14,6 +14,14 @@ to its sender, or require a carrier password. No download software is bundled.
 Confirm that your software and agreements allow the export and its use here.
 Compatibility with any particular download product is unverified.
 
+From a received file to an updated policy there are three steps, each
+started by a manager: [read the changes](#read-changes-from-a-download),
+[check them against the policies](#check-and-record-policy-changes) and
+[record each one on its policy](#record-a-change-on-the-policy). OpenAMS
+includes no carrier or industry file layout, so reading a download needs a
+layout your agency supplies. Without one, enter the changes by hand or send
+a change file.
+
 A receipt confirms storage. Staff start [change checks](#check-and-record-policy-changes),
 review exceptions and record changes on policies separately. Treat each original as
 untrusted and scan it before opening. There is no automatic expiry or delete
@@ -140,7 +148,7 @@ Closing or refreshing the comparison discards the entries. **Mark reviewed**
 records a file-level review only. Neither action files a document against
 an account, updates a policy, posts a payment or acknowledges a delivery.
 
-This experimental reader supports a narrow fixed-width layout. It accepts
+Without an agency layout, this experimental reader supports a narrow fixed-width layout. It accepts
 printable ASCII groups with a four-character identifier and three decimal
 length digits, optionally separated by CR or LF. Messages use 1MHG and 3MTG
 with transactions beginning at 2TRG. Only one 285-byte 5BPI group with the
@@ -286,15 +294,104 @@ Use plain text up to 150 characters for the number, carrier, line and reference.
 Amounts exclude currency signs and thousands separators. Never enter the
 full term premium as an endorsement's change.
 
-For a stored AL3 file, choose **Carrier files → Enter policy change**. Check
-the insured, select a supported transaction, verify the details against the
-original and save a separate staff entry. For a batch, **Download paired
-template** supplies the number plus `source_sha256,message,transaction`
-for each supported position. Fill in the other fields and remove unrelated
-rows. Use one original per file and one row per position. Check unsupported
-transactions separately. OpenAMS verifies the original digest, one-based
-position and policy number. The experimental AL3 reader cannot supply or
-validate dates, actions, references or amounts.
+For a stored AL3 file, choose **Carrier files → Read policy changes**. With
+a [layout](#read-changes-from-a-download) loaded, OpenAMS reads the changes
+for you. Otherwise use **Enter a change by hand**: check the insured, select
+a supported transaction, verify the details against the original and save a
+separate staff entry. For a batch, **Download paired template** supplies the
+number plus `source_sha256,message,transaction` for each supported position.
+Fill in the other fields and remove unrelated rows. Use one original per file
+and one row per position. Check unsupported transactions separately. OpenAMS
+verifies the original digest, one-based position and policy number. Without
+a layout the reader cannot supply or validate dates, actions, references or
+amounts.
+
+### Read changes from a download
+
+A download layout is a small JSON file that tells OpenAMS where each value
+sits in your download files: the transaction type, dates, amounts, carrier
+and line. **OpenAMS does not include a layout.** The positions come from the
+specification for your files, and using that specification may need a
+license or agreement that your agency or its vendor holds. Write the layout
+from a specification you are entitled to use and test it on files you are
+authorized to handle. Do not add a real layout to this repository.
+
+1. Open a stored AL3, DAT or numbered file with **Carrier files → Read
+   policy changes** and choose **Load layout**. The layout is saved for your
+   agency and used for every file until a manager replaces or removes it.
+   Only managers and administrators can load, see or remove it.
+2. OpenAMS lists every transaction in the file. A transaction that read
+   completely shows its type, date, reference, carrier, line and amount. Any
+   other shows **Not read** and the reason, for example a type the layout
+   does not map, a blank date or an unknown line code. Nothing is guessed,
+   and a transaction with any doubtful value yields no change.
+3. Compare the list with the original, then choose **Save changes for
+   review**. This adds a paired change file to the inbox, in files of up to
+   50 rows. It changes no policy.
+4. Run the file under [Policy changes](#check-and-record-policy-changes)
+   and record each change after review. Handle **Not read** transactions
+   from the original.
+
+Reading happens when a manager opens the file. Files are not read on
+arrival, and nothing is acknowledged to the sender. A local backup includes
+the saved layout. Keep your own copy of the layout file as well.
+
+#### Layout format
+
+```json
+{
+  "name": "Fictional sample layout (invented positions)",
+  "fields": {
+    "kind": { "group": "2TRG", "start": 31, "length": 3,
+              "map": { "REN": "renewal", "END": "endorsement", "CAN": "cancellation" } },
+    "effectiveDate": { "group": "2TRG", "start": 35, "length": 8, "format": "yyyymmdd" },
+    "carrier": { "value": "Evergreen Fixture" },
+    "line": { "group": "2TRG", "start": 65, "length": 5,
+              "map": { "CGL": "General liability" } }
+  }
+}
+```
+
+Each field names the four-character group that holds it, the one-based
+position of its first character within that group, and its length. A field
+is read from the transaction's own group, or from a group that opens the
+message when the transaction has none. Spaces and `?` are treated as empty.
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `kind` | Yes | Needs a `map` from the file's transaction codes to `renewal`, `endorsement` or `cancellation`. Leave out codes the layout should not read |
+| `effectiveDate` | Yes | For a renewal, the start of the new term |
+| `carrier`, `line` | Yes | Use a `map` from codes to the names recorded on your policies, or `{ "value": "…" }` when every file is the same |
+| `reference` | No | The carrier's reference for the change. Without it, the type and date are used |
+| `delta` | For endorsements | Signed premium change |
+| `expirationDate`, `premium` | For renewals | End of the new term and its full premium |
+| `priorNumber` | No | The expiring number, when a renewal changes it |
+
+- Date `format`: `yyyymmdd`, `yymmdd`, `mmddyyyy` or `mmddyy`. Two-digit
+  years below 70 are read as 20xx.
+- Amount `format`: `cents` (digits with two implied decimals) or `dollars`
+  (digits with an optional decimal point). Add `"sign": "leading"` or
+  `"trailing"` when the file marks a credit with `-`.
+- The policy number comes from the built-in reader described under
+  [Compare a stored policy download](#compare-a-stored-policy-download).
+- A layout is at most 60 KB and each code table at most 300 codes.
+
+#### Rehearse reading a download
+
+Use the workspace from [Rehearse a renewal download](#rehearse-a-renewal-download)
+before recording anything, or a fresh one with the same two policies.
+
+1. Upload [Sample-download.al3](examples/Sample-download.al3) in **Carrier
+   files** and choose **Read policy changes**. Both sample files are
+   fictional and their positions are invented for this exercise. They do not
+   describe any carrier's files or any standard.
+2. Choose **Load layout** and select
+   [Sample-download.layout.json](examples/Sample-download.layout.json).
+   Three transactions read completely: the GL-3310 renewal at $2,475.00, its
+   $85.00 endorsement and the BA-7702 cancellation. The fourth shows **Not
+   read** because the layout does not map its type.
+3. Choose **Save 3 changes for review**, run the file and record the three
+   changes as in the renewal rehearsal.
 
 ### Run the checks
 

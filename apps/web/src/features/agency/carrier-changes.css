@@ -132,3 +132,19 @@
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
+
+.cc-reader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: 20px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--color-border-hairline);
+}
+.cc-reader p,
+.cc-reader h2 {
+  margin: 0;
+}
+.cc-preview .cc-unread {
+  grid-column: 2 / -1;
+}

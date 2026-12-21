@@ -7,6 +7,7 @@ import {
 import type { DatabaseSync } from "node:sqlite";
 import type { Firestore } from "firebase-admin/firestore";
 import type { SqliteExclusive } from "./chat.js";
+import type { Al3Layout } from "@openams/contracts";
 import { AmsError } from "./repository.js";
 
 export type Grant = { hash: string; issuedBy: string; expiresAt: string };
@@ -21,8 +22,17 @@ export type CarrierFile = {
   reviewedAt: string | null;
   reviewedBy: string | null;
 };
+/** The agency's own description of where facts sit in its download files. */
+export type StoredLayout = {
+  layout: Al3Layout;
+  savedAt: string;
+  savedBy: string;
+};
 export { cursorFor };
 export interface CarrierStore {
+  layout(tenant: string): Promise<StoredLayout | null>;
+  /** Null removes the layout. */
+  saveLayout(tenant: string, value: StoredLayout | null): Promise<void>;
   readonly direct: DeliveryStore;
   grant(tenant: string): Promise<Grant | null>;
   resolve(hash: string): Promise<{ tenant: string; grant: Grant } | null>;
@@ -51,12 +61,34 @@ export class SqliteCarrierStore implements CarrierStore {
       db.exec(`
       CREATE TABLE IF NOT EXISTS ams_carrier_keys(tenant TEXT PRIMARY KEY,hash TEXT UNIQUE NOT NULL,value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS ams_carrier_files(tenant TEXT NOT NULL,hash TEXT NOT NULL,cursor TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(tenant,hash));
-      CREATE INDEX IF NOT EXISTS ams_carrier_time ON ams_carrier_files(tenant,cursor);`),
+      CREATE INDEX IF NOT EXISTS ams_carrier_time ON ams_carrier_files(tenant,cursor);
+      CREATE TABLE IF NOT EXISTS ams_carrier_layouts(tenant TEXT PRIMARY KEY,value TEXT NOT NULL);`),
     );
   }
   private async run<T>(action: (db: DatabaseSync) => T) {
     await this.ready;
     return this.database.exclusive(action);
+  }
+  layout(tenant: string) {
+    return this.run((db) =>
+      parse<StoredLayout>(
+        db
+          .prepare("SELECT value FROM ams_carrier_layouts WHERE tenant=?")
+          .get(tenant),
+      ),
+    );
+  }
+  saveLayout(tenant: string, value: StoredLayout | null) {
+    return this.run((db) => {
+      if (value)
+        db.prepare(
+          "INSERT INTO ams_carrier_layouts VALUES(?,?) ON CONFLICT(tenant) DO UPDATE SET value=excluded.value",
+        ).run(tenant, JSON.stringify(value));
+      else
+        db.prepare("DELETE FROM ams_carrier_layouts WHERE tenant=?").run(
+          tenant,
+        );
+    });
   }
   grant(tenant: string) {
     return this.run((db) =>
@@ -145,6 +177,25 @@ export class FirestoreCarrierStore implements CarrierStore {
       .collection("tenants")
       .doc(tenant)
       .collection("carrier_files");
+  }
+  // Stored as text: a layout's code tables use arbitrary keys.
+  private layoutRef(tenant: string) {
+    return this.db
+      .collection("tenants")
+      .doc(tenant)
+      .collection("carrier_settings")
+      .doc("layout");
+  }
+  async layout(tenant: string) {
+    const value = (await this.layoutRef(tenant).get()).get("value");
+    return typeof value === "string"
+      ? (JSON.parse(value) as StoredLayout)
+      : null;
+  }
+  async saveLayout(tenant: string, value: StoredLayout | null) {
+    if (value)
+      await this.layoutRef(tenant).set({ value: JSON.stringify(value) });
+    else await this.layoutRef(tenant).delete();
   }
   async grant(tenant: string) {
     return (

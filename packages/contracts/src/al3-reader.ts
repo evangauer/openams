@@ -34,7 +34,22 @@ function policyHint(group: string): string | null {
   return /^[A-Za-z0-9][A-Za-z0-9 ./_-]*$/.test(number) ? number : null;
 }
 
+export type Al3Group = { code: string; text: string };
+/** A transaction with its own groups and those that open its message. */
+export type Al3Detail = Transaction & {
+  groups: Al3Group[];
+  header: Al3Group[];
+};
+
 export function readTransactions(bytes: Uint8Array): Transaction[] {
+  return scan(bytes, false);
+}
+/** The same framing checks, keeping each group's text for a layout to read. */
+export function readGroups(bytes: Uint8Array): Al3Detail[] {
+  return scan(bytes, true) as Al3Detail[];
+}
+
+function scan(bytes: Uint8Array, keep: boolean): Transaction[] {
   if (!bytes.length || bytes.length > 20 * 1024 * 1024) throw unsupported();
   const rows: Transaction[] = [];
   let message = 0,
@@ -42,7 +57,8 @@ export function readTransactions(bytes: Uint8Array): Transaction[] {
     groups = 0;
   let inside = false,
     hasPolicy = false;
-  let current: Transaction | undefined;
+  let current: (Transaction & Partial<Al3Detail>) | undefined;
+  let opening: Al3Group[] = [];
   for (let offset = 0; offset < bytes.length;) {
     if (++groups > 50000) throw unsupported();
     const header = String.fromCharCode(...bytes.subarray(offset, offset + 7));
@@ -55,11 +71,15 @@ export function readTransactions(bytes: Uint8Array): Transaction[] {
     offset += size;
     if (bytes[offset] === 13) offset++;
     if (bytes[offset] === 10) offset++;
+    const kept = keep
+      ? { code, text: String.fromCharCode(...group) }
+      : undefined;
     if (code === "1MHG") {
       if (inside) throw unsupported();
       inside = true;
       message++;
       transaction = 0;
+      opening = kept ? [kept] : [];
     } else if (!inside) {
       throw unsupported();
     } else if (code === "2TRG") {
@@ -69,6 +89,7 @@ export function readTransactions(bytes: Uint8Array): Transaction[] {
         transaction: ++transaction,
         number: null,
         issue: "No policy group",
+        ...(kept && { groups: [kept], header: opening }),
       };
       rows.push(current);
       hasPolicy = false;
@@ -76,7 +97,10 @@ export function readTransactions(bytes: Uint8Array): Transaction[] {
       if (!current) throw unsupported();
       inside = false;
       current = undefined;
+    } else if (kept && code !== "5BPI") {
+      (current?.groups ?? opening).push(kept);
     } else if (code === "5BPI") {
+      if (kept) current?.groups?.push(kept);
       if (!current) throw unsupported();
       current.number = hasPolicy
         ? null

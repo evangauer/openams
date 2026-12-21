@@ -521,7 +521,7 @@ export function CarrierFiles({
                           >
                             {/\.changes\.csv$/i.test(file.name)
                               ? "Reconcile changes"
-                              : "Enter policy change"}
+                              : "Read policy changes"}
                           </button>
                         )}
                       {!file.reviewedAt && (

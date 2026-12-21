@@ -1,8 +1,10 @@
 import {
   changeLimit,
+  formatChanges,
   pairedHeader,
   pairedTermHeader,
   parseChanges,
+  type Al3Reading,
   type AmsRecord,
   type ChangeFact,
   type ChangeResult,
@@ -276,4 +278,30 @@ export function entryCsv(hash: string, row: SourceRow, form: FormData) {
     ) + "\r\n";
   parseChanges(csv);
   return csv;
+}
+
+/**
+ * The change files to save from a layout reading: every transaction that read
+ * cleanly, in file order, split so each file stays within the row limit.
+ */
+export function readingFiles(hash: string, rows: Al3Reading[]) {
+  const facts = rows.flatMap((row) => (row.fact ? [row.fact] : []));
+  const files: { name: string; csv: string; changes: number }[] = [];
+  for (let at = 0; at < facts.length; at += changeLimit) {
+    const part = facts.slice(at, at + changeLimit);
+    files.push({
+      name: `Read-${hash.slice(0, 10)}-${files.length + 1}.changes.csv`,
+      csv: formatChanges(part),
+      changes: part.length,
+    });
+  }
+  return files;
+}
+/** One line saying what a transaction's change is. */
+export function readingLabel(fact: ChangeFact) {
+  return fact.kind === "renewal"
+    ? `Renewal to ${fact.expirationDate}`
+    : fact.kind === "cancellation"
+      ? "Cancellation"
+      : "Endorsement";
 }

@@ -111,6 +111,15 @@ values, followed by another `carrier.reconcile` that links the row to the
 recorded event. Those commands keep their own validation, audit entries and
 expected commission. A client of the API can do the same.
 
+A [download layout](carrier-files.md#read-changes-from-a-download) is agency
+data, stored with the carrier inbox and readable only by managers and
+administrators. `GET /ams/carrier-files/{sha256}/read` verifies the stored
+original and returns each transaction's change, or the reasons it could not
+be read. It writes nothing. The web app saves the result as a paired change
+file through the ordinary inbox upload, so a layout reading enters review the
+same way a hand-prepared file does. The repository contains no layout for
+any real file format. Its sample uses invented positions.
+
 [Download exceptions](carrier-files.md#manage-download-exceptions) use a
 restricted `carrierwork` record keyed by source kind, review ID and row.
 Reconciliation writes the review and its assignment revisions in the same

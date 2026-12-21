@@ -13,7 +13,9 @@ import express, {
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
 import {
+  al3Layout,
   parseChanges,
+  readChanges,
   type AmsActor,
   type AmsMember,
   type CarrierDelivery,
@@ -492,6 +494,66 @@ export function mountCarrierFiles(
   }
   const original = (tenant: string, id: unknown) =>
     verifiedOriginal(deps, tenant, id);
+  // The agency's download layout. OpenAMS ships none.
+  router.get(
+    base + "/layout",
+    handle(async (_req, res, { tenantId }) => {
+      res.json({ saved: await store.layout(tenantId) });
+    }),
+  );
+  router.post(
+    base + "/layout",
+    handle(async (req, res, actor) => {
+      const layout = parseAms(al3Layout, req.body);
+      if (JSON.stringify(layout).length > 60_000)
+        throw new AmsError(413, "layout_too_large", "Use a layout under 60 KB.");
+      const saved = {
+        layout,
+        savedAt: new Date().toISOString(),
+        savedBy: actor.userId,
+      };
+      await store.saveLayout(actor.tenantId, saved);
+      res.json({ saved });
+    }),
+  );
+  router.post(
+    base + "/layout/remove",
+    handle(async (_req, res, { tenantId }) => {
+      await store.saveLayout(tenantId, null);
+      res.json({ saved: null });
+    }),
+  );
+  // Reads each transaction with the layout. Saves nothing and changes nothing.
+  router.get(
+    base + "/:id/read",
+    handle(async (req, res, { tenantId }) => {
+      const { file, bytes } = await original(tenantId, req.params.id);
+      if (!/\.(al3|dat|[0-9]{3})$/i.test(file.name))
+        throw new AmsError(
+          422,
+          "unsupported_al3",
+          "Choose a supported AL3 download.",
+        );
+      const saved = await store.layout(tenantId);
+      if (!saved)
+        throw new AmsError(
+          409,
+          "no_layout",
+          "Load your download layout before reading changes from a file.",
+        );
+      try {
+        res.json({
+          name: file.name,
+          layout: { name: saved.layout.name, savedAt: saved.savedAt },
+          rows: readChanges(bytes, saved.layout, file.sha256),
+        });
+      } catch (error) {
+        if (error instanceof Al3Error)
+          throw new AmsError(error.status, error.code, error.message);
+        throw error;
+      }
+    }),
+  );
   router.get(
     base + "/:id/changes",
     handle(async (req, res, actor) => {

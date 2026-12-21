@@ -292,3 +292,53 @@ assert.equal(
   true,
 );
 console.log("Carrier change queue, renewal entry and record-on-policy checks passed.");
+
+// A layout reading is saved as change files of at most 50 rows, in file order,
+// and only transactions that read completely are included.
+import { readFileSync } from "node:fs";
+import { readChanges, type Al3Layout } from "@openams/contracts";
+import {
+  readingFiles,
+  readingLabel,
+} from "../src/features/agency/carrier-change-model";
+const example = (name: string) =>
+  readFileSync(new URL("../../../docs/examples/" + name, import.meta.url));
+const reading = readChanges(
+  example("Sample-download.al3"),
+  JSON.parse(example("Sample-download.layout.json").toString()) as Al3Layout,
+  sha256,
+);
+const [saved, ...rest] = readingFiles(sha256, reading);
+assert.equal(rest.length, 0);
+assert.equal(saved.name, "Read-cccccccccc-1.changes.csv");
+assert.equal(saved.changes, 3);
+const facts = parseChanges(saved.csv);
+assert.deepEqual(
+  facts.map((f) => [f.kind, f.number, f.source?.transaction]),
+  [
+    ["renewal", "GL-3310", 1],
+    ["endorsement", "GL-3310", 2],
+    ["cancellation", "BA-7702", 3],
+  ],
+);
+assert.equal(readingLabel(facts[0]), "Renewal to 2028-02-01");
+assert.equal(readingLabel(facts[2]), "Cancellation");
+const many = Array.from({ length: 120 }, (_, i) => ({
+  ...reading[1],
+  transaction: i + 1,
+  fact: {
+    ...reading[1].fact!,
+    reference: "END-" + i,
+    source: { sha256, message: 1, transaction: i + 1 },
+  },
+}));
+assert.deepEqual(
+  readingFiles(sha256, many).map((file) => [file.name.slice(-13, -12), file.changes]),
+  [
+    ["1", 50],
+    ["2", 50],
+    ["3", 20],
+  ],
+);
+assert.deepEqual(readingFiles(sha256, [reading[3]]), []);
+console.log("Layout readings save as paired change files within the row limit.");

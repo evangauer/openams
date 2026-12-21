@@ -22,7 +22,8 @@ const label = z
   .min(1)
   .max(150)
   .regex(/^[^\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+$/u);
-const kind = z.enum(["endorsement", "cancellation", "renewal"]);
+export const changeKinds = ["endorsement", "cancellation", "renewal"] as const;
+const kind = z.enum(changeKinds);
 const premium = z.number().int().min(0).max(100_000_000_000);
 const fact = z
   .object({
@@ -44,6 +45,7 @@ const fact = z
       .optional(),
   })
   .strict();
+export const changeFact = fact;
 export type ChangeFact = z.infer<typeof fact>;
 const event = z
   .object({
@@ -207,4 +209,47 @@ export function parseChanges(text: string): ChangeFact[] {
       );
     return parsed.data;
   });
+}
+
+const quote = (value: string) =>
+  /[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
+const dollars = (cents: number) =>
+  (cents < 0 ? "-" : "") +
+  Math.floor(Math.abs(cents) / 100) +
+  "." +
+  String(Math.abs(cents) % 100).padStart(2, "0");
+/** Writes changes as a change file that {@link parseChanges} reads back. */
+export function formatChanges(facts: ChangeFact[]): string {
+  if (!facts.length || facts.length > changeLimit)
+    throw new Error(`Use 1 to ${changeLimit} changes per file.`);
+  const paired = facts.every((f) => f.source);
+  if (!paired && facts.some((f) => f.source))
+    throw new Error("Pair every change with the original, or none.");
+  const terms = facts.some((f) => f.kind === "renewal");
+  const header =
+    (terms ? termHeader : changeHeader) + (paired ? sourceColumns : "");
+  const rows = facts.map((f) =>
+    [
+      f.number,
+      f.carrier,
+      f.line,
+      f.kind,
+      f.effectiveDate,
+      f.reference,
+      f.delta === null ? "" : dollars(f.delta),
+      ...(terms
+        ? [
+            f.expirationDate ?? "",
+            f.premium === undefined ? "" : dollars(f.premium),
+            f.priorNumber ?? "",
+          ]
+        : []),
+      ...(f.source
+        ? [f.source.sha256, String(f.source.message), String(f.source.transaction)]
+        : []),
+    ]
+      .map(quote)
+      .join(","),
+  );
+  return [header, ...rows].join("\r\n") + "\r\n";
 }
