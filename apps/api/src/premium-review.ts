@@ -28,6 +28,7 @@ type Context = {
   members: AmsMember[];
   by: string;
   at: string;
+  role: string;
   sameAccount: (a: string, b: string) => Promise<boolean>;
 };
 
@@ -100,6 +101,78 @@ async function portalSource(
     .find((m) => m.audience === "client");
   if (!client) conflict("This request has no client message to review.");
   return { version: request.version, clientMessageId: client.id };
+}
+
+type Unavailable = "portal" | "account" | "missing";
+
+/**
+ * Compare the latest client message without opening the conversation. Staff may
+ * be unable to read it (portal off, account consolidated or archived), yet an
+ * unreviewed reply must still hold the renewal open.
+ */
+async function portalState(ctx: Context, r: Case, link: RenewalIntakeLink) {
+  const request = (await ctx.tx.portalRequest?.(link.source.id)) ?? null;
+  const account = request && (await ctx.tx.get("accounts", request.accountId));
+  const related =
+    request &&
+    account &&
+    (!request.policyId || request.policyId === link.policyId) &&
+    (account.id === r.data.accountId ||
+      (await ctx.sameAccount(account.id, r.data.accountId).catch(() => false)));
+  if (!request || !account || !related)
+    return { unavailable: "missing" as Unavailable, latest: null };
+  const latest =
+    request.messages
+      .slice()
+      .reverse()
+      .find((m) => m.audience === "client")?.id ?? null;
+  const unavailable: Unavailable | null =
+    account.archivedAt ||
+    account.data.consolidation ||
+    account.data.status === "archived"
+      ? "account"
+      : ctx.portalEnabled
+        ? null
+        : "portal";
+  return { unavailable, latest };
+}
+
+/** A reply staff have not linked, or a conversation that can no longer be checked. */
+const unreviewed = (
+  state: Awaited<ReturnType<typeof portalState>>,
+  link: RenewalIntakeLink,
+) =>
+  state.unavailable === "missing" ||
+  state.latest !== (link.clientMessageId ?? null);
+
+function blocked(ctx: Context, cause: Unavailable): never {
+  const names = ctx.members
+    .filter((m) => m.active && (m.role === "admin" || m.role === "manager"))
+    .map((m) => m.name);
+  const who =
+    "An administrator or manager" +
+    (names.length
+      ? " (" +
+        names.slice(0, 3).join(", ") +
+        (names.length > 3 ? " and others" : "") +
+        ")"
+      : "");
+  throw new AmsError(
+    409,
+    "renewal_source_unavailable",
+    (cause === "portal"
+      ? "A client replied in the portal after the last review, and the client portal is not available to you. " +
+        who +
+        " can restore portal access so the reply can be reviewed, or record how it was handled."
+      : cause === "account"
+        ? "A client replied in the portal before this account was consolidated or archived. The conversation stays with the original account. " +
+          who +
+          " can restore that account to review the reply, or record how it was handled."
+        : "The linked portal conversation can no longer be checked for a newer client reply. " +
+          who +
+          " can record how it was handled.") +
+      " This renewal stays open until then.",
+  );
 }
 
 async function linkSource(
@@ -213,11 +286,14 @@ export async function completeReviewTask(
   const review = r.data.premiumReview;
   for (const link of review?.intake ?? []) {
     if (link.source.kind !== "portal") continue;
-    const latest = await portalSource(ctx, r, link.source.id, link.policyId);
-    if (latest.clientMessageId !== link.clientMessageId)
+    const state = await portalState(ctx, r, link);
+    if (!unreviewed(state, link)) continue;
+    if (!state.unavailable)
       conflict(
         "A client replied. Review and link the new portal message before completing the review.",
       );
+    if (link.reconciled?.clientMessageId !== state.latest)
+      blocked(ctx, state.unavailable);
   }
   if (!review || review.status === "reviewed") return;
   const task = await loadTask(ctx, r, review);
@@ -230,6 +306,73 @@ export async function completeReviewTask(
       completedBy: ctx.by,
     },
     task,
+  );
+}
+
+/**
+ * An administrator or manager records how a reply was handled when the
+ * conversation cannot be opened. Assignment, status and the follow-up stay as
+ * they are; the note joins the handoff history.
+ */
+async function reconcileSources(
+  ctx: Context,
+  save: (
+    kind: "renewals",
+    data: Renewal["data"],
+    previous?: Renewal,
+  ) => Promise<Renewal>,
+  r: Renewal,
+  reason: string,
+) {
+  if (ctx.role !== "admin" && ctx.role !== "manager")
+    throw new AmsError(
+      403,
+      "manager_required",
+      "An administrator or manager must record how an unavailable conversation was handled.",
+    );
+  const d = r.data;
+  const prior = d.premiumReview;
+  const intake = [...(prior?.intake ?? [])];
+  let changed = false;
+  for (const [i, link] of intake.entries()) {
+    if (link.source.kind !== "portal") continue;
+    const state = await portalState(ctx, r, link);
+    if (!unreviewed(state, link)) continue;
+    if (!state.unavailable)
+      conflict("A client replied. Review and link the new portal message.");
+    if (link.reconciled?.clientMessageId === state.latest) continue;
+    intake[i] = {
+      ...link,
+      reconciled: { at: ctx.at, by: ctx.by, clientMessageId: state.latest },
+    };
+    changed = true;
+  }
+  if (!prior || !changed)
+    conflict(
+      "No linked conversation needs this. Record the renewal outcome as usual.",
+    );
+  await save(
+    "renewals",
+    {
+      ...d,
+      premiumReview: {
+        ...prior,
+        intake,
+        history: [
+          ...prior.history,
+          {
+            type: "reconcile" as const,
+            at: ctx.at,
+            by: ctx.by,
+            ownerId: d.ownerId ?? ctx.by,
+            reason,
+            dueDate: d.followUpDate ?? ctx.today,
+            nextAction: d.nextAction || "Record the renewal outcome",
+          },
+        ].slice(-20),
+      },
+    },
+    r,
   );
 }
 
@@ -271,6 +414,12 @@ export async function reviewPremium(
       "reason_too_long",
       "Use at most 500 characters for the handoff note.",
     );
+  if (input.type === "reconcile") {
+    if (target.kind !== "renewals")
+      conflict("Select a renewal case for this action.");
+    await reconcileSources(ctx, save, target, reason);
+    return;
+  }
   const offers = [...(prior?.offers ?? [])];
   const intake = [...(prior?.intake ?? [])];
   let duplicate = false;

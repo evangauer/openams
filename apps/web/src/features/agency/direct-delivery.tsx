@@ -6,7 +6,7 @@ import type {
   CarrierFeed,
 } from "@openams/contracts";
 import { request } from "./model";
-import { al3File } from "./delivery-check";
+import { al3File, pauseLabel } from "./delivery-check";
 import { DeliveryListCheck } from "./delivery-list-check";
 import { Command } from "./connector-setup";
 
@@ -104,6 +104,21 @@ export function DirectDelivery({
     setFeed("");
     await refresh();
   }
+  async function replace(row: CarrierFeed) {
+    const config = await request<
+      Omit<CarrierFeed, "issuedBy"> & { key: string }
+    >(path + "/replace", post({ feed: row.feed, pairing: row.pairing }));
+    save(
+      new Blob([JSON.stringify({ server: origin, ...config })], {
+        type: "application/json",
+      }),
+      "openams-" + config.feed + ".json",
+    );
+    notify(
+      "Key replaced. The old key is now refused. Give the downloaded configuration to the sender privately and ask them to resend anything missing with the same delivery IDs.",
+    );
+    await refresh();
+  }
   async function revoke(row: CarrierFeed) {
     await request(
       path + "/revoke",
@@ -143,7 +158,35 @@ export function DirectDelivery({
       </p>
       {error && <p role="alert">{error}</p>}
       <div role="status">{busy ? "Working…" : message}</div>
-      <details>
+      {page.feeds
+        .filter((g) => g.paused)
+        .map((g) => (
+          <section className="carrier-paused" role="alert" key={g.pairing}>
+            <strong>
+              {g.feed} ·{" "}
+              {pauseLabel(g.paused, who(g.issuedBy), g.expiresAt, date)}
+            </strong>
+            <p>
+              Files sent with this key are refused and no receipt is recorded.{" "}
+              {g.lastDelivery
+                ? `Last stored delivery: ${g.lastDelivery.deliveryId} on ${date(g.lastDelivery.receivedAt)}.`
+                : "No stored delivery from this feed among the latest receipts."}{" "}
+              Replace the key, give the new configuration to the sender, and
+              ask them to resend anything missing with the same delivery IDs.
+              Compare their list under Check expected deliveries.
+            </p>
+            {safeOrigin && (
+              <button
+                className="agency-button primary"
+                disabled={busy}
+                onClick={() => void run(() => replace(g))}
+              >
+                Replace key and download
+              </button>
+            )}
+          </section>
+        ))}
+      <details open={page.feeds.some((g) => g.paused) || undefined}>
         <summary>Manage sender keys ({page.feeds.length})</summary>
         <p>
           Use one permanent feed ID per sender. Keys expire after 90 days.
@@ -198,11 +241,13 @@ export function DirectDelivery({
               <div className="carrier-info">
                 <strong>{g.feed}</strong>
                 <small>
-                  {who(g.issuedBy)} ·{" "}
-                  {Date.parse(g.expiresAt) <= Date.now()
-                    ? "Expired"
-                    : "Expires"}{" "}
-                  {date(g.expiresAt)}
+                  {g.paused
+                    ? pauseLabel(g.paused, who(g.issuedBy), g.expiresAt, date)
+                    : `${who(g.issuedBy)} · ${
+                        Date.parse(g.expiresAt) <= Date.now()
+                          ? "Expired"
+                          : "Expires"
+                      } ${date(g.expiresAt)}`}
                 </small>
               </div>
               {confirm === g.pairing ? (
@@ -232,7 +277,7 @@ export function DirectDelivery({
                 </button>
               )}
             </div>
-            {safeOrigin && Date.parse(g.expiresAt) > Date.now() && (
+            {safeOrigin && !g.paused && Date.parse(g.expiresAt) > Date.now() && (
               <Command
                 text={`node carrier-connector.mjs --direct --test --config openams-${g.feed}.json --server ${origin} --pairing ${g.pairing}`}
               />

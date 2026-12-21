@@ -97,3 +97,17 @@ export function compareDeliveries(
     };
   });
 }
+
+/** Why a key is refusing files, in words a manager can act on. */
+export function pauseLabel(
+  paused: "issuer" | "expired" | null | undefined,
+  issuer: string,
+  expiresAt: string,
+  date: (value: string) => string,
+) {
+  return paused === "issuer"
+    ? `Paused · ${issuer} issued this key and is no longer an active manager`
+    : paused === "expired"
+      ? `Paused · this key expired ${date(expiresAt)}`
+      : "";
+}

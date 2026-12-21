@@ -10,6 +10,9 @@ import {
   replacementEvidence,
 } from "../src/features/agency/premium-comparison";
 import {
+  managerNames,
+  portalLinkBlock,
+  portalRenewals,
   renewalCases,
   type Policy,
   type Renewal,
@@ -156,6 +159,56 @@ assert.equal(rows[0].detail, "Check schedule");
 book.renewals = [{ ...r, data: { ...r.data, stage: "lost" } }];
 assert.equal(renewalCases(book)[0].attention, undefined);
 assert.equal(serviceBook(book, [], "2027-05-01").rows.length, 0);
+// A portal conversation stays with the account it was opened on.
+const holder = { id: "account", data: { status: "active" } } as AmsRecord<"accounts">;
+const linked = (stage: string, kind: "portal" | "mail") =>
+  ({
+    ...r,
+    data: {
+      ...r.data,
+      stage,
+      premiumReview: {
+        ...review,
+        intake: [
+          kind === "portal"
+            ? { source: { kind, id: "request", version: 2 }, policyId: policy.id }
+            : { source: { kind, id: "email", version: "v1" }, policyId: policy.id },
+        ],
+      },
+    },
+  }) as Renewal;
+book.renewals = [linked("review", "portal")];
+assert.equal(portalRenewals(book, "account").length, 1);
+assert.equal(portalRenewals(book, "other").length, 0);
+book.renewals = [linked("review", "mail"), linked("lost", "portal")];
+assert.equal(portalRenewals(book, "account").length, 0);
+assert.equal(portalLinkBlock(true, holder), null);
+assert.equal(portalLinkBlock(false, holder), "portal");
+assert.equal(portalLinkBlock(undefined, holder), "portal");
+assert.equal(portalLinkBlock(true, undefined), "account");
+assert.equal(
+  portalLinkBlock(true, {
+    ...holder,
+    data: { ...holder.data, consolidation: { targetId: "primary" } },
+  } as AmsRecord<"accounts">),
+  "account",
+);
+assert.equal(
+  portalLinkBlock(true, { ...holder, archivedAt: "2026-12-01T00:00:00.000Z" }),
+  "account",
+);
+const member = (name: string, role: string, active = true) =>
+  ({ id: name, name, email: "staff@example.test", role, active }) as never;
+assert.equal(
+  managerNames([
+    member("Ada", "admin"),
+    member("Bo", "member"),
+    member("Cy", "manager", false),
+    member("Di", "manager"),
+  ]),
+  "An administrator or manager (Ada, Di)",
+);
+assert.equal(managerNames([]), "An administrator or manager");
 console.log(
-  "Renewal premium comparison, manual review and queue checks passed.",
+  "Renewal premium comparison, manual review, queue and portal-link checks passed.",
 );

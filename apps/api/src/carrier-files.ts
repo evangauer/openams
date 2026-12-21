@@ -15,7 +15,9 @@ import { requestLimitOptions } from "./firebase/rate-limit.js";
 import {
   parseChanges,
   type AmsActor,
+  type AmsMember,
   type CarrierDelivery,
+  type CarrierKeyPause,
   type AmsDownloadReviewInput,
   type ChangeFact,
 } from "@openams/contracts";
@@ -31,6 +33,43 @@ export function canManageFiles(deps: AmsRouterDependencies, actor: AmsActor) {
     manager(actor.role) &&
     !deps.demo?.info(actor.tenantId),
   );
+}
+/**
+ * A key acts for the manager who issued it. Report why uploads with it would
+ * be refused right now, so a stopped feed is visible before the next file.
+ */
+function keyChecker(deps: AmsRouterDependencies, tenant: string) {
+  const issuer = deps.carrierFiles?.issuer;
+  let team: Promise<AmsMember[]> | undefined;
+  return async (grant: {
+    issuedBy: string;
+    expiresAt: string;
+  }): Promise<CarrierKeyPause | null> => {
+    const member = issuer
+      ? await issuer(tenant, grant.issuedBy)
+      : (await (team ??= deps.members(tenant))).find(
+          (m) => m.id === grant.issuedBy,
+        );
+    if (!member?.active || !manager(member.role)) return "issuer";
+    return Date.parse(grant.expiresAt) > Date.now() ? null : "expired";
+  };
+}
+/** Folder and direct keys that are refusing files, for the manager's home alert. */
+export async function pausedCarrierKeys(
+  deps: AmsRouterDependencies,
+  tenant: string,
+) {
+  const store = deps.carrierFiles?.store;
+  if (!store) return 0;
+  const [grant, feeds] = await Promise.all([
+    store.grant(tenant),
+    store.direct.feeds(tenant),
+  ]);
+  const pause = keyChecker(deps, tenant);
+  const states = await Promise.all(
+    [...(grant ? [grant] : []), ...feeds].map(pause),
+  );
+  return states.filter(Boolean).length;
 }
 const keyHash = (key: string) => fileHash(Buffer.from(key));
 const pathFor = (tenant: string, hash: string) =>
@@ -250,10 +289,12 @@ export function mountCarrierFiles(
         (before !== "~" && !/^[0-9T:.Z-]{24}_[0-9a-f]{64}$/.test(before))
       )
         throw new AmsError(400, "invalid_cursor", "Invalid page.");
-      const [grant, files] = await Promise.all([
+      const [grant, files, feeds] = await Promise.all([
         store.grant(tenantId),
         store.list(tenantId, before),
+        store.direct.feeds(tenantId),
       ]);
+      const pause = keyChecker(deps, tenantId);
       // A non-secret identifier lets the setup command reject another
       // workspace's config before sending anything, even on the same origin.
       let connector = null;
@@ -269,6 +310,7 @@ export function mountCarrierFiles(
         connector = {
           expiresAt: grant.expiresAt,
           issuedBy: grant.issuedBy,
+          paused: await pause(grant),
           pairing,
           testReceipt:
             test?.source === "connector" &&
@@ -283,6 +325,8 @@ export function mountCarrierFiles(
       }
       res.json({
         connector,
+        directPaused: (await Promise.all(feeds.map(pause))).filter(Boolean)
+          .length,
         files: files.slice(0, 50),
         next: files.length > 50 ? cursorFor(files[49]!) : null,
       });
@@ -338,15 +382,30 @@ export function mountCarrierFiles(
               .then((r) => (r ? [r] : []))
           : store.direct.list(tenantId, query.before ?? "~"),
       ]);
+      // The newest receipts say where each sender left off.
+      const latest =
+        grants.length && (query.before || query.feed)
+          ? await store.direct.list(tenantId, "~")
+          : deliveries;
+      const pause = keyChecker(deps, tenantId);
       res.json({
-        feeds: grants
-          .map(({ feed, pairing, issuedBy, expiresAt }) => ({
-            feed,
-            pairing,
-            issuedBy,
-            expiresAt,
-          }))
-          .sort((a, b) => a.feed.localeCompare(b.feed)),
+        feeds: (
+          await Promise.all(
+            grants.map(async ({ feed, pairing, issuedBy, expiresAt }) => {
+              const last = latest.find((r) => r.feed === feed && r.receivedAt);
+              return {
+                feed,
+                pairing,
+                issuedBy,
+                expiresAt,
+                paused: await pause({ issuedBy, expiresAt }),
+                lastDelivery: last?.receivedAt
+                  ? { deliveryId: last.deliveryId, receivedAt: last.receivedAt }
+                  : null,
+              };
+            }),
+          )
+        ).sort((a, b) => a.feed.localeCompare(b.feed)),
         deliveries: deliveries.slice(0, 50),
         next: deliveries.length > 50 ? deliveryCursor(deliveries[49]) : null,
       });
@@ -382,6 +441,27 @@ export function mountCarrierFiles(
       const pairing = randomUUID();
       const expiresAt = new Date(Date.now() + 90 * 86400000).toISOString();
       await store.direct.issue(actor.tenantId, {
+        feed,
+        hash: keyHash(key),
+        pairing,
+        expiresAt,
+        issuedBy: actor.userId,
+      });
+      res.status(201).json({ key, feed, pairing, expiresAt });
+    }),
+  );
+  router.post(
+    base + "/direct/replace",
+    handle(async (req, res, actor) => {
+      const { feed, pairing: prior } = parseAms(
+        z.object({ feed: feedId, pairing: z.string().uuid() }).strict(),
+        req.body,
+      );
+      const key = "oacd_" + randomBytes(32).toString("hex");
+      const pairing = randomUUID();
+      const expiresAt = new Date(Date.now() + 90 * 86400000).toISOString();
+      // The feed ID stays, so a resend with an earlier delivery ID still matches its receipt.
+      await store.direct.replace(actor.tenantId, prior, {
         feed,
         hash: keyHash(key),
         pairing,

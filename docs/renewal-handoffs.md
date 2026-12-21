@@ -13,7 +13,21 @@
 3. Confirm the renewal owner, due date, next action and an internal note. **Link to renewal** updates the shared review task. The source keeps its own status and owner. The link sends no reply, changes no client file permissions and supplies no premium. Record any offer separately after checking it.
 4. Open **Linked evidence** on the term to return to the original email or staff conversation. A new client reply or filed upload appears when you reopen the case. Choose **Review and link reply** to reopen the same task. A staff note or unchanged message leaves the decision intact. Refresh if the conversation changed while you were reviewing it.
 
-Administrators, managers and members can route evidence. Portal conversations require an enabled portal. The server checks the latest client message before a decision or final closure. Keep access to linked conversations available until the case is complete. A closed renewal retains its outcome when a later message arrives in the portal inbox.
+Administrators, managers and members can route evidence. Linking a portal conversation requires an enabled portal. The server checks the latest client message before a decision or final closure. A closed renewal retains its outcome when a later message arrives in the portal inbox.
+
+### When a linked conversation cannot be opened
+
+A portal conversation stays with the account it was opened on. It stops opening when the portal is turned off, or when that account is archived or consolidated into another. The term's **Linked evidence** says which of these happened and names who can help.
+
+- If the client sent nothing after the message you linked, record the outcome as usual. The closed conversation does not hold the renewal open.
+- If the client replied after the linked message, the decision and the closure stop and name the active administrators and managers. Turning the portal back on lets you choose **Review and link reply** as before.
+- When the conversation cannot be brought back, an administrator or manager chooses **Record how a reply was handled** and writes what the client said and where it was dealt with, for example by phone. The note is added to **Handoff history** under their name. The owner, follow-up date and review task stay as they were. The renewal can then be decided and closed. A later reply the team still cannot open stops closure again.
+
+Consolidating accounts checks for this first. If the account being merged has an open renewal that relies on a portal conversation, the review names the renewal and its owner and the merge does not proceed. Record that renewal's outcome, then consolidate.
+
+### My day
+
+A renewal and its review task appear as one row on **My day**. The row shows the waiting reason or next action and opens the renewal review. **Assigned to you** counts the open work you own, and its tab lists the same rows. **Needs you** appears only on work you own that is due soon. **Overdue** marks a passed date on anyone's work.
 
 ## What needs review
 

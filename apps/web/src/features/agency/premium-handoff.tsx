@@ -6,7 +6,12 @@ import { useAccountCommand } from "./account-command";
 import { sameAccount } from "./account-identity-model";
 import { dateLabel, human, money, type AmsRecord } from "./model";
 import type { OpportunityProps } from "./opportunities";
-import type { Case, Line } from "./renewal-model";
+import {
+  managerNames,
+  portalLinkBlock,
+  type Case,
+  type Line,
+} from "./renewal-model";
 import { LinkedRequest } from "./renewal-intake";
 import { increaseThreshold } from "./premium-comparison";
 
@@ -16,6 +21,7 @@ const actions = {
   accept: "Accept handoff",
   wait: "Request information",
   resolve: "Record decision",
+  reconcile: "Record how a reply was handled",
 };
 type Mode = Exclude<PremiumReviewInput["type"], "intake">;
 
@@ -68,18 +74,22 @@ export function PremiumHandoff({
       sameAccount(book, m.data.accountId, account.id) &&
       (!m.data.policyId || m.data.policyId === policy.id),
   );
-  const intake =
-    review?.intake?.filter(
-      (i) =>
-        i.policyId === policy.id &&
-        (i.source.kind === "mail" || session.portalEnabled),
-    ) ?? [];
+  const intake = review?.intake?.filter((i) => i.policyId === policy.id) ?? [];
+  // The conversation belongs to the account the renewal was opened on.
+  const block = portalLinkBlock(
+    session.portalEnabled,
+    (book.accounts as AmsRecord<"accounts">[] | undefined)?.find(
+      (a) => a.id === d.accountId,
+    ),
+  );
+  const manager = ["admin", "manager"].includes(session.actor.role);
   const premium = offer
     ? offer.premiumCents
     : comparedPolicy?.data.premiumCents;
   const prior = policy.data.premiumCents;
   const threshold = increaseThreshold(book) / 100;
   const assign = mode === "receive" || mode === "assign";
+  const brief = mode === "accept" || mode === "reconcile";
   const locked = mutation.busy || mutation.uncertain;
   const options: Mode[] = ["receive"];
   if (active) {
@@ -176,7 +186,11 @@ export function PremiumHandoff({
               .map((e, i) => (
                 <p key={i}>
                   <strong>
-                    {e.type === "duplicate" ? "Repeat receipt" : human(e.type)}{" "}
+                    {e.type === "duplicate"
+                      ? "Repeat receipt"
+                      : e.type === "reconcile"
+                        ? "Reply handled outside the portal"
+                        : human(e.type)}{" "}
                     {e.source?.kind === "portal" &&
                       `· Portal revision ${e.source.version} `}
                     {e.source?.kind === "mail" && "· Filed email "}·{" "}
@@ -199,6 +213,45 @@ export function PremiumHandoff({
           <strong>Linked evidence</strong>
           {intake.map((link) => {
             const { source } = link;
+            if (source.kind === "portal" && block)
+              return (
+                <div className="rm-review" key={source.id}>
+                  <strong>
+                    Client portal conversation · Revision {source.version}
+                  </strong>
+                  <p className="rm-warning">
+                    {block === "account"
+                      ? "This conversation stays with the original account and cannot be opened from here."
+                      : "The client portal is not available to you, so this conversation cannot be opened."}
+                  </p>
+                  {link.reconciled ? (
+                    <small>
+                      Handled outside the portal · {owner(link.reconciled.by)} ·{" "}
+                      {new Date(link.reconciled.at).toLocaleDateString()}
+                    </small>
+                  ) : (
+                    !current.closed && (
+                      <small>
+                        You can still record the renewal outcome. If a client
+                        reply is waiting, OpenAMS stops and says so.{" "}
+                        {managerNames(session.members)} can then{" "}
+                        {block === "portal"
+                          ? "restore portal access"
+                          : "restore the original account"}{" "}
+                        or record how the reply was handled.
+                      </small>
+                    )
+                  )}
+                  {write && manager && !current.closed && !mode && (
+                    <button
+                      className="op-link"
+                      onClick={() => setMode("reconcile")}
+                    >
+                      {actions.reconcile}
+                    </button>
+                  )}
+                </div>
+              );
             if (source.kind === "portal")
               return (
                 <LinkedRequest
@@ -295,7 +348,7 @@ export function PremiumHandoff({
             const data = {
               type: mode,
               ...(assign && { ownerId: read("ownerId") }),
-              ...(mode !== "accept" && {
+              ...(!brief && {
                 nextAction: read("nextAction"),
                 dueDate: read("dueDate"),
               }),
@@ -453,7 +506,13 @@ export function PremiumHandoff({
                 </p>
               </>
             )}
-            {mode !== "accept" && (
+            {mode === "reconcile" && (
+              <label className="agency-field">
+                <span>How the client's reply was handled</span>
+                <textarea name="reason" required maxLength={500} rows={2} />
+              </label>
+            )}
+            {!brief && (
               <>
                 {assign && (
                   <label className="agency-field">
@@ -505,11 +564,18 @@ export function PremiumHandoff({
             <p>
               {mode === "resolve"
                 ? "Complete the review for all linked evidence and offers. The renewal stays open."
-                : "One shared follow-up for this renewal. No message will be sent."}
+                : mode === "reconcile"
+                  ? "Use this after OpenAMS reports a waiting client reply that cannot be opened. Your note joins the handoff history. Assignment and follow-up stay as they are. No message will be sent."
+                  : "One shared follow-up for this renewal. No message will be sent."}
             </p>
             <div className="rm-actions">
               <button className="agency-button primary" type="submit">
-                Save {mode === "accept" ? "acceptance" : "review"}
+                Save{" "}
+                {mode === "accept"
+                  ? "acceptance"
+                  : mode === "reconcile"
+                    ? "note"
+                    : "review"}
               </button>
               <button
                 className="agency-button"

@@ -25,6 +25,7 @@ import { useAgencyTheme } from "../theme";
 import { useTeamChat } from "../team-chat";
 import { sameAccount } from "../account-identity-model";
 import type { EditIntent } from "../editor";
+import { homeStatus, homeWork, type HomeWork } from "../home-model";
 import {
   dateLabel,
   human,
@@ -63,12 +64,12 @@ const daysBetween = (from: string, to: string) =>
     (Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) /
       86_400_000,
   );
-/** "Due today", "In 3 days", "2 days late", or the date, plus whether it is pressing. */
+/** "Due today", "In 3 days", "2 days overdue", or the date, plus whether it is pressing. */
 function dueLabel(due: string, date: string) {
   if (!due) return { text: "No date", soon: false };
   const days = daysBetween(date, due);
   if (days < 0)
-    return { text: `${-days} day${days === -1 ? "" : "s"} late`, soon: true };
+    return { text: `${-days} day${days === -1 ? "" : "s"} overdue`, soon: true };
   if (days === 0) return { text: "Due today", soon: true };
   if (days <= 7)
     return { text: `In ${days} day${days === 1 ? "" : "s"}`, soon: days <= 3 };
@@ -190,13 +191,7 @@ export function PortalTopActions({
 
 /* ----------------------------------------------------------------- My day */
 
-type WorkItem = {
-  record: AmsRecord;
-  type: string;
-  due: string;
-  ownerId: string | null;
-  status: string;
-};
+type WorkItem = HomeWork;
 type WorkTab = "all" | "mine" | "tasks" | "renewals" | "services";
 
 /** Portal-style home: a greeting, stat tiles beside the team, then every open item. */
@@ -226,39 +221,8 @@ export function PortalHome({
     const account = book.accounts?.find((row) => row.id === id);
     return account ? recordTitle(account) : "Agency";
   };
-  const items: WorkItem[] = [
-    ...(book.tasks || [])
-      .filter((record) => dataOf(record).status !== "done")
-      .map((record) => ({
-        record,
-        type: "Task",
-        due: String(dataOf(record).dueDate || ""),
-        ownerId: (dataOf(record).ownerId as string | null) ?? null,
-        status: String(dataOf(record).status || "open"),
-      })),
-    ...(book.renewals || [])
-      .filter(
-        (record) => !isRenewalClosed(String(dataOf(record).stage)),
-      )
-      .map((record) => ({
-        record,
-        type: "Renewal",
-        due: String(
-          dataOf(record).followUpDate || dataOf(record).expirationDate || "",
-        ),
-        ownerId: (dataOf(record).ownerId as string | null) ?? null,
-        status: String(dataOf(record).stage || "review"),
-      })),
-    ...(book.services || [])
-      .filter((record) => dataOf(record).status !== "completed")
-      .map((record) => ({
-        record,
-        type: "Service",
-        due: String(dataOf(record).dueDate || ""),
-        ownerId: (dataOf(record).ownerId as string | null) ?? null,
-        status: String(dataOf(record).status || "open"),
-      })),
-  ].sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
+  // A renewal and its review follow-up are one row; see home-model.
+  const items: WorkItem[] = homeWork(book);
   const inTab = (item: WorkItem, value: WorkTab) =>
     value === "all" ||
     (value === "mine" && item.ownerId === me) ||
@@ -270,11 +234,12 @@ export function PortalHome({
     (item) =>
       inTab(item, tab) &&
       (!needle ||
-        `${recordTitle(item.record)} ${accountName(item.record)}`
+        `${item.title} ${item.detail} ${accountName(item.record)}`
           .toLowerCase()
           .includes(needle)),
   );
-  const mine = items.filter((item) => item.type === "Task" && item.ownerId === me);
+  // The tile and the "Assigned to you" tab count the same rows.
+  const mine = items.filter((item) => inTab(item, "mine"));
   const mineLate = mine.filter((item) => item.due && item.due < date).length;
   const renewals = items.filter((item) => item.type === "Renewal");
   const nextRenewal = (book.renewals || [])
@@ -343,12 +308,15 @@ export function PortalHome({
         <button
           className="portal-stat"
           data-tone={mine.length ? "you" : undefined}
-          onClick={() => navigate("tasks")}
+          onClick={() => {
+            setTab("mine");
+            setLimit(8);
+          }}
         >
           <strong>{mine.length}</strong>
-          <span>Need you</span>
+          <span>Assigned to you</span>
           <small>
-            {mineLate ? `${mineLate} past due` : "Tasks assigned to you"}
+            {mineLate ? `${mineLate} overdue` : "Open work you own"}
           </small>
         </button>
         <button className="portal-stat" onClick={() => navigate("renewals")}>
@@ -479,22 +447,25 @@ export function PortalHome({
                 {shown.slice(0, limit).map((item) => {
                   const due = dueLabel(item.due, date);
                   const yours = item.ownerId === me;
-                  const tone =
-                    item.status === "waiting"
-                      ? "off"
-                      : due.soon
-                        ? "you"
-                        : undefined;
+                  const status = homeStatus(item, me, date, due.soon);
+                  const show = () =>
+                    item.path ? navigate(item.path) : open(item.record);
+                  const action =
+                    item.type === "Renewal" && item.path
+                      ? "Open renewal review"
+                      : yours
+                        ? "Review"
+                        : "View";
                   return (
                     <tr key={`${item.record.kind}:${item.record.id}`}>
                       <td>
-                        <button
-                          className="portal-row-title"
-                          onClick={() => open(item.record)}
-                        >
-                          {recordTitle(item.record)}
+                        <button className="portal-row-title" onClick={show}>
+                          {item.title}
                         </button>
-                        <small>{accountName(item.record)}</small>
+                        <small>
+                          {accountName(item.record)}
+                          {item.detail && ` · ${item.detail}`}
+                        </small>
                       </td>
                       <td className="portal-row-code">{item.type}</td>
                       <td>
@@ -504,22 +475,20 @@ export function PortalHome({
                       </td>
                       <td>{yours ? "You" : memberName(item.ownerId)}</td>
                       <td>
-                        <span className="portal-status" data-tone={tone}>
-                          {due.soon && item.status !== "waiting"
-                            ? due.text.includes("late")
-                              ? "Past due"
-                              : "Needs you"
-                            : human(item.status)}
+                        <span className="portal-status" data-tone={status.tone}>
+                          {status.label}
                         </span>
                       </td>
                       <td>
                         <button
                           className="portal-pill"
-                          data-primary={yours || due.soon || undefined}
-                          onClick={() => open(item.record)}
-                          aria-label={`${yours || due.soon ? "Review" : "View"} ${recordTitle(item.record)}`}
+                          data-primary={yours || undefined}
+                          onClick={show}
+                          aria-label={`${action}: ${item.title}, ${accountName(item.record)}`}
                         >
-                          {yours || due.soon ? "Review" : "View"}
+                          {item.type === "Renewal" && item.path
+                            ? "Open review"
+                            : action}
                         </button>
                       </td>
                     </tr>

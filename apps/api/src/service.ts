@@ -497,6 +497,30 @@ export class AmsService {
     );
     const createId = this.deps.createId ?? randomUUID;
     const fingerprint = digest(command);
+    // A consolidated account keeps its own portal conversations private, so an
+    // open renewal that relies on one would lose its evidence mid-review.
+    const portalRenewalIds: string[] = [];
+    if (command.action === "account.consolidate" && command.recordId)
+      for (let cursor: string | undefined; ; ) {
+        const page = await this.deps.repository.list(
+          actor.tenantId,
+          "renewals",
+          {
+            accountId: command.recordId,
+            cursor,
+            limit: 100,
+            includeArchived: "false",
+          },
+        );
+        for (const { id, data } of page.items)
+          if (
+            nonterminalRenewals.has(data.stage) &&
+            data.premiumReview?.intake?.some((i) => i.source.kind === "portal")
+          )
+            portalRenewalIds.push(id);
+        if (!page.nextCursor) break;
+        cursor = page.nextCursor;
+      }
     return this.deps.repository.transact(actor.tenantId, async (tx) => {
       const receipt = await tx.receipt(command.id);
       if (receipt) {
@@ -1200,6 +1224,7 @@ export class AmsService {
         today: businessDate,
         by: actor.userId,
         at: now,
+        role: actor.role,
         canonicalAccount,
         portalEnabled: this.deps.portalEnabled?.(actor) ?? false,
         members,
@@ -1525,6 +1550,24 @@ export class AmsService {
             "entity_identity_conflict",
             "The accounts share an insured entity identity. Review the source records before consolidation.",
           );
+        for (const id of portalRenewalIds) {
+          const open = await tx.get("renewals", id);
+          if (
+            !open ||
+            open.archivedAt ||
+            !nonterminalRenewals.has(open.data.stage) ||
+            !open.data.premiumReview?.intake?.some(
+              (i) => i.source.kind === "portal",
+            )
+          )
+            continue;
+          const owner = members.find((m) => m.id === open.data.ownerId);
+          throw new AmsError(
+            409,
+            "open_portal_renewal",
+            `${source.data.name} has an open renewal that relies on a client portal conversation: "${open.data.title}", owned by ${owner?.name ?? "no one yet"}. That conversation stays with this account and would no longer open after consolidation. Record the renewal outcome first, then consolidate.`,
+          );
+        }
         const epoch = await tx.accountEpoch(target.id);
         const primary = await save(
           "accounts",

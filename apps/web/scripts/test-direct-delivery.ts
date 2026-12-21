@@ -89,8 +89,18 @@ try {
   api.close();
 }
 
-const { deliveryList, deliveryHeaders, compareDeliveries } =
+const { deliveryList, deliveryHeaders, compareDeliveries, pauseLabel } =
   await import("../src/features/agency/delivery-check");
+const day = (value: string) => value.slice(0, 10);
+assert.equal(
+  pauseLabel("issuer", "Former Manager", "2027-03-01T00:00:00.000Z", day),
+  "Paused · Former Manager issued this key and is no longer an active manager",
+);
+assert.equal(
+  pauseLabel("expired", "Test Manager", "2026-12-01T00:00:00.000Z", day),
+  "Paused · this key expired 2026-12-01",
+);
+assert.equal(pauseLabel(null, "Test Manager", "2027-03-01T00:00:00.000Z", day), "");
 const { csvText } = await import("../src/features/agency/csv-export");
 const line = [
   "example-feed",

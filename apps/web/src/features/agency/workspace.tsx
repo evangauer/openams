@@ -1910,11 +1910,18 @@ function HomeView({
     const change = r.data as AmsRecord<"policychanges">["data"];
     return change.status === "scheduled" && change.change.effectiveDate <= date;
   });
-  const tasks = (book.tasks || []).filter(
-    (r) => statusOf(r, session?.timeZone) !== "done",
-  );
   const renewals = (book.renewals || []).filter(
     (r) => !isRenewalClosed(statusOf(r, session?.timeZone)),
+  );
+  // An open renewal already carries its review follow-up; list that work once.
+  const reviewTasks = new Set(
+    (renewals as AmsRecord<"renewals">[]).map(
+      (r) => r.data.premiumReview?.taskId,
+    ),
+  );
+  const tasks = (book.tasks || []).filter(
+    (r) =>
+      statusOf(r, session?.timeZone) !== "done" && !reviewTasks.has(r.id),
   );
   const overdue = tasks.filter((r) => String(dataOf(r).dueDate) < date);
   const owned = tasks.filter((r) => dataOf(r).ownerId === session.actor.userId);
@@ -1977,6 +1984,16 @@ function HomeView({
       )}
       {(session.carrierFilesEnabled || session.carrierAssignmentsEnabled) && (
         <ExceptionHome book={book} session={session} open={open} navigate={navigate} />
+      )}
+      {!!session.carrierKeysPaused && (
+        <div className="agency-alert" role="alert">
+          {session.carrierKeysPaused === 1
+            ? "A carrier file key is paused and is refusing files."
+            : `${session.carrierKeysPaused} carrier file keys are paused and are refusing files.`}{" "}
+          Open Carrier files in Documents to see why and replace{" "}
+          {session.carrierKeysPaused === 1 ? "it" : "them"}.
+          <button onClick={() => navigate("documents")}>Open Documents</button>
+        </div>
       )}
       <MyServiceReviews book={book} session={session} navigate={navigate} />
       <MyBindingReviews book={book} session={session} navigate={navigate} />

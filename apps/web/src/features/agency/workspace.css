@@ -1748,6 +1748,17 @@
 .carrier-inbox details {
   border-top: 1px solid var(--agency-line);
 }
+.carrier-inbox .carrier-paused {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 7px;
+  border-left: 3px solid #9e803f;
+  background: #fff4de;
+  color: #5c4a1f;
+}
+.carrier-inbox .carrier-paused p {
+  margin: 6px 0 10px;
+}
 .carrier-inbox .carrier-info {
   flex: 1 1 230px;
   min-width: 0;

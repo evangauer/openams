@@ -44,6 +44,48 @@ export type Case = {
   download?: Line;
   outcome?: "renewed" | "lost" | "partial";
 };
+/** Open renewals that rely on a portal conversation held by this account. */
+export function portalRenewals(book: Book, accountId: string): Renewal[] {
+  return ((book.renewals || []) as Renewal[]).filter(
+    (r) =>
+      !r.archivedAt &&
+      r.data.accountId === accountId &&
+      !isRenewalClosed(r.data.stage) &&
+      r.data.premiumReview?.intake?.some((i) => i.source.kind === "portal"),
+  );
+}
+
+/** Why staff cannot open a renewal's linked portal conversation, if they cannot. */
+export function portalLinkBlock(
+  portalEnabled: boolean | undefined,
+  holder?: AmsRecord<"accounts">,
+): "account" | "portal" | null {
+  if (
+    !holder ||
+    holder.archivedAt ||
+    holder.data.consolidation ||
+    holder.data.status === "archived"
+  )
+    return "account";
+  return portalEnabled ? null : "portal";
+}
+
+/** Active administrators and managers, named for staff who need one of them. */
+export function managerNames(members: AmsMember[]) {
+  const names = members
+    .filter((m) => m.active && (m.role === "admin" || m.role === "manager"))
+    .map((m) => m.name);
+  return (
+    "An administrator or manager" +
+    (names.length
+      ? " (" +
+        names.slice(0, 3).join(", ") +
+        (names.length > 3 ? " and others" : "") +
+        ")"
+      : "")
+  );
+}
+
 export const marketingPath = (caseId?: string, policyId?: string) =>
   "renewals/marketing" +
   (caseId ? "/" + caseId : "") +

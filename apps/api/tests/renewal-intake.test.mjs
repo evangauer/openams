@@ -34,10 +34,11 @@ async function setup(t) {
     name: "Fixture Rep",
   };
   const producer = { ...rep, userId: "producer", name: "Fixture Producer" };
+  const lead = { ...rep, userId: "lead", role: "manager", name: "Fixture Lead" };
   const deps = {
     repository,
     members: async () =>
-      [rep, producer].map((a) => ({
+      [rep, producer, lead].map((a) => ({
         id: a.userId,
         active: true,
         name: a.name,
@@ -133,6 +134,7 @@ async function setup(t) {
     request,
     rep,
     producer,
+    lead,
     access,
     mail: { kind: "mail", id: mail.id, version: mail.version },
     run,
@@ -334,4 +336,218 @@ test("Intake rejects stale, unrelated, duplicate-case and unauthorized links wit
     (await repository.list(tenant, "tasks", { limit: 10 })).items.length,
     1,
   );
+});
+
+const resolve = {
+  type: "resolve",
+  nextAction: "Check options",
+  dueDate: "2027-01-06",
+};
+const lose = (r) => command(r, { stage: "lost" }, "renewal.close");
+const blocked = (promise, code, text) =>
+  assert.rejects(promise, (e) => {
+    assert.equal(e.status, 409);
+    assert.equal(e.code, code);
+    if (text) assert.match(e.message, text);
+    assert.doesNotMatch(e.message, /Fictional private/);
+    return true;
+  });
+
+/** A reviewed renewal with one linked portal conversation and its follow-up done. */
+async function reviewed(t) {
+  const f = await setup(t);
+  const created = await f.run(command(f.policy, f.intake(f.portal)));
+  const task = pick(created, "tasks");
+  const done = await f.run(command(pick(created, "renewals"), resolve), f.producer);
+  assert.equal(pick(done, "tasks").data.status, "done");
+  const fresh = () => f.repository.get(f.tenant, "renewals", pick(created, "renewals").id);
+  const reply = (version) =>
+    f.store.update(
+      f.tenant,
+      f.access.id,
+      f.account.id,
+      f.portal.id,
+      { version, id: randomUUID(), body: "Fictional private reply" },
+      "Client",
+    );
+  const offline = new AmsService({ ...f.deps, portalEnabled: () => false });
+  // Accounts consolidated before the safeguard existed: the open-renewal check finds nothing.
+  const unguarded = new AmsService({
+    ...f.deps,
+    portalEnabled: () => true,
+    repository: new Proxy(f.repository, {
+      get(target, name) {
+        if (name === "list")
+          return (tenant, kind, options) =>
+            kind === "renewals"
+              ? { items: [], nextCursor: null }
+              : target.list(tenant, kind, options);
+        const value = target[name];
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  });
+  const consolidate = async (service) => {
+    const target = await f.create("accounts", { name: "Fictional successor" });
+    const source = await f.repository.get(f.tenant, "accounts", f.account.id);
+    const input = command(
+      source,
+      { targetId: target.id, targetVersion: target.version },
+      "account.consolidate",
+    );
+    return service ? service.execute(f.lead, input) : f.run(input, f.lead);
+  };
+  return { ...f, task, fresh, reply, offline, unguarded, consolidate };
+}
+
+test("A reviewed renewal still closes after the portal is turned off or its account was consolidated", async (t) => {
+  for (const change of ["portal off", "consolidated"]) {
+    const f = await reviewed(t);
+    if (change === "consolidated") await f.consolidate(f.unguarded);
+    const service = change === "portal off" ? f.offline : undefined;
+    const input = lose(await f.fresh());
+    const closed = service
+      ? await service.execute(f.producer, input)
+      : await f.run(input, f.producer);
+    assert.equal(pick(closed, "renewals").data.stage, "lost", change);
+    assert.equal((await f.fresh()).data.premiumReview.status, "reviewed");
+  }
+});
+
+test("Consolidation stops while an open renewal relies on the duplicate's portal conversation", async (t) => {
+  const f = await reviewed(t);
+  await blocked(
+    f.consolidate(),
+    "open_portal_renewal",
+    /Fictional Workshop has an open renewal .*owned by Fixture Producer.*Record the renewal outcome first/,
+  );
+  const account = await f.repository.get(f.tenant, "accounts", f.account.id);
+  assert.equal(account.data.consolidation, null);
+  await f.run(lose(await f.fresh()), f.producer);
+  await f.consolidate();
+  assert.ok(
+    (await f.repository.get(f.tenant, "accounts", f.account.id)).data
+      .consolidation,
+  );
+});
+
+test("An unreviewed reply on a conversation staff cannot open holds the renewal until a manager records how it was handled", async (t) => {
+  const f = await reviewed(t);
+  await f.reply(1);
+  await f.consolidate(f.unguarded);
+  let r = await f.fresh();
+  await blocked(
+    f.run(lose(r), f.producer),
+    "renewal_source_unavailable",
+    /before this account was consolidated.*Fixture Lead.*record how it was handled/,
+  );
+  // The case is still open for the renewal report, and the reply is not offered to the successor.
+  assert.equal((await f.fresh()).data.stage, "review");
+  await rejected(f.run(command(r, f.intake({ ...f.portal, version: 2 }))), 404);
+  await rejected(f.run(command(r, { type: "reconcile" }), f.producer), 403);
+  await rejected(
+    f.run({ ...command(r, { type: "reconcile" }), reason: " " }, f.lead),
+    422,
+  );
+  const noted = await f.run(
+    { ...command(r, { type: "reconcile" }), reason: "Client confirmed the schedule by phone" },
+    f.lead,
+  );
+  r = pick(noted, "renewals");
+  assert.equal(noted.records.length, 1);
+  assert.doesNotMatch(JSON.stringify(noted), /Fictional private/);
+  const review = r.data.premiumReview;
+  assert.equal(review.status, "reviewed");
+  assert.equal(review.taskId, f.task.id);
+  assert.equal(review.intake[0].reconciled.by, "lead");
+  assert.deepEqual(
+    review.history.map((e) => e.type),
+    ["intake", "resolve", "reconcile"],
+  );
+  assert.equal(review.history.at(-1).reason, "Client confirmed the schedule by phone");
+  await blocked(f.run(command(r, { type: "reconcile" }), f.lead), "renewal_review");
+  assert.equal(
+    pick(await f.run(lose(r), f.producer), "renewals").data.stage,
+    "lost",
+  );
+  assert.equal(
+    (await f.repository.get(f.tenant, "tasks", f.task.id)).data.status,
+    "done",
+  );
+  assert.equal(
+    (await f.repository.list(f.tenant, "tasks", { limit: 10 })).items.length,
+    1,
+  );
+});
+
+test("With the portal off a waiting reply blocks closure; restored access reuses the same follow-up", async (t) => {
+  const f = await reviewed(t);
+  await f.reply(1);
+  let r = await f.fresh();
+  await blocked(
+    f.offline.execute(f.producer, lose(r)),
+    "renewal_source_unavailable",
+    /client portal is not available to you.*Fixture Lead.*restore portal access/,
+  );
+  // While staff can open the conversation, a manager's note is not a substitute for reviewing it.
+  await blocked(f.run(command(r, { type: "reconcile" }), f.lead), "renewal_review", /link the new portal message/);
+  await blocked(f.run(lose(r), f.producer), "renewal_review", /A client replied/);
+  const linked = await f.run(command(r, f.intake({ ...f.portal, version: 2 })));
+  assert.equal(pick(linked, "tasks").id, f.task.id);
+  assert.equal(pick(linked, "tasks").data.status, "open");
+  r = pick(await f.run(command(pick(linked, "renewals"), resolve), f.producer), "renewals");
+  assert.equal(
+    pick(await f.offline.execute(f.producer, lose(r)), "renewals").data.stage,
+    "lost",
+  );
+});
+
+test("The final marketing step applies the same reply check when the conversation cannot be opened", async (t) => {
+  const f = await reviewed(t);
+  let r = await f.fresh();
+  const market = (data, service) => {
+    const input = command(r, data, "renewal.market");
+    return service ? service.execute(f.producer, input) : f.run(input, f.producer);
+  };
+  const started = await market({
+    type: "start",
+    policyId: f.policy.id,
+    policyVersion: f.policy.version,
+    producerId: "producer",
+    dueDate: "2027-01-06",
+    markets: ["Example Mutual"],
+  });
+  r = pick(started, "renewals");
+  const loss = pick(
+    await f.run(
+      command(
+        pick(started, "opportunities"),
+        { stage: "lost", followUp: { mode: "do_not_contact" } },
+        "opportunity.close",
+      ),
+      f.producer,
+    ),
+    "opportunities",
+  );
+  r = await f.fresh();
+  const finish = {
+    type: "finish",
+    reviewed: true,
+    terms: [
+      { policyId: f.policy.id, opportunityVersion: loss.version, replacementVersion: null },
+    ],
+  };
+  await f.reply(1);
+  await blocked(market(finish, f.offline), "renewal_source_unavailable");
+  assert.equal((await f.fresh()).data.stage, r.data.stage);
+  r = pick(
+    await f.offline.execute(f.lead, {
+      ...command(r, { type: "reconcile" }),
+      reason: "Reply printed and filed before the portal was retired",
+    }),
+    "renewals",
+  );
+  const closed = pick(await market(finish, f.offline), "renewals");
+  assert.equal(closed.data.stage, "lost");
+  assert.equal(closed.data.premiumReview.history.at(-1).type, "reconcile");
 });

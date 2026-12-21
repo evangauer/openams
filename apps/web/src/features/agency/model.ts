@@ -18,6 +18,8 @@ export interface AgencySession {
   certificateTemplateHashes?: string[];
   carrierAssignmentsEnabled?: boolean;
   carrierFilesEnabled?: boolean;
+  /** Carrier file keys that are refusing uploads (issuer lost access, or expired). */
+  carrierKeysPaused?: number;
   /** This person can create and revoke access keys (docs/access-keys.md). */
   accessKeysEnabled?: boolean;
   mailboxReviewEnabled?: boolean;

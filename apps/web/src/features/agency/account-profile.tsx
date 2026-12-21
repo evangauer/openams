@@ -34,6 +34,7 @@ import {
   type AmsRecord,
   type Book,
 } from "./model";
+import { portalRenewals } from "./renewal-model";
 
 type Account = AmsRecord<"accounts">;
 type Entity = AmsData<"accounts">["insuredEntities"][number];
@@ -389,6 +390,7 @@ export function AccountProfile({ account, book, session, saved, edit }: Props) {
         <ConsolidationReview
           account={account}
           book={book}
+          members={session.members}
           saved={saved}
           close={() => setReview(false)}
         />
@@ -776,11 +778,13 @@ function ProfileEditor({
 function ConsolidationReview({
   account,
   book,
+  members,
   saved,
   close,
 }: {
   account: Account;
   book: Book;
+  members: AgencySession["members"];
   saved: Props["saved"];
   close: () => void;
 }) {
@@ -808,6 +812,8 @@ function ConsolidationReview({
       .flat()
       .filter((row) => row.kind !== "accounts" && recordAccount(row) === id)
       .length;
+  // Its portal conversations stay with the duplicate and stop opening once consolidated.
+  const stranded = source ? portalRenewals(book, source.id) : [];
   return (
     <Dialog
       open
@@ -900,6 +906,24 @@ function ConsolidationReview({
                     </div>
                   ))}
                 </div>
+                {stranded.length > 0 && (
+                  <p className="agency-error" role="alert">
+                    {source.data.name} has{" "}
+                    {stranded.length === 1
+                      ? "an open renewal that relies"
+                      : `${stranded.length} open renewals that rely`}{" "}
+                    on a client portal conversation:{" "}
+                    {stranded
+                      .map(
+                        (r) =>
+                          `"${r.data.title}" (owner ${members.find((m) => m.id === r.data.ownerId)?.name ?? "not assigned"})`,
+                      )
+                      .join(", ")}
+                    . That conversation stays with this account and would no
+                    longer open after consolidation. Record the renewal outcome
+                    first, then consolidate.
+                  </p>
+                )}
                 <p className="account-profile-help">
                   Both sets of records and details remain intact. This combines
                   the account view; it does not deduplicate policy terms or
@@ -944,7 +968,9 @@ function ConsolidationReview({
             </button>
             <button
               className="agency-button primary"
-              disabled={mutation.busy || !source || !reviewed}
+              disabled={
+                mutation.busy || !source || !reviewed || stranded.length > 0
+              }
             >
               {mutation.busy
                 ? "Consolidating…"

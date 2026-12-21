@@ -45,6 +45,7 @@ async function fixture(t) {
     role: "manager",
     active: true,
   };
+  const team = [member];
   const state = { blocked: false, enabled: true, demo: false };
   const app = express();
   app.use(express.json());
@@ -53,16 +54,19 @@ async function fixture(t) {
     createAmsRouter({
       authenticate(req, res, next) {
         if (!req.get("x-test-user")) return res.sendStatus(401);
+        const acting =
+          team.find((m) => m.id === req.get("x-test-actor")) ?? member;
         res.locals.amsActor = {
           tenantId: req.get("x-test-user"),
-          userId: member.id,
-          name: member.name,
-          role: member.role,
+          userId: acting.id,
+          name: acting.name,
+          role: acting.role,
         };
         next();
       },
       actor: (req) => req.res.locals.amsActor,
-      members: async () => [member],
+      members: async () => team,
+      workspaceName: async () => "Fictional Agency",
       enabled: async () => state.enabled,
       repository: () => repository,
       files,
@@ -85,11 +89,12 @@ async function fixture(t) {
     repository.close();
     await rm(root, { recursive: true, force: true });
   });
-  const manage = (path = "", method = "GET", user = tenantId, body) =>
+  const manage = (path = "", method = "GET", user = tenantId, body, actor) =>
     fetch(server + "/api/ams/carrier-files" + path, {
       method,
       body,
       headers: {
+        ...(actor && { "x-test-actor": actor }),
         "x-test-user": user,
         "content-type": "application/octet-stream",
         "x-file-name": "manual.dat",
@@ -113,10 +118,14 @@ async function fixture(t) {
         ...headers,
       },
     });
-  const feeds = (body, path = "", user = tenantId) =>
+  const feeds = (body, path = "", user = tenantId, actor) =>
     fetch(server + "/api/ams/carrier-files/direct" + path, {
       method: body ? "POST" : "GET",
-      headers: { "x-test-user": user, "content-type": "application/json" },
+      headers: {
+        ...(actor && { "x-test-actor": actor }),
+        "x-test-user": user,
+        "content-type": "application/json",
+      },
       body: body ? JSON.stringify(body) : undefined,
     });
   const deliver = (grant, id, body = data, extra = {}) =>
@@ -138,6 +147,7 @@ async function fixture(t) {
     send,
     store,
     member,
+    team,
     state,
     folder,
     root,
@@ -181,6 +191,7 @@ test("real connector to inbox preserves bytes, review, tenant boundaries and ret
     "expiresAt",
     "issuedBy",
     "pairing",
+    "paused",
     "testReceipt",
   ]);
   assert.equal((await manage("/key", "POST")).status, 409);
@@ -678,6 +689,84 @@ test("feed keys cannot be used as folder, browser or agency credentials and requ
   });
   assert.equal((await deliver(next, "day-2")).status, 401);
   assert.equal((await send()).status, 200);
+});
+
+test("a key whose issuing manager lost access shows as paused to the next manager, who replaces it and receives the missed file once", async (t) => {
+  const f = await fixture(t);
+  const { feeds, deliver, manage, member, team, store, tenantId, config } = f;
+  const successor = { id: "successor", name: "Next Manager", role: "manager", active: true };
+  team.push(successor);
+  const as = "successor";
+  const page = async () => (await feeds(undefined, "", tenantId, as)).json();
+  const inbox = async () => (await manage("", "GET", tenantId, undefined, as)).json();
+  const session = async () =>
+    (
+      await fetch(config.server + "/api/ams/session", {
+        headers: { "x-test-user": tenantId, "x-test-actor": as },
+      })
+    ).json();
+  const grant = await (await feeds({ feed: "daily" })).json();
+  assert.equal((await deliver(grant, "file-1")).status, 201);
+  let [feed] = (await page()).feeds;
+  assert.equal(feed.paused, null);
+  assert.equal(feed.lastDelivery.deliveryId, "file-1");
+  assert.equal((await inbox()).directPaused, 0);
+  assert.equal((await inbox()).connector.paused, null);
+  assert.equal((await session()).carrierKeysPaused, 0);
+
+  // Deactivation and a role change both stop the key. Nothing is stored and nobody is told.
+  const missed = Buffer.from("fictional missed delivery");
+  for (const change of [{ active: false }, { role: "member" }]) {
+    Object.assign(member, change);
+    assert.equal((await deliver(grant, "file-2", missed)).status, 403);
+    const listed = await page();
+    assert.equal(listed.feeds[0].paused, "issuer");
+    assert.equal(listed.feeds[0].lastDelivery.deliveryId, "file-1");
+    assert.equal(listed.deliveries.length, 1);
+    const files = await inbox();
+    assert.equal(files.directPaused, 1);
+    assert.equal(files.connector.paused, "issuer");
+    // The folder key and the direct key are both flagged on the manager's next visit.
+    assert.equal((await session()).carrierKeysPaused, 2);
+    Object.assign(member, { active: true, role: "manager" });
+    assert.equal((await page()).feeds[0].paused, null);
+  }
+  member.active = false;
+
+  const replace = (pairing) =>
+    feeds({ feed: grant.feed, pairing }, "/replace", tenantId, as);
+  const replaced = await replace(grant.pairing);
+  assert.equal(replaced.status, 201);
+  const next = await replaced.json();
+  assert.equal(next.feed, grant.feed);
+  assert.notEqual(next.key, grant.key);
+  assert.equal((await replace(grant.pairing)).status, 409);
+  assert.equal((await deliver(grant, "file-2", missed)).status, 401);
+  assert.equal((await deliver(next, "file-2", missed)).status, 201);
+  const again = await deliver(next, "file-2", missed);
+  assert.equal(again.status, 200);
+  assert.equal((await again.json()).replayed, true);
+  // An earlier delivery keeps its receipt under the same feed.
+  assert.equal((await deliver(next, "file-1")).status, 200);
+  const listed = await page();
+  [feed] = listed.feeds;
+  assert.equal(feed.paused, null);
+  assert.equal(feed.issuedBy, as);
+  assert.equal(feed.lastDelivery.deliveryId, "file-2");
+  assert.equal(listed.deliveries.length, 2);
+  const files = await inbox();
+  assert.equal(files.directPaused, 0);
+  const stored = files.files.filter((row) => row.sha256 === fileHash(missed));
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].reviewedAt, null);
+  assert.equal((await session()).carrierKeysPaused, 1);
+
+  await store.direct.replace(tenantId, next.pairing, {
+    ...(await store.direct.feeds(tenantId))[0],
+    expiresAt: new Date(0).toISOString(),
+  });
+  assert.equal((await page()).feeds[0].paused, "expired");
+  assert.equal((await inbox()).directPaused, 1);
 });
 
 test("unconfirmed storage can resume, revocation during transfer cannot confirm a receipt", async (t) => {

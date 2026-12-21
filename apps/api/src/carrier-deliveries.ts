@@ -22,6 +22,8 @@ export interface DeliveryStore {
   resolve(hash: string): Promise<{ tenant: string; grant: FeedGrant } | null>;
   issue(tenant: string, grant: FeedGrant): Promise<void>;
   revoke(tenant: string, feed: string, pairing: string): Promise<void>;
+  /** Swap a feed's key in one step. The old key stops; receipts keep their feed. */
+  replace(tenant: string, pairing: string, grant: FeedGrant): Promise<void>;
   record(
     tenant: string,
     grant: FeedGrant,
@@ -45,7 +47,7 @@ const exists = () =>
     "Revoke this feed before replacing its key.",
   );
 const stale = () =>
-  new AmsError(409, "feed_changed", "Refresh before revoking a changed feed.");
+  new AmsError(409, "feed_changed", "Refresh before changing this feed's key.");
 const invalid = () =>
   new AmsError(
     401,
@@ -164,6 +166,19 @@ export class SqliteDeliveryStore implements DeliveryStore {
             "DELETE FROM ams_carrier_feed_keys WHERE tenant=? AND feed=? AND json_extract(value,'$.pairing')=?",
           )
           .run(tenant, feed, pairing).changes
+      )
+        throw stale();
+    });
+  }
+  replace(tenant: string, pairing: string, grant: FeedGrant) {
+    return this.run((db) => {
+      if (
+        !db
+          .prepare(
+            "UPDATE ams_carrier_feed_keys SET hash=?,value=? WHERE tenant=? AND feed=? AND json_extract(value,'$.pairing')=?",
+          )
+          .run(grant.hash, JSON.stringify(grant), tenant, grant.feed, pairing)
+          .changes
       )
         throw stale();
     });
@@ -294,6 +309,13 @@ export class FirestoreDeliveryStore implements DeliveryStore {
     await this.db.runTransaction(async (tx) => {
       if ((await tx.get(ref)).get("grant.pairing") !== pairing) throw stale();
       tx.delete(ref);
+    });
+  }
+  async replace(tenant: string, pairing: string, grant: FeedGrant) {
+    const ref = this.key(tenant, grant.feed);
+    await this.db.runTransaction(async (tx) => {
+      if ((await tx.get(ref)).get("grant.pairing") !== pairing) throw stale();
+      tx.set(ref, { tenant, grant });
     });
   }
   record(

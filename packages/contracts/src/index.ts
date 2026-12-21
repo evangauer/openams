@@ -1092,6 +1092,13 @@ const intakeLink = z.object({
   source: intakeSource,
   policyId: AmsId,
   clientMessageId: AmsId.optional(),
+  // A manager's record that a conversation staff can no longer open was dealt with.
+  // It covers one latest client message; a later reply needs review again.
+  reconciled: z.object({
+    at: z.string().datetime(),
+    by: AmsId,
+    clientMessageId: AmsId.nullable(),
+  }).strict().optional(),
 }).strict();
 export type RenewalIntakeLink = z.infer<typeof intakeLink>;
 export const AmsPremiumReviewSchema = z.discriminatedUnion("type", [
@@ -1106,6 +1113,7 @@ export const AmsPremiumReviewSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("accept") }).strict(),
   z.object({ type: z.literal("wait"), nextAction: AmsText, dueDate: AmsDate }).strict(),
   z.object({ type: z.literal("resolve"), nextAction: AmsText, dueDate: AmsDate }).strict(),
+  z.object({ type: z.literal("reconcile") }).strict(),
 ]);
 export type PremiumReviewInput = z.infer<typeof AmsPremiumReviewSchema>;
 const premiumReview = z.object({
@@ -1114,7 +1122,7 @@ const premiumReview = z.object({
   offers: z.array(renewalOffer).max(100),
   intake: z.array(intakeLink).max(100).optional(),
   history: z.array(z.object({
-    type: z.enum(["intake", "receive", "duplicate", "assign", "accept", "wait", "resolve"]),
+    type: z.enum(["intake", "receive", "duplicate", "assign", "accept", "wait", "resolve", "reconcile"]),
     source: intakeSource.optional(),
     at: z.string().datetime(),
     by: AmsId,
@@ -2195,4 +2203,4 @@ export interface AmsChatHistory {
   read: number;
 }
 export const amsChatDirectThread = (memberId: string) => `direct:${memberId}`;
-export type { CarrierFeed, CarrierDelivery, CarrierDeliveryPage } from "./carrier-delivery.js";
+export type { CarrierFeed, CarrierDelivery, CarrierDeliveryPage, CarrierKeyPause } from "./carrier-delivery.js";

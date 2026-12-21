@@ -433,6 +433,40 @@ does not poll a carrier network or change its routing or acknowledgements.
    original and its review state, even across feeds. Revoking a key preserves
    history. Reuse the feed ID only for the same sender after rotation.
 
+### When a key stops working
+
+An upload key acts for the manager or administrator who issued it. If that
+person is deactivated or moved to another role, or the key passes its 90-day
+expiry, the server refuses every file sent with it. A refused file is not
+stored and has no receipt. The sender sees 403 for an issuer problem and 401
+for an expired key.
+
+Managers and administrators see this without waiting for a missing file:
+
+- **My day** shows that carrier files are being refused, with a button to
+  open Documents.
+- The inbox shows the same warning above the file list.
+- **Direct delivery** lists each paused feed with the reason, who issued the
+  key and the last delivery that was stored. The folder connector shows the
+  same reason for its key.
+
+To restore a direct feed, choose **Replace key and download** on the paused
+feed. This issues a new key under the same feed ID in one step and ends the
+old one. Earlier receipts stay with the feed. Give the new configuration to
+the sending process, then ask the sender to resend every delivery after the
+last stored one **with the same delivery IDs**. A delivery already stored
+returns the original receipt, and a missed one is stored once. If someone
+else replaced the key first, refresh and use theirs.
+
+For the folder connector, revoke the paused key and pair the folder again as
+a current manager or administrator. The connector then scans the saved
+originals again.
+
+Nothing here contacts the sender. OpenAMS cannot tell how many files were
+refused, only when the last one was stored. Use
+[Check expected deliveries](#check-expected-deliveries) with the sender's
+list to confirm nothing is missing.
+
 ### Sender protocol
 
 Send one HTTPS `POST /api/carrier-files` from a server process without a

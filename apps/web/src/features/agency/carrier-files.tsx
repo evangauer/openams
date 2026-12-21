@@ -40,6 +40,8 @@ type Original = {
 };
 type Page = {
   connector: FolderGrant | null;
+  /** Direct delivery keys that are refusing files. */
+  directPaused?: number;
   files: Original[];
   next: string | null;
 };
@@ -345,6 +347,19 @@ export function CarrierFiles({
             </section>
           ) : (
             <>
+              {page && (page.connector?.paused || !!page.directPaused) && (
+                <section className="carrier-paused" role="alert">
+                  <strong>Some files are being refused.</strong>
+                  <p>
+                    {page.connector?.paused === "issuer" &&
+                      `The folder connector key is paused because ${who(page.connector.issuedBy)}, who issued it, is no longer an active manager. Open Folder connector to pair again. `}
+                    {page.connector?.paused === "expired" &&
+                      "The folder connector key expired. Open Folder connector to pair again. "}
+                    {!!page.directPaused &&
+                      `${page.directPaused} direct delivery ${page.directPaused === 1 ? "key is" : "keys are"} paused. Open Direct delivery to replace ${page.directPaused === 1 ? "it" : "them"}.`}
+                  </p>
+                </section>
+              )}
               <div className="carrier-row">
                 <button
                   disabled={busy}
