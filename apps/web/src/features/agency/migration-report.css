@@ -1,0 +1,76 @@
+.migration-form {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.migration-form fieldset {
+  border: none;
+  padding: 0;
+  min-width: 0;
+}
+.migration-form .rr-filters label {
+  min-width: min(100%, 235px);
+}
+.migration-form input[type="file"] {
+  padding: 7px;
+  width: 100%;
+}
+.migration-templates {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.migration-results .rr-tools {
+  padding: 14px 18px;
+}
+.migration-premium {
+  display: flex;
+  gap: 24px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--color-border);
+  padding: 17px;
+  font-size: 12px;
+}
+.migration-premium strong {
+  display: block;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+.migration-row {
+  padding: 14px 18px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+  align-items: center;
+  border-top: 1px solid var(--color-border);
+  font-size: 13px;
+}
+.migration-row small {
+  margin-top: 3px;
+}
+.migration-results .rr-tools button {
+  margin-left: auto;
+}
+@media (max-width: 700px) {
+  .migration-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .migration-results .rr-tools button {
+    margin-left: 0;
+  }
+}
+.agency-dialog .migration-results {
+  margin: 16px 22px;
+}
+.migration-results .agency-table-scroll,
+.rr-gaps .agency-table-scroll {
+  max-width: 100%;
+  overflow: auto;
+}
+.rr-gaps .agency-field input[type="file"] {
+  max-width: 100%;
+}

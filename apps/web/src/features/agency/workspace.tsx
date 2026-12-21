@@ -186,6 +186,9 @@ const CarrierChanges = dynamic(() =>
 const DownloadReconciliation = dynamic(() =>
   import("./download-reconciliation").then((m) => m.DownloadReconciliation),
 );
+const MigrationReport = dynamic(() =>
+  import("./migration-report").then((m) => m.MigrationReport),
+);
 const AgencyBillReport = dynamic(() =>
   import("./agency-bill-report").then((m) => m.AgencyBillReport),
 );
@@ -1324,6 +1327,8 @@ export function AgencyWorkspace({
                   ? id => navigate("renewals/intake/mail/" + id) : undefined}
                 openAccount={(id) => navigate(`accounts/${id}`)}
               />
+            ) : view === "reports" && accountId === "migration" && ["admin", "manager"].includes(session.actor.role) ? (
+              <MigrationReport key={session.actor.tenantId} book={book} session={session} navigate={navigate} openRecord={setSelected} />
             ) : view === "reports" && accountId === "agency-bill" && amsCanRead(session.actor.role, "journals") ? (
               <AgencyBillReport book={book} session={session} navigate={navigate} openRecord={openRecord} />
             ) : view === "reports" && accountId === "renewals" && canViewRenewalReport(session) ? (
@@ -1683,6 +1688,9 @@ export function AgencyWorkspace({
         )}
         {importing && (
           <ImportDialog
+            key={session.actor.tenantId}
+            book={bookReady && !loading ? book : null}
+            session={session}
             close={() => setImporting(false)}
             done={() => void refresh()}
           />
@@ -3029,6 +3037,11 @@ function Reports({
         description="Active status reflects recorded carrier activity. Review effective dates when assessing coverage."
       >
         <div className="agency-report-actions">
+          {["admin", "manager"].includes(session.actor.role) && (
+            <button className="agency-button" onClick={() => navigate("reports/migration")}>
+              Migration reconciliation <ArrowRight size={16} />
+            </button>
+          )}
           {book.journals && amsCanRead(session.actor.role, "journals") && (
             <button className="agency-button" onClick={() => navigate("reports/agency-bill")}>
               Agency-bill reconciliation <ArrowRight size={16} />
@@ -3238,10 +3251,15 @@ function Settings({
           interrupted batches safe to retry.
         </p>
         {["admin", "manager"].includes(session.actor.role) && (
-          <button className="agency-button" onClick={openImport}>
-            <Plus size={16} />
-            Import agency records
-          </button>
+          <div className="agency-report-actions">
+            <button className="agency-button" onClick={openImport}>
+              <Plus size={16} />
+              Import agency records
+            </button>
+            <button className="agency-button" onClick={() => navigate("reports/migration")}>
+              Migration reconciliation <ArrowRight size={16} />
+            </button>
+          </div>
         )}
         <h2>Your records belong to you</h2>
         <p>
@@ -3273,10 +3291,9 @@ function Settings({
         )}
         <h2>Replacement readiness</h2>
         <p>
-          Core records and the workflows shown here are implemented. Direct
-          carrier connections, native licensed certificate forms, mailbox synchronization,
-          migration reconciliation, full agency accounting, and recovery
-          operations need completion and an agency pilot before cutover.
+          Before cutover, compare source files with saved records, check your
+          export and rehearse recovery. Pilot mailbox continuity, carrier
+          downloads, licensed forms and accounting with the people who use them.
         </p>
       </section>
     </>

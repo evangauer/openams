@@ -93,6 +93,11 @@ your workspace. The workspace dry run reports matching terms with different
 premiums as errors. Review those differences before importing. See the
 [CSV preparation guide](skills/migrate-book/SKILL.md) for formats and batch splitting.
 
+After import, open **Reports → Migration reconciliation** to compare saved rows,
+premiums, ownership and document metadata with mapped source files. The
+[reconciliation guide](docs/migration-reconciliation.md) also covers checking
+the agency JSON export and rehearsing local recovery.
+
 Records and uploaded files persist in `~/.openams/local` (set
 `AMS_LOCAL_DIRECTORY` to use another folder). Both servers bind to 127.0.0.1 only.
 Nothing is sent to carriers, mailboxes or payment providers.

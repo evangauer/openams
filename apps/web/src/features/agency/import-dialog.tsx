@@ -23,7 +23,12 @@ import {
   type ImportTable,
 } from "./import-mapping";
 import { ImportColumnMapping, ImportReconciliationSummary } from "./import-mapping-view";
-import { request, money } from "./model";
+import { request, money, type AgencySession, type Book } from "./model";
+import dynamic from "next/dynamic";
+
+const MigrationResults = dynamic(() =>
+  import("./migration-report").then((m) => m.MigrationResults),
+);
 interface Plan {
   fingerprint: string;
   ready: number;
@@ -47,9 +52,13 @@ interface Loaded {
   table: ImportTable;
 }
 export function ImportDialog({
+  book,
+  session,
   close,
   done,
 }: {
+  book: Book | null;
+  session: AgencySession;
   close: () => void;
   done: () => void;
 }) {
@@ -363,6 +372,15 @@ export function ImportDialog({
             {result.created} created, {result.existing} preserved,{" "}
             {result.processedRows} of {result.totalRows} processed.
           </div>
+        )}
+        {book && input && plan && (result || (plan.existing > 0 && !plan.ready && !plan.errors)) && (
+          <MigrationResults
+            key={plan.fingerprint}
+            book={book}
+            session={session}
+            source={input.source}
+            files={[{ ...input, name: file?.name ?? input.kind + ".csv" }]}
+          />
         )}
         <footer className="agency-form-footer import-actions">
           <button className="agency-button" onClick={close} disabled={busy}>
