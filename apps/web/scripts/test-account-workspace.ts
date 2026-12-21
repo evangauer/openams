@@ -248,7 +248,8 @@ assert.deepEqual(
     .flat()
     .map((row) => row.id)
     .sort(),
-  Object.values(scoped)
+  // Notes and other history are loaded for some accounts only, so the directory omits them.
+  Object.values({ ...scoped, notes: [] })
     .flat()
     .map((row) => row.id)
     .sort(),

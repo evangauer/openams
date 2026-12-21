@@ -24,6 +24,7 @@ import {
 } from "./import-mapping";
 import { ImportColumnMapping, ImportReconciliationSummary } from "./import-mapping-view";
 import { request, money, type AgencySession, type Book } from "./model";
+import { WholeHistory } from "./history";
 import dynamic from "next/dynamic";
 
 const MigrationResults = dynamic(() =>
@@ -375,13 +376,17 @@ export function ImportDialog({
           </div>
         )}
         {book && input && plan && (result || (plan.existing > 0 && !plan.ready && !plan.errors)) && (
-          <MigrationResults
-            key={plan.fingerprint}
-            book={book}
-            session={session}
-            source={input.source}
-            files={[{ ...input, name: file?.name ?? input.kind + ".csv" }]}
-          />
+          <WholeHistory book={book} kinds={input.kind === "notes" ? ["notes"] : []}>
+            {(full) => (
+              <MigrationResults
+                key={plan.fingerprint}
+                book={full}
+                session={session}
+                source={input.source}
+                files={[{ ...input, name: file?.name ?? input.kind + ".csv" }]}
+              />
+            )}
+          </WholeHistory>
         )}
         <footer className="agency-form-footer import-actions">
           <button className="agency-button" onClick={close} disabled={busy}>

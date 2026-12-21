@@ -9,6 +9,7 @@
 - [Client portal](client-portal.md): local client and team workflows with fictional data.
 - [White label portal and production plan](portal-production-plan.md): branding, hosted client access, mobile distribution, and launch criteria.
 - [Per-agency limits](limits.md): request, daily change and storage limits for each agency.
+- [Large agencies](large-agencies.md): what loads in the browser, how history is paged and searched, and indexing an agency from an earlier release.
 - [Instance status](instance-status.md): optional read-only health endpoint for monitors.
 - [External access control](external-access.md): optional per-agency access states set by an outside system.
 - [Hosted preview](hosted-preview.md): disposable fictional-data preview behind IAP.

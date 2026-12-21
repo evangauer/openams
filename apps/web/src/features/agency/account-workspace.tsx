@@ -46,6 +46,7 @@ import {
 } from "./account-model";
 import { AccountWorkflowLauncher } from "./account-workflows";
 import { AccountProfile } from "./account-profile";
+import { AccountHistory, useAccountHistory } from "./history";
 import { AccountCorrespondence } from "./account-correspondence";
 import { EmailComposer, UnfinishedEmail } from "./email-composer";
 import type { EmailStart } from "./email-model";
@@ -134,6 +135,7 @@ export function AccountWorkspace({
     () => accountBook(book, account.id, session.readableKinds),
     [book, account.id, session.readableKinds],
   );
+  const history = useAccountHistory(account.id);
   const date = today(session.timeZone);
   const attention = accountAttention(scoped, date);
   const summary = accountSummary(scoped, date);
@@ -205,7 +207,7 @@ export function AccountWorkspace({
           {
             id: "files" as const,
             label: "Files",
-            count: scoped.documents?.length || 0,
+            count: history.ready ? scoped.documents?.length || 0 : undefined,
           },
         ]
       : []),
@@ -545,6 +547,7 @@ export function AccountWorkspace({
           />
         )}
         {email && (
+          <AccountHistory accountId={account.id}>
           <EmailComposer
             start={email}
             account={account}
@@ -556,8 +559,10 @@ export function AccountWorkspace({
               setEmailVersion((n) => n + 1);
             }}
           />
+          </AccountHistory>
         )}
         {searching ? (
+          <AccountHistory accountId={account.id}>
           <AccountSearch
             archive={archive}
             key={`${query}:${kind}`}
@@ -569,6 +574,7 @@ export function AccountWorkspace({
             open={open}
             date={date}
           />
+          </AccountHistory>
         ) : tab === "overview" ? (
           <div className="account-layout">
             <div className="account-main-column">
@@ -705,13 +711,15 @@ export function AccountWorkspace({
               saved={saved}
               open={open}
             />
-            <AccountCorrespondence
-              account={account}
-              book={book}
-              session={session}
-              saved={saved}
-              open={open}
-            />
+            <AccountHistory accountId={account.id}>
+              <AccountCorrespondence
+                account={account}
+                book={book}
+                session={session}
+                saved={saved}
+                open={open}
+              />
+            </AccountHistory>
             <ReminderQueue
               accountId={account.id}
               book={book}
@@ -722,6 +730,7 @@ export function AccountWorkspace({
           </div>
         ) : tab === "files" ? (
           <div className="account-single-column">
+            <AccountHistory accountId={account.id}>
             {session.readableKinds.includes("documents") && (
               <Files
                 records={(scoped.documents || []) as AmsRecord<"documents">[]}
@@ -734,6 +743,7 @@ export function AccountWorkspace({
                 }
               />
             )}
+            </AccountHistory>
           </div>
         ) : (
           <div className="account-layout">

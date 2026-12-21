@@ -20,6 +20,7 @@ import {
   type MigrationRow,
 } from "./migration-model";
 import { MigrationAccept } from "./migration-accept";
+import { readWholeHistory, WholeHistory } from "./history";
 import "./renewal-report.css";
 import "./migration-report.css";
 
@@ -255,16 +256,21 @@ function ExportCheck({ book, session }: Props) {
               e.target.value = "";
               setBusy(true);
               try {
-                if (file.size > 50 * 1024 * 1024)
+                if (file.size > 400 * 1024 * 1024)
                   throw new Error(
-                    "Use an export up to 50 MB for this interactive check.",
+                    "Use an export up to 400 MB for this interactive check.",
                   );
                 const text = new TextDecoder("utf-8", { fatal: true }).decode(
                   await file.arrayBuffer(),
                 );
+                const full = await readWholeHistory(
+                  book,
+                  ["notes", "documents"],
+                  new AbortController().signal,
+                );
                 setResult({
                   book,
-                  rows: compareMigrationExport(book, session, text),
+                  rows: compareMigrationExport(full, session, text),
                 });
               } catch (e) {
                 setError(
@@ -477,14 +483,23 @@ export function MigrationReport({
       {error && <p role="alert">{error}</p>}
       <ExportCheck session={session} book={book} />
       {!!files.length && (
-        <MigrationResults
+        <WholeHistory
           book={book}
-          session={session}
-          source={source.trim()}
-          files={files}
-          openRecord={openRecord}
-          saved={saved}
-        />
+          kinds={(["notes", "documents"] as const).filter((kind) =>
+            files.some((file) => file.kind === kind),
+          )}
+        >
+          {(full) => (
+            <MigrationResults
+              book={full}
+              session={session}
+              source={source.trim()}
+              files={files}
+              openRecord={openRecord}
+              saved={saved}
+            />
+          )}
+        </WholeHistory>
       )}
     </section>
   );

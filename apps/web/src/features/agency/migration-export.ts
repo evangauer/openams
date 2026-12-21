@@ -46,7 +46,7 @@ export function compareMigrationExport(
   if (
     data?.schemaVersion !== 1 ||
     !Array.isArray(data.records) ||
-    data.records.length > 50000
+    data.records.length > 1_000_000
   )
     throw new Error("Use the versioned JSON file from Export agency records.");
   if (data.workspaceId !== session.actor.tenantId)

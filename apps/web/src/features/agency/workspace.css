@@ -597,6 +597,16 @@
   overflow-x: auto;
   position: relative;
 }
+.agency-history-status {
+  margin: 0;
+  padding: 12px 2px;
+  font-size: 12px;
+  color: #6c7863;
+}
+.agency-history-more {
+  margin: 14px auto;
+  display: flex;
+}
 .agency-app table {
   border-collapse: collapse;
   width: 100%;

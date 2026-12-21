@@ -20,6 +20,7 @@ import {
   today,
   type AmsRecord,
 } from "./model";
+import { AccountHistory, useHistoryRecord } from "./history";
 import type { OpportunityProps } from "./opportunities";
 import { marketingPath, type Policy, type Renewal } from "./renewal-model";
 import "./renewal-marketing.css";
@@ -75,14 +76,14 @@ export function RenewalIntake(props: Props) {
   const { conversation, retry } = usePortalConversation(
     portal ? id : undefined,
   );
+  const mail = useHistoryRecord(
+    book,
+    "correspondence",
+    kind === "mail" && writable ? id : null,
+  );
   if (portal && conversation === undefined)
     return <p role="status">Opening client request…</p>;
-  const mail =
-    kind === "mail" && writable
-      ? (book.correspondence?.find((m) => m.id === id && !m.archivedAt) as
-          | AmsRecord<"correspondence">
-          | undefined)
-      : undefined;
+  if (mail === undefined) return <p role="status">Opening filed email…</p>;
   const latest = conversation?.messages.findLast(
     (m) => m.audience === "client",
   );
@@ -128,12 +129,14 @@ export function RenewalIntake(props: Props) {
       </div>
     );
   return (
-    <RouteSource
-      {...props}
-      evidence={evidence}
-      account={account}
-      key={evidence.source.version}
-    />
+    <AccountHistory accountId={account.id}>
+      <RouteSource
+        {...props}
+        evidence={evidence}
+        account={account}
+        key={evidence.source.version}
+      />
+    </AccountHistory>
   );
 }
 

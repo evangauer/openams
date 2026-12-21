@@ -32,7 +32,7 @@ report a vulnerability, see the [security policy](../SECURITY.md).
 - **Open source.** OpenAMS is licensed under the AGPLv3. You can read the code that
   handles your data and run it yourself.
 - **You can take your data out.** An administrator or manager can download every agency
-  record as one versioned JSON file (up to 50,000 records). Document files are downloaded
+  record as one versioned JSON file, whatever the number of records. Document files are downloaded
   separately. A local installation can be copied and verified with `npm run backup`. A
   hosted deployment is also covered by the database and storage backups below.
 - **Who runs it matters.** If someone else operates the deployment for you, they are a

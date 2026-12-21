@@ -36,7 +36,12 @@ import {
   type AmsRecord,
   type AmsPage,
 } from "@openams/contracts";
-import { accountScope, AmsError, type AmsRepository } from "./repository.js";
+import {
+  accountScope,
+  AmsError,
+  matches,
+  type AmsRepository,
+} from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
 import { fileHash, verifiedFile, type AmsFiles } from "./files.js";
 import { EmailFilingInput, fileOriginalEmail } from "./correspondence.js";
@@ -415,7 +420,20 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           "permission_denied",
           "Your role cannot read these records.",
         );
-      const options = parseAms(AmsListSchema, request.query);
+      const { ids, ...options } = parseAms(AmsListSchema, request.query);
+      if (ids) {
+        const found = await Promise.all(
+          [...new Set(ids.split(","))].map((id) =>
+            deps.repository().get(actor.tenantId, kind, id),
+          ),
+        );
+        // Ids that are missing here are left out, like any other record not found.
+        response.json({
+          items: found.filter((record) => record && matches(record, options)),
+          nextCursor: null,
+        });
+        return;
+      }
       const accountIds = options.accountId
         ? await accountScope(
             deps.repository(),
@@ -745,8 +763,8 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           "manager_required",
           "An administrator or manager must export the full workspace.",
         );
-      // One export per agency at a time, and a few per process: an export holds the
-      // agency's records in memory until it is sent.
+      // One export per agency at a time, and a few per process: an export reads every
+      // record. It sends them a page at a time, so its size does not matter to memory.
       if (exportsRunning.has(actor.tenantId))
         throw new AmsError(
           409,
@@ -761,41 +779,63 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         );
       exportsRunning.add(actor.tenantId);
       try {
-        const records: AmsRecord[] = [];
         const startedAt = new Date().toISOString();
+        const send = async (text: string) => {
+          if (response.destroyed) throw new Error("The export was cancelled.");
+          if (!response.write(text))
+            await new Promise<void>((resolve) => {
+              const done = () => {
+                response.off("drain", done).off("close", done);
+                resolve();
+              };
+              response.on("drain", done).on("close", done);
+            });
+        };
+        let first = true;
         for (const kind of AMS_KINDS) {
           let cursor: string | null = null;
           do {
             const page: AmsPage<AmsRecord> = await deps
               .repository()
               .list(actor.tenantId, kind, {
-                limit: 100,
+                limit: 500,
                 includeArchived: "true",
                 ...(cursor ? { cursor } : {}),
               });
-            records.push(...page.items);
-            cursor = page.nextCursor;
-            if (records.length > 50_000)
-              throw new AmsError(
-                413,
-                "export_too_large",
-                "Use a managed database export for workspaces above 50,000 records.",
+            // Headers wait for the first page, so a refusal is still a plain error.
+            if (!response.headersSent) {
+              response.setHeader("Content-Type", "application/json; charset=utf-8");
+              response.setHeader(
+                "Content-Disposition",
+                'attachment; filename="agency-records.json"',
               );
+              await send(
+                `${JSON.stringify({
+                  schemaVersion: 1,
+                  workspaceId: actor.tenantId,
+                  startedAt,
+                  consistency:
+                    "Versioned record export; not a point-in-time database backup. Original file bytes are downloaded separately.",
+                }).slice(0, -1)},"records":[`,
+              );
+            }
+            if (page.items.length)
+              await send(
+                (first ? "" : ",") +
+                  page.items.map((record) => JSON.stringify(record)).join(","),
+              );
+            first &&= !page.items.length;
+            cursor = page.nextCursor;
           } while (cursor);
         }
-        response.setHeader(
-          "Content-Disposition",
-          'attachment; filename="agency-records.json"',
+        response.end(
+          `],"finishedAt":${JSON.stringify(new Date().toISOString())}}`,
         );
-        response.json({
-          schemaVersion: 1,
-          workspaceId: actor.tenantId,
-          startedAt,
-          finishedAt: new Date().toISOString(),
-          consistency:
-            "Versioned record export; not a point-in-time database backup. Original file bytes are downloaded separately.",
-          records,
-        });
+      } catch (error) {
+        // Once records are on their way, cut the connection: the download then fails
+        // instead of leaving a shorter file that looks complete.
+        if (!response.headersSent) throw error;
+        response.destroy();
       } finally {
         exportsRunning.delete(actor.tenantId);
       }

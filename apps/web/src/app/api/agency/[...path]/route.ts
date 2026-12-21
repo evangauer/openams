@@ -169,7 +169,8 @@ async function proxy(
         body: body as BodyInit | undefined,
         cache: "no-store",
         redirect: "error",
-        signal: AbortSignal.timeout(60_000),
+        // An export streams every record the agency has.
+        signal: AbortSignal.timeout(path === "export" ? 600_000 : 60_000),
       },
     );
     const output = new Headers({

@@ -42,6 +42,7 @@ import {
   sameAccount,
 } from "./account-identity-model";
 import { originalsForTerm } from "./servicing-model";
+import { HistoryStatus, useAccountHistory } from "./history";
 import { Choice, Picker, initialsOf, type PickerOption } from "./picker";
 
 export interface EditIntent {
@@ -1124,6 +1125,9 @@ function Field({
   const id = `agency-field-${spec.key}`;
   const labelId = `${id}-label`;
   const type = spec.type || "text";
+  const history = useAccountHistory(
+    type.startsWith("document") ? accountId : null,
+  );
   const wide =
     spec.span ||
     [
@@ -1214,7 +1218,9 @@ function Field({
         {spec.label}
         {spec.required ? " *" : ""}
       </label>
-      {type === "long" ? (
+      {!history.ready ? (
+        <HistoryStatus history={history} />
+      ) : type === "long" ? (
         <textarea
           id={id}
           rows={3}

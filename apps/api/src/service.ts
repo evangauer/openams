@@ -77,6 +77,7 @@ import {
   AmsError,
   accountOf,
   digest,
+  importKey,
   versioned,
   type AmsRepository,
   type AmsTransaction,
@@ -842,10 +843,7 @@ export class AmsService {
             source: string;
             externalId: string;
           };
-          await tx.unique(
-            `import:${kind}:${digest([origin.source.toLowerCase(), origin.externalId])}`,
-            id,
-          );
+          await tx.unique(importKey(kind, origin), id);
         }
         if (kind === "claims") {
           const date = String(values.dateOfLoss);

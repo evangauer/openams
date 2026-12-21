@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import type { AmsData } from "@openams/contracts";
 import type { EditIntent } from "./editor";
+import { AccountHistory } from "./history";
 import { useAccountCommand } from "./account-command";
 import {
   accountDuplicateCandidates,
@@ -899,7 +900,9 @@ function ConsolidationReview({
                       <strong>{row.data.name}</strong>
                       <span>{row.data.email || "No email"}</span>
                       <span>{row.data.phone || "No phone"}</span>
-                      <span>{count(row.id)} associated records</span>
+                      <AccountHistory accountId={row.id}>
+                        <span>{count(row.id)} associated records</span>
+                      </AccountHistory>
                       <span>
                         {row.data.leadIds.length} existing quote links
                       </span>

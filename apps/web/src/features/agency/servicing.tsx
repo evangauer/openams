@@ -34,6 +34,7 @@ import {
 import { marketingPath } from "./renewal-model";
 import { ServiceQueue } from "./servicing-queue";
 import { ServicingDialog } from "./servicing-dialog";
+import { AccountHistory } from "./history";
 import "./servicing.css";
 
 type Props = {
@@ -514,7 +515,9 @@ export function Servicing(props: Props) {
     );
   const term = index.terms.get(policyId);
   return term ? (
-    <TermView key={policyId} props={props} term={term} day={day} />
+    <AccountHistory accountId={term.account.id}>
+      <TermView key={policyId} props={props} term={term} day={day} />
+    </AccountHistory>
   ) : (
     <div className="op-empty">
       <p role="alert">This issued policy is unavailable.</p>

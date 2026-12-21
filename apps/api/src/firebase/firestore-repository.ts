@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  AMS_HISTORY_KINDS,
   AMS_KINDS,
   AmsAccountSchema,
   AmsCertificateSchema,
@@ -16,38 +17,53 @@ import {
   type DocumentReference,
   type DocumentSnapshot,
   type Firestore,
+  type Query,
   type Transaction,
 } from "firebase-admin/firestore";
 import {
+  accountOf,
   AmsError,
   auditMatchesAccount,
   decodeCursor,
   encodeCursor,
   listFingerprint,
   matches,
+  recentAt,
   revisionKey,
+  searchToken,
+  searchTokens,
+  statusKey,
   type AmsQuery,
   type AmsReceipt,
   type AmsRepository,
   type AmsTransaction,
+  type CursorPosition,
 } from "../repository.js";
 
 /*
  * Firestore layout (all documents live under one tenant document):
  *
- *   {root}/{tenantId}/kinds/{kind}/records/i_{id}   { id, kind, queueKey, value }
+ *   {root}/{tenantId}/kinds/{kind}/records/i_{id}   { id, kind, queueKey, value,
+ *                                                     accountId, recentAt, status, words }
  *   {root}/{tenantId}/revisions/{kind}_{id}_{rev}   { value }            (create-only)
  *   {root}/{tenantId}/receipts/{i_<id> | h_<sha>}   { id, value }        (create-only)
- *   {root}/{tenantId}/audit/{sequence:016}          { sequence, value }  (create-only)
+ *   {root}/{tenantId}/audit/{sequence:016}          { sequence, value, accounts }  (create-only)
  *   {root}/{tenantId}/keys/{sha256(key)}            { key, recordId }    (create-only)
  *   {root}/{tenantId}/epochs/{i_<id> | h_<sha>}     { id, epoch }
  *   {root}/{tenantId}/meta/counters                 { auditSequence }
+ *   {root}/{tenantId}/meta/record-index             { version }
  *
  * `value` is the exact JSON the SQLite adapter stores, so records round-trip
  * byte-for-byte (no Timestamp/undefined/integer coercion by Firestore).
  * Record documents use one collection per kind so list() is a single-field
  * document-id range scan and dueReminders() a single-field queueKey range scan;
  * neither needs a composite index.
+ *
+ * accountId, recentAt, status and words (and an audit entry's accounts) only narrow a query; `value` stays the record.
+ * Records written before these fields existed lack them, and a query would silently
+ * leave those out. So indexed queries run only once meta/record-index says every record
+ * of the agency has them: from the first write of a new agency, or after
+ * reindex() for an existing one. Until then list() scans, which is slower but complete.
  */
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -108,6 +124,30 @@ const duplicate = () =>
     "A record with this policy term, invoice number, or external identity already exists.",
   );
 
+/** Raise this when the fields below change meaning; agencies then scan until reindexed. */
+const RECORD_INDEX_VERSION = 1;
+/** Values one Firestore `in` filter accepts. */
+const IN_LIMIT = 30;
+const REINDEX_BATCH = 100;
+/** Kinds whose text is in the word index. */
+const SEARCHABLE = new Set<AmsKind>(AMS_HISTORY_KINDS);
+/** Every account an audit entry belongs to, as auditMatchesAccount reads it. */
+const auditFields = (entry: AmsAudit) => ({
+  accounts: [
+    ...new Set(
+      [entry.accountId, ...(entry.accountIds ?? [])].filter(
+        (id): id is string => Boolean(id),
+      ),
+    ),
+  ],
+});
+const indexFields = (record: AmsRecord) => ({
+  accountId: accountOf(record),
+  recentAt: recentAt(record),
+  status: statusKey(record),
+  words: searchTokens(record),
+});
+
 /** Documents read per Firestore query while paging. */
 const LIST_BATCH_SIZE = 200;
 /** Most documents one list request may scan before returning a cursor. */
@@ -120,6 +160,7 @@ const HISTORY_SCAN_LIMIT = 500;
 /** Production adapter for Cloud Firestore. The Firestore instance is injected; this module never initializes firebase-admin. */
 export class FirestoreAmsRepository implements AmsRepository {
   private root: string;
+  private warned = false;
   private commitGuard?: (
     tenant: string,
     tx: Transaction,
@@ -171,6 +212,7 @@ export class FirestoreAmsRepository implements AmsRepository {
       key: (key: string) => tenant.collection("keys").doc(sha256(key)),
       epoch: (id: string) => tenant.collection("epochs").doc(opaqueDocId(id)),
       counters: tenant.collection("meta").doc("counters"),
+      recordIndex: tenant.collection("meta").doc("record-index"),
     };
   }
   async dueReminders(tenantId: string, date: string, limit = 100) {
@@ -195,15 +237,82 @@ export class FirestoreAmsRepository implements AmsRepository {
     kind: K,
     options: AmsQuery,
   ): Promise<AmsPage<AmsRecord<K>>> {
+    const narrowed = Boolean(
+      options.accountIds ||
+        options.accountId ||
+        options.search ||
+        options.status ||
+        options.includeArchived === "only" ||
+        options.order,
+    );
+    return this.withIndex(
+      narrowed && (options.accountIds?.length ?? 0) <= IN_LIMIT,
+      tenantId,
+      (indexed) => this.listPage(tenantId, kind, options, indexed),
+    );
+  }
+  /** Reads through the indexes when they are complete, and by scanning otherwise. */
+  private async withIndex<T>(
+    useful: boolean,
+    tenantId: string,
+    read: (indexed: boolean) => Promise<T>,
+  ): Promise<T> {
+    if (!useful || !(await this.recordIndexReady(tenantId))) return read(false);
+    try {
+      return await read(true);
+    } catch (error) {
+      // FAILED_PRECONDITION: firestore.indexes.json isn't deployed, or is still building.
+      if ((error as { code?: unknown })?.code !== 9) throw error;
+      if (!this.warned)
+        console.warn(
+          "A Firestore index is missing, so lists are scanning. Deploy firestore.indexes.json.",
+        );
+      this.warned = true;
+      return read(false);
+    }
+  }
+  private async listPage<K extends AmsKind>(
+    tenantId: string,
+    kind: K,
+    options: AmsQuery,
+    indexed: boolean,
+  ): Promise<AmsPage<AmsRecord<K>>> {
     const collection = this.records(tenantId, kind);
-    const fingerprint = listFingerprint(tenantId, kind, options);
+    const accounts =
+      options.accountIds ?? (options.accountId ? [options.accountId] : null);
+    const recent = indexed && options.order === "recent";
+    const unordered = options.order === "recent" && !recent;
+    // A cursor from one plan means nothing to the other.
+    const fingerprint = listFingerprint(tenantId, kind, options) + (indexed ? "i" : "");
     const after = decodeCursor(options.cursor, fingerprint);
-    const base = collection.orderBy(FieldPath.documentId());
+    if (accounts && !accounts.length) return { items: [], nextCursor: null };
+    const token = options.search ? searchToken(options.search) : null;
+    if (options.search && !token) return { items: [], nextCursor: null };
+    let base: Query = collection;
+    // One filter per query, the most selective: matches() applies the rest.
+    if (indexed) {
+      if (accounts) base = base.where("accountId", "in", accounts);
+      else if (token && SEARCHABLE.has(kind))
+        base = base.where("words", "array-contains", token);
+      else if (options.includeArchived === "only")
+        base = base.where("status", "==", "archived");
+      else if (options.status && options.includeArchived === "false")
+        base = base.where("status", "==", options.status);
+    }
+    base = recent
+      ? base
+          .orderBy("recentAt", "desc")
+          .orderBy(FieldPath.documentId(), "desc")
+      : base.orderBy(FieldPath.documentId());
     const items: AmsRecord<K>[] = [];
-    let last: string | null = after;
-    let lastDocId: string | null = after === null ? null : recordDocId(after);
+    let last: CursorPosition | null = after;
     let scanned = 0;
     let bytes = 0;
+    const page = (nextCursor: string | null) => ({
+      items,
+      nextCursor,
+      ...(unordered ? { unordered: true as const } : {}),
+    });
     // Read in small batches and stop as soon as the page is full, so a page of
     // 25 never reads 1,000 documents. Scans that filter heavily are bounded by
     // a document count and a byte budget per request.
@@ -213,28 +322,72 @@ export class FirestoreAmsRepository implements AmsRepository {
         Math.max(options.limit - items.length + 1, 10),
         LIST_SCAN_LIMIT - scanned,
       );
-      const query =
-        lastDocId === null
-          ? base
-          : base.where(FieldPath.documentId(), ">", lastDocId);
+      const query: Query = !last
+        ? base
+        : recent
+          ? base.startAfter(last.at ?? "", recordDocId(last.id))
+          : base.startAfter(recordDocId(last.id));
       const { docs } = await query.limit(want).get();
       for (const doc of docs) {
         scanned += 1;
-        lastDocId = doc.id;
-        last = String(doc.get("id"));
+        last = {
+          id: String(doc.get("id")),
+          ...(recent ? { at: String(doc.get("recentAt")) } : {}),
+        };
         const value = String(doc.get("value"));
         bytes += value.length;
         const record = hydrate<K>(value);
         if (matches(record, options)) items.push(record);
         if (items.length === options.limit)
-          return { items, nextCursor: encodeCursor(last, fingerprint) };
+          return page(encodeCursor(last, fingerprint));
       }
-      if (docs.length < want) return { items, nextCursor: null };
+      if (docs.length < want) return page(null);
     }
-    return {
-      items,
-      nextCursor: last === null ? null : encodeCursor(last, fingerprint),
+    return page(last === null ? null : encodeCursor(last, fingerprint));
+  }
+  private async recordIndexReady(tenantId: string) {
+    const doc = await this.refs(tenantId).recordIndex.get();
+    return doc.exists && doc.get("version") === RECORD_INDEX_VERSION;
+  }
+  /**
+   * Gives every stored record of one agency its index fields, then turns indexed reads
+   * on. Safe to repeat and to run while people work. Run it only once every API process
+   * writes these fields: an older one would keep saving records without them.
+   */
+  async reindex(tenantId: string, progress?: (records: number) => void) {
+    const marker = this.refs(tenantId).recordIndex;
+    await marker.delete();
+    let records = 0;
+    const fill = async (
+      collection: CollectionReference,
+      fields: (value: string) => Record<string, unknown>,
+    ) => {
+      let after: string | null = null;
+      for (;;) {
+        let query = collection.orderBy(FieldPath.documentId()).select();
+        if (after !== null) query = query.startAfter(after);
+        const { docs } = await query.limit(REINDEX_BATCH).get();
+        if (!docs.length) return;
+        await this.db.runTransaction(async (tx) => {
+          const current = await tx.getAll(...docs.map((doc) => doc.ref));
+          for (const doc of current)
+            if (doc.exists)
+              tx.update(doc.ref, fields(String(doc.get("value"))));
+        });
+        after = docs.at(-1)!.id;
+        records += docs.length;
+        progress?.(records);
+      }
     };
+    for (const kind of AMS_KINDS)
+      await fill(this.records(tenantId, kind), (value) =>
+        indexFields(hydrate(value)),
+      );
+    await fill(this.tenant(tenantId).collection("audit"), (value) =>
+      auditFields(JSON.parse(value) as AmsAudit),
+    );
+    await marker.set({ version: RECORD_INDEX_VERSION });
+    return records;
   }
   async history(
     tenantId: string,
@@ -242,9 +395,24 @@ export class FirestoreAmsRepository implements AmsRepository {
     before = Number.MAX_SAFE_INTEGER,
     limit = 50,
   ): Promise<AmsPage<AmsAudit>> {
-    const audit = this.tenant(tenantId)
-      .collection("audit")
-      .orderBy("sequence", "desc");
+    const scope = accountId === undefined ? [] : [accountId].flat();
+    return this.withIndex(
+      scope.length > 0 && scope.length <= IN_LIMIT,
+      tenantId,
+      (indexed) => this.historyPage(tenantId, scope, before, limit, indexed),
+    );
+  }
+  private async historyPage(
+    tenantId: string,
+    scope: string[],
+    before: number,
+    limit: number,
+    indexed: boolean,
+  ): Promise<AmsPage<AmsAudit>> {
+    let audit: Query = this.tenant(tenantId).collection("audit");
+    if (indexed)
+      audit = audit.where("accounts", "array-contains-any", scope);
+    audit = audit.orderBy("sequence", "desc");
     const items: AmsAudit[] = [];
     let last: number | null = null;
     let cursor = before;
@@ -264,7 +432,7 @@ export class FirestoreAmsRepository implements AmsRepository {
         const entry = JSON.parse(String(doc.get("value"))) as AmsAudit;
         last = entry.sequence;
         cursor = entry.sequence;
-        if (auditMatchesAccount(entry, accountId)) items.push(entry);
+        if (auditMatchesAccount(entry, scope.length ? scope : undefined)) items.push(entry);
         if (items.length === limit) return { items, nextCursor: String(last) };
       }
       if (docs.length < want) return { items, nextCursor: null };
@@ -515,7 +683,11 @@ class BufferedAttempt {
             ? ((record.data as { queueKey?: string | null }).queueKey ?? null)
             : null,
         value,
+        ...indexFields(record),
       });
+    // An agency's first change: nothing was stored before it, so nothing lacks the fields.
+    if (this.audits.size && !this.storedSequence)
+      tx.set(refs.recordIndex, { version: RECORD_INDEX_VERSION });
     for (const [key, value] of this.revisions)
       tx.create(refs.revision(key), { value });
     for (const [id, value] of this.receipts)
@@ -527,7 +699,11 @@ class BufferedAttempt {
       tx.set(refs.epoch(id), { id, epoch });
     if (this.audits.size) {
       for (const [sequence, value] of this.audits)
-        tx.create(refs.audit(sequence), { sequence, value });
+        tx.create(refs.audit(sequence), {
+          sequence,
+          value,
+          ...auditFields(JSON.parse(value) as AmsAudit),
+        });
       const highest = Math.max(...this.audits.keys());
       if (highest > (this.storedSequence ?? 0))
         tx.set(refs.counters, { auditSequence: highest });

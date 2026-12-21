@@ -28,6 +28,7 @@ import {
   type Opportunity,
 } from "./opportunity-model";
 import { PreparedFiles } from "./submission-review";
+import { HistoryStatus, useAccountHistory } from "./history";
 import { RecordRevisions } from "./record-revisions";
 import { bindingTask, currentBinding } from "./binding-model";
 import { MarketSubmissions } from "./market-submissions";
@@ -108,6 +109,7 @@ export function OpportunityEditor(props: Props) {
     (assigned && producers.some((m) => m.id === assigned)
       ? assigned
       : session.actor.userId);
+  const history = useAccountHistory(account);
   const documents = ((book.documents || []) as AmsRecord<"documents">[]).filter(
     (r) =>
       !r.data.submissionOutput && sameAccount(book, r.data.accountId, account),
@@ -556,7 +558,9 @@ export function OpportunityEditor(props: Props) {
                   {account && (
                     <div className="op-documents">
                       <h4>Account documents</h4>
-                      {documents.length ? (
+                      {!history.ready ? (
+                        <HistoryStatus history={history} />
+                      ) : documents.length ? (
                         documents.map((r) => (
                           <label key={r.id}>
                             <input

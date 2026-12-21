@@ -103,6 +103,8 @@ gcloud firestore databases create --project="$PROJECT" --database="$NAME" \
 
 # 3. The fieldOverrides in apps/api/src/firebase/firestore.indexes.json: records,
 #    revisions, receipts and audit store a large `value` field that must not be indexed.
+#    The composite indexes in the same file serve large agencies (docs/large-agencies.md):
+#    deploy the whole file with the Firebase CLI as shown below.
 for group in records revisions receipts audit; do
   gcloud firestore indexes fields update value --project="$PROJECT" --database="$NAME" \
     --collection-group="$group" --disable-indexes

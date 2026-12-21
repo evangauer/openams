@@ -99,6 +99,12 @@ export function digest(value: unknown) {
     .update(JSON.stringify(stable(value)))
     .digest("hex");
 }
+/** The unique key an imported record holds, so the same source row is never saved twice. */
+export const importKey = (
+  kind: AmsKind,
+  origin: { source: string; externalId: string },
+) =>
+  `import:${kind}:${digest([origin.source.toLowerCase(), origin.externalId])}`;
 export function versioned<K extends AmsKind>(
   record: Omit<AmsRecord<K>, "version">,
 ): AmsRecord<K> {
@@ -119,20 +125,26 @@ export function listFingerprint(
   const { cursor: _cursor, ...filters } = options;
   return digest({ tenantId, kind, filters });
 }
+/** Where a page ended: the last id and, for newest-first lists, its recentAt. */
+export interface CursorPosition {
+  id: string;
+  at?: string;
+}
 export function decodeCursor(
   cursor: string | undefined,
   fingerprint: string,
-): string | null {
+): CursorPosition | null {
   if (!cursor) return null;
   try {
     const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
     if (
       value.fingerprint !== fingerprint ||
       typeof value.id !== "string" ||
-      !/^[A-Za-z0-9_-]{1,128}$/.test(value.id)
+      !/^[A-Za-z0-9_-]{1,128}$/.test(value.id) ||
+      (value.at !== undefined && typeof value.at !== "string")
     )
       throw new Error();
-    return value.id;
+    return { id: value.id, ...(value.at === undefined ? {} : { at: value.at }) };
   } catch {
     throw new AmsError(
       400,
@@ -141,11 +153,97 @@ export function decodeCursor(
     );
   }
 }
-export function encodeCursor(id: string, fingerprint: string) {
-  return Buffer.from(JSON.stringify({ id, fingerprint })).toString("base64url");
+export function encodeCursor(position: CursorPosition, fingerprint: string) {
+  return Buffer.from(JSON.stringify({ ...position, fingerprint })).toString(
+    "base64url",
+  );
 }
+/** The text a person would search for, by kind. Other kinds have no word search index. */
+const SEARCH_FIELDS: Partial<Record<AmsKind, readonly string[]>> = {
+  notes: ["body", "category"],
+  correspondence: ["subject", "from", "to", "cc", "body"],
+  documents: ["name", "description", "category"],
+  reminders: ["title", "detail"],
+  marketactivities: ["carrier"],
+};
+export const searchWords = (text: string) => [
+  ...new Set(
+    text
+      .normalize("NFC")
+      .toLocaleLowerCase("en-US")
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(Boolean),
+  ),
+];
+export function recordWords(record: AmsRecord): string[] {
+  const data = record.data as Record<string, unknown>;
+  const fields = SEARCH_FIELDS[record.kind];
+  return searchWords(
+    fields
+      ? fields.map((field) => String(data[field] ?? "")).join(" ")
+      : Object.values(data)
+          .filter((value) => typeof value === "string")
+          .join(" "),
+  );
+}
+/** Prefix lengths kept in the index. Shorter searches match whole words only. */
+const PREFIX_MIN = 3;
+const PREFIX_MAX = 8;
+/** Index entries for a record's words: each word's beginnings, or the whole short word. */
+export function searchTokens(record: AmsRecord): string[] {
+  if (!SEARCH_FIELDS[record.kind]) return [];
+  const tokens = new Set<string>();
+  for (const word of recordWords(record)) {
+    const letters = [...word];
+    if (letters.length < PREFIX_MIN) tokens.add(word);
+    for (let n = PREFIX_MIN; n <= Math.min(letters.length, PREFIX_MAX); n++)
+      tokens.add(letters.slice(0, n).join(""));
+  }
+  return [...tokens];
+}
+/** The one index entry to look up for a search: its longest word. null: nothing to search. */
+export function searchToken(search: string): string | null {
+  const [longest] = searchWords(search).sort(
+    (a, b) => [...b].length - [...a].length,
+  );
+  return longest ? [...longest].slice(0, PREFIX_MAX).join("") : null;
+}
+export function matchesSearch(record: AmsRecord, search: string): boolean {
+  const wanted = searchWords(search);
+  const words = recordWords(record);
+  return (
+    wanted.length > 0 &&
+    wanted.every((term) =>
+      [...term].length < PREFIX_MIN
+        ? words.includes(term)
+        : words.some((word) => word.startsWith(term)),
+    )
+  );
+}
+/**
+ * When a record happened, for newest-first lists: a call when it was made and an email
+ * when it was sent, so imported history doesn't all land on the day of the import.
+ */
+export function recentAt(record: AmsRecord): string {
+  const data = record.data as Record<string, unknown>;
+  const happened =
+    record.kind === "notes"
+      ? data.occurredAt
+      : record.kind === "correspondence"
+        ? data.messageAt
+        : null;
+  return typeof happened === "string" ? happened : record.createdAt;
+}
+/** The single status a list can be narrowed to in an index. */
+export const statusKey = (record: AmsRecord) => {
+  const data = record.data as Record<string, unknown>;
+  return record.archivedAt
+    ? "archived"
+    : String(data.status ?? data.stage ?? "");
+};
 export function matches(record: AmsRecord, options: AmsQuery): boolean {
-  if (record.archivedAt && options.includeArchived !== "true") return false;
+  if (record.archivedAt && options.includeArchived === "false") return false;
+  if (!record.archivedAt && options.includeArchived === "only") return false;
   const data = record.data as AmsData & Record<string, unknown>;
   if (options.accountIds) {
     if (!options.accountIds.includes(accountOf(record) || "")) return false;
@@ -158,6 +256,7 @@ export function matches(record: AmsRecord, options: AmsQuery): boolean {
     (data.ownerId ?? data.serviceOwnerId ?? data.producerId) !== options.ownerId
   )
     return false;
+  if (options.search && !matchesSearch(record, options.search)) return false;
   if (
     options.query &&
     !JSON.stringify(data)

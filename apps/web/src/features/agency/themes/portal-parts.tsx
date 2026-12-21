@@ -530,9 +530,12 @@ export function PortalStatusTabs({
   book,
   accountId,
   statusOf,
+  statuses,
   value,
   onChange,
 }: {
+  /** Offered without counts, for a list whose records are not all loaded. */
+  statuses?: string[];
   kind: AmsKind;
   book: Book;
   accountId?: string;
@@ -556,10 +559,12 @@ export function PortalStatusTabs({
     if (status) counts.set(status, (counts.get(status) || 0) + 1);
   }
   const options = [
-    { id: "all", label: "All", count: rows.length as number | null },
-    ...[...counts.keys()]
-      .sort()
-      .map((id) => ({ id, label: human(id), count: counts.get(id) ?? 0 })),
+    { id: "all", label: "All", count: statuses ? null : rows.length },
+    ...(statuses ?? [...counts.keys()].sort()).map((id) => ({
+      id,
+      label: human(id),
+      count: statuses ? null : (counts.get(id) ?? 0),
+    })),
     { id: "archived", label: "Archived", count: null },
   ];
   return (

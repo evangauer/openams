@@ -31,6 +31,7 @@ import {
   currentBinding,
 } from "./binding-model";
 import { MarketActivity } from "./market-activity";
+import { AccountHistory } from "./history";
 import { MarketQueue } from "./market-queue";
 import { marketQueue } from "./market-model";
 import { SubmissionPreparation } from "./submission-preparation";
@@ -444,6 +445,7 @@ export function Opportunities(
           )}
         </div>
       )}
+      <AccountHistory accountId={editor?.record?.data.accountId}>
       {editor?.bindingReview && editor.record ? (
         <BindingDialog
           {...props}
@@ -523,6 +525,7 @@ export function Opportunities(
           />
         )
       )}
+      </AccountHistory>
     </section>
   );
 }

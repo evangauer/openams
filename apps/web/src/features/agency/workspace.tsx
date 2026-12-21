@@ -97,6 +97,9 @@ import { AccountWorkspace } from "./account-workspace";
 import { AccountDirectory } from "./account-directory";
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
 import { matchingAccountIds } from "./account-model";
+import { AccountHistory, HistoryProvider, useAccountHistory } from "./history";
+import { HistoryList, useMentions } from "./history-list";
+import { useRowWindow } from "./row-window";
 import { AccountDraftProvider } from "./account-drafts";
 import { AgencyProfileForm, workspaceRecord } from "./agency-profile";
 import { AgencyEditor, type EditIntent } from "./editor";
@@ -129,6 +132,7 @@ import {
   money,
   readBook,
   readArchived,
+  isHistoryKind,
   recordAccount,
   recordTitle,
   request,
@@ -635,20 +639,28 @@ export function AgencyWorkspace({
       "correspondence",
       "workspace",
     ].includes(activeKind);
+  // The whole agency's notes, email, files or reminders: read a page at a time.
+  const paged = Boolean(activeKind && isHistoryKind(activeKind) && !accountId);
   useEffect(() => {
-    if (status !== "archived" || !activeKind) return;
+    if (status !== "archived" || !activeKind || paged) return;
     const abort = new AbortController();
-    readArchived(activeKind, abort.signal)
+    readArchived(activeKind, abort.signal, accountId || undefined)
       .then((rows) => setArchived(rows))
       .catch((e) => {
         if (!abort.signal.aborted) setError(e.message);
       });
     return () => abort.abort();
-  }, [activeKind, status]);
+  }, [activeKind, status, paged, accountId]);
+  const mentions = useMentions(
+    activeKind === "accounts" && status !== "archived" ? query : "",
+    session?.readableKinds || [],
+  );
   const matchingAccounts =
     activeKind === "accounts" && query.trim()
       ? matchingAccountIds(book, query, session?.readableKinds || [])
       : null;
+  for (const id of mentions?.ids || [])
+    matchingAccounts?.add(canonicalAccountId(book, id)!);
   const records = (
     activeKind
       ? status === "archived"
@@ -674,6 +686,23 @@ export function AgencyWorkspace({
         )?.name
           ?.toLowerCase()
           .includes(query.toLowerCase())),
+  );
+  const newRecord = activeKind && writable && (
+    <button
+      className="agency-button primary"
+      onClick={() =>
+        activeKind === "statements"
+          ? setStatementImport(true)
+          : setIntent({ kind: activeKind, accountId })
+      }
+    >
+      <Plus size={16} />
+      {activeKind === "statements"
+        ? "Import statement"
+        : activeKind === "documents"
+          ? "Upload document"
+          : `New ${singular[activeKind]}`}
+    </button>
   );
   function navigate(next: string) {
     setQuery("");
@@ -979,6 +1008,7 @@ export function AgencyWorkspace({
       hosted={Boolean(hosted)}
       onResume={() => void refresh()}
     >
+      <HistoryProvider book={book} setBook={setBook} session={session}>
       <div
         className="agency-app"
         data-brand="openams"
@@ -1331,9 +1361,13 @@ export function AgencyWorkspace({
               <MailboxInbox
                 session={session}
                 book={book}
-                refreshBook={(id) => void refresh(next => {
-                  const filed = next?.correspondence?.find(r => r.id === id);
-                  if (filed && getHash().startsWith("#inbox")) openRecord(filed);
+                refreshBook={(id) => void refresh(() => {
+                  if (!id) return;
+                  void request<{ record: AmsRecord }>(`records/correspondence/${encodeURIComponent(id)}`)
+                    .then(({ record }) => {
+                      if (getHash().startsWith("#inbox")) openRecord(record);
+                    })
+                    .catch(() => setMessage("Email filed. Open its account to read it."));
                 })}
                 routeRenewal={session.writableKinds.includes("renewals")
                   ? id => navigate("renewals/intake/mail/" + id) : undefined}
@@ -1454,16 +1488,17 @@ export function AgencyWorkspace({
                           )
                           .map((kind) => (
                             <option key={kind} value={kind}>
-                              {titles[kind]} ·{" "}
-                              {
-                                (book[kind] || []).filter((record) =>
-                                  sameAccount(
-                                    book,
-                                    recordAccount(record),
-                                    accountId,
-                                  ),
-                                ).length
-                              }
+                              {titles[kind]}
+                              {!isHistoryKind(kind) &&
+                                ` · ${
+                                  (book[kind] || []).filter((record) =>
+                                    sameAccount(
+                                      book,
+                                      recordAccount(record),
+                                      accountId,
+                                    ),
+                                  ).length
+                                }`}
                             </option>
                           ))}
                       </select>
@@ -1570,8 +1605,42 @@ export function AgencyWorkspace({
                     saved={saved}
                   />
                 )}
-                {activeKind && activeKind !== "certificatetemplates" && (
-                  <>
+                {activeKind && paged && (
+                  <HistoryList
+                    key={activeKind}
+                    kind={activeKind}
+                    book={book}
+                    status={status}
+                    setStatus={setStatus}
+                    exportRecords={(rows) => downloadCsv(rows, book)}
+                    openAccount={openRecord}
+                    table={(rows, count) => (
+                      <RecordsTable
+                        kind={activeKind}
+                        records={rows}
+                        count={count}
+                        book={book}
+                        session={session}
+                        open={openRecord}
+                      />
+                    )}
+                  >
+                    {activeKind === "documents" && session.carrierFilesEnabled && (
+                      <CarrierFiles
+                        key={session.actor.tenantId}
+                        session={session}
+                        policies={book.policies}
+                        changes={navigate}
+                        reconcile={(hash) => navigate("documents/reconcile/file/" + hash)}
+                      />
+                    )}
+                    {newRecord}
+                  </HistoryList>
+                )}
+                {activeKind && !paged && activeKind !== "certificatetemplates" && (
+                  <AccountHistory
+                    accountId={isHistoryKind(activeKind) ? accountId : null}
+                  >
                     <div className="agency-table-toolbar">
                       <PortalStatusTabs
                         kind={activeKind}
@@ -1614,15 +1683,6 @@ export function AgencyWorkspace({
                           ))}
                       </select>
                       <div className="agency-toolbar-spacer" />
-                      {activeKind === "documents" && !accountId && session.carrierFilesEnabled && (
-                        <CarrierFiles
-                          key={session.actor.tenantId}
-                          session={session}
-                          policies={book.policies}
-                          changes={navigate}
-                          reconcile={(hash) => navigate("documents/reconcile/file/" + hash)}
-                        />
-                      )}
                       <button
                         className="agency-button quiet"
                         onClick={() => downloadCsv(records, book)}
@@ -1630,24 +1690,15 @@ export function AgencyWorkspace({
                         <ArrowDownToLine size={15} />
                         Export view
                       </button>
-                      {writable && (
-                        <button
-                          className="agency-button primary"
-                          onClick={() =>
-                            activeKind === "statements"
-                              ? setStatementImport(true)
-                              : setIntent({ kind: activeKind, accountId })
-                          }
-                        >
-                          <Plus size={16} />
-                          {activeKind === "statements"
-                            ? "Import statement"
-                            : activeKind === "documents"
-                              ? "Upload document"
-                              : `New ${singular[activeKind]}`}
-                        </button>
-                      )}
+                      {newRecord}
                     </div>
+                    {mentions && mentions.ids.size > 0 && (
+                      <p className="agency-history-status">
+                        Includes accounts whose notes, email or files mention
+                        this
+                        {mentions.partial && ", from the newest matches only"}.
+                      </p>
+                    )}
                     {activeKind === "accounts" && !accountId ? (
                       <AccountDirectory
                         saved={saved}
@@ -1665,7 +1716,7 @@ export function AgencyWorkspace({
                         open={openRecord}
                       />
                     )}
-                  </>
+                  </AccountHistory>
                 )}
               </>
             )}
@@ -1759,6 +1810,7 @@ export function AgencyWorkspace({
           </DialogContent>
         </Dialog>
       )}
+      </HistoryProvider>
     </WorkspaceProviders>
   );
 }
@@ -2207,22 +2259,26 @@ function Empty({ title, detail }: { title: string; detail: string }) {
 function RecordsTable({
   kind,
   records,
+  count,
   book,
   session,
   open,
 }: {
   kind: AmsKind;
   records: AmsRecord[];
+  /** Says what the rows are when they are not every match. */
+  count?: string;
   book: Book;
   session: AgencySession;
   open: (record: AmsRecord) => void;
 }) {
   const finance = financeKinds.includes(kind);
+  const rows = useRowWindow(records);
   return (
     <section className="agency-records">
       <div className="agency-table-count">
-        {records.length}{" "}
-        {records.length === 1 ? singular[kind] : titles[kind].toLowerCase()}
+        {count ??
+          `${records.length} ${records.length === 1 ? singular[kind] : titles[kind].toLowerCase()}`}
       </div>
       {records.length ? (
         <div className="agency-table-scroll">
@@ -2260,7 +2316,7 @@ function RecordsTable({
               </tr>
             </thead>
             <tbody>
-              {records.map((record) => {
+              {rows.shown.map((record) => {
                 const d = dataOf(record);
                 const account = findAccount(book, recordAccount(record));
                 const owner = session.members.find(
@@ -2361,7 +2417,13 @@ function RecordsTable({
                             d.transactionDate ||
                             d.statementDate ||
                             d.date ||
-                            record.updatedAt,
+                            (kind === "notes"
+                              ? d.occurredAt
+                              : kind === "correspondence"
+                                ? d.messageAt || record.createdAt
+                                : kind === "documents"
+                                  ? record.createdAt
+                                  : record.updatedAt),
                         )
                       )}
                     </td>
@@ -2382,6 +2444,7 @@ function RecordsTable({
               })}
             </tbody>
           </table>
+          {rows.more}
         </div>
       ) : (
         <Empty
@@ -2502,6 +2565,8 @@ function RecordDetail({
   saved: (records: AmsRecord[]) => void;
   open: (record: AmsRecord) => void;
 }) {
+  // Names the files and messages this record links to.
+  useAccountHistory(recordAccount(record));
   const [preparing, setPreparing] = useState(false);
   const [email, setEmail] = useState<EmailStart | null>(null);
   const returnFocus = useRef<HTMLElement | null>(
@@ -2697,6 +2762,7 @@ function RecordDetail({
           </p>
         )}
         {email && relatedAccount && (
+          <AccountHistory accountId={relatedAccount.id}>
           <EmailComposer
             start={email}
             account={relatedAccount}
@@ -2705,6 +2771,7 @@ function RecordDetail({
             saved={saved}
             close={() => setEmail(null)}
           />
+          </AccountHistory>
         )}
         {preparing && record.kind === "certificates" && (
           <CertificatePreparation

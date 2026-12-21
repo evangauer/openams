@@ -2017,7 +2017,20 @@ export interface AmsActor {
 export interface AmsPage<T> {
   items: T[];
   nextCursor: string | null;
+  /** Newest first was asked for, but this agency's history is not indexed yet. */
+  unordered?: true;
 }
+/**
+ * Records that build up for as long as an agency works: its history. No screen loads
+ * them all. They are read for one account, or a page at a time.
+ */
+export const AMS_HISTORY_KINDS = [
+  "notes",
+  "correspondence",
+  "documents",
+  "reminders",
+  "marketactivities",
+] as const satisfies readonly AmsKind[];
 export interface AmsCommandResult {
   records: AmsRecord[];
   audit: AmsAudit;
@@ -2115,8 +2128,18 @@ export const AmsListSchema = z
     ownerId: AmsId.optional(),
     query: z.string().trim().max(200).optional(),
     cursor: z.string().max(500).optional(),
-    limit: z.coerce.number().int().min(1).max(100).default(50),
-    includeArchived: z.enum(["true", "false"]).default("false"),
+    limit: z.coerce.number().int().min(1).max(500).default(50),
+    /** "only" lists just the archived records. */
+    includeArchived: z.enum(["true", "false", "only"]).default("false"),
+    /** Every word must begin a word in the record's text. Served from an index. */
+    search: z.string().trim().max(200).optional(),
+    /** "recent": newest first, by when a note or email happened. Otherwise by id. */
+    order: z.enum(["recent"]).optional(),
+    /** Read these records instead of listing: up to 100 ids, separated by commas. */
+    ids: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,128}(,[A-Za-z0-9_-]{1,128}){0,99}$/)
+      .optional(),
   })
   .strict();
 export type AmsList = z.infer<typeof AmsListSchema>;

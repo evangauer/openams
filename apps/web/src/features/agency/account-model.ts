@@ -2,6 +2,7 @@ import { canonicalAccountId, sameAccount } from "./account-identity-model";
 import { amsPolicyStatusAt, isRenewalClosed } from "@openams/contracts";
 import {
   human,
+  isHistoryKind,
   recordAccount,
   recordTitle,
   type AmsKind,
@@ -62,7 +63,7 @@ export function accountBook(
 export function groupAccountBook(book: Book, readable: AmsKind[]) {
   const grouped = new Map<string, Book>();
   for (const kind of accountRecordKinds) {
-    if (!readable.includes(kind)) continue;
+    if (!readable.includes(kind) || isHistoryKind(kind)) continue;
     for (const record of book[kind] || []) {
       const id = canonicalAccountId(book, recordAccount(record));
       if (!id || record.archivedAt) continue;
@@ -265,7 +266,8 @@ export function searchAccount(
 }
 
 /** Directory lookup includes contacts and policy identifiers, using only the
- * kinds this role can read. It never brings agency-level records into results. */
+ * kinds this role can read. Notes, email and files are searched by the server
+ * (useMentions), because the book holds them for some accounts only. It never brings agency-level records into results. */
 export function matchingAccountIds(
   book: Book,
   query: string,
@@ -274,7 +276,7 @@ export function matchingAccountIds(
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const ids = new Set<string>();
   for (const kind of ["accounts", ...accountRecordKinds] as AmsKind[]) {
-    if (!readable.includes(kind)) continue;
+    if (!readable.includes(kind) || isHistoryKind(kind)) continue;
     for (const record of book[kind] || []) {
       const id = canonicalAccountId(book, recordAccount(record));
       if (!id || record.archivedAt) continue;

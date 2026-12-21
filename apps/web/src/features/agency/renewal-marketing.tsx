@@ -38,6 +38,7 @@ import { ExceptionDetail } from "./exception-detail";
 import { dueLabel } from "./exception-model";
 import "./download-reconciliation.css";
 import "./download-exceptions.css";
+import { AccountHistory } from "./history";
 import "./renewal-marketing.css";
 
 type Mode = AmsRenewalMarketing["type"];
@@ -929,5 +930,9 @@ export function RenewalMarketing(props: Props) {
         </button>
       </div>
     );
-  return <CaseView day={day} current={current} props={props} />;
+  return (
+    <AccountHistory accountId={current.account.id}>
+      <CaseView day={day} current={current} props={props} />
+    </AccountHistory>
+  );
 }

@@ -6,6 +6,7 @@ import {
   accountSummary,
   groupAccountBook,
 } from "./account-model";
+import { useRowWindow } from "./row-window";
 import { AccountAssignmentDialog } from "./account-assignment";
 import { AccountBadge } from "./account-workspace";
 import {
@@ -35,6 +36,7 @@ export function AccountDirectory({
     [book, session.readableKinds],
   );
   const date = today(session.timeZone);
+  const rows = useRowWindow(records);
   const [selected, setSelected] = useState<string[]>([]);
   const [assigning, setAssigning] = useState<AmsRecord<"accounts">[] | null>(
     null,
@@ -123,7 +125,7 @@ export function AccountDirectory({
               </tr>
             </thead>
             <tbody>
-              {records.map((row) => {
+              {rows.shown.map((row) => {
                 const account = row as AmsRecord<"accounts">;
                 const scoped = grouped.get(row.id) || {};
                 const summary = accountSummary(scoped, date);
@@ -222,6 +224,7 @@ export function AccountDirectory({
               })}
             </tbody>
           </table>
+          {rows.more}
         </div>
       ) : (
         <div className="agency-empty">

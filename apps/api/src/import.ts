@@ -11,7 +11,12 @@ import {
   type AmsRecord,
   type AmsPage,
 } from "@openams/contracts";
-import { AmsError, digest, type AmsRepository } from "./repository.js";
+import {
+  AmsError,
+  digest,
+  importKey,
+  type AmsRepository,
+} from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
 
 export const AmsImportSchema = z
@@ -66,14 +71,44 @@ async function all(
     );
     records.push(...page.items);
     cursor = page.nextCursor;
-    if (records.length > 50_000)
+    if (records.length > 250_000)
       throw new AmsError(
         413,
         "migration_too_large",
-        "Use the managed migration process for books larger than 50,000 records.",
+        "Use the managed migration process for books larger than 250,000 accounts or policy terms.",
       );
   } while (cursor);
   return records;
+}
+/** Records already imported from this source, through the key each import claims. */
+async function imported(
+  repository: AmsRepository,
+  tenant: string,
+  request: AmsImport,
+) {
+  const found = new Map<string, AmsRecord>();
+  const wanted = [
+    ...new Set(
+      request.rows.flatMap((row) =>
+        typeof row.externalId === "string" && row.externalId.trim()
+          ? [row.externalId.trim()]
+          : [],
+      ),
+    ),
+  ];
+  await repository.transact(tenant, async (tx) => {
+    found.clear();
+    await Promise.all(
+      wanted.map(async (externalId) => {
+        const id = await tx.keyOwner(
+          importKey(request.kind, { source: request.source, externalId }),
+        );
+        const record = id ? await tx.get(request.kind, id) : null;
+        if (record) found.set(externalId, record);
+      }),
+    );
+  });
+  return found;
 }
 /** The agency's team, to resolve owner emails. Without it, emails are refused. */
 export type ImportTeam = () => Promise<AmsMember[]>;
@@ -95,8 +130,8 @@ export async function planImport(
     ? await all(repository, actor.tenantId, "policies")
     : [];
   const related = !["accounts", "policies"].includes(request.kind)
-    ? await all(repository, actor.tenantId, request.kind)
-    : [];
+    ? await imported(repository, actor.tenantId, request)
+    : new Map<string, AmsRecord>();
   const seen = new Set<string>();
   // An owner is named by the email they sign in to OpenAMS with. A previous
   // system's user ID is not an agency identity and is never accepted.
@@ -265,14 +300,7 @@ export async function planImport(
           throw new Error(
             "Import open tasks without external user IDs. Assign an active agency owner after review; preserve completed activity as source-attributed notes.",
           );
-        const found = related.find((record) => {
-          const prior = (record.data as Record<string, unknown>)
-            .importOrigin as z.infer<typeof AmsImportOriginSchema> | null;
-          return (
-            prior?.source.toLowerCase() === request.source.toLowerCase() &&
-            prior.externalId === origin.externalId
-          );
-        });
+        const found = related.get(origin.externalId);
         if (
           found &&
           (found.data as Record<string, unknown>).accountId !== account.id
