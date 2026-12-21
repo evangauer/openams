@@ -253,10 +253,11 @@ independent of the folder connector test below.
 ## Check and record policy changes
 
 In **Documents → Download reconciliation → Policy changes**, a manager or
-administrator can check a batch of renewals, endorsements, cancellations
-and reinstatements against the policies. The folder connector only delivers files. A manager
-starts each run. A check saves a review and any exact links. It changes no
-policy.
+administrator can check a batch of new business, renewals, endorsements,
+cancellations and reinstatements against the policies. The folder connector
+only delivers files. A manager starts each run, unless the agency has turned
+on [reading on arrival](#read-downloads-as-they-arrive). A check saves a
+review and any exact links. It changes no policy.
 
 When a change is not on its policy yet, the manager can review the row and
 [record it on the policy](#record-a-change-on-the-policy) in one step.
@@ -276,18 +277,18 @@ double embedded quotes. Preserve leading zeroes and punctuation in numbers.
 
 | Column | Expected value |
 | --- | --- |
-| `policy_number` | Exact number as recorded in OpenAMS. For a renewal, the number of the new term |
+| `policy_number` | Exact number as recorded in OpenAMS. For a renewal, the number of the new term. For new business, the number the carrier issued |
 | `carrier` and `line` | Recorded carrier and line of business |
-| `transaction_type` | `endorsement`, `cancellation`, `reinstatement` or `renewal` |
-| `effective_date` | Transaction date in `YYYY-MM-DD` form. For a renewal, the day the new term starts. For a reinstatement, the day coverage resumes |
+| `transaction_type` | `endorsement`, `cancellation`, `reinstatement`, `renewal` or `new_business` |
+| `effective_date` | Transaction date in `YYYY-MM-DD` form. For a renewal or new business, the day the term starts. For a reinstatement, the day coverage resumes |
 | `reference` | Carrier reference identifying this change on the term |
-| `premium_delta` | Signed dollar change to two decimal places. Use a minus sign for a credit. Enter a verified zero for a no-cost endorsement. Leave an unknown cancellation or reinstatement amount blank. Leave it blank for a renewal |
-| `expiration_date` | Renewals only. The day the new term ends |
-| `term_premium` | Renewals only. The full premium for the new term, before taxes and fees |
+| `premium_delta` | Signed dollar change to two decimal places. Use a minus sign for a credit. Enter a verified zero for a no-cost endorsement. Leave an unknown cancellation or reinstatement amount blank. Leave it blank for a renewal or new business |
+| `expiration_date` | Renewals and new business. The day the term ends |
+| `term_premium` | Renewals and new business. The full premium for the term, before taxes and fees |
 | `prior_policy_number` | Renewals only, and only when the carrier changed the number. The number of the expiring term |
 
-The last three columns are the renewal template. A file with no renewals may
-use the first seven columns alone, as earlier files do. In the longer
+The last three columns are the renewal template. A file with no renewals or
+new business may use the first seven columns alone, as earlier files do. In the longer
 template, leave the last three blank for every other change.
 
 Use plain text up to 150 characters for the number, carrier, line and reference.
@@ -340,24 +341,33 @@ own copy of the layout file as well.
 #### Read downloads as they arrive
 
 After checking a few files against their originals, a manager can tick
-**Read each download when it arrives** beside the loaded layout. From then
-on, each new AL3, DAT or numbered file is read with the layout as soon as it
-is stored, whether it was uploaded, picked up by the folder connector or
-sent by a direct sender.
+**Read and check each download when it arrives** beside the loaded layout.
+From then on, each new AL3, DAT or numbered file is read with the layout as
+soon as it is stored, whether it was uploaded, picked up by the folder
+connector or sent by a direct sender. The changes it holds are then checked
+against the policies.
 
 - What reads completely is saved as a change file named
   `Read-<first ten characters of the checksum>-1.changes.csv`, in files of up
   to 50 rows. It is the same file **Save changes for review** would write,
   so saving by hand afterwards adds nothing.
-- The change file appears under **Policy changes → New change files** and in
-  **Carrier files** as **Read from download**. The download's row shows how
-  many changes were read and how many transactions were not.
-- A manager's home page says how many change files are waiting to be
-  checked, with a link to **Policy changes**. This counts every unchecked
-  change file among the latest 50 receipts, however it arrived.
-- **No policy changes on arrival.** A manager still runs the check and
-  records each change after review. Transactions that were not read stay
-  with the original for a person to handle.
+- The change file appears in **Carrier files** as **Read from download**.
+  The download's row shows how many changes were read and how many
+  transactions were not.
+- Each written file is checked against the policies straight away, exactly
+  as **Reconcile selected** does. The check is saved under the manager the
+  upload acts for: the person who uploaded the file, or the manager who
+  issued the folder or direct key. Matches are linked. Everything else goes
+  to **Download exceptions** with an owner and a due date, where a row that
+  is not on its policy yet can be reviewed and recorded.
+- If a check cannot finish, for example because records changed while it
+  ran, the file stays under **Policy changes → New change files** for a
+  manager to run. A manager's home page says how many change files are
+  waiting, with a link. This counts every unchecked change file among the
+  latest 50 receipts, including ones uploaded by hand.
+- **No policy changes on arrival.** A check changes no policy. A manager
+  still reviews and records each change. Transactions that were not read
+  stay with the original for a person to handle.
 - A file that cannot be read keeps its receipt and shows the reason. A
   resend of a file that was already read is not read again.
 - The setting is off until a manager turns it on, and it turns off again
@@ -390,12 +400,12 @@ message when the transaction has none. Spaces and `?` are treated as empty.
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `kind` | Yes | Needs a `map` from the file's transaction codes to `renewal`, `endorsement`, `cancellation` or `reinstatement`. Leave out codes the layout should not read |
+| `kind` | Yes | Needs a `map` from the file's transaction codes to `renewal`, `new_business`, `endorsement`, `cancellation` or `reinstatement`. Leave out codes the layout should not read |
 | `effectiveDate` | Yes | For a renewal, the start of the new term |
 | `carrier`, `line` | Yes | Use a `map` from codes to the names recorded on your policies, or `{ "value": "…" }` when every file is the same |
 | `reference` | No | The carrier's reference for the change. Without it, the type and date are used |
 | `delta` | For endorsements | Signed premium change |
-| `expirationDate`, `premium` | For renewals | End of the new term and its full premium |
+| `expirationDate`, `premium` | For renewals and new business | End of the term and its full premium |
 | `priorNumber` | No | The expiring number, when a renewal changes it |
 
 - Date `format`: `yyyymmdd`, `yymmdd`, `mmddyyyy` or `mmddyy`. Two-digit
@@ -456,6 +466,15 @@ a cancellation interval, later reinstatements and nonzero cancellation
 adjustments require review. A cancellation record has no premium adjustment
 to compare.
 
+New business is matched by its number alone, because a change file names no
+insured. **Matched** means one issued policy has that number, starts that
+day, is not a renewal of another term and agrees on the carrier, line,
+expiration date and term premium. A draft that agrees in every one of those
+fields is offered for [recording as issued](#record-a-change-on-the-policy).
+When no policy has the number, the row waits for a manager to choose the
+insured's account. A number that exists with other dates, or under more than
+one account, stays in review.
+
 A reinstatement is matched to a reinstatement recorded on the term with the
 same reference or date. Both must agree. If the policy has been cancelled
 again since, the row stays in review so someone checks the timeline. A
@@ -500,6 +519,15 @@ confirmation and choose **Record on policy**. OpenAMS saves the change and
 rechecks the file, and the row becomes **Matched** with a link to what was
 recorded. The policy history shows the change under your name with your note.
 
+| New business with a matching draft | Issuance of the draft, with the file's reference. Nothing else on the draft changes |
+| New business with no policy | After you choose the insured's account: a new policy with the file's number, carrier, line, dates and term premium, recorded as issued with the file's reference. The file carries no coverages, taxes, fees, commission rate or producer, so complete them on the policy afterwards |
+
+For new business with no policy, the row shows **Add policy to an account**
+instead of a record button. OpenAMS never chooses the account. If the insured
+has no account yet, add the account first. Like a renewal, the policy is
+saved in two steps, and a failure in the second leaves a draft that the next
+check shows.
+
 - The offer disappears when anything is in doubt: a carrier or line
   difference, a draft-only policy, a credit larger than the term premium, a
   date inside a recorded cancellation, another change already recorded for
@@ -512,8 +540,8 @@ recorded. The policy history shows the change under your name with your note.
 - Recording a renewed term as issued creates the same expected commission as
   issuing any term.
 
-New business cannot be sent in a change file yet. Use
-[Reconcile an issuance download](#reconcile-an-issuance-download) for it.
+[Reconcile an issuance download](#reconcile-an-issuance-download) remains
+the way to tie a download to a bound proposal and its market history.
 
 ### Rehearse a renewal download
 

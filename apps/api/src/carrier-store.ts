@@ -37,6 +37,8 @@ export type ArrivalReading = {
   unread: number;
   /** The change files written, in order. */
   files: string[];
+  /** How many of those files were checked against the policies on arrival. */
+  checked?: number;
   /** Why the file as a whole could not be read. */
   problem?: string;
 };
@@ -45,7 +47,7 @@ export type StoredLayout = {
   layout: Al3Layout;
   savedAt: string;
   savedBy: string;
-  /** Read each download with this layout when it arrives. Off unless set. */
+  /** Read and check each download with this layout when it arrives. Off unless set. */
   onArrival?: boolean;
 };
 export { cursorFor };

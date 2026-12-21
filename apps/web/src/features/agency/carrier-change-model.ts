@@ -1,6 +1,7 @@
 import {
   changeFiles,
   changeLimit,
+  isTerm,
   pairedHeader,
   pairedTermHeader,
   parseChanges,
@@ -45,6 +46,10 @@ export function changeRows(book: Book, batches: Batch[], historical = false) {
     const prior = !p.archivedAt && p.data?.previousPolicyId;
     if (prior) followers.set(prior, [...(followers.get(prior) || []), p]);
   }
+  // A policy added since the check under a number the file reported as new.
+  const numbers = new Set(
+    [...terms.values()].filter((p) => !p.archivedAt).map((p) => p.data?.number),
+  );
   const renewed = (row: ChangeResult) => {
     if (row.fact.kind !== "renewal" || !row.policyId) return false;
     const known = row.recorded?.termId;
@@ -65,14 +70,15 @@ export function changeRows(book: Book, batches: Batch[], historical = false) {
         : account;
       const stale =
         !historical &&
-        !!row.policyId &&
-        (!primary ||
-          !!primary.archivedAt ||
-          !term ||
-          !!term.archivedAt ||
-          term.version !== row.policyVersion ||
-          renewed(row) ||
-          (!!id && schedule?.data.status !== row.recorded?.status));
+        (row.policyId
+          ? !primary ||
+            !!primary.archivedAt ||
+            !term ||
+            !!term.archivedAt ||
+            term.version !== row.policyVersion ||
+            renewed(row) ||
+            (!!id && schedule?.data.status !== row.recorded?.status)
+          : !!row.creatable && numbers.has(row.fact.number));
       const state =
         stale && row.status !== "held" && row.status !== "dismissed"
           ? ("stale" as const)
@@ -113,17 +119,19 @@ export function summary(row: ChangeResult) {
     return "Fields match. Resolve the hold after review.";
   if (row.status === "dismissed") return "Closed with a reason";
   if (row.recordable && row.status === "exception")
-    return "Not on the policy yet. Review and record it.";
+    return row.fact.kind === "new_business"
+      ? "The policy is a draft that agrees with the file. Review and record issuance."
+      : "Not on the policy yet. Review and record it.";
   if (row.issues.length) return row.issues[0];
   return inForce(row.fact)
     ? "Date and reference match"
-    : row.fact.kind === "renewal"
+    : isTerm(row.fact.kind)
       ? "Number, dates and term premium match"
       : "Date, reference and premium change match";
 }
 /** The amount a row is about: a renewal's term premium, otherwise the change. */
 export const amount = (fact: ChangeFact) =>
-  fact.kind === "renewal" ? (fact.premium ?? null) : fact.delta;
+  isTerm(fact.kind) ? (fact.premium ?? null) : fact.delta;
 
 /**
  * What recording a row would do to its policy. Null unless the latest check
@@ -136,7 +144,7 @@ export function recordPlan(entry: Entry, day: string) {
   if (!row.recordable || row.status !== "exception" || stale || !term)
     return null;
   const from = term.data.premiumCents;
-  return fact.kind === "renewal"
+  return isTerm(fact.kind)
     ? { kind: fact.kind, term, from, to: fact.premium ?? from, scheduled: false }
     : fact.kind === "endorsement"
       ? {
@@ -177,6 +185,13 @@ export function recordCommand(
         premiumCents: fact.premium,
       },
     };
+  // The draft already holds the term. Recording issuance is the whole change.
+  if (fact.kind === "new_business")
+    return {
+      ...base,
+      action: "policy.issue",
+      data: { sourceReference: fact.reference },
+    };
   if (fact.kind === "reinstatement")
     return {
       ...base,
@@ -203,6 +218,34 @@ export function recordCommand(
       sourceReference: fact.reference,
       premiumDeltaCents: fact.delta,
     },
+  };
+}
+/**
+ * True when the check found no policy under a new-business number and none has
+ * appeared since, so a reviewer may add it to an account they choose.
+ */
+export const canCreate = (entry: Entry) =>
+  !!entry.row.creatable && entry.row.status === "exception" && !entry.stale;
+/** The draft a person would otherwise type from the declarations page. */
+export function createCommand(
+  fact: ChangeFact,
+  accountId: string,
+  id: string,
+): AmsCommand {
+  return {
+    id,
+    kind: "policies",
+    action: "create",
+    data: {
+      accountId,
+      number: fact.number,
+      carrier: fact.carrier,
+      line: fact.line,
+      effectiveDate: fact.effectiveDate,
+      expirationDate: fact.expirationDate,
+      premiumCents: fact.premium,
+    },
+    reason: "",
   };
 }
 /** The renewal term saved by {@link recordCommand}, to be recorded as issued. */
@@ -264,7 +307,7 @@ export function pairedTemplate(hash: string, rows: SourceRow[]) {
 }
 export function entryCsv(hash: string, row: SourceRow, form: FormData) {
   const get = (name: string) => String(form.get(name) || "").trim();
-  const renewal = get("kind") === "renewal";
+  const renewal = isTerm(get("kind"));
   const fields = [
     "carrier",
     "line",
@@ -299,6 +342,8 @@ export type Arrival = {
   changes: number;
   unread: number;
   files: string[];
+  /** How many of those files were checked against the policies on arrival. */
+  checked?: number;
   problem?: string;
 };
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
@@ -310,8 +355,12 @@ export function arrivalSummary(reading: Arrival) {
   const unread = reading.unread
     ? `${count(reading.unread, "transaction")} not read. Check ${reading.unread === 1 ? "it" : "them"} on the original`
     : "";
+  // Checked means compared with the policies. Recording stays a person's step.
+  const checked =
+    !!reading.files.length && reading.checked === reading.files.length;
   return reading.changes
-    ? `${count(reading.changes, "change")} read on arrival and saved for review` +
+    ? `${count(reading.changes, "change")} read on arrival and ` +
+        (checked ? "checked against the policies" : "waiting to be checked") +
         (unread && " · " + unread)
     : "Read on arrival · " + unread;
 }
@@ -319,6 +368,8 @@ export function arrivalSummary(reading: Arrival) {
 export function readingLabel(fact: ChangeFact) {
   return fact.kind === "renewal"
     ? `Renewal to ${fact.expirationDate}`
+    : fact.kind === "new_business"
+      ? `New policy to ${fact.expirationDate}`
     : fact.kind === "cancellation"
       ? "Cancellation"
       : fact.kind === "reinstatement"

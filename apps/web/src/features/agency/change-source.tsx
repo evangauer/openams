@@ -47,6 +47,8 @@ function PairedEntry({
   const [kind, setKind] = useState("");
   // Neither record carries a premium, so the amount is advice only.
   const optional = kind === "cancellation" || kind === "reinstatement";
+  // A renewal and new business describe a whole term.
+  const term = kind === "renewal" || kind === "new_business";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const supported = data.rows.filter((r) => r.number);
@@ -151,18 +153,19 @@ function PairedEntry({
                 <option value="endorsement">Endorsement</option>
                 <option value="cancellation">Cancellation</option>
                 <option value="reinstatement">Reinstatement</option>
+                <option value="new_business">New business</option>
                 <option value="renewal">Renewal</option>
               </select>
             </label>
             <label className="agency-field">
               <span>
-                {kind === "renewal" ? "New term starts" : "Effective date"}
+                {term ? "Term starts" : "Effective date"}
               </span>
               <input required type="date" name="date" />
             </label>
-            {kind === "renewal" && (
+            {term && (
               <label className="agency-field">
-                <span>New term ends</span>
+                <span>Term ends</span>
                 <input required type="date" name="end" />
               </label>
             )}
@@ -174,7 +177,7 @@ function PairedEntry({
                 <input name={name} required maxLength={150} />
               </label>
             ))}
-            {kind === "renewal" ? (
+            {term ? (
               <>
                 <label className="agency-field">
                   <span>Term premium ($)</span>
@@ -184,13 +187,15 @@ function PairedEntry({
                     min="0"
                     name="premium"
                     required
-                    placeholder="Full premium for the new term"
+                    placeholder="Full premium for the term"
                   />
                 </label>
-                <label className="agency-field">
-                  <span>Expiring policy number · Only if it changed</span>
-                  <input name="prior" maxLength={150} />
-                </label>
+                {kind === "renewal" && (
+                  <label className="agency-field">
+                    <span>Expiring policy number · Only if it changed</span>
+                    <input name="prior" maxLength={150} />
+                  </label>
+                )}
               </>
             ) : (
               <label className="agency-field">
@@ -324,7 +329,7 @@ export function ChangeSource({
               <span>
                 {dateLabel(fact.effectiveDate)}
                 <small>
-                  {fact.kind === "renewal" && fact.premium !== undefined
+                  {fact.premium !== undefined
                     ? money(fact.premium) + " term premium"
                     : fact.delta !== null
                       ? money(fact.delta)

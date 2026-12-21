@@ -362,11 +362,16 @@ import { arrivalSummary } from "../src/features/agency/carrier-change-model";
 const arrived = { at: "2026-12-21T12:00:00.000Z", layout: "Fictional", files: ["f"] };
 assert.equal(
   arrivalSummary({ ...arrived, changes: 3, unread: 1 }),
-  "3 changes read on arrival and saved for review · 1 transaction not read. Check it on the original",
+  "3 changes read on arrival and waiting to be checked · 1 transaction not read. Check it on the original",
 );
 assert.equal(
-  arrivalSummary({ ...arrived, changes: 1, unread: 0 }),
-  "1 change read on arrival and saved for review",
+  arrivalSummary({ ...arrived, changes: 1, unread: 0, checked: 1 }),
+  "1 change read on arrival and checked against the policies",
+);
+// A check that stopped part way leaves the reading waiting.
+assert.equal(
+  arrivalSummary({ ...arrived, files: ["f", "g"], changes: 60, unread: 0, checked: 1 }),
+  "60 changes read on arrival and waiting to be checked",
 );
 assert.equal(
   arrivalSummary({ ...arrived, files: [], changes: 0, unread: 2 }),
@@ -381,5 +386,71 @@ assert.equal(
   "Not read on arrival · Unsupported.",
 );
 // The summary describes a reading. It never claims a policy changed.
-assert.doesNotMatch(arrivalSummary({ ...arrived, changes: 3, unread: 0 }), /record|applied|updated/i);
+assert.doesNotMatch(
+  arrivalSummary({ ...arrived, changes: 3, unread: 0, checked: 1 }),
+  /record|applied|updated/i,
+);
 console.log("Arrival readings are summarised without claiming a policy change.");
+
+import {
+  canCreate,
+  createCommand,
+} from "../src/features/agency/carrier-change-model";
+const added = {
+  ...renewed,
+  kind: "new_business" as const,
+  number: "NB-1",
+  effectiveDate: "2026-03-01",
+  expirationDate: "2027-03-01",
+  priorNumber: undefined,
+};
+// No policy under the number: the reviewer may add it to an account they pick.
+const unknown = entryFor(
+  offered({
+    fact: added,
+    recordable: undefined,
+    creatable: true,
+    policyId: undefined,
+    policyVersion: undefined,
+    accountId: undefined,
+  }),
+);
+assert.equal(canCreate(unknown), true);
+assert.equal(recordPlan(unknown, "2026-06-01"), null);
+assert.deepEqual(createCommand(added, "account-9", "c7"), {
+  id: "c7",
+  kind: "policies",
+  action: "create",
+  reason: "",
+  data: {
+    accountId: "account-9",
+    number: "NB-1",
+    carrier: added.carrier,
+    line: added.line,
+    effectiveDate: "2026-03-01",
+    expirationDate: "2027-03-01",
+    premiumCents: added.premium,
+  },
+});
+// Someone added a policy under that number since the check: recheck first.
+const appeared = entryFor(
+  offered({
+    fact: { ...added, number: "0002" },
+    recordable: undefined,
+    creatable: true,
+    policyId: undefined,
+    policyVersion: undefined,
+    accountId: undefined,
+  }),
+);
+assert.equal(appeared.stale, true);
+assert.equal(canCreate(appeared), false);
+// A draft that agrees with the file is recorded as issued in one command.
+const drafted = entryFor(offered({ fact: { ...added, number: "0002" } }));
+const draftPlan = recordPlan(drafted, "2026-06-01")!;
+const draftCommand = recordCommand(draftPlan, added, "Carrier file", "c8");
+assert.equal(draftCommand.action, "policy.issue");
+assert.deepEqual(draftCommand.data, { sourceReference: added.reference });
+assert.equal(readingLabel(added), "New policy to 2027-03-01");
+assert.equal(amount(added), added.premium);
+console.log("New business is added only to a chosen account or recorded on a matching draft.");

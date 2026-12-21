@@ -124,6 +124,8 @@ export function ChangeRecord({
   const title =
     fact.kind === "renewal"
       ? "Record renewal on policy"
+      : fact.kind === "new_business"
+        ? "Record issuance on policy"
       : fact.kind === "cancellation"
         ? "Record cancellation on policy"
         : fact.kind === "reinstatement"
@@ -132,11 +134,15 @@ export function ChangeRecord({
   if (!open)
     return (
       <div className="cc-record">
-        <strong>Not on the policy yet</strong>
+        <strong>
+          {fact.kind === "new_business"
+            ? "Issuance not recorded yet"
+            : "Not on the policy yet"}
+        </strong>
         <p>
-          The file and the policy agree on the number, carrier and line, and
-          nothing is recorded for this change. Check it against the carrier
-          document, then record it.
+          {fact.kind === "new_business"
+            ? "The draft agrees with the file on the number, carrier, line, dates and premium. Check it against the carrier document, then record issuance."
+            : "The file and the policy agree on the number, carrier and line, and nothing is recorded for this change. Check it against the carrier document, then record it."}
         </p>
         <div>
           <button
@@ -179,6 +185,19 @@ export function ChangeRecord({
             Coverages, taxes, fees, commission rate and producer are copied from
             the expiring term. Check them against the declarations and correct
             the new term if they changed.
+          </p>
+        </>
+      )}
+      {fact.kind === "new_business" && (
+        <>
+          <p>
+            Records the draft <bdi>{number}</bdi> as issued with reference{" "}
+            <bdi>{fact.reference}</bdi>, for {dateLabel(fact.effectiveDate)} to{" "}
+            {dateLabel(term.data.expirationDate)} at {money(plan.to)}.
+          </p>
+          <p>
+            Recording issuance creates the expected commission, as it does by
+            hand. Check the coverages on the draft against the declarations.
           </p>
         </>
       )}

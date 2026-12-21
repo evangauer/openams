@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mountSubmissionRoutes } from "./submission-routes.js";
 import { mountApplicationTemplates } from "./application-templates.js";
 import { mountCarrierFiles, canManageFiles, downloadNumber, changeFile, pausedCarrierKeys, waitingChangeFiles } from "./carrier-files.js";
@@ -167,7 +168,16 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       certificateTemplates: deps.certificateTemplates,
       timeZone: deps.timeZone,
     });
-  mountCarrierFiles(router, deps, handle);
+  // A download read on arrival is checked with the ordinary command, as the
+  // manager the upload acts for.
+  mountCarrierFiles(router, deps, handle, async (actor, sha256) => {
+    await service().execute(actor, {
+      id: randomUUID(),
+      kind: "carrierchanges",
+      action: "carrier.reconcile",
+      data: { sha256 },
+    });
+  });
   mountAccessKeys(router, deps, handle);
   if (deps.mailboxes)
     mountMailboxRoutes(

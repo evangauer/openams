@@ -134,7 +134,9 @@ export async function matchChanges(
     const result =
       fact.kind === "renewal"
         ? compareRenewal(fact, terms)
-        : compare(
+        : fact.kind === "new_business"
+          ? compareNew(fact, candidates)
+          : compare(
             fact,
             candidates,
             schedules,
@@ -475,6 +477,84 @@ function compareRenewal(fact: ChangeFact, terms: Policy[]): ChangeResult {
     );
   else if (term.status !== "active" && term.status !== "expired")
     issues.push(`The renewal term is ${term.status}.`);
+  if (!issues.length) row.status = "matched";
+  return row;
+}
+
+// New business is the first term under its number. The file names no insured,
+// so a policy is found by its number alone and is never created by the check.
+function compareNew(fact: ChangeFact, family: Policy[]): ChangeResult {
+  const issues: string[] = [];
+  const row: ChangeResult = { fact, status: "exception", issues };
+  const exception = (issue: string) => {
+    issues.push(issue);
+    return row;
+  };
+  if (!fact.expirationDate || fact.premium === undefined)
+    return exception("The new policy has no expiration date or term premium.");
+  if (!family.length) {
+    row.creatable = true;
+    return exception(
+      "No policy with this number yet. Add it to the insured's account.",
+    );
+  }
+  if (new Set(family.map(identity)).size !== 1)
+    return exception(
+      "Number shared across accounts, lines or carriers. Verify the insured.",
+    );
+  const starts = family.filter(
+    (p) => p.data.effectiveDate === fact.effectiveDate,
+  );
+  if (starts.length !== 1)
+    return exception(
+      starts.length
+        ? "More than one term starts on this date. Check for a duplicate."
+        : "This number is recorded with other dates. Check whether this is a renewal or a rewrite.",
+    );
+  const policy = starts[0],
+    p = policy.data;
+  row.policyId = policy.id;
+  row.policyVersion = policy.version;
+  row.accountId = p.accountId;
+  if (norm(p.carrier) !== norm(fact.carrier)) {
+    row.policyCarrier = p.carrier;
+    issues.push("Carrier differs from the policy.");
+  }
+  if (norm(p.line) !== norm(fact.line)) {
+    row.policyLine = p.line;
+    issues.push("Line differs from the policy.");
+  }
+  const draft = p.status === "draft";
+  row.recorded = {
+    kind: "new_business",
+    status: draft ? "draft" : "issued",
+    effectiveDate: p.effectiveDate,
+    reference: p.sourceReference,
+    delta: null,
+    termId: policy.id,
+    number: p.number,
+    expirationDate: p.expirationDate,
+    premium: p.premiumCents,
+  };
+  if (p.previousPolicyId)
+    issues.push("The recorded term renews an earlier term. It is not new business.");
+  if (p.expirationDate !== fact.expirationDate)
+    issues.push("Expiration date differs.");
+  if (p.premiumCents !== fact.premium)
+    issues.push(
+      draft
+        ? "Term premium differs from the draft."
+        : "Term premium differs from the recorded term. Check for a later endorsement.",
+    );
+  if (draft) {
+    // A draft that agrees in every checked field can be recorded as issued.
+    if (!issues.length) row.recordable = true;
+    return exception(
+      "The policy is still a draft. Check it and record issuance.",
+    );
+  }
+  if (p.status !== "active" && p.status !== "expired")
+    issues.push(`The policy is ${p.status}.`);
   if (!issues.length) row.status = "matched";
   return row;
 }

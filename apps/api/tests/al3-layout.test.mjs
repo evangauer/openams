@@ -398,6 +398,7 @@ test("with reading on arrival turned on, an uploaded download is saved as a chan
       changes: 3,
       unread: 1,
       files: [written.sha256],
+      checked: 1,
     },
   );
   assert.equal(written.source, "reader");
@@ -415,22 +416,28 @@ test("with reading on arrival turned on, an uploaded download is saved as a chan
   const reading = await call(`carrier-files/${original}/read`);
   assert.deepEqual(reading.body.arrival, download.reading);
 
-  // The manager's home counts the file as waiting. Staff are told nothing.
+  // The file was checked on arrival under the uploading manager, so nothing
+  // is left waiting and each difference has a case with a due date.
   const waiting = async (headers = manager) =>
     (await call("session", "GET", undefined, headers)).body.carrierChangesWaiting;
-  assert.equal(await waiting(), 1);
-  assert.equal(await waiting({ role: "member", tenant }), 0);
+  assert.equal(await waiting(), 0);
+  const [batch] = (
+    await f.repository.list(tenant, "carrierchanges", { limit: 5 })
+  ).items;
+  assert.equal(batch.data.sha256, written.sha256);
+  assert.equal(batch.updatedBy, "member-1");
+  const cases = (await f.repository.list(tenant, "carrierwork", { limit: 9 }))
+    .items;
+  assert.deepEqual(
+    cases.map((c) => [c.data.sourceId, c.data.status]),
+    Array(3).fill([batch.id, "open"]),
+  );
 
   // A resend adds nothing and keeps the first reading.
   await upload(sample);
   assert.deepEqual(await files(), [written, download]);
 
-  // The written file goes through the ordinary check, and nothing is recorded.
-  const [batch] = await send({
-    kind: "carrierchanges",
-    action: "carrier.reconcile",
-    data: { sha256: written.sha256 },
-  });
+  // The check offers what is not on the policy yet, and nothing is recorded.
   assert.deepEqual(
     batch.data.rows.map((r) => [r.fact.kind, r.fact.number, r.recordable ?? false]),
     [
@@ -443,8 +450,24 @@ test("with reading on arrival turned on, an uploaded download is saved as a chan
     await f.repository.get(tenant, "policies", policy.id),
     policy,
   );
-  // Once checked, the file no longer counts as waiting.
-  assert.equal(await waiting(), 0);
+  // A manager's recheck works as it does for any file.
+  const [again] = await send({
+    kind: "carrierchanges",
+    action: "carrier.reconcile",
+    recordId: batch.id,
+    expectedVersion: batch.version,
+    data: { sha256: written.sha256 },
+  });
+  assert.equal(again.data.rows.length, 3);
+  // A hand-uploaded change file still waits for a manager to start its check.
+  await upload(
+    formatChanges([{ ...batch.data.rows[1].fact, reference: "END-HAND", source: undefined }].map(
+      ({ source: _s, ...fact }) => fact,
+    )),
+    "hand.changes.csv",
+  );
+  assert.equal(await waiting(), 1);
+  assert.equal(await waiting({ role: "member", tenant }), 0);
 
   // A file that is not a download is receipted and left alone. One that
   // cannot be read keeps its receipt and says why.
@@ -454,7 +477,7 @@ test("with reading on arrival turned on, an uploaded download is saved as a chan
   );
   const broken = await upload(Buffer.from("not a download"), "broken.al3");
   const all = await files();
-  assert.equal(all.length, 4);
+  assert.equal(all.length, 5);
   const failed = all.find((r) => r.sha256 === broken).reading;
   assert.equal(all.find((r) => r.sha256 === notice).reading, undefined);
   assert.deepEqual([failed.changes, failed.files], [0, []]);
@@ -468,7 +491,41 @@ test("with reading on arrival turned on, an uploaded download is saved as a chan
   assert.equal(replaced.body.saved.onArrival, undefined);
   const later = await upload(altered("REN-3310-27", "REN-3310-28"), "later.al3");
   assert.equal((await files()).find((r) => r.sha256 === later).reading, undefined);
-  assert.equal((await files()).length, 5);
+  assert.equal((await files()).length, 6);
   const off = await call("carrier-files/layout/arrival", "POST", { on: false });
   assert.equal(off.body.saved.onArrival, false);
+});
+
+test("a layout that maps a new business code reads the whole term and never a prior number", () => {
+  // Fill the fictional fourth transaction's term end and premium.
+  const at = text.lastIndexOf("5BPI");
+  const filled = Buffer.from(
+    text.slice(0, at + 55) + "20271101" + "00000310000" + text.slice(at + 74),
+    "ascii",
+  );
+  assert.equal(filled.length, sample.length);
+  const kind = {
+    ...layout.fields.kind,
+    map: { ...layout.fields.kind.map, NBS: "new_business" },
+  };
+  const rows = read(filled, { kind });
+  assert.deepEqual(rows[3].fact, {
+    number: "GL-9001",
+    carrier: "Evergreen Fixture",
+    line: "General liability",
+    kind: "new_business",
+    effectiveDate: "2026-11-01",
+    reference: "NEW-12",
+    delta: null,
+    expirationDate: "2027-11-01",
+    premium: 310000,
+    source: { sha256, message: 1, transaction: 4 },
+  });
+  const facts = rows.flatMap((r) => (r.fact ? [r.fact] : []));
+  assert.deepEqual(parseChanges(formatChanges(facts)), facts);
+  // Without its end and premium, new business yields no change.
+  assert.deepEqual(read(sample, { kind })[3].problems, [
+    "The expiration date is blank.",
+    "The term premium is blank.",
+  ]);
 });

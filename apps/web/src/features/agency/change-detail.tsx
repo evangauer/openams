@@ -3,7 +3,13 @@ import { useState } from "react";
 import type { ChangeInput } from "@openams/contracts";
 import type { OpportunityProps } from "./opportunities";
 import { dateLabel, human, money, today } from "./model";
-import { changePath, recordPlan, type Entry } from "./carrier-change-model";
+import {
+  canCreate,
+  changePath,
+  recordPlan,
+  type Entry,
+} from "./carrier-change-model";
+import { ChangeCreate } from "./change-create";
 import { Original } from "./change-source";
 import { ChangeRecord } from "./change-record";
 export type Decision = NonNullable<ChangeInput["decision"]>;
@@ -157,7 +163,8 @@ export function ChangeDetail({
     ((props.book.policies || []) as Entry["term"][]).find(
       (p) => p?.id === event.termId,
     );
-  const renewal = fact.kind === "renewal";
+  const fresh = fact.kind === "new_business";
+  const renewal = fact.kind === "renewal" || fresh;
   const values = [
     ...(row.policyCarrier !== undefined
       ? [["Carrier", fact.carrier, row.policyCarrier || "Not recorded"]]
@@ -170,7 +177,7 @@ export function ChangeDetail({
           ...(fact.priorNumber
             ? [["Expiring number", fact.priorNumber, term?.data.number]]
             : []),
-          ["Renewal number", fact.number, event?.number],
+          [fresh ? "Policy number" : "Renewal number", fact.number, event?.number],
         ]
       : [["Reference", fact.reference, event?.reference]]),
     [
@@ -190,7 +197,7 @@ export function ChangeDetail({
             fact.premium == null ? "Not supplied" : money(fact.premium),
             event?.premium == null ? undefined : money(event.premium),
           ],
-          ...(term
+          ...(term && !fresh
             ? [["Expiring premium", "—", money(term.data.premiumCents)]]
             : []),
         ]
@@ -219,10 +226,10 @@ export function ChangeDetail({
                 className="agency-button"
                 onClick={() => props.open(term)}
               >
-                {renewal ? "Open expiring policy" : "Open policy"}
+                {renewal && !fresh ? "Open expiring policy" : "Open policy"}
               </button>
             )}
-            {renewed && (
+            {renewed && !fresh && (
               <button
                 className="agency-button"
                 onClick={() => props.open(renewed)}
@@ -329,6 +336,16 @@ export function ChangeDetail({
           key={batch.version}
           entry={entry}
           plan={plan}
+          saved={props.saved}
+          recheck={() => run()}
+          locked={locked}
+        />
+      )}
+      {run && !historical && canCreate(entry) && (
+        <ChangeCreate
+          key={batch.version}
+          entry={entry}
+          book={props.book}
           saved={props.saved}
           recheck={() => run()}
           locked={locked}

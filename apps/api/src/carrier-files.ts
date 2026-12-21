@@ -156,19 +156,25 @@ function directDelivery(
   };
 }
 
+/** Runs the ordinary change check for one stored change file. */
+export type ArrivalCheck = (actor: AmsActor, sha256: string) => Promise<void>;
 /**
  * Reads a download that has just arrived, when the agency has turned that on
- * for its layout. What reads cleanly is saved as change files for a manager to
- * check. No policy changes, and the receipt stands whatever happens here.
+ * for its layout. What reads cleanly is saved as change files and checked
+ * against the policies, as the manager the upload acts for. A check saves a
+ * review and routes any differences. No policy changes, and the receipt
+ * stands whatever happens here.
  */
 async function readArrival(
   deps: AmsRouterDependencies,
   store: CarrierStore,
-  tenant: string,
+  actor: AmsActor,
   file: { sha256: string; name: string },
   bytes: Buffer,
-  by: string,
+  check?: ArrivalCheck,
 ) {
+  const tenant = actor.tenantId,
+    by = actor.userId;
   try {
     if (!/\.(al3|dat|[0-9]{3})$/i.test(file.name)) return;
     const saved = await store.layout(tenant);
@@ -199,12 +205,23 @@ async function readArrival(
         files.push(sha256);
         changes += part.changes;
       }
+      // Files run in order and stop at the first that cannot be checked, as
+      // they do by hand. What is left stays listed as waiting for a manager.
+      let checked = 0;
+      if (check)
+        try {
+          for (const sha256 of files) {
+            await check(actor, sha256);
+            checked++;
+          }
+        } catch {}
       reading = {
         at,
         layout: saved.layout.name,
         changes,
         unread: rows.length - changes,
         files,
+        checked,
       };
     } catch (error) {
       if (!(error instanceof Al3Error)) throw error;
@@ -359,6 +376,7 @@ export function mountCarrierFiles(
   handle: (
     action: (req: Request, res: Response, actor: AmsActor) => Promise<void>,
   ) => RequestHandler,
+  check?: ArrivalCheck,
 ) {
   if (!deps.carrierFiles) return;
   const { store, guard, issuer } = deps.carrierFiles;
@@ -814,14 +832,7 @@ export function mountCarrierFiles(
             "Delivery unconfirmed.",
           );
         if (!result.replayed)
-          await readArrival(
-            deps,
-            store,
-            actor.tenantId,
-            { sha256, name },
-            body,
-            actor.userId,
-          );
+          await readArrival(deps, store, actor, { sha256, name }, body, check);
         res
           .status(result.replayed ? 200 : 201)
           .json({
@@ -844,14 +855,7 @@ export function mountCarrierFiles(
         reviewedAt: null,
         reviewedBy: null,
       });
-      await readArrival(
-        deps,
-        store,
-        actor.tenantId,
-        { sha256, name },
-        body,
-        actor.userId,
-      );
+      await readArrival(deps, store, actor, { sha256, name }, body, check);
       res.json({ sha256, bytes });
     });
   router.post(base, raw, receive("manual"));

@@ -5,6 +5,7 @@ import {
   changeKinds,
   changeLimit,
   formatChanges,
+  isTerm,
   type ChangeFact,
 } from "./carrier-changes.js";
 
@@ -188,7 +189,8 @@ export function readChanges(
       );
       return reading;
     }
-    const renewal = kind.value === "renewal";
+    // A renewal and new business both describe a whole term.
+    const renewal = isTerm(kind.value);
     const read = (spec: Field | undefined, label: string, required: boolean) => {
       if (!spec) {
         if (required) problems.push(`The layout has no ${label}.`);
@@ -228,9 +230,10 @@ export function readChanges(
       ? dated(fields.expirationDate, "expiration date", true)
       : null;
     const premium = renewal ? money(fields.premium, "term premium", true) : null;
-    const prior = renewal
-      ? read(fields.priorNumber, "prior policy number", false)
-      : null;
+    const prior =
+      kind.value === "renewal"
+        ? read(fields.priorNumber, "prior policy number", false)
+        : null;
     if (premium !== null && premium < 0)
       problems.push("The term premium is negative.");
     if (renewal && effectiveDate && expirationDate && expirationDate <= effectiveDate)

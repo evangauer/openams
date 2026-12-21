@@ -212,12 +212,13 @@ export function LayoutReader({
             onChange={(e) => void arrive(e.target.checked)}
           />
           <span>
-            Read each download when it arrives
+            Read and check each download when it arrives
             <small>
               New AL3, DAT and numbered files are read with this layout and
-              saved as change files under Policy changes. A manager still
-              checks and records each change. No policy changes on arrival, and
-              nothing is acknowledged to the sender.
+              checked against the policies. Differences go to their owners
+              under Download exceptions. A manager still reviews and records
+              each change. No policy changes on arrival, and nothing is
+              acknowledged to the sender.
             </small>
           </span>
         </label>
@@ -288,7 +289,7 @@ export function LayoutReader({
                 }
               >
                 {arrival.files.length === 1
-                  ? "Check the saved changes"
+                  ? "Review the changes"
                   : "Open Policy changes"}
               </button>
             </div>

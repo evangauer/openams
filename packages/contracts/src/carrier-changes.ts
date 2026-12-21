@@ -27,7 +27,11 @@ export const changeKinds = [
   "cancellation",
   "renewal",
   "reinstatement",
+  "new_business",
 ] as const;
+/** Changes that describe a whole term: its end and its full premium. */
+export const isTerm = (kind: string) =>
+  kind === "renewal" || kind === "new_business";
 const kind = z.enum(changeKinds);
 const premium = z.number().int().min(0).max(100_000_000_000);
 const fact = z
@@ -39,8 +43,8 @@ const fact = z
     effectiveDate: z.iso.date(),
     reference: label,
     delta: currency.nullable(),
-    // Renewals only: the new term's end, its full premium and, when the
-    // carrier changed the number, the number of the expiring term.
+    // Renewals and new business: the term's end and its full premium. For a
+    // renewal whose number changed, also the number of the expiring term.
     expirationDate: z.iso.date().optional(),
     premium: premium.optional(),
     priorNumber: label.optional(),
@@ -108,6 +112,9 @@ const result = z
     // The policy matched and nothing is recorded for this change yet, so a
     // reviewer may record it on the policy from this row.
     recordable: z.literal(true).optional(),
+    // New business with no policy under its number. A reviewer may add the
+    // policy to an account they choose. The file never chooses the insured.
+    creatable: z.literal(true).optional(),
     issues: z.array(z.string()),
     status: z.enum([
       "matched",
@@ -155,9 +162,9 @@ export function parseChanges(text: string): ChangeFact[] {
     const [number, carrier, line, kind, effectiveDate, reference, money] = row;
     const [end = "", full = "", prior = ""] = terms ? row.slice(7, 10) : [];
     const [sha256, m, t] = paired ? row.slice(-3) : [];
-    const renewal = kind === "renewal";
+    const renewal = isTerm(kind);
     if (renewal && !terms)
-      problem("Use the renewal template for a renewal.");
+      problem("Use the renewal template for a renewal or new business.");
     if (!money && kind === "endorsement")
       problem("Enter the signed premium change, including zero.");
     if (money && !/^[+-]?\d{1,10}(?:\.\d{1,2})?$/.test(money))
@@ -176,9 +183,11 @@ export function parseChanges(text: string): ChangeFact[] {
         problem("Enter the new term's expiration date after its start.");
       if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(full))
         problem("Enter the full term premium with at most two decimals.");
+      if (prior && kind !== "renewal")
+        problem("Leave the prior number blank for new business.");
     } else if (end || full || prior) {
       problem(
-        "Leave the expiration date, term premium and prior number blank unless the change is a renewal.",
+        "Leave the expiration date, term premium and prior number blank unless the change is a renewal or new business.",
       );
     }
     if (paired) {
@@ -230,7 +239,7 @@ export function formatChanges(facts: ChangeFact[]): string {
   const paired = facts.every((f) => f.source);
   if (!paired && facts.some((f) => f.source))
     throw new Error("Pair every change with the original, or none.");
-  const terms = facts.some((f) => f.kind === "renewal");
+  const terms = facts.some((f) => isTerm(f.kind));
   const header =
     (terms ? termHeader : changeHeader) + (paired ? sourceColumns : "");
   const rows = facts.map((f) =>

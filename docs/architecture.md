@@ -100,7 +100,8 @@ applied endorsement history. An agency audit sequence check rejects competing
 writes during the scan. The transaction reserves exact events and any paired
 AL3 positions, then saves a manager-only `carrierchanges` revision. The
 ordinary audit entry excludes the file digest, change details and review notes.
-Upload keys cannot run a reconciliation. The source, policy and file-level
+Upload keys cannot run a reconciliation, apart from the arrival check
+described below. The source, policy and file-level
 review status are independent of the reconciliation.
 
 A reconciliation never writes a policy. When a row's policy is found and
@@ -125,10 +126,18 @@ When a manager sets `onArrival` on the saved layout
 (`POST /ams/carrier-files/layout/arrival`), the upload handler reads each new
 download after its receipt is stored, or after a direct delivery is
 confirmed. It writes the same change files with source `reader` and the
-download's digest as `origin`, and records the counts once on the download's
-receipt. A failed reading never fails the receipt. A reading runs no
-reconciliation and writes no policy. Replacing or removing the layout clears
-the setting.
+download's digest as `origin`, then runs the ordinary `carrier.reconcile`
+command for each as the manager the upload acts for, and records the counts
+once on the download's receipt. A failed reading or check never fails the
+receipt. An upload key still cannot run a reconciliation of its own: only a
+file the server wrote from a manager-approved layout is checked, and only
+while the setting is on. Neither step writes a policy. Replacing or removing
+the layout clears the setting.
+
+New business in a change file is matched by number only. The server never
+creates a policy from a file. When no policy has the number, it marks the row
+`creatable`, and the web app lets a manager choose an account and send the
+ordinary `policies` create and `policy.issue` commands.
 
 [Download exceptions](carrier-files.md#manage-download-exceptions) use a
 restricted `carrierwork` record keyed by source kind, review ID and row.

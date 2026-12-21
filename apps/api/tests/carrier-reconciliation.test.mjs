@@ -1222,3 +1222,136 @@ test("a reinstatement is offered only for the open cancellation, records through
   assert.equal(again.data.rows[1].recordable, true);
   assert.equal(again.data.rows[1].recorded, undefined);
 });
+const fresh = (
+  number = "NB-100",
+  premium = "1000.00",
+  date = "2026-01-01",
+  end = "2027-01-01",
+  ref = "NEW-1",
+) =>
+  [number, carrier, line, "new_business", date, ref, "", end, premium, ""].join(
+    ",",
+  );
+test("new business never picks an insured: an unknown number waits for an account, a matching draft is offered for issuance and an issued policy matches", async (t) => {
+  const f = await fixture(t);
+  assert.throws(
+    () => parseChanges(csv(item("NB-100", "new_business", "2026-01-01", "NEW-1", ""))),
+    /renewal template/,
+  );
+  assert.throws(
+    () => parseChanges(terms(fresh().replace(/,$/, ",OLD-1"))),
+    /prior number blank/,
+  );
+  assert.throws(() => parseChanges(terms(fresh("NB-100", ""))), /term premium/);
+  const draft = (number, patch = {}) =>
+    f.command("policies", {
+      accountId: f.account.id,
+      number,
+      line,
+      carrier,
+      effectiveDate: "2026-01-01",
+      expirationDate: "2027-01-01",
+      premiumCents: 100000,
+      ...patch,
+    });
+  const waiting = await draft("NB-101");
+  await draft("NB-102", { premiumCents: 90000 });
+  await f.issue("NB-103");
+  await f.issue("NB-104", { effectiveDate: "2025-01-01", expirationDate: "2026-01-01" });
+  const renewed = await renew(f, await f.issue("NB-105"), {
+    number: "NB-106",
+  });
+  assert.equal(renewed.data.number, "NB-106");
+  const hash = await f.upload(
+    terms(
+      fresh("NB-100"),
+      fresh("NB-101"),
+      // The draft's premium differs.
+      fresh("NB-102"),
+      fresh("NB-103"),
+      // The number exists for an earlier term only.
+      fresh("NB-104"),
+      // The term under this number renews another.
+      fresh("NB-106", "1100.00", "2027-01-01", "2028-01-01"),
+      fresh("NB-103", "1000.00", "2026-01-01", "2027-01-01", "NEW-2").replace(
+        line,
+        "General liability",
+      ),
+    ),
+    "new.changes.csv",
+  );
+  const batch = await f.run(hash);
+  assert.deepEqual(
+    batch.data.rows.map((r) => [
+      r.status,
+      r.creatable ?? false,
+      r.recordable ?? false,
+      r.policyId ? 1 : 0,
+    ]),
+    [
+      ["exception", true, false, 0],
+      ["exception", false, true, 1],
+      ["exception", false, false, 1],
+      ["matched", false, false, 1],
+      ["exception", false, false, 0],
+      ["exception", false, false, 1],
+      ["exception", false, false, 1],
+    ],
+  );
+  assert.match(batch.data.rows[0].issues[0], /No policy with this number yet/);
+  assert.equal(batch.data.rows[1].recorded.status, "draft");
+  assert.match(batch.data.rows[2].issues[0], /differs from the draft/);
+  assert.match(batch.data.rows[4].issues[0], /other dates/);
+  assert.match(batch.data.rows[5].issues.join(" "), /not new business/);
+  assert.equal(batch.data.rows[6].policyLine, line);
+  // The check added and changed no policy.
+  assert.deepEqual(
+    await f.repository.get("fixture", "policies", waiting.id),
+    waiting,
+  );
+  assert.equal(
+    (await f.repository.list("fixture", "policies", { limit: 50 })).items.filter(
+      (p) => p.data.number === "NB-100",
+    ).length,
+    0,
+  );
+  const work = (
+    await f.repository.list("fixture", "carrierwork", { limit: 20 })
+  ).items.filter((w) => w.data.sourceId === batch.id);
+  assert.equal(work.length, 6);
+  for (const w of work) assert.equal(w.data.category, "new_business");
+  // No policy, so only a manager can take the unknown number.
+  assert.equal(work.find((w) => w.data.row === 0).data.task, "check_identity");
+
+  // Issuing the draft, and adding the unknown policy to a chosen account with
+  // the ordinary commands, turn both rows into matches.
+  await f.update(waiting, "policy.issue", { sourceReference: "NEW-1" });
+  const added = (
+    await f.post("commands", {
+      id: randomUUID(),
+      kind: "policies",
+      action: "create",
+      reason: "",
+      data: {
+        accountId: f.account.id,
+        number: "NB-100",
+        carrier,
+        line,
+        effectiveDate: "2026-01-01",
+        expirationDate: "2027-01-01",
+        premiumCents: 100000,
+      },
+    })
+  ).records[0];
+  await f.update(added, "policy.issue", { sourceReference: "NEW-1" });
+  const next = await f.run(hash, batch);
+  assert.deepEqual(
+    next.data.rows.slice(0, 2).map((r) => [r.status, r.recorded.status]),
+    [
+      ["matched", "issued"],
+      ["matched", "issued"],
+    ],
+  );
+  assert.equal(next.data.rows[0].creatable, undefined);
+  assert.equal(next.data.rows[0].recorded.termId, added.id);
+});
