@@ -10,7 +10,7 @@ export type FolderGrant = {
   testReceipt: { receivedAt: string; checksum: string } | null;
 };
 
-function Command({ text }: { text: string }) {
+export function Command({ text }: { text: string }) {
   const [label, setLabel] = useState("Copy command");
   return (
     <div className="connector-command">

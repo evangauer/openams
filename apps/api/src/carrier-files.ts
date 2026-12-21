@@ -1,7 +1,9 @@
 import { parseAms } from "./service.js";
 import { previewAl3, previewInput, readTransactions } from "./al3-preview.js";
 import { Al3Error } from "@openams/contracts/al3-preview";
-import { randomBytes } from "node:crypto";
+import { z } from "zod";
+import { deliveryCursor, type FeedGrant } from "./carrier-deliveries.js";
+import { randomBytes, randomUUID } from "node:crypto";
 import express, {
   type Router,
   type Request,
@@ -13,6 +15,7 @@ import { requestLimitOptions } from "./firebase/rate-limit.js";
 import {
   parseChanges,
   type AmsActor,
+  type CarrierDelivery,
   type AmsDownloadReviewInput,
   type ChangeFact,
 } from "@openams/contracts";
@@ -33,6 +36,58 @@ const keyHash = (key: string) => fileHash(Buffer.from(key));
 const pathFor = (tenant: string, hash: string) =>
   `ams-documents/${tenant}/carrier-files/${hash}`;
 const media = "application/octet-stream";
+const feedId = z
+  .string()
+  .regex(
+    /^[a-z][a-z0-9-]{0,47}$/,
+    "Use a short lowercase feed ID made of letters, digits and hyphens.",
+  );
+const deliveryId = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/, "Use a stable delivery ID.");
+const cursor = z.string().regex(/^[0-9T:.Z-]{24}_[0-9a-f]{64}$/);
+
+function directDelivery(
+  req: Request,
+  grant: FeedGrant,
+  name: string,
+  sha256: string,
+  body: Buffer,
+): CarrierDelivery {
+  const id = parseAms(deliveryId, req.get("x-delivery-id"));
+  const total = req.get("x-transaction-count");
+  const al3 = /\.(al3|dat|[0-9]{3})$/i.test(name);
+  if (total !== undefined && (!al3 || !/^[1-9][0-9]{0,6}$/.test(total)))
+    throw new AmsError(
+      400,
+      "invalid_count",
+      "Supply a positive transaction count only for AL3, DAT or numbered files.",
+    );
+  let observedCount = null;
+  if (al3) {
+    try {
+      observedCount = readTransactions(body).length;
+    } catch (error) {
+      if (!(error instanceof Al3Error)) throw error;
+    }
+  }
+  return {
+    feed: grant.feed,
+    pairing: grant.pairing,
+    deliveryId: id,
+    name,
+    sha256,
+    bytes: body.length,
+    expectedCount: total ? Number(total) : null,
+    observedCount,
+    firstSeenAt: new Date().toISOString(),
+    receivedAt: null,
+    receivedBy: grant.issuedBy,
+    originalName: name,
+    reusedOriginal: false,
+    conflictAt: null,
+  };
+}
 
 async function verifiedOriginal(
   deps: AmsRouterDependencies,
@@ -173,6 +228,10 @@ export function mountCarrierFiles(
   if (!deps.carrierFiles) return;
   const { store, guard, issuer } = deps.carrierFiles;
   const base = "/ams/carrier-files";
+  const issuedBy = async (tenant: string, id: string) =>
+    issuer
+      ? issuer(tenant, id)
+      : (await deps.members(tenant)).find((m) => m.id === id);
   router.use(base, (req, res, next) => {
     if (!canManageFiles(deps, deps.actor(req))) {
       res.status(403).json({
@@ -246,6 +305,100 @@ export function mountCarrierFiles(
     base + "/revoke",
     handle(async (_req, res, { tenantId }) => {
       await store.revoke(tenantId);
+      res.json({ revoked: true });
+    }),
+  );
+  router.get(
+    base + "/direct",
+    handle(async (req, res, { tenantId }) => {
+      const query = parseAms(
+        z
+          .object({
+            before: cursor.optional(),
+            feed: feedId.optional(),
+            deliveryId: deliveryId.optional(),
+          })
+          .strict(),
+        req.query,
+      );
+      if (
+        Boolean(query.feed) !== Boolean(query.deliveryId) ||
+        (query.before && query.feed)
+      )
+        throw new AmsError(
+          400,
+          "invalid_search",
+          "Look up a delivery using its feed and delivery ID.",
+        );
+      const [grants, deliveries] = await Promise.all([
+        store.direct.feeds(tenantId),
+        query.feed && query.deliveryId
+          ? store.direct
+              .find(tenantId, query.feed, query.deliveryId)
+              .then((r) => (r ? [r] : []))
+          : store.direct.list(tenantId, query.before ?? "~"),
+      ]);
+      res.json({
+        feeds: grants
+          .map(({ feed, pairing, issuedBy, expiresAt }) => ({
+            feed,
+            pairing,
+            issuedBy,
+            expiresAt,
+          }))
+          .sort((a, b) => a.feed.localeCompare(b.feed)),
+        deliveries: deliveries.slice(0, 50),
+        next: deliveries.length > 50 ? deliveryCursor(deliveries[49]) : null,
+      });
+    }),
+  );
+  router.post(
+    base + "/direct/check",
+    handle(async (req, res, { tenantId }) => {
+      const queries = parseAms(
+        z
+          .array(z.object({ feed: feedId, deliveryId }).strict())
+          .min(1)
+          .max(100),
+        req.body,
+      );
+      if (
+        new Set(queries.map((r) => r.feed + "/" + r.deliveryId)).size !==
+        queries.length
+      )
+        throw new AmsError(
+          400,
+          "duplicate_delivery",
+          "Each feed and delivery ID must be unique.",
+        );
+      res.json(await store.direct.lookup(tenantId, queries));
+    }),
+  );
+  router.post(
+    base + "/direct",
+    handle(async (req, res, actor) => {
+      const { feed } = parseAms(z.object({ feed: feedId }).strict(), req.body);
+      const key = "oacd_" + randomBytes(32).toString("hex");
+      const pairing = randomUUID();
+      const expiresAt = new Date(Date.now() + 90 * 86400000).toISOString();
+      await store.direct.issue(actor.tenantId, {
+        feed,
+        hash: keyHash(key),
+        pairing,
+        expiresAt,
+        issuedBy: actor.userId,
+      });
+      res.status(201).json({ key, feed, pairing, expiresAt });
+    }),
+  );
+  router.post(
+    base + "/direct/revoke",
+    handle(async (req, res, actor) => {
+      const { feed, pairing } = parseAms(
+        z.object({ feed: feedId, pairing: z.string().uuid() }).strict(),
+        req.body,
+      );
+      await store.direct.revoke(actor.tenantId, feed, pairing);
       res.json({ revoked: true });
     }),
   );
@@ -348,6 +501,75 @@ export function mountCarrierFiles(
       const sha256 = fileHash(body);
       if (source === "connector" && req.get("x-file-sha256") !== sha256)
         throw new AmsError(422, "checksum", "File digest mismatch.");
+      const grant: FeedGrant | undefined = res.locals.directFeed;
+      if (grant) {
+        const input = directDelivery(req, grant, name, sha256, body);
+        const prior = await store.direct.record(
+          actor.tenantId,
+          grant,
+          input,
+          "reserve",
+        );
+        if (prior.conflict)
+          throw new AmsError(
+            409,
+            "delivery_conflict",
+            "The delivery ID was already used for different content or metadata.",
+          );
+        const key = pathFor(actor.tenantId, sha256);
+        try {
+          if (!prior.replayed) await deps.files.put(key, body, media);
+          const saved = await deps.files.get(key);
+          if (saved.length !== bytes || fileHash(saved) !== sha256)
+            throw new AmsError(
+              409,
+              "invalid_content",
+              "The stored original failed verification.",
+            );
+        } catch (e) {
+          if (e instanceof AmsError) throw e;
+          throw new AmsError(
+            503,
+            "delivery_unconfirmed",
+            "Storage unconfirmed. Retry with the same delivery ID and file.",
+          );
+        }
+        const current = await issuedBy(actor.tenantId, grant.issuedBy);
+        if (
+          !current?.active ||
+          !manager(current.role) ||
+          deps.demo?.info(actor.tenantId) ||
+          !(await deps.enabled(actor.tenantId))
+        )
+          throw new AmsError(
+            403,
+            "inactive_connector",
+            "Delivery permission changed before confirmation.",
+          );
+        const result = await store.direct.record(
+          actor.tenantId,
+          grant,
+          input,
+          "confirm",
+        );
+        const { row } = result;
+        if (!row.receivedAt || result.conflict)
+          throw new AmsError(
+            409,
+            "delivery_unconfirmed",
+            "Delivery unconfirmed.",
+          );
+        res
+          .status(result.replayed ? 200 : 201)
+          .json({
+            deliveryId: row.deliveryId,
+            sha256,
+            bytes,
+            receivedAt: row.receivedAt,
+            replayed: !!result.replayed,
+          });
+        return;
+      }
       await deps.files.put(pathFor(actor.tenantId, sha256), body, media);
       await store.put(actor.tenantId, {
         sha256,
@@ -367,12 +589,22 @@ export function mountCarrierFiles(
   // or caller-supplied agency id participates in selecting the destination.
   const authorize: RequestHandler = async (req, res, next) => {
     res.set("Cache-Control", "private, no-store");
-    const token = /^Bearer (oacf_[a-f0-9]{64})$/.exec(
+    const token = /^Bearer (oac[fd]_[a-f0-9]{64})$/.exec(
       req.get("authorization") ?? "",
     )?.[1];
-    const entry = token && (await store.resolve(keyHash(token)));
+    const direct = token?.startsWith("oacd_");
+    const entry =
+      token && (await (direct ? store.direct : store).resolve(keyHash(token)));
     if (
+      req.headers.origin !== undefined ||
       !entry ||
+      (direct &&
+        (!("pairing" in entry.grant) ||
+          req.get("x-openams-pairing") !== entry.grant.pairing)) ||
+      (!direct &&
+        ["x-openams-pairing", "x-delivery-id", "x-transaction-count"].some(
+          (h) => req.get(h) !== undefined,
+        )) ||
       !(Date.parse(entry.grant.expiresAt) > Date.now()) ||
       deps.demo?.info(entry.tenant) ||
       !(await deps.enabled(entry.tenant))
@@ -380,15 +612,12 @@ export function mountCarrierFiles(
       res.status(401).json({ error: "invalid_connector" });
       return;
     }
-    const member = issuer
-      ? await issuer(entry.tenant, entry.grant.issuedBy)
-      : (await deps.members(entry.tenant)).find(
-          (m) => m.id === entry.grant.issuedBy,
-        );
+    const member = await issuedBy(entry.tenant, entry.grant.issuedBy);
     if (!member?.active || !manager(member.role)) {
       res.status(403).json({ error: "inactive_connector" });
       return;
     }
+    if (direct) res.locals.directFeed = entry.grant;
     res.locals.amsActor = {
       tenantId: entry.tenant,
       userId: member.id,

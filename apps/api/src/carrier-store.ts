@@ -1,3 +1,9 @@
+import {
+  SqliteDeliveryStore,
+  FirestoreDeliveryStore,
+  cursorFor,
+  type DeliveryStore,
+} from "./carrier-deliveries.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { Firestore } from "firebase-admin/firestore";
 import type { SqliteExclusive } from "./chat.js";
@@ -10,13 +16,14 @@ export type CarrierFile = {
   bytes: number;
   receivedAt: string;
   receivedBy: string;
-  source: "connector" | "manual";
+  source: "connector" | "manual" | "direct";
+  feed?: string;
   reviewedAt: string | null;
   reviewedBy: string | null;
 };
-export const cursorFor = (file: CarrierFile) =>
-  file.receivedAt + "_" + file.sha256;
+export { cursorFor };
 export interface CarrierStore {
+  readonly direct: DeliveryStore;
   grant(tenant: string): Promise<Grant | null>;
   resolve(hash: string): Promise<{ tenant: string; grant: Grant } | null>;
   issue(tenant: string, grant: Grant): Promise<void>;
@@ -36,8 +43,10 @@ function conflict() {
 const parse = <T>(row: Record<string, unknown> | undefined) =>
   row ? (JSON.parse(String(row.value)) as T) : null;
 export class SqliteCarrierStore implements CarrierStore {
+  readonly direct: DeliveryStore;
   private ready: Promise<void>;
   constructor(private database: SqliteExclusive) {
+    this.direct = new SqliteDeliveryStore(database);
     this.ready = database.exclusive((db) =>
       db.exec(`
       CREATE TABLE IF NOT EXISTS ams_carrier_keys(tenant TEXT PRIMARY KEY,hash TEXT UNIQUE NOT NULL,value TEXT NOT NULL);
@@ -124,7 +133,10 @@ export class SqliteCarrierStore implements CarrierStore {
 }
 
 export class FirestoreCarrierStore implements CarrierStore {
-  constructor(private db: Firestore) {}
+  readonly direct: DeliveryStore;
+  constructor(private db: Firestore) {
+    this.direct = new FirestoreDeliveryStore(db);
+  }
   private keys() {
     return this.db.collection("ams_carrier_keys");
   }

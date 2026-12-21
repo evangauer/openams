@@ -30,10 +30,10 @@ const formats = /\.(al3|dat|xml|pdf|changes\.csv|[0-9]{3})$/i;
 const safeName =
   /^[^\u202a-\u202e\u2066-\u2069\x00-\x1f\x7f\\/:*?"<>|]{1,200}$/u;
 
-function destination({ server, key }) {
+function destination({ server, key }, direct = false) {
   const url = new URL(server);
   if (
-    !/^oacf_[a-f0-9]{64}$/.test(key) ||
+    !(direct ? /^oacd_[a-f0-9]{64}$/ : /^oacf_[a-f0-9]{64}$/).test(key) ||
     url.origin !== server ||
     !(
       url.protocol === "https:" ||
@@ -421,12 +421,111 @@ async function testDelivery(config, pairing) {
   }
 }
 
+// One completed delivery per invocation. The sending system owns retries.
+// Never fetch from, acknowledge or modify the sender's mailbox.
+export async function sendDirect(config, options) {
+  const url = destination(config, true);
+  const { pairing, server, file, test, delivery, checksum, transactions } =
+    options;
+  if (
+    server !== config.server ||
+    pairing !== config.pairing ||
+    !/^[a-f0-9-]{36}$/.test(pairing) ||
+    (test &&
+      [file, delivery, checksum, transactions].some((v) => v !== undefined))
+  )
+    throw new Error("Check the server, pairing and delivery options.");
+  const id = test ? "fictional-" + pairing : delivery;
+  let name, bytes;
+  if (test) {
+    name = "openams-test-" + pairing + ".al3";
+    bytes = Buffer.from(
+      ("1MHG176   OpenAMS fictional delivery " + pairing).padEnd(176) +
+        "2TRG212   ".padEnd(212) +
+        ("5BPI285   F100015BISB10001    " + "TEST-ONLY".padEnd(25)).padEnd(
+          285,
+          "?",
+        ) +
+        "3MTG060   ".padEnd(60),
+      "ascii",
+    );
+  } else {
+    if (
+      !file ||
+      !id ||
+      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(id) ||
+      !checksum ||
+      !/^[a-f0-9]{64}$/.test(checksum)
+    )
+      throw new Error("Check the delivery ID and checksum.");
+    name = basename(file);
+    const stat = await lstat(file, { bigint: true });
+    if (
+      !formats.test(name) ||
+      !safeName.test(name) ||
+      name.startsWith(".") ||
+      name.trim() !== name ||
+      !stat.isFile() ||
+      stat.size > maxBytes(name) ||
+      (transactions !== undefined &&
+        (!/^[1-9][0-9]{0,6}$/.test(transactions) ||
+          !/\.(al3|dat|[0-9]{3})$/i.test(name)))
+    )
+      throw new Error("Check the completed file and count.");
+    bytes = await readStable(file, stamp(stat));
+    if (!bytes || sha(bytes) !== checksum)
+      throw new Error("Check the completed file against the source checksum.");
+  }
+  const hash = sha(bytes);
+  const count = test ? "1" : transactions;
+  const response = await fetch(url, {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(60000),
+    headers: {
+      authorization: "Bearer " + config.key,
+      "content-type": "application/octet-stream",
+      "x-file-name": encodeURIComponent(name),
+      "x-file-sha256": hash,
+      "x-openams-pairing": pairing,
+      "x-delivery-id": id,
+      ...(count ? { "x-transaction-count": count } : {}),
+    },
+    body: bytes,
+  });
+  if (![200, 201].includes(response.status)) {
+    await response.body?.cancel();
+    throw new Error("Delivery refused. HTTP " + response.status);
+  }
+  const result = await response.json();
+  if (
+    result.deliveryId !== id ||
+    result.sha256 !== hash ||
+    result.bytes !== bytes.length ||
+    typeof result.receivedAt !== "string" ||
+    !Number.isFinite(Date.parse(result.receivedAt)) ||
+    result.replayed !== (response.status === 200)
+  )
+    throw new Error("Invalid delivery receipt.");
+  return {
+    sha256: hash,
+    bytes: bytes.length,
+    receivedAt: result.receivedAt,
+    replayed: result.replayed,
+  };
+}
+
 async function main() {
   try {
     const { values } = parseArgs({
       options: {
         config: { type: "string" },
         stage: { type: "string" },
+        direct: { type: "boolean" },
+        file: { type: "string" },
+        delivery: { type: "string" },
+        checksum: { type: "string" },
+        transactions: { type: "string" },
         test: { type: "boolean" },
         pairing: { type: "string" },
         server: { type: "string" },
@@ -435,6 +534,38 @@ async function main() {
         "require-ready": { type: "boolean" },
       },
     });
+    if (values.direct) {
+      if (
+        values.folder !== undefined ||
+        values.stage !== undefined ||
+        values.once ||
+        values["require-ready"]
+      )
+        throw new Error("Use one mode.");
+      try {
+        const result = await sendDirect(
+          JSON.parse(await readFile(values.config, "utf8")),
+          values,
+        );
+        console.log(JSON.stringify(result));
+      } catch (error) {
+        const status = /^Delivery refused. HTTP (\d{3})$/.exec(
+          error.message,
+        )?.[1];
+        console.error(
+          "Direct delivery unconfirmed. Check the configuration, source file and receipt history before retrying the same ID.",
+          status ? "HTTP " + status : "",
+        );
+        process.exitCode = 1;
+      }
+      return;
+    }
+    if (
+      [values.file, values.delivery, values.checksum, values.transactions].some(
+        (v) => v !== undefined,
+      )
+    )
+      throw new Error("Direct delivery options require --direct.");
     const pinned = values.pairing !== undefined || values.server !== undefined;
     if (
       values.test &&

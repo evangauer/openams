@@ -2195,3 +2195,4 @@ export interface AmsChatHistory {
   read: number;
 }
 export const amsChatDirectThread = (memberId: string) => `direct:${memberId}`;
+export type { CarrierFeed, CarrierDelivery, CarrierDeliveryPage } from "./carrier-delivery.js";

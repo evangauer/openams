@@ -3,7 +3,8 @@
 Use **Tools → Documents → Carrier files** as an administrator or manager.
 If Documents is pinned, open it directly. Start with **Compare locally** for
 a temporary check. To retain an original, use **Upload export → Save to inbox**
-or pair a folder on the computer that receives files. The inbox is separate
+or pair a folder on the computer that receives files. An authorized sender can
+also [push a completed file directly](#receive-direct-deliveries). The inbox is separate
 from account documents. It keeps the first filename, original bytes, receipt
 time and source, and records who marked a file reviewed and when.
 
@@ -405,6 +406,74 @@ As the member, request help with the reinstatement. As the manager, refresh
 the queue, inspect the note in **Manager review** and reassign the check.
 Open an earlier **Assignment revision** to confirm that the note is retained.
 
+## Receive direct deliveries
+
+Use **Carrier files → Direct delivery** when an authorized system can send
+completed files to OpenAMS. The sender schedules transfers and retries. OpenAMS
+does not poll a carrier network or change its routing or acknowledgements.
+
+1. As a manager or administrator in a private workspace, open **Manage sender
+   keys**. Use a permanent feed ID for each sender, such as `daily-files`.
+   Start with a lowercase letter and use up to 48 lowercase letters, digits
+   and hyphens. Keep customer and policy information out of identifiers.
+2. Choose **Create key and download**. Keep the JSON in a private directory
+   accessible only to the sending process. The upload-only key appears only
+   in this download. Revoke a lost key. Keys expire after 90 days and require
+   the issuing member to remain an active manager or administrator.
+3. Save the Node 24 connector next to the configuration and run the displayed
+   test command. It sends one fictional AL3 file. Repeat the command, then
+   refresh the history. Both runs should return the same checksum and storage
+   time, with one receipt and one inbox original.
+4. For a completed original, replace `--test` in that command with
+   `--delivery batch-001 --file ./daily.al3 --checksum <source-sha256> --transactions 3`.
+   Substitute the actual opaque delivery ID, path, source digest and count.
+   Omit the count if unknown. The command sends one file and leaves it in place.
+5. Use **Find a delivery** with the feed and delivery ID. Check the original
+   before starting reconciliation. Identical bytes share the first inbox
+   original and its review state, even across feeds. Revoking a key preserves
+   history. Reuse the feed ID only for the same sender after rotation.
+
+### Sender protocol
+
+Send one HTTPS `POST /api/carrier-files` from a server process without a
+browser origin or cookies. Allow HTTP only for loopback testing. Send raw,
+uncompressed bytes as `application/octet-stream` with an exact `Content-Length`
+from 1 byte through 20 MiB. Use a simple AL3, DAT, numbered, PDF, XML or
+`.changes.csv` filename. Change CSV files have a 200,000 byte limit.
+
+| Header | Value |
+| --- | --- |
+| `Authorization` | `Bearer ` followed by the private configuration key |
+| `X-OpenAMS-Pairing` | Pairing ID from the same configuration |
+| `X-Delivery-ID` | Stable per feed, 1–128 ASCII letters, digits, underscores, dots or hyphens, starting with a letter or digit |
+| `X-File-Name` | Percent-encoded filename without a path |
+| `X-File-SHA256` | Lowercase hex digest of the exact original |
+| `X-Transaction-Count` | Optional positive count of up to seven digits for AL3, DAT or numbered files |
+
+Verify the JSON fields `deliveryId`, `sha256`, `bytes`, `receivedAt` and
+`replayed`. A first confirmation returns 201 and an exact retry returns 200
+with `replayed` true. A timeout or 503 leaves the outcome uncertain. Retry
+with the same ID, bytes, filename and count. Check 401 or 403 against the key,
+pairing and issuer. Investigate a 422 digest mismatch at the source. Stop on
+409 and inspect the receipt. A conflicting resend cannot replace the original.
+Never assign a fresh ID just to bypass a conflict.
+
+### Check expected deliveries
+
+Download the template under **Check expected deliveries**. Use an independent
+UTF-8 CSV of up to 200,000 bytes with 1–100 unique feed and delivery ID pairs.
+Keep the columns `feed,delivery_id,file_name,sha256,bytes,transactions` in order.
+Use the original filename and byte length. Leave the count blank for formats
+other than AL3, DAT and numbered files. A missing expected count for a policy
+file requires review.
+
+Only feed and delivery IDs go to the workspace for lookup. The browser
+compares the list with receipt metadata. Inspect missing, unconfirmed or
+conflicting deliveries, count problems and mismatched names, digests or sizes.
+Use **Look up delivery** to inspect a receipt and **Export results** to save
+the comparison. Select the list again after a retry. This check covers only
+listed deliveries and does not revalidate stored bytes or approve policy updates.
+
 ## Try it with fictional data
 
 1. Use a test workspace. Public demos, hosted previews and fictional demo
@@ -527,7 +596,8 @@ reads other eligible files, so verify all copies are complete first.
   402 or 413, and wait after 429. A rejected file stays pending. Resolve errors
   before rotating the key, or recover missing files from saved originals.
   After rotation the connector scans the originals again.
-- One upload-only key is permitted per agency. The server stores its hash,
+- One folder upload key is permitted per agency. Direct feeds have separate
+  upload keys. The server stores each key's hash,
   issuer and expiry. Only the machine upload route accepts it. Local backups
   preserve and verify originals and omit grants. Pair again after restoring.
   For hosted recovery, include tenant metadata and document objects, exclude

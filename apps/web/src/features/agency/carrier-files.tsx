@@ -20,6 +20,8 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import type { Al3Preview as Preview } from "@openams/contracts/al3-preview";
+import type { CarrierDeliveryPage } from "@openams/contracts";
+import { DirectDelivery, loadDeliveries } from "./direct-delivery";
 import { ConnectorSetup, type FolderGrant } from "./connector-setup";
 import { LocalComparison, Comparison } from "./al3-comparison";
 import { request, type AgencySession, type AmsRecord } from "./model";
@@ -33,7 +35,8 @@ type Original = {
   receivedBy: string;
   reviewedAt: string | null;
   reviewedBy: string | null;
-  source: "manual" | "connector";
+  source: "manual" | "connector" | "direct";
+  feed?: string;
 };
 type Page = {
   connector: FolderGrant | null;
@@ -95,6 +98,7 @@ export function CarrierFiles({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [direct, setDirect] = useState<CarrierDeliveryPage>();
   const [setup, setSetup] = useState(false);
   const who = (id: string) =>
     session.members.find((m) => m.id === id)?.name ?? "Former team member";
@@ -199,6 +203,7 @@ export function CarrierFiles({
       onOpenChange={(value) => {
         if (busy) return;
         setOpen(value);
+        setDirect(undefined);
         setLocal(false);
         setPending(undefined);
         setPreview(undefined);
@@ -218,10 +223,16 @@ export function CarrierFiles({
       <DialogContent className="agency-dialog">
         <DialogHeader>
           <DialogTitle>
-            {setup ? "Folder connector" : "Carrier files"}
+            {direct
+              ? "Direct delivery"
+              : setup
+                ? "Folder connector"
+                : "Carrier files"}
           </DialogTitle>
           <DialogDescription>
-            {setup ? (
+            {direct ? (
+              <>Sender access and receipts for {session.workspaceName}.</>
+            ) : setup ? (
               <>
                 Test delivery to {session.workspaceName}. Keep your existing
                 receiver and mailbox routing unchanged.
@@ -237,7 +248,40 @@ export function CarrierFiles({
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="carrier-inbox">
-          {setup && page ? (
+          {direct ? (
+            <DirectDelivery
+              initial={direct}
+              busy={busy}
+              error={error}
+              message={message}
+              run={run}
+              notify={setMessage}
+              save={saveCarrierFile}
+              original={downloadOriginal}
+              date={date}
+              who={who}
+              back={() => {
+                setDirect(undefined);
+                void run(() => load());
+              }}
+              reconcile={
+                reconcile &&
+                ((hash) => {
+                  setOpen(false);
+                  setDirect(undefined);
+                  reconcile(hash);
+                })
+              }
+              changes={
+                changes &&
+                ((hash) => {
+                  setOpen(false);
+                  setDirect(undefined);
+                  changes("documents/changes/" + hash);
+                })
+              }
+            />
+          ) : setup && page ? (
             <ConnectorSetup
               key={page.connector?.pairing ?? "unpaired"}
               grant={page.connector}
@@ -344,6 +388,15 @@ export function CarrierFiles({
                   <FolderSync size={15} />
                   Folder connector
                 </button>
+                <button
+                  className="agency-button"
+                  disabled={busy || !page}
+                  onClick={() =>
+                    void run(async () => setDirect(await loadDeliveries()))
+                  }
+                >
+                  <Inbox size={15} /> Direct delivery
+                </button>
                 <input
                   ref={input}
                   type="file"
@@ -384,9 +437,11 @@ export function CarrierFiles({
                         </strong>
                         <small>
                           {date(file.receivedAt)} ·{" "}
-                          {file.source === "connector"
-                            ? "Folder"
-                            : who(file.receivedBy)}{" "}
+                          {file.source === "direct"
+                            ? "Direct · " + file.feed
+                            : file.source === "connector"
+                              ? "Folder"
+                              : who(file.receivedBy)}{" "}
                           · {file.bytes.toLocaleString()} bytes ·{" "}
                           <span title={file.sha256}>
                             {file.sha256.slice(0, 12)}

@@ -113,7 +113,27 @@ async function fixture(t) {
         ...headers,
       },
     });
+  const feeds = (body, path = "", user = tenantId) =>
+    fetch(server + "/api/ams/carrier-files/direct" + path, {
+      method: body ? "POST" : "GET",
+      headers: { "x-test-user": user, "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  const deliver = (grant, id, body = data, extra = {}) =>
+    send(
+      {
+        authorization: "Bearer " + grant.key,
+        "x-openams-pairing": grant.pairing,
+        "x-delivery-id": id,
+        "x-file-sha256": fileHash(body),
+        ...extra,
+      },
+      body,
+    );
   return {
+    feeds,
+    deliver,
+    files,
     manage,
     send,
     store,
@@ -240,8 +260,11 @@ test(
   "local recovery retains originals and forgets connector grants",
   { skip: backend !== "sqlite" },
   async (t) => {
-    const { root, send, tenantId, hash, data } = await fixture(t);
+    const { root, send, tenantId, hash, data, feeds, deliver } =
+      await fixture(t);
     assert.equal((await send()).status, 200);
+    const feed = await (await feeds({ feed: "restore-test" })).json();
+    assert.equal((await deliver(feed, "receipt")).status, 201);
     const snapshot = root + "-backup",
       restored = root + "-restored";
     t.after(() =>
@@ -258,6 +281,11 @@ test(
     try {
       const store = new SqliteCarrierStore(repository);
       assert.equal(await store.grant(tenantId), null);
+      assert.deepEqual(await store.direct.feeds(tenantId), []);
+      assert.ok(
+        (await store.direct.find(tenantId, "restore-test", "receipt"))
+          .receivedAt,
+      );
       assert.equal((await store.get(tenantId, hash)).name, "test.001");
       assert.deepEqual(
         await openFiles(join(restored, "files")).get(
@@ -476,4 +504,294 @@ test("a manual upload cannot stand in for a connector receipt", async (t) => {
   const body = Buffer.from("OpenAMS fictional delivery " + pairing + "\n");
   assert.equal((await manage("", "POST", tenantId, body)).status, 200);
   assert.equal((await (await manage()).json()).connector.testReceipt, null);
+});
+
+test("direct sender identity, stable retries, AL3 counts and duplicate originals preserve manual review", async (t) => {
+  const { feeds, deliver, manage, other, tenantId, store } = await fixture(t);
+  const response = await feeds({ feed: "daily" });
+  assert.equal(response.status, 201);
+  const grant = await response.json();
+  assert.equal((await feeds({ feed: "daily" })).status, 409);
+  const body = Buffer.from(
+    "1MHG176   ".padEnd(176) +
+      "2TRG212   ".padEnd(212) +
+      "3MTG060   ".padEnd(60),
+  );
+  const upload = () =>
+    deliver(grant, "batch-1", body, { "x-transaction-count": "2" });
+  const first = await upload();
+  assert.equal(first.status, 201);
+  const receipt = await first.json();
+  assert.deepEqual(receipt, {
+    deliveryId: "batch-1",
+    sha256: fileHash(body),
+    bytes: body.length,
+    receivedAt: receipt.receivedAt,
+    replayed: false,
+  });
+  assert.ok(receipt.receivedAt);
+  const row = await store.get(tenantId, receipt.sha256);
+  assert.equal(row.source, "direct");
+  assert.equal(row.feed, "daily");
+  assert.equal(
+    (await manage("/" + receipt.sha256 + "/review", "POST")).status,
+    200,
+  );
+  const reviewed = await store.get(tenantId, receipt.sha256);
+  const again = await upload();
+  assert.equal(again.status, 200);
+  assert.deepEqual(await again.json(), { ...receipt, replayed: true });
+  assert.equal(
+    (await deliver(grant, "batch-1", body, { "x-transaction-count": "1" }))
+      .status,
+    409,
+  );
+  assert.equal(
+    (await deliver(grant, "batch-1", Buffer.from("changed"))).status,
+    409,
+  );
+  assert.equal((await deliver(grant, "batch-2", body)).status, 201);
+  const second = await (await feeds({ feed: "backup-feed" })).json();
+  assert.equal((await deliver(second, "batch-1", body)).status, 201);
+  assert.deepEqual(await store.get(tenantId, receipt.sha256), reviewed);
+  assert.equal((await manage().then((r) => r.json())).files.length, 1);
+  const page = await (await feeds()).json();
+  assert.equal(page.deliveries.length, 3);
+  assert.equal(page.deliveries.filter((r) => r.reusedOriginal).length, 2);
+  assert.equal(JSON.stringify(page).includes(grant.key), false);
+  assert.equal(
+    JSON.stringify(page).includes(fileHash(Buffer.from(grant.key))),
+    false,
+  );
+  const one = await (
+    await feeds(null, "?feed=daily&deliveryId=batch-1")
+  ).json();
+  assert.equal(one.deliveries.length, 1);
+  assert.equal(one.deliveries[0].observedCount, 1);
+  assert.equal(one.deliveries[0].expectedCount, 2);
+  const checks = [
+    { feed: "daily", deliveryId: "batch-1" },
+    { feed: "daily", deliveryId: "missing" },
+  ];
+  assert.deepEqual(
+    await (await feeds(checks, "/check")).json(),
+    one.deliveries,
+  );
+  assert.deepEqual(await (await feeds(checks, "/check", other)).json(), []);
+  assert.equal((await feeds([...checks, checks[0]], "/check")).status, 400);
+  assert.equal(
+    (await feeds([{ ...checks[0], tenantId: other }], "/check")).status,
+    400,
+  );
+  assert.equal((await feeds(Array(101).fill(checks[0]), "/check")).status, 400);
+  assert.ok(one.deliveries[0].conflictAt);
+  assert.equal((await feeds(null, "?feed=daily")).status, 400);
+  assert.deepEqual(await (await feeds(null, "", other)).json(), {
+    feeds: [],
+    deliveries: [],
+    next: null,
+  });
+  assert.equal(await store.get(other, receipt.sha256), null);
+  assert.equal((await manage("/" + receipt.sha256 + "/preview")).status, 200);
+});
+
+test("feed keys cannot be used as folder, browser or agency credentials and require the active issuer and pairing", async (t) => {
+  const {
+    feeds,
+    deliver,
+    send,
+    manage,
+    member,
+    state,
+    store,
+    tenantId,
+    config,
+  } = await fixture(t);
+  assert.equal((await feeds({ feed: "bad/feed" })).status, 400);
+  assert.equal((await feeds({ feed: "staff", tenantId })).status, 400);
+  const grant = await (await feeds({ feed: "staff" })).json();
+  const attempt = (headers = {}) => deliver(grant, "day-1", undefined, headers);
+  assert.equal(
+    (await attempt({ "x-openams-pairing": randomUUID() })).status,
+    401,
+  );
+  assert.equal((await attempt({ origin: "https://example.test" })).status, 401);
+  assert.equal(
+    (await attempt({ "x-file-sha256": "0".repeat(64) })).status,
+    422,
+  );
+  assert.equal((await attempt({ "x-transaction-count": "-1" })).status, 400);
+  assert.equal((await attempt({ "x-delivery-id": "../bad" })).status, 400);
+  assert.equal((await attempt({ "x-file-name": "bad.exe" })).status, 400);
+  assert.equal((await send({ "x-delivery-id": "folder" })).status, 401);
+  assert.equal(
+    (await send({ authorization: "Bearer " + grant.key })).status,
+    401,
+  );
+  assert.equal(
+    (
+      await fetch(config.server + "/api/ams/carrier-files/direct", {
+        headers: { authorization: "Bearer " + grant.key },
+      })
+    ).status,
+    401,
+  );
+  state.blocked = true;
+  assert.equal((await attempt()).status, 402);
+  state.blocked = false;
+  state.demo = true;
+  assert.equal((await attempt()).status, 401);
+  assert.equal((await feeds()).status, 403);
+  state.demo = false;
+  state.enabled = false;
+  assert.equal((await attempt()).status, 401);
+  state.enabled = true;
+  member.active = false;
+  assert.equal((await attempt()).status, 403);
+  member.active = true;
+  for (const role of ["viewer", "member", "accountant"]) {
+    member.role = role;
+    assert.equal((await attempt()).status, 403);
+    assert.equal((await feeds()).status, 403);
+    assert.equal((await feeds({ feed: "extra" })).status, 403);
+  }
+  member.role = "admin";
+  assert.deepEqual((await (await manage()).json()).files, []);
+  assert.deepEqual(await store.direct.list(tenantId, "~"), []);
+  assert.equal((await attempt()).status, 201);
+  const revoke = () =>
+    feeds({ feed: grant.feed, pairing: grant.pairing }, "/revoke");
+  assert.equal((await revoke()).status, 200);
+  assert.equal((await attempt()).status, 401);
+  const next = await (await feeds({ feed: "staff" })).json();
+  assert.equal((await revoke()).status, 409);
+  assert.equal((await deliver(next, "day-1")).status, 200);
+  assert.equal(
+    (await deliver(next, "day-1", Buffer.from("replacement"))).status,
+    409,
+  );
+  const prior = (await store.direct.feeds(tenantId))[0];
+  await store.direct.revoke(tenantId, prior.feed, prior.pairing);
+  await store.direct.issue(tenantId, {
+    ...prior,
+    expiresAt: new Date(0).toISOString(),
+  });
+  assert.equal((await deliver(next, "day-2")).status, 401);
+  assert.equal((await send()).status, 200);
+});
+
+test("unconfirmed storage can resume, revocation during transfer cannot confirm a receipt", async (t) => {
+  const { feeds, deliver, files, manage, tenantId, store, member } =
+    await fixture(t);
+  const grant = await (await feeds({ feed: "recover" })).json();
+  const put = files.put.bind(files);
+  files.put = async () => {
+    throw new Error("Fixture outage");
+  };
+  assert.equal((await deliver(grant, "001")).status, 503);
+  assert.equal(
+    (await store.direct.find(tenantId, "recover", "001")).receivedAt,
+    null,
+  );
+  assert.equal(
+    (await deliver(grant, "001", Buffer.from("different"))).status,
+    409,
+  );
+  assert.deepEqual((await (await manage()).json()).files, []);
+  files.put = put;
+  assert.equal((await deliver(grant, "001")).status, 201);
+  assert.equal((await deliver(grant, "001")).status, 200);
+  files.put = async (...args) => {
+    await put(...args);
+    member.active = false;
+  };
+  assert.equal(
+    (await deliver(grant, "disabled", Buffer.from("stopped"))).status,
+    403,
+  );
+  assert.equal(
+    (await store.direct.find(tenantId, "recover", "disabled")).receivedAt,
+    null,
+  );
+  member.active = true;
+  files.put = async (...args) => {
+    await put(...args);
+    await store.direct.revoke(tenantId, "recover", grant.pairing);
+  };
+  assert.equal(
+    (await deliver(grant, "002", Buffer.from("second original"))).status,
+    401,
+  );
+  assert.equal(
+    (await store.direct.find(tenantId, "recover", "002")).receivedAt,
+    null,
+  );
+  assert.equal((await (await manage()).json()).files.length, 1);
+});
+
+test("simultaneous direct delivery retries produce one receipt and one inbox original", async (t) => {
+  const { feeds, deliver, manage } = await fixture(t);
+  const grant = await (await feeds({ feed: "race" })).json();
+  const results = await Promise.all([
+    deliver(grant, "001"),
+    deliver(grant, "001"),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 201]);
+  assert.equal((await (await feeds()).json()).deliveries.length, 1);
+  assert.equal((await (await manage()).json()).files.length, 1);
+});
+
+test("direct CLI pins its configuration and verifies real receipts for a test and a single completed file", async (t) => {
+  const { config, root, feeds, manage } = await fixture(t);
+  const feed = await (await feeds({ feed: "single-file" })).json();
+  const path = join(root, "config.json");
+  const cmd = fileURLToPath(
+    new URL("../../../scripts/carrier-connector.mjs", import.meta.url),
+  );
+  await writeFile(path, JSON.stringify({ server: config.server, ...feed }), {
+    mode: 0o600,
+  });
+  const run = (args, pairing = feed.pairing) =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        cmd,
+        "--direct",
+        "--config",
+        path,
+        "--server",
+        config.server,
+        "--pairing",
+        pairing,
+        ...args,
+      ],
+      { cwd: root },
+    );
+  await assert.rejects(run(["--test"], randomUUID()));
+  await assert.rejects(run(["--test", "--file", "fixture.dat"]));
+  await assert.rejects(run(["--file", "fixture.dat", "--delivery", "item-1"]));
+  assert.equal((await (await feeds()).json()).deliveries.length, 0);
+  const first = JSON.parse((await run(["--test"])).stdout);
+  const again = JSON.parse((await run(["--test"])).stdout);
+  assert.deepEqual(again, { ...first, replayed: true });
+  assert.equal(first.replayed, false);
+  const check = (await (await feeds()).json()).deliveries[0];
+  assert.equal(check.expectedCount, 1);
+  assert.equal(check.observedCount, 1);
+  const file = join(root, "fixture.dat"),
+    body = Buffer.from("Fictional closed original");
+  await writeFile(file, body);
+  const args = ["--file", file, "--delivery", "item-1", "--checksum"];
+  await assert.rejects(run([...args, "0".repeat(64)]));
+  assert.equal((await (await feeds()).json()).deliveries.length, 1);
+  const result = JSON.parse((await run([...args, fileHash(body)])).stdout);
+  assert.equal(result.sha256, fileHash(body));
+  assert.equal(result.bytes, body.length);
+  assert.deepEqual(
+    Buffer.from(
+      await (await manage("/" + result.sha256 + "/content")).arrayBuffer(),
+    ),
+    body,
+  );
+  assert.equal((await (await feeds()).json()).deliveries.length, 2);
 });

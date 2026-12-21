@@ -148,6 +148,7 @@ export async function createLocalBackup(source, output) {
       const snapshot = new DatabaseSync(join(dest, "agency.sqlite"));
       try {
         snapshot.exec("DROP TABLE IF EXISTS ams_carrier_keys");
+        snapshot.exec("DROP TABLE IF EXISTS ams_carrier_feed_keys");
         snapshot.exec("DROP TABLE IF EXISTS ams_access_keys");
       } finally {
         snapshot.close();

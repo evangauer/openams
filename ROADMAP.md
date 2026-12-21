@@ -14,7 +14,7 @@ _Last reviewed: November 17, 2026._
 - Renewals with owner, stage, due dates and follow-ups
 - Servicing tasks and requests with assignment and due dates
 - Documents and correspondence filed to the account, with history
-- [Carrier file inbox](docs/carrier-files.md) for reviewing completed exports from a folder or manual upload
+- [Carrier file inbox](docs/carrier-files.md) for manual uploads, paired folders and [direct sender uploads](docs/carrier-files.md#receive-direct-deliveries) with receipt and expected delivery checks
 - [Download reconciliation](docs/carrier-files.md#reconcile-an-issuance-download) for new business and renewals, with manager review, holds and resolution history
 - [Download exceptions](docs/carrier-files.md#manage-download-exceptions) with automatic assignment, staff follow-up and an agency queue for overdue work and manager review
 - [Endorsement and cancellation reconciliation](docs/carrier-files.md#reconcile-endorsements-and-cancellations) for structured batches, including signed premium differences, duplicates and reinstatements
@@ -56,7 +56,7 @@ None of these exist yet.
 These aren't supported yet.
 
 - Agency-bill accounting (invoices, receipts, payables, reconciliation)
-- Direct carrier downloads, which depend on authorized carrier and IVANS connections
+- Automated pickup and acknowledgement through authorized carrier and IVANS connections
 - A bundled ACORD catalog, subject to licensing
 - Claims tracking
 - Reporting: expirations, retention, production and commissions

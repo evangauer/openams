@@ -1878,3 +1878,11 @@
 .connector-command code { flex: 1 1 290px; font-size: 12px; user-select: all; }
 .connector-receipt { color: #245b4b; gap: 4px; }
 .connector-setup .agency-button { white-space: normal; }
+
+.direct-delivery .agency-field { flex: 1 1 160px; min-width: 0; }
+.direct-delivery .agency-field input { min-width: 0; width: 100%; }
+.direct-delivery .carrier-row { align-items: end; }
+.direct-delivery h3 { margin: 18px 0 0; font-size: 15px; }
+.direct-delivery .carrier-info { align-self: center; }
+.direct-delivery .carrier-info strong { display: block; }
+.direct-delivery .carrier-info small { margin-top: 4px; }

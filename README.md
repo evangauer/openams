@@ -28,7 +28,7 @@
 >
 > The [carrier file inbox](docs/carrier-files.md) accepts completed exports for manual review.
 > [Access keys](docs/access-keys.md) let an AI assistant read records and do everyday data entry.
-> Direct carrier downloads, automatic policy updates from files, agency-bill accounting, a bundled ACORD catalog, a
+> Carrier network pickup, automatic policy updates from files, agency-bill accounting, a bundled ACORD catalog, a
 > versioned REST API and webhooks, and self-hosting on Docker Compose with PostgreSQL are still planned.
 > The [roadmap](ROADMAP.md) separates what exists from what is planned.
 
@@ -118,6 +118,10 @@ Prepare submission** to try it. Nothing is sent automatically.
 or on a serviced policy. Review exposures and loss runs, compare the incumbent
 and other markets against the expiring premium, then track each line through an
 issued replacement or a documented loss. A single case can have both outcomes.
+
+[Direct delivery](docs/carrier-files.md#receive-direct-deliveries) lets an
+authorized sender push completed files into the inbox. Managers can check a
+sender's expected list for missing files and investigate conflicting retries.
 
 [Download reconciliation](docs/carrier-files.md#reconcile-an-issuance-download)
 connects a stored carrier transaction to a confirmed new-business proposal or
