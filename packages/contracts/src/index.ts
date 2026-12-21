@@ -10,6 +10,7 @@ export * from "./forms.js";
 export * from "./form-catalog.js";
 export * from "./portal.js";
 export type { AmsMailboxProvider, AmsMailboxMessageStatus, AmsMailboxError, AmsMailbox, AmsIncomingMessage, AmsMailboxList, AmsMailboxFolderPage } from "./mailbox.js";
+export * from "./outgoing-mail.js";
 
 export * from "./csv.js";
 export * from "./carrier-work.js";

@@ -18,6 +18,7 @@
 - [Carriers and markets](carriers-and-markets.md): the agency's directory of carriers, wholesalers and MGAs, how names are matched to records, and who can change what.
 - [Carrier downloads](carrier-files.md) covers the file inbox, reconciliation and a fictional renewal exercise.
 - [Incoming mail](mailboxes.md): optional Gmail and Microsoft 365 setup, review workflow and current limits.
+- [Email from the record](outgoing-email.md): writing, reviewing and sending from a person's own mailbox, setup and current limits.
 - [Hosted forms](forms.md): public intake forms by line of business, submissions and filing, limits and protections.
 - [Access keys](access-keys.md): connect an AI assistant or script over the Model Context Protocol in four stages, from a read-only key and a safe first check to a supervised dry run and an optional approved import; how a key differs from a browser sign-in and what revoking does.
 - [Preview screenshots](preview-screenshots.md): the tool screenshots shown while an agency is pending, and how to capture them.

@@ -90,6 +90,8 @@ import { AccessKeys } from "./access-keys";
 import { ImportDialog } from "./import-dialog";
 import { TaskFollowUp, ReminderQueue } from "./task-follow-up";
 import { CorrespondenceDetail } from "./account-correspondence";
+import { EmailComposer } from "./email-composer";
+import type { EmailStart } from "./email-model";
 import { MailboxInbox } from "./mailbox-inbox";
 import { AccountWorkspace } from "./account-workspace";
 import { AccountDirectory } from "./account-directory";
@@ -2501,6 +2503,7 @@ function RecordDetail({
   open: (record: AmsRecord) => void;
 }) {
   const [preparing, setPreparing] = useState(false);
+  const [email, setEmail] = useState<EmailStart | null>(null);
   const returnFocus = useRef<HTMLElement | null>(
     typeof document === "undefined"
       ? null
@@ -2527,6 +2530,18 @@ function RecordDetail({
       link.policyVersion !== record.version ||
       downloadDeal.data.binding?.applicant !==
         (relatedAccount?.data.legalName || relatedAccount?.data.name));
+  const emailAbout: EmailStart | null =
+    !session.outgoingMailEnabled || !relatedAccount || archivedAccount || record.archivedAt
+      ? null
+      : record.kind === "policies"
+        ? { policyId: record.id }
+        : record.kind === "documents"
+          ? { documentId: record.id, policyId: (record as AmsRecord<"documents">).data.policyId ?? undefined }
+          : record.kind === "correspondence"
+            ? { replyTo: record as AmsRecord<"correspondence"> }
+            : record.kind === "contacts" && (record as AmsRecord<"contacts">).data.email
+              ? { to: (record as AmsRecord<"contacts">).data.email }
+              : null;
   const renewalOrigin =
     record.kind === "policies" &&
     (book.renewals as AmsRecord<"renewals">[] | undefined)?.find(
@@ -2681,6 +2696,16 @@ function RecordDetail({
             </a>
           </p>
         )}
+        {email && relatedAccount && (
+          <EmailComposer
+            start={email}
+            account={relatedAccount}
+            book={book}
+            session={session}
+            saved={saved}
+            close={() => setEmail(null)}
+          />
+        )}
         {preparing && record.kind === "certificates" && (
           <CertificatePreparation
             timeZone={session.timeZone}
@@ -2734,6 +2759,11 @@ function RecordDetail({
         )}
 
         <div className="agency-detail-actions">
+          {emailAbout && (
+            <button className="agency-button" onClick={() => setEmail(emailAbout)}>
+              {record.kind === "correspondence" ? "Reply" : "Write email"}
+            </button>
+          )}
           {renewalOrigin && !archivedAccount && (
             <button
               className="agency-button"

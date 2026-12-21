@@ -61,11 +61,11 @@ function inspect(database) {
       .map((row) => JSON.parse(row.value));
     const mailboxOriginals = hasMailbox
       ? db
-          .prepare("SELECT value FROM ams_mailbox WHERE kind='messages'")
+          .prepare("SELECT value FROM ams_mailbox WHERE kind IN ('messages','outgoing')")
           .all()
           .map((row) => JSON.parse(row.value))
-          .filter((message) => message.original)
-          .map((message) => ({ id: message.id, data: message.original }))
+          .map((message) => ({ id: message.id, data: message.original ?? message.attempt?.original }))
+          .filter((message) => message.data)
       : [];
     const carrierOriginals = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ams_carrier_files'").get()
       ? db.prepare("SELECT tenant, value FROM ams_carrier_files").all().map((row) => {

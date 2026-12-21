@@ -165,6 +165,10 @@ Optional [Incoming mail](docs/mailboxes.md) supports read-only Gmail and Microso
 for an approved folder on a configured deployment. The local demo leaves live
 connections disabled.
 
+[Email from the record](docs/outgoing-email.md) lets staff write, review and send from
+their own Gmail or Microsoft 365 mailbox, then files the sent message on the account.
+Sending is off until a deployment enables it; drafts can be downloaded either way.
+
 [Hosted forms](docs/forms.md) let clients send you their information and files from a
 link. In the demo agency, open **Tools → Forms**: a sample form is live with two
 submissions waiting to be filed.

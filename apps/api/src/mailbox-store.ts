@@ -139,6 +139,12 @@ export const MailboxEventSchema = z
       "message_filed",
       "message_dismissed",
       "message_retried",
+      "sender_connected",
+      "sender_disconnected",
+      "email_sent",
+      "email_refused",
+      "email_unconfirmed",
+      "email_resolved",
     ]),
     detail: z.string().max(1000),
   })
@@ -151,12 +157,98 @@ export const MailboxAuthorizationSchema = z
     actorId: AmsId,
     createdAt: at,
     expiresAt: at,
+    /** Absent on authorizations started before sending existed: those are read. */
+    purpose: z.enum(["read", "send"]).optional(),
     verifier: z.string().max(2000),
     consumed: z.boolean(),
   })
   .strict();
 export type MailboxAuthorization = z.infer<typeof MailboxAuthorizationSchema>;
+/** One person's own mailbox, authorized for sending only. */
+export const MailSenderSchema = z
+  .object({
+    ...base,
+    userId: AmsId,
+    provider: z.enum(["gmail", "microsoft365"]),
+    address: z.string().email().max(320),
+    remoteId,
+    state: z.enum(["connected", "disconnected"]),
+    credentials: z.string().max(64_000).nullable(),
+    signature: z.string().max(2000),
+    connectedAt: at,
+  })
+  .strict();
+export type MailSender = z.infer<typeof MailSenderSchema>;
+const address = z.string().email().max(320);
+export const OutgoingMessageSchema = z
+  .object({
+    ...base,
+    authorId: AmsId,
+    accountId: AmsId,
+    policyId: AmsId.nullable(),
+    replyToId: AmsId.nullable(),
+    to: z.array(address).max(20),
+    cc: z.array(address).max(20),
+    subject: z.string().max(500),
+    body: z.string().max(20_000),
+    documentIds: z.array(AmsId).max(20),
+    followUpDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .nullable(),
+    createdAt: at,
+    updatedAt: at,
+    status: z.enum(["draft", "sending", "uncertain", "sent", "discarded"]),
+    /** False once nothing is left for the author to do. */
+    open: z.boolean(),
+    /** The exact bytes handed to the provider. Kept before sending, never rebuilt. */
+    attempt: z
+      .object({
+        senderId: AmsId,
+        provider: z.enum(["gmail", "microsoft365"]),
+        from: address,
+        at,
+        until: at,
+        original: z
+          .object({
+            storageKey: z.string().max(1024),
+            sha256: z.string().regex(/^[a-f0-9]{64}$/),
+            bytes: z
+              .number()
+              .int()
+              .min(1)
+              .max(20 * 1024 * 1024),
+          })
+          .strict(),
+        filingId: z.string().uuid(),
+        followUpId: z.string().uuid(),
+      })
+      .strict()
+      .nullable(),
+    providerMessageId: remoteId.nullable(),
+    sentConfirmedBy: z.enum(["provider", "author"]).nullable(),
+    correspondenceId: AmsId.nullable(),
+    followUpTaskId: AmsId.nullable(),
+    error,
+  })
+  .strict();
+export type OutgoingMessage = z.infer<typeof OutgoingMessageSchema>;
+export const EmailTemplateSchema = z
+  .object({
+    ...base,
+    name: z.string().trim().min(1).max(120),
+    subject: z.string().max(500),
+    body: z.string().max(20_000),
+    open: z.boolean(),
+    updatedBy: AmsId,
+    updatedAt: at,
+  })
+  .strict();
+export type EmailTemplate = z.infer<typeof EmailTemplateSchema>;
 export type MailboxEntities = {
+  senders: MailSender;
+  outgoing: OutgoingMessage;
+  templates: EmailTemplate;
   connections: MailboxConnection;
   messages: MailboxMessage;
   events: MailboxEvent;
@@ -172,6 +264,7 @@ type Change = {
   };
 }[Kind];
 export type MailboxPage = {
+  /** The group to page within: a connection, or the author for outgoing email. */
   connectionId?: string;
   status?: MailboxMessage["status"];
   cursor?: string;
@@ -203,7 +296,11 @@ const schemas = {
   messages: MailboxMessageSchema,
   events: MailboxEventSchema,
   authorizations: MailboxAuthorizationSchema,
+  senders: MailSenderSchema,
+  outgoing: OutgoingMessageSchema,
+  templates: EmailTemplateSchema,
 };
+const finishable = (kind: Kind) => kind === "outgoing" || kind === "templates";
 const conflict = () =>
   new AmsError(
     409,
@@ -248,18 +345,27 @@ function prepared(tenant: string, changes: Change[]) {
     const prefix =
       change.kind === "messages"
         ? `${(value as MailboxMessage).status}:`
-        : "all:";
+        : finishable(change.kind)
+          ? (value as OutgoingMessage | EmailTemplate).open
+            ? "open:"
+            : "closed:"
+          : "all:";
     const sort =
       change.kind === "messages"
         ? `${(value as MailboxMessage).queuedAt}:${value.id}`
         : change.kind === "events"
           ? `${(value as MailboxEvent).at}:${value.id}`
-          : value.id;
+          : change.kind === "outgoing"
+            ? `${(value as OutgoingMessage).createdAt}:${value.id}`
+            : value.id;
     const queueKey = `${prefix}${sort}`;
-    const connectionQueueKey =
-      change.kind === "connections" || change.kind === "authorizations"
-        ? queueKey
-        : `${(value as MailboxMessage | MailboxEvent).connectionId}:${queueKey}`;
+    const group =
+      change.kind === "messages" || change.kind === "events"
+        ? (value as MailboxMessage | MailboxEvent).connectionId
+        : change.kind === "outgoing"
+          ? (value as OutgoingMessage).authorId
+          : null;
+    const connectionQueueKey = group ? `${group}:${queueKey}` : queueKey;
     return { ...change, value, json, queueKey, connectionQueueKey };
   });
 }
@@ -275,16 +381,15 @@ function paging(tenant: string, kind: Kind, input: MailboxPage = {}) {
     .strict()
     .parse(input);
   if (
-    ((kind === "connections" || kind === "authorizations") &&
-      (page.connectionId || page.status)) ||
-    (kind === "events" && page.status)
+    (!["messages", "events", "outgoing"].includes(kind) && page.connectionId) ||
+    (kind !== "messages" && page.status)
   )
     throw new AmsError(
       400,
       "invalid_mailbox_filter",
       "Invalid mailbox filter.",
     );
-  const prefix = `${page.connectionId ? `${page.connectionId}:` : ""}${kind === "messages" ? `${page.status ?? "review"}:` : "all:"}`;
+  const prefix = `${page.connectionId ? `${page.connectionId}:` : ""}${kind === "messages" ? `${page.status ?? "review"}:` : finishable(kind) ? "open:" : "all:"}`;
   const fingerprint = digest({ tenant, kind, prefix });
   let after: string | null = null;
   if (page.cursor) {

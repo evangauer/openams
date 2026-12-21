@@ -21,6 +21,10 @@ import {
   type MailboxProvider,
 } from "./mailbox-providers.js";
 import { nextBatch, recovery } from "./mailbox-recovery.js";
+import {
+  redeemAuthorization,
+  startAuthorization,
+} from "./mailbox-authorization.js";
 import { MailboxVault } from "./mailbox-credentials.js";
 import type { MailboxOAuth } from "./mailbox-oauth.js";
 import type {
@@ -64,12 +68,6 @@ const unavailable = () =>
     409,
     "mailbox_disconnected",
     "Connect this mailbox before syncing or choosing a folder.",
-  );
-const invalidCallback = () =>
-  new AmsError(
-    400,
-    "mailbox_authorization_invalid",
-    "This mailbox authorization expired or belongs to another session. Start connecting again.",
   );
 const safeError = (error: unknown) =>
   error instanceof AmsError
@@ -251,93 +249,17 @@ export class Mailboxes {
   }
   async begin(actor: AmsActor, provider: MailboxProvider) {
     await this.authorize(actor, true);
-    if (!this.deps.oauth?.configured(provider) || !this.deps.vault)
-      throw new AmsError(
-        503,
-        "mailbox_not_configured",
-        "This mailbox provider has not been configured for this deployment.",
-      );
-    const start = await this.deps.oauth.begin(provider);
-    const id = digest({ state: start.state });
-    const verifier = this.deps.vault.seal(
-      { tenantId: actor.tenantId, id, provider, purpose: "authorization" },
-      start.verifier,
-    );
-    await this.deps.store.commit(actor.tenantId, [
-      {
-        kind: "authorizations",
-        expectedRevision: null,
-        value: {
-          id,
-          revision: 1,
-          provider,
-          actorId: actor.userId,
-          createdAt: this.now().toISOString(),
-          expiresAt: new Date(this.now().getTime() + 10 * 60_000).toISOString(),
-          verifier,
-          consumed: false,
-        },
-      },
-    ]);
-    return { authorizationUrl: start.url };
+    return startAuthorization(this.deps, actor, provider, "read", this.now());
   }
   async complete(actor: AmsActor, provider: MailboxProvider, query: string) {
     await this.authorize(actor, true);
-    if (
-      !this.deps.oauth?.configured(provider) ||
-      !this.deps.vault ||
-      query.length > 20_000
-    )
-      throw invalidCallback();
-    const parameters = new URLSearchParams(query),
-      state = parameters.get("state");
-    if (
-      !state ||
-      !/^[A-Za-z0-9_-]{32,200}$/.test(state) ||
-      parameters.getAll("state").length !== 1 ||
-      parameters.getAll("code").length > 1 ||
-      parameters.getAll("error").length > 1
-    )
-      throw invalidCallback();
-    const authorization = await this.deps.store.get(
-      actor.tenantId,
-      "authorizations",
-      digest({ state }),
-    );
-    if (
-      !authorization ||
-      authorization.actorId !== actor.userId ||
-      authorization.provider !== provider ||
-      authorization.consumed ||
-      Date.parse(authorization.expiresAt) <= this.now().getTime()
-    )
-      throw invalidCallback();
-    const verifier = this.deps.vault.open(
-      {
-        tenantId: actor.tenantId,
-        id: authorization.id,
-        provider,
-        purpose: "authorization",
-      },
-      authorization.verifier,
-    );
-    // Consume before contacting the provider. A lost authorization response requires a new consent flow.
-    await this.deps.store.commit(actor.tenantId, [
-      {
-        kind: "authorizations",
-        expectedRevision: authorization.revision,
-        value: {
-          ...authorization,
-          revision: authorization.revision + 1,
-          consumed: true,
-        },
-      },
-    ]);
-    const credentials = await this.deps.oauth.exchange(
+    const credentials = await redeemAuthorization(
+      this.deps,
+      actor,
       provider,
-      parameters,
-      state,
-      verifier,
+      query,
+      "read",
+      this.now(),
     );
     const identity = await (this.deps.client ?? createMailboxClient)(
       provider,
@@ -358,7 +280,7 @@ export class Mailboxes {
       createdAt: previous?.createdAt ?? this.now().toISOString(),
       createdBy: previous?.createdBy ?? actor.userId,
       state: previous?.folder ? "connected" : "choose_folder",
-      credentials: this.deps.vault.seal(
+      credentials: this.deps.vault!.seal(
         { tenantId: actor.tenantId, id, provider, purpose: "credentials" },
         JSON.stringify(credentials),
       ),

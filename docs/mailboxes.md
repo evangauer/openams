@@ -83,6 +83,7 @@ them or put secrets in a `NEXT_PUBLIC_` variable:
 | --- | --- |
 | `AMS_APP_URL` | Exact public application origin, such as `https://ams.example.test`, without a trailing slash or path |
 | `AMS_MAILBOX_AUTO_SYNC` | Set to `1` to allow automatic checks after individual mailbox approval. Omit for manual sync. |
+| `AMS_MAILBOX_SEND` | Set to `1` to let people [send from their own mailbox](outgoing-email.md). Off when omitted. |
 | `AMS_MAILBOX_ENCRYPTION_KEY` | Canonical base64 encoding of 32 cryptographically random bytes |
 | `AMS_MAILBOX_GOOGLE_CLIENT_ID` | Gmail OAuth web application client ID |
 | `AMS_MAILBOX_GOOGLE_CLIENT_SECRET` | Its client secret |
@@ -127,8 +128,9 @@ Gmail requests `gmail.readonly` and offline access. This is a restricted scope;
 review Google's [scope and verification requirements](https://developers.google.com/workspace/gmail/api/auth/scopes)
 for the intended application audience. Microsoft requests delegated `Mail.Read`,
 `User.Read` and `offline_access`, using its [authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow).
-Tenant consent policies may require an administrator. OpenAMS does not request
-mail sending, write access or application-wide mailbox access.
+Tenant consent policies may require an administrator. Incoming mail does not request
+mail sending, write access or application-wide mailbox access. Sending is a separate
+permission each person can give for [their own mailbox](outgoing-email.md).
 
 ## Retention and recovery
 

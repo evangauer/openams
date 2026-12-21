@@ -37,7 +37,10 @@ history.replaceState(null, "", location.pathname);
     const response = await fetch("/api/agency/mailboxes/authorize/${provider}", {method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json"}, body:JSON.stringify({query}), cache:"no-store"});
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(response.status === 401 ? "Sign in to this agency, then start connecting your mailbox again." : result.message || "Authorization could not finish. Return to Incoming mail and connect again.");
-    location.replace("/#inbox?connected=1");
+    // A person allowing sending goes back to the account they were writing from.
+    let back = null;
+    try { back = sessionStorage.getItem("openams:mail-return"); sessionStorage.removeItem("openams:mail-return"); } catch {}
+    location.replace(result.purpose === "send" ? "/" + (/^#accounts\\/[A-Za-z0-9_-]{1,128}$/.test(back || "") ? back : "#accounts") : "/#inbox?connected=1");
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : "Authorization could not finish. Return to Incoming mail and try again.";
   }

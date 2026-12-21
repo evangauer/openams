@@ -40,6 +40,10 @@ the browser validates the same way on the server.
   read-only Gmail and Microsoft 365 ingestion, durable sync checkpoints and a
   staff-reviewed queue. Encrypted grants and unfiled originals are separate from
   ordinary agency records. See [Incoming mail](mailboxes.md) for setup and limits.
+- **`outgoing-mail.ts`**, **`mailbox-send.ts`**, **`mailbox-authorization.ts`**: email
+  written on a record and sent from its author's own mailbox under a separate
+  permission. The exact message is saved before the provider is contacted and is
+  never resent automatically. See [Email from the record](outgoing-email.md).
 - **`chat.ts`**, **`firebase/firestore-chat.ts`**: team and direct conversations
   using local SQLite or hosted Firestore. Shared routes check active agency
   membership and direct-message participants. Immutable messages, retry receipts,
@@ -156,4 +160,4 @@ overdue status from the agency calendar without a scheduled job.
 - Outbound invitation email (invitations are recorded; the inviter tells the person)
 - PostgreSQL storage with row-level security
 - Licensed certificate forms. The [certificate workflow](certificates.md) and [application workflow](application-forms.md) use separate libraries of authorized PDFs. OpenAMS does not ship ACORD assets.
-- Outbound email, direct carrier downloads, payments
+- Text messages, scheduled or bulk email, direct carrier downloads, payments

@@ -47,6 +47,33 @@ for (const provider of ["gmail", "microsoft365"]) {
   );
 }
 
+// Run the page's own script: a sending permission returns to the account it was
+// asked from, and a saved address can never send the browser anywhere else.
+const page = await (
+  await GET(new Request("https://ams.example.test/api/mailbox/callback/gmail"), {
+    params: Promise.resolve({ provider: "gmail" }),
+  })
+).text();
+const script = /<script nonce="[^"]+">([\s\S]*?)<\/script>/.exec(page)![1]!;
+for (const [purpose, saved, expected] of [
+  ["read", "#accounts/a1", "/#inbox?connected=1"],
+  ["send", "#accounts/account_1-A", "/#accounts/account_1-A"],
+  ["send", null, "/#accounts"],
+  ["send", "//elsewhere.example.test", "/#accounts"],
+  ["send", "#accounts/a1?x=//elsewhere.example.test", "/#accounts"],
+] as const) {
+  const visited = await new Promise<string>((resolve) => {
+    new Function("location", "history", "document", "sessionStorage", "fetch", script)(
+      { search: "?code=c&state=s", pathname: "/", replace: resolve },
+      { replaceState() {} },
+      { getElementById: () => ({}) },
+      { getItem: () => saved, removeItem() {} },
+      async () => ({ ok: true, status: 200, json: async () => ({ purpose }) }),
+    );
+  });
+  assert.equal(visited, expected);
+}
+
 const invalid = await GET(
   new Request("https://ams.example.test/api/mailbox/callback/unknown"),
   {

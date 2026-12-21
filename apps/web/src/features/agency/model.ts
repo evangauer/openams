@@ -25,6 +25,8 @@ export interface AgencySession {
   /** This person can create and revoke access keys (docs/access-keys.md). */
   accessKeysEnabled?: boolean;
   mailboxReviewEnabled?: boolean;
+  /** This person can write email from an account. Sending also needs a connected mailbox. */
+  outgoingMailEnabled?: boolean;
   /** Hosted forms are available; publishing may still be off (the public demo). */
   formsEnabled?: boolean;
   formPublishingEnabled?: boolean;

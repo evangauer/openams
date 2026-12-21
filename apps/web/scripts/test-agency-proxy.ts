@@ -29,6 +29,18 @@ const routes = [
   method: method.toUpperCase(),
   path: "carrier-files" + suffix.replace(":id", "a".repeat(64)),
 }));
+const mail = readFileSync(
+  new URL("../../api/src/outgoing-mail-routes.ts", import.meta.url),
+  "utf8",
+);
+const mailRoutes = [
+  ...mail.matchAll(/router\.(get|post)\(\s*"\/ams\/(outgoing-mail[^"]*)"/g),
+].map(([, method, path]) => ({
+  method: method.toUpperCase(),
+  path: path.replace(":id", "record_1"),
+}));
+assert.equal(mailRoutes.length, (mail.match(/router\.(get|post)\(/g) ?? []).length);
+assert.ok(mailRoutes.length >= 12, `found ${mailRoutes.length} outgoing email routes`);
 assert.ok(routes.length >= 17, `found ${routes.length} carrier file routes`);
 for (const expected of [
   "GET carrier-files",
@@ -84,7 +96,7 @@ async function send(method: string, path: string) {
   const response = await (post ? agency.POST : agency.GET)(request, context);
   return { status: response.status, forwarded: received.at(-1) };
 }
-for (const { method, path } of routes) {
+for (const { method, path } of [...routes, ...mailRoutes]) {
   const result = await send(method, path);
   assert.deepEqual(
     result,
@@ -100,6 +112,10 @@ for (const [method, path] of [
   ["POST", `carrier-files/${"a".repeat(64)}/content`],
   ["GET", "carrier-files/layout/anything"],
   ["POST", "carrier-files/direct/anything"],
+  ["GET", "outgoing-mail/record_1/send"],
+  ["GET", "outgoing-mail/connect"],
+  ["POST", "outgoing-mail/record_1/draft"],
+  ["POST", "outgoing-mail/record_1/anything"],
 ])
   assert.deepEqual(await send(method, path), {
     status: 404,
@@ -107,5 +123,5 @@ for (const [method, path] of [
   });
 api.close();
 console.log(
-  `The web app forwards all ${routes.length} carrier file routes and refuses other paths under them.`,
+  `The web app forwards all ${routes.length} carrier file and ${mailRoutes.length} outgoing email routes and refuses other paths under them.`,
 );

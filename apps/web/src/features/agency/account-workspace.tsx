@@ -47,6 +47,8 @@ import {
 import { AccountWorkflowLauncher } from "./account-workflows";
 import { AccountProfile } from "./account-profile";
 import { AccountCorrespondence } from "./account-correspondence";
+import { EmailComposer, UnfinishedEmail } from "./email-composer";
+import type { EmailStart } from "./email-model";
 import { ReminderQueue } from "./task-follow-up";
 import { Opportunities } from "./opportunities";
 import { useAccountCommand } from "./account-command";
@@ -164,6 +166,9 @@ export function AccountWorkspace({
     setBrowsing(true);
   };
   const d = account.data;
+  const [email, setEmail] = useState<EmailStart | null>(null);
+  const [emailVersion, setEmailVersion] = useState(0);
+  const canEmail = session.outgoingMailEnabled && !account.archivedAt;
   const website = accountWebsiteHref(d.website);
   const [tab, setTab] = useState<AccountTab>("overview");
   const showTab = (next: AccountTab) => {
@@ -364,6 +369,12 @@ export function AccountWorkspace({
           </p>
         </div>
         <div className="account-heading-actions">
+          {canEmail && (
+            <button className="agency-button quiet" onClick={() => setEmail({})}>
+              <Mail size={15} />
+              Write email
+            </button>
+          )}
           {session.writableKinds.includes("accounts") && (
             <button
               className="agency-button quiet"
@@ -525,6 +536,27 @@ export function AccountWorkspace({
         aria-labelledby={`account-tab-${tab}`}
         className="account-tab-panel"
       >
+        {canEmail && (
+          <UnfinishedEmail
+            account={account}
+            version={emailVersion}
+            open={(draft) => setEmail({ draft })}
+            saved={saved}
+          />
+        )}
+        {email && (
+          <EmailComposer
+            start={email}
+            account={account}
+            book={book}
+            session={session}
+            saved={saved}
+            close={() => {
+              setEmail(null);
+              setEmailVersion((n) => n + 1);
+            }}
+          />
+        )}
         {searching ? (
           <AccountSearch
             archive={archive}

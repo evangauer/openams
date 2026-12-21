@@ -23,14 +23,26 @@ const scopes: Record<MailboxProvider, string[]> = {
     "https://graph.microsoft.com/User.Read",
   ],
 };
-const reconnect = () =>
+/** Sending is a separate consent each person gives for their own mailbox. It cannot read mail. */
+const sendScopes: Record<MailboxProvider, string[]> = {
+  gmail: ["openid", "email", "https://www.googleapis.com/auth/gmail.send"],
+  microsoft365: [
+    "offline_access",
+    "https://graph.microsoft.com/Mail.Send",
+    "https://graph.microsoft.com/User.Read",
+  ],
+};
+export type MailboxPurpose = "read" | "send";
+const scopesFor = (provider: MailboxProvider, purpose: MailboxPurpose) =>
+  (purpose === "send" ? sendScopes : scopes)[provider];
+const reconnect = (purpose: MailboxPurpose = "read") =>
   new AmsError(
     409,
     "mailbox_reconnect_required",
-    "Mailbox authorization is unavailable or expired. Reconnect and grant read access.",
+    `Mailbox authorization is unavailable or expired. Reconnect and grant ${purpose === "send" ? "permission to send" : "read access"}.`,
   );
 
-/** OAuth grants mailbox read access only; identity comes from the authenticated provider API. */
+/** Read and send grants are requested separately; identity comes from the authenticated provider API. */
 export class MailboxOAuth {
   constructor(
     private config: Config,
@@ -93,7 +105,7 @@ export class MailboxOAuth {
       redirect: `${this.config.origin}${mailboxCallbackPath(provider)}`,
     };
   }
-  async begin(provider: MailboxProvider) {
+  async begin(provider: MailboxProvider, purpose: MailboxPurpose = "read") {
     const { server, client, redirect } = this.metadata(provider);
     const verifier = oauth.generateRandomCodeVerifier(),
       state = oauth.generateRandomState();
@@ -102,7 +114,7 @@ export class MailboxOAuth {
       client_id: client.client_id,
       response_type: "code",
       redirect_uri: redirect,
-      scope: scopes[provider].join(" "),
+      scope: scopesFor(provider, purpose).join(" "),
       state,
       code_challenge: await oauth.calculatePKCECodeChallenge(verifier),
       code_challenge_method: "S256",
@@ -155,6 +167,7 @@ export class MailboxOAuth {
   private credentials(
     provider: MailboxProvider,
     tokens: oauth.TokenEndpointResponse,
+    purpose: MailboxPurpose,
     previousRefresh?: string,
   ): MailboxCredentials {
     if (tokens.scope) {
@@ -166,15 +179,17 @@ export class MailboxOAuth {
           ),
       );
       const needed =
-        provider === "gmail" ? [scopes.gmail[0]!] : ["mail.read", "user.read"];
-      if (needed.some((s) => !granted.has(s))) throw reconnect();
+        provider === "gmail"
+          ? [scopesFor(provider, purpose).at(-1)!]
+          : [purpose === "send" ? "mail.send" : "mail.read", "user.read"];
+      if (needed.some((s) => !granted.has(s))) throw reconnect(purpose);
     }
     if (
       !tokens.expires_in ||
       tokens.expires_in < 1 ||
       tokens.expires_in > 86_400
     )
-      throw reconnect();
+      throw reconnect(purpose);
     const parsed = MailboxCredentialsSchema.safeParse({
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token || previousRefresh,
@@ -182,10 +197,10 @@ export class MailboxOAuth {
         this.now().getTime() + tokens.expires_in * 1000,
       ).toISOString(),
     });
-    if (!parsed.success) throw reconnect();
+    if (!parsed.success) throw reconnect(purpose);
     return parsed.data;
   }
-  private safeError(error: unknown): never {
+  private safeError(error: unknown, purpose: MailboxPurpose): never {
     // OAuth errors can include sensitive response bodies. They never reach logs or the UI.
     if (error instanceof AmsError) throw error;
     if (
@@ -197,7 +212,7 @@ export class MailboxOAuth {
         "consent_required",
       ].includes(error.error)
     )
-      throw reconnect();
+      throw reconnect(purpose);
     throw new AmsError(
       502,
       "mailbox_authorization_failed",
@@ -209,6 +224,7 @@ export class MailboxOAuth {
     callback: URLSearchParams,
     state: string,
     verifier: string,
+    purpose: MailboxPurpose = "read",
   ) {
     const { server, client, auth, redirect } = this.metadata(provider);
     try {
@@ -230,12 +246,17 @@ export class MailboxOAuth {
       return this.credentials(
         provider,
         await oauth.processAuthorizationCodeResponse(server, client, response),
+        purpose,
       );
     } catch (error) {
-      return this.safeError(error);
+      return this.safeError(error, purpose);
     }
   }
-  async refresh(provider: MailboxProvider, credentials: MailboxCredentials) {
+  async refresh(
+    provider: MailboxProvider,
+    credentials: MailboxCredentials,
+    purpose: MailboxPurpose = "read",
+  ) {
     const { server, client, auth } = this.metadata(provider);
     try {
       const response = await oauth.refreshTokenGrantRequest(
@@ -245,16 +266,17 @@ export class MailboxOAuth {
         credentials.refreshToken,
         {
           ...this.options(server.token_endpoint!),
-          additionalParameters: { scope: scopes[provider].join(" ") },
+          additionalParameters: { scope: scopesFor(provider, purpose).join(" ") },
         },
       );
       return this.credentials(
         provider,
         await oauth.processRefreshTokenResponse(server, client, response),
+        purpose,
         credentials.refreshToken,
       );
     } catch (error) {
-      return this.safeError(error);
+      return this.safeError(error, purpose);
     }
   }
 }
@@ -270,7 +292,8 @@ export function mailboxRuntime(env: NodeJS.ProcessEnv = process.env) {
   const vault = env.AMS_MAILBOX_ENCRYPTION_KEY
     ? new MailboxVault(env.AMS_MAILBOX_ENCRYPTION_KEY)
     : undefined;
-  if (!configured) return { vault, oauth: undefined };
+  const sending = env.AMS_MAILBOX_SEND === "1";
+  if (!configured) return { vault, oauth: undefined, sending: false };
   if (
     Boolean(googleId) !== Boolean(googleSecret) ||
     Boolean(microsoftId) !== Boolean(microsoftSecret)
@@ -302,5 +325,5 @@ export function mailboxRuntime(env: NodeJS.ProcessEnv = process.env) {
         }
       : {}),
   });
-  return { vault, oauth: auth };
+  return { vault, oauth: auth, sending };
 }

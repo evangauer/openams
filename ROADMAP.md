@@ -41,6 +41,10 @@ _Last reviewed: November 17, 2026._
   with a shared review queue, manual sync and opt-in scheduled recovery.
   Provider setup and a pilot with authorized test mailboxes are still required
   ([setup and current limits](docs/mailboxes.md))
+- Email from the record: templates, attachments and follow-ups, sent from each
+  person's own mailbox after review and filed on the account. Off by default; a
+  pilot with authorized test mailboxes is still required
+  ([setup and current limits](docs/outgoing-email.md))
 - Firebase self-hosting with email-link sign-in, Firestore and Cloud Storage
   ([deployment options](docs/self-hosting-options.md))
 - [OpenAMS Cloud](https://openams.com), the hosted version run by the maintainers

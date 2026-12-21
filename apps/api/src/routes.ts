@@ -48,6 +48,9 @@ import type { MailboxStore } from "./mailbox-store.js";
 import type { MailboxVault } from "./mailbox-credentials.js";
 import type { MailboxOAuth } from "./mailbox-oauth.js";
 import { mountMailboxRoutes } from "./mailbox-routes.js";
+import { authorizationPurpose } from "./mailbox-authorization.js";
+import { OutgoingMail } from "./outgoing-mail.js";
+import { mountOutgoingMailRoutes } from "./outgoing-mail-routes.js";
 import { mountFormRoutes, type AmsFormsDependency } from "./form-routes.js";
 
 export interface AmsRouterDependencies {
@@ -88,6 +91,8 @@ export interface AmsRouterDependencies {
     store: MailboxStore;
     vault?: MailboxVault;
     oauth?: MailboxOAuth;
+    /** People may send from their own mailbox (AMS_MAILBOX_SEND=1). Drafts need no setting. */
+    sending?: boolean;
   };
   /** Hosted forms: public intake forms and their submissions. Without it the workspace hides them. */
   forms?: AmsFormsDependency;
@@ -179,7 +184,16 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
     });
   });
   mountAccessKeys(router, deps, handle);
-  if (deps.mailboxes)
+  if (deps.mailboxes) {
+    const outgoing = new OutgoingMail({
+      ...deps.mailboxes,
+      allowedSend: (tenant) => !deps.demo?.info(tenant),
+      repository: deps.repository(),
+      files: deps.files,
+      service,
+      members: deps.members,
+    });
+    mountOutgoingMailRoutes(router, outgoing, handle);
     mountMailboxRoutes(
       router,
       new Mailboxes({
@@ -191,7 +205,14 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         members: deps.members,
       }),
       handle,
+      {
+        purpose: (actor, query) =>
+          authorizationPurpose(deps.mailboxes!.store, actor, query),
+        complete: (actor, provider, query) =>
+          outgoing.complete(actor, provider, query),
+      },
     );
+  }
   mountCertificateRoutes(router, deps, handle, service);
   if (deps.portal) mountPortalTeamRoutes(router, deps.portal, deps.actor);
   mountApplicationTemplates(router, deps, handle, service);
@@ -272,6 +293,8 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           : 0,
         accessKeysEnabled: canManageKeys(deps, actor),
         mailboxReviewEnabled: Boolean(deps.mailboxes),
+        outgoingMailEnabled:
+          Boolean(deps.mailboxes) && amsCanWrite(actor.role, "correspondence"),
         formsEnabled: Boolean(deps.forms),
         formPublishingEnabled: Boolean(
           deps.forms && deps.forms.publishing !== false,
