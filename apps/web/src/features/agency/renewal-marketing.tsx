@@ -20,11 +20,12 @@ import { bindingTask, currentBinding } from "./binding-model";
 import { quotedMarkets } from "./opportunity-model";
 import type { OpportunityProps } from "./opportunities";
 import type { EditIntent } from "./editor";
+import { PremiumHandoff } from "./premium-handoff";
+import { increaseThreshold } from "./premium-comparison";
 import { RenewalDialog } from "./renewal-dialog";
 import {
   marketingPath,
   outcomeLabel,
-  premiumChange,
   renewalCases,
   sourceWarning,
   type Case,
@@ -49,16 +50,19 @@ function status(row: Case) {
 
 function Queue({
   rows,
+  threshold,
   navigate,
   session,
-}: { rows: Case[] } & Pick<Props, "navigate" | "session">) {
+}: { rows: Case[]; threshold: number } & Pick<Props, "navigate" | "session">) {
   const [filter, pick] = useState("open");
   const [query, search] = useState("");
   const [mine, assign] = useState(false);
   const day = today(session.timeZone);
   const q = query.trim().toLowerCase();
   const id = session.actor.userId;
-  const names = new Map(session.members.map((m) => [m.id, m.name]));
+  const names = new Map(
+    session.members.filter((m) => m.active).map((m) => [m.id, m.name]),
+  );
   const visible = rows.filter(
     (c) =>
       (!mine ||
@@ -72,6 +76,7 @@ function Queue({
             l.policy?.data.number,
             l.policy?.data.line,
             l.policy?.data.carrier,
+            l.offer?.reference,
             ...(l.deal?.data.markets.map((m) => m.carrier) || []),
           ]),
         ].some((v) => v?.toLowerCase().includes(q))),
@@ -79,6 +84,30 @@ function Queue({
   const open = visible.filter((r) => !r.closed);
   const groups: [string, string, Case[]][] = [
     ["open", "Open cases", open],
+    ["attention", "Needs review", open.filter((r) => r.attention)],
+    [
+      "handoff",
+      "Handoffs",
+      open.filter(
+        (r) =>
+          r.record.data.premiumReview &&
+          r.record.data.premiumReview.status !== "reviewed",
+      ),
+    ],
+    [
+      "waiting",
+      "Waiting",
+      open.filter(
+        (r) =>
+          r.record.data.premiumReview?.status === "waiting" ||
+          r.record.data.stage === "waiting",
+      ),
+    ],
+    [
+      "unassigned",
+      "Unassigned",
+      open.filter((r) => !names.has(r.record.data.ownerId || "")),
+    ],
     ["due", "Due now", open.filter((r) => r.due <= day)],
     ["quoted", "With quotes", open.filter((r) => r.quotes)],
     ["finish", "Ready to finish", open.filter((r) => r.outcome)],
@@ -91,8 +120,13 @@ function Queue({
         <div>
           <h1>Renewal marketing</h1>
           <p>
-            Review expiring terms, compare markets and follow each placement
-            through issuance.
+            Review increases of {threshold}% or more and terms that need a
+            manual check.{" "}
+            {session.writableKinds.includes("workspace") && (
+              <button className="op-link" onClick={() => navigate("settings")}>
+                Agency settings
+              </button>
+            )}
           </p>
         </div>
         <button className="agency-button" onClick={() => navigate("renewals")}>
@@ -136,24 +170,46 @@ function Queue({
           <button
             className="rm-row"
             key={c.record.id}
-            onClick={() => navigate(marketingPath(c.record.id))}
+            onClick={() =>
+              navigate(marketingPath(c.record.id, c.attention?.id))
+            }
           >
             <span>
               <strong>{c.account.data.name}</strong>
               <small>{c.record.data.title}</small>
             </span>
             <span>
-              <strong>{status(c)}</strong>
+              <strong>
+                {c.closed
+                  ? status(c)
+                  : c.attention?.comparison?.reason
+                    ? "Manual review"
+                    : c.attention
+                      ? "Premium increase"
+                      : c.record.data.premiumReview
+                        ? human(c.record.data.premiumReview.status)
+                        : status(c)}
+              </strong>
+              {c.attention?.comparison && (
+                <small>
+                  {c.attention.comparison.reason ||
+                    c.attention.comparison.change}
+                </small>
+              )}
               <small>
                 {c.closed
                   ? c.record.data.outcomeReason
-                  : c.outcome
+                  : c.outcome &&
+                      (!c.record.data.premiumReview ||
+                        c.record.data.premiumReview.status === "reviewed")
                     ? "Check results and close case"
                     : c.record.data.nextAction || "Review expiring terms"}
               </small>
             </span>
             <span>
-              {money(c.premium)}
+              {c.lines.some((l) => !l.policy?.data.premiumCents)
+                ? "Check premium"
+                : money(c.premium)}
               <small>
                 {c.lines.length} {c.lines.length === 1 ? "term" : "terms"} ·{" "}
                 {c.closed
@@ -164,9 +220,11 @@ function Queue({
             <span data-late={!c.closed && c.due < day}>
               {c.closed
                 ? "Closed"
-                : c.due === day
-                  ? "Due today"
-                  : dateLabel(c.due)}
+                : c.due < day
+                  ? "Overdue · " + dateLabel(c.due)
+                  : c.due === day
+                    ? "Due today"
+                    : dateLabel(c.due)}
               <small>
                 {names.get(c.record.data.ownerId || "") || "Unassigned"}
               </small>
@@ -470,11 +528,16 @@ function Placement({
                 </small>
               </div>
               <span>
-                {m.status === "quoted" ? money(m.premiumCents!) : "—"}
+                {m.status === "quoted" && m.premiumCents != null
+                  ? money(m.premiumCents)
+                  : "—"}
               </span>
               <span>
                 {m.status === "quoted"
-                  ? premiumChange(m.premiumCents!, d.currentPremiumCents!)
+                  ? line.offer?.quote?.marketId === m.id &&
+                    line.comparison?.change
+                    ? line.comparison.change
+                    : "Verify dates and coverage"
                   : "—"}
               </span>
               <button
@@ -638,7 +701,8 @@ function CaseView({ current, props }: { current: Case; props: Props }) {
   const [dialog, start] = useState<Mode>();
   const { account, record, lines, closed } = current;
   const d = record.data;
-  const line = lines.find((l) => l.id === props.policyId) || lines[0];
+  const line =
+    lines.find((l) => l.id === props.policyId) || current.attention || lines[0];
   const write = !closed && session.writableKinds.includes("renewals");
   const owner = (id?: string | null) =>
     session.members.find((m) => m.id === id)?.name || "Unassigned";
@@ -706,6 +770,10 @@ function CaseView({ current, props }: { current: Case; props: Props }) {
       </div>
       <div className="rm-layout">
         <div className="rm-stack">
+          <PremiumHandoff
+            key={record.version + line.id}
+            {...{ current, line, props, write }}
+          />
           <Placement {...{ current, line, props, start, write }} />
         </div>
         <aside className="rm-stack">
@@ -740,7 +808,12 @@ export function RenewalMarketing(props: Props) {
   const cases = useMemo(() => renewalCases(props.book), [props.book]);
   if (!props.caseId)
     return (
-      <Queue rows={cases} navigate={props.navigate} session={props.session} />
+      <Queue
+        threshold={increaseThreshold(props.book) / 100}
+        rows={cases}
+        navigate={props.navigate}
+        session={props.session}
+      />
     );
   const current = cases.find((c) => c.record.id === props.caseId);
   if (!current)

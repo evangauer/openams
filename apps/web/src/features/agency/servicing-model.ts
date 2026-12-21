@@ -58,6 +58,7 @@ export type ServiceRow = {
   ownerId?: string;
   due: string;
   kind: "handoff" | "request" | "renewal";
+  renewalId?: string;
 };
 
 export function deliveryHolds(r: Work, items: Work[]) {
@@ -175,8 +176,7 @@ export function serviceBook(
         kind: "handoff",
       });
     }
-    if (!term.eligible) continue;
-    if (!term.renewals.length && (win || requests.length)) {
+    if (term.eligible && !term.renewals.length && (win || requests.length)) {
       const due = reviewDate(p);
       rows.push({
         term,
@@ -193,6 +193,7 @@ export function serviceBook(
       rows.push({
         term,
         title: r.data.title,
+        renewalId: r.id,
         detail: r.data.nextAction || "Review expiring terms",
         due: r.data.followUpDate || r.data.expirationDate,
         ownerId: r.data.ownerId || undefined,

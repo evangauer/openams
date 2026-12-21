@@ -3,8 +3,16 @@ import {
   isRenewalItem,
   outstandingRequirements,
   type AmsRenewalMarketing,
+  type RenewalOffer,
 } from "@openams/contracts";
 import { dateLabel, money, type AmsRecord, type Book } from "./model";
+import {
+  comparePremium,
+  increaseThreshold,
+  manual,
+  replacementEvidence,
+  type Comparison,
+} from "./premium-comparison";
 import { bindingDue, currentBinding } from "./binding-model";
 import { quotedMarkets, type Opportunity } from "./opportunity-model";
 
@@ -17,6 +25,9 @@ export type Line = {
   draft?: Policy;
   replacement?: Policy;
   issued: Policy[];
+  comparison?: Comparison;
+  offer?: RenewalOffer;
+  comparedPolicy?: Policy;
 };
 export type Case = {
   record: Renewal;
@@ -26,6 +37,7 @@ export type Case = {
   quotes: number;
   premium: number;
   closed: boolean;
+  attention?: Line;
   outcome?: "renewed" | "lost" | "partial";
 };
 export const marketingPath = (caseId?: string, policyId?: string) =>
@@ -62,6 +74,12 @@ export function premiumChange(quote: number, current: number) {
 }
 
 export function renewalCases(book: Book) {
+  const threshold = increaseThreshold(book);
+  const files = new Map(
+    (book.documents || [])
+      .filter((f) => !f.archivedAt)
+      .map((f) => [f.id, f.version]),
+  );
   const accounts = new Map(
     (
       [
@@ -96,6 +114,7 @@ export function renewalCases(book: Book) {
     if (!account || account.archivedAt || record.archivedAt) continue;
     const closed = isRenewalClosed(d.stage);
     const dates = [d.followUpDate || d.expirationDate];
+    const offers = new Map(d.premiumReview?.offers.map((o) => [o.policyId, o]));
     const placements = new Map(d.marketing?.map((m) => [m.policyId, m]));
     let quotes = 0,
       premium = 0;
@@ -128,9 +147,41 @@ export function renewalCases(book: Book) {
       const candidates = (issued.get(id) || []).filter(
         (p) => root(p.data.accountId) === account.id,
       );
+      const offer = offers.get(id);
+      const comparedPolicy =
+        !offer && candidates.length === 1 ? candidates[0] : undefined;
+      let comparison: Comparison | undefined;
+      if (offer) {
+        const staleFile =
+          !!offer.document &&
+          files.get(offer.document.id) !== offer.document.version;
+        const staleQuote =
+          !!offer.quote && offer.quote.version !== deal?.version;
+        comparison = comparePremium(
+          policy,
+          offer,
+          threshold,
+          staleFile || staleQuote,
+        );
+      } else if (!policy?.data.premiumCents) {
+        comparison = manual("The expiring premium is missing or zero.");
+      } else if (comparedPolicy) {
+        comparison = comparePremium(
+          policy,
+          replacementEvidence(policy, comparedPolicy),
+          threshold,
+        );
+      } else if (candidates.length > 1) {
+        comparison = manual("Confirm which replacement to compare.");
+      } else if (deal?.data.markets.some((m) => m.status === "quoted")) {
+        comparison = manual("Confirm the quoted dates and coverage.");
+      }
       return {
         id,
         policy,
+        offer,
+        comparison,
+        comparedPolicy,
         deal,
         draft: policyFor(ref?.draftId),
         issued: candidates,
@@ -152,6 +203,14 @@ export function renewalCases(book: Book) {
     const won = lines.filter((l) => l.deal?.data.stage === "won").length;
     results.push({
       record,
+      attention: closed
+        ? undefined
+        : lines.find(
+            (l) =>
+              l.comparison?.stale ||
+              ((!l.offer || d.premiumReview?.status !== "reviewed") &&
+                (l.comparison?.flagged || l.comparison?.reason)),
+          ),
       account,
       closed,
       due: dates.sort()[0],

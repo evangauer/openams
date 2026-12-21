@@ -1,3 +1,4 @@
+import { completeReviewTask, guardPremiumReview, reviewPremium } from "./premium-review.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -48,6 +49,7 @@ import {
   AmsLinkedEndorsementSchema,
   AmsPolicyServiceSchema,
   AmsRenewalMarketingSchema,
+  AmsPremiumReviewSchema,
   AmsServiceUpdateSchema,
   AmsCertificatePreparationSchema,
   AmsCertificateDeliverySchema,
@@ -880,12 +882,18 @@ export class AmsService {
             "servicing_required",
             "Use post-bind servicing to preserve the policy, evidence and outcome.",
           );
-        if (kind === "renewals")
+        if (kind === "renewals") {
+          guardPremiumReview(
+            data as AmsData<"renewals">,
+            previous as AmsRecord<"renewals"> | undefined,
+            command.action,
+          );
           guardRenewal(
             data as AmsData<"renewals">,
             previous as AmsRecord<"renewals"> | undefined,
             command.action,
           );
+        }
         if (kind === "opportunities") {
           await guardPlacement(
             { tx },
@@ -939,6 +947,9 @@ export class AmsService {
                 : options.archivedAt,
           } as AmsRecord<"tasks">;
           const d = data as AmsData<"tasks">;
+          if ((previousTask?.data.renewalReview || d.renewalReview) &&
+              !["renewal.review", "renewal.close", "renewal.market"].includes(command.action))
+            throw new AmsError(409, "renewal_review", "Manage this follow-up in Renewal marketing.");
           const hasReminders =
             d.followUp.reminderDaysBefore !== null ||
             d.followUp.escalationAfterDays !== null;
@@ -2518,6 +2529,16 @@ export class AmsService {
           deal,
         );
       } else if (
+        command.action === "renewal.review" &&
+        original?.kind === "renewals"
+      ) {
+        const renewal = original as AmsRecord<"renewals">;
+        const data = await reviewPremium(
+          servicing, save, renewal, parseAms(AmsPremiumReviewSchema, command.data),
+          reason(), createId,
+        );
+        await save("renewals", data, renewal);
+      } else if (
         command.action === "renewal.market" &&
         original?.kind === "renewals"
       ) {
@@ -2537,6 +2558,14 @@ export class AmsService {
           await save("policies", result.draft.data, undefined, {
             id: result.draft.id,
           });
+        const d = renewal.data;
+        if (!nonterminalRenewals.has(result.renewal.stage))
+          await completeReviewTask(servicing, save, renewal);
+        else if (d.premiumReview && d.premiumReview.status !== "reviewed") {
+          result.renewal.nextAction = d.nextAction;
+          result.renewal.followUpDate = d.followUpDate;
+          result.renewal.waitingOn = d.waitingOn;
+        }
         await save("renewals", result.renewal, renewal);
       } else if (
         command.action === "renewal.close" &&
@@ -2597,9 +2626,11 @@ export class AmsService {
                 "Each expiring policy needs an active replacement term linked to it.",
               );
         }
+        await completeReviewTask(servicing, save, renewal);
         await save(
           "renewals",
-          { ...renewal.data, ...outcome, outcomeReason: command.reason },
+          { ...renewal.data, ...outcome, outcomeReason: command.reason,
+            followUpDate: null, nextAction: "", waitingOn: "" },
           renewal,
         );
       } else if (

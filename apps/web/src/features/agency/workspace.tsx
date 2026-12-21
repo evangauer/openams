@@ -2439,6 +2439,8 @@ function RecordDetail({
   );
   const archivedAccount =
     record.kind !== "accounts" && relatedAccount?.archivedAt;
+  const task = record.kind === "tasks" ? (record as AmsRecord<"tasks">).data : undefined;
+  const reviewTask = task?.renewalReview ? task : undefined;
   const tracked = record.kind === "services" && !!dataOf(record).postBind;
   const downloadDeal =
     record.kind === "policies" &&
@@ -2459,7 +2461,7 @@ function RecordDetail({
         !r.archivedAt && r.data.marketing?.some((m) => m.draftId === record.id),
     );
   const writable =
-    session.writableKinds.includes(record.kind) && !archivedAccount && !tracked;
+    session.writableKinds.includes(record.kind) && !archivedAccount && !tracked && !reviewTask;
   const d = dataOf(record);
   const actions = writable
     ? recordActions(record, session).filter(
@@ -2483,6 +2485,8 @@ function RecordDetail({
         "policySnapshots",
         "postBind",
         "marketing",
+        "premiumReview",
+        "renewalReview",
         "reinstatements",
         "preparation",
         "baseVersion",
@@ -2628,7 +2632,13 @@ function RecordDetail({
         {record.kind === "policies" && (
           <PolicyHistory policy={record as AmsRecord<"policies">} />
         )}
-        {record.kind === "tasks" && (
+        {reviewTask?.renewalId && (
+          <button className="agency-button primary"
+            onClick={() => navigate(marketingPath(reviewTask.renewalId!, reviewTask.policyId ?? undefined))}>
+            Open renewal review
+          </button>
+        )}
+        {record.kind === "tasks" && !reviewTask && (
           <TaskFollowUp
             key={record.id}
             task={record as AmsRecord<"tasks">}

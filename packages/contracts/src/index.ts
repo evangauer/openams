@@ -1065,8 +1065,50 @@ export const AmsOpportunitySchema = z
       });
   });
 
+export const DEFAULT_RENEWAL_INCREASE_BPS = 1500;
+const renewalOffer = z.object({
+  policyId: AmsId,
+  policyVersion: AmsText,
+  premiumCents: AmsCents.nullable(),
+  effectiveDate: AmsDate.nullable(),
+  expirationDate: AmsDate.nullable(),
+  coverage: z.enum(["unknown", "matches", "changed"]),
+  reference: AmsText,
+  document: z.object({ id: AmsId, version: AmsText }).strict().nullable(),
+  quote: z.object({ marketId: AmsId, version: AmsText }).strict().optional(),
+}).strict();
+export type RenewalOffer = z.infer<typeof renewalOffer>;
+const reviewAssignment = z.object({
+  ownerId: AmsId,
+  dueDate: AmsDate,
+  nextAction: AmsText,
+}).strict();
+export const AmsPremiumReviewSchema = z.discriminatedUnion("type", [
+  reviewAssignment.extend({ type: z.literal("receive"), offer: renewalOffer }),
+  reviewAssignment.extend({ type: z.literal("assign") }),
+  z.object({ type: z.literal("accept") }).strict(),
+  z.object({ type: z.literal("wait"), nextAction: AmsText, dueDate: AmsDate }).strict(),
+  z.object({ type: z.literal("resolve"), nextAction: AmsText, dueDate: AmsDate }).strict(),
+]);
+export type PremiumReviewInput = z.infer<typeof AmsPremiumReviewSchema>;
+const premiumReview = z.object({
+  taskId: AmsId,
+  status: z.enum(["assigned", "accepted", "waiting", "reviewed"]),
+  offers: z.array(renewalOffer).min(1).max(100),
+  history: z.array(z.object({
+    type: z.enum(["receive", "duplicate", "assign", "accept", "wait", "resolve"]),
+    at: z.string().datetime(),
+    by: AmsId,
+    ownerId: AmsId,
+    reason: AmsText,
+    dueDate: AmsDate,
+    nextAction: AmsText,
+  }).strict()).min(1).max(20),
+}).strict();
+
 export const AmsRenewalSchema = z
   .object({
+    premiumReview: premiumReview.optional(),
     marketing: z.array(renewalPlacement).min(1).max(100).optional(),
     accountId: AmsId,
     title: AmsText,
@@ -1174,6 +1216,7 @@ export const AmsCorrespondenceSchema = z
   .strict();
 export const AmsTaskSchema = z
   .object({
+    renewalReview: z.literal(true).optional(),
     importOrigin,
     accountId: reference,
     policyId: reference,
@@ -1740,6 +1783,7 @@ export const AmsWorkspaceProfileSchema = z
   .object({
     name: AmsText,
     timeZone: AmsTimeZone,
+    renewalIncreaseBps: z.number().int().min(0).max(100_000).optional(),
     email: z.union([z.literal(""), z.string().email().max(254)]).default(""),
     phone: optionalText,
     billingMode: z.enum(["direct", "mixed", "agency"]).default("direct"),
@@ -1948,6 +1992,7 @@ export const AmsCommandSchema = z
       "opportunity.reschedule",
       "renewal.close",
       "renewal.market",
+      "renewal.review",
       "task.followUp",
       "reminder.deliver",
       "reminder.dismiss",

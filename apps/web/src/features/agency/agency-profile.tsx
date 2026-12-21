@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { AmsWorkspaceProfileSchema } from "@openams/contracts";
+import { AmsWorkspaceProfileSchema, DEFAULT_RENEWAL_INCREASE_BPS } from "@openams/contracts";
 import { useAccountCommand } from "./account-command";
 import type { AgencySession, AmsRecord, Book } from "./model";
 import "./agency-profile.css";
@@ -42,6 +42,9 @@ export function AgencyProfileForm({
           },
     ),
   );
+  const [threshold, setThreshold] = useState(
+    String((values.renewalIncreaseBps ?? DEFAULT_RENEWAL_INCREASE_BPS) / 100),
+  );
   const [ack, setAck] = useState(false);
   const mutation = useAccountCommand(saved);
   const canManage = session.writableKinds.includes("workspace");
@@ -53,7 +56,11 @@ export function AgencyProfileForm({
       kind: "workspace",
       action: "workspace.configure",
       ...(setup ? { recordId: setup.id, expectedVersion: setup.version } : {}),
-      data: { ...values, calendarAcknowledged: true },
+      data: {
+        ...values,
+        renewalIncreaseBps: Math.round(Number(threshold) * 100),
+        calendarAcknowledged: true,
+      },
       reason: "Reviewed agency details, calendar, and operating preferences.",
     }));
   return (
@@ -125,6 +132,18 @@ export function AgencyProfileForm({
               </option>
             ))}
           </select>
+        </label>
+        <label>
+          Flag renewal increases at or above (%)
+          <input
+            type="number"
+            min="0"
+            max="1000"
+            step="0.01"
+            required
+            value={threshold}
+            onChange={(event) => setThreshold(event.target.value)}
+          />
         </label>
         <label>
           Default servicing owner

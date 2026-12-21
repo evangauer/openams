@@ -95,12 +95,14 @@ export interface AccountAttention {
 export function accountAttention(book: Book, date: string): AccountAttention[] {
   const items: AccountAttention[] = [];
   const renewalPolicyIds = new Set<string>();
+  const reviewTasks = new Set<string>();
   for (const record of (book.renewals || []) as AmsRecord<"renewals">[]) {
     const d = record.data;
     if (record.archivedAt) continue;
     // A completed case also supersedes the automatic 90-day planning prompt.
     d.policyIds.forEach((id) => renewalPolicyIds.add(id));
     if (isRenewalClosed(d.stage)) continue;
+    if (d.premiumReview) reviewTasks.add(d.premiumReview.taskId);
     items.push({
       record,
       title: d.title,
@@ -112,7 +114,7 @@ export function accountAttention(book: Book, date: string): AccountAttention[] {
   }
   for (const record of (book.tasks || []) as AmsRecord<"tasks">[]) {
     const d = record.data;
-    if (d.status === "done") continue;
+    if (d.status === "done" || reviewTasks.has(record.id)) continue;
     items.push({
       record,
       title: d.title,

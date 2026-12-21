@@ -349,3 +349,12 @@
     white-space: normal;
   }
 }
+.rm .op-scope {
+  gap: 0 14px;
+}
+.rm .op-scope button {
+  gap: 5px;
+}
+.rm .rm-review .agency-field {
+  min-width: 0;
+}

@@ -407,3 +407,64 @@ test("a documented loss needs no replacement and never counts as retained", asyn
   assert.equal(closed.data.stage, "lost");
   assert.deepEqual(closed.data.replacementPolicyIds, []);
 });
+
+test("premium handoff checks the linked market and cannot resolve a superseded quote", async (t) => {
+  const f = await fixture(t);
+  const [r, deal] = await f.ready();
+  const quoted = await f.write(deal, "update", f.quote(deal));
+  const m = quoted.data.markets[0];
+  const data = {
+    type: "receive",
+    ownerId: actor,
+    dueDate: day,
+    nextAction: "Review the quoted limits",
+    offer: {
+      ...term(f.p),
+      premiumCents: m.premiumCents,
+      effectiveDate: next,
+      expirationDate: "2030-01-01",
+      coverage: "matches",
+      reference: "Fixture schedule",
+      document: null,
+      quote: { marketId: m.id, version: quoted.version },
+    },
+  };
+  await f.send(r, "renewal.review", {
+    ...data,
+    offer: { ...data.offer, premiumCents: 100 },
+  }, 409);
+  const result = await f.send(r, "renewal.review", data);
+  const assigned = saved(result, "renewals");
+  await f.write(quoted, "update", {
+    markets: quoted.data.markets.map((q) => ({ ...q, premiumCents: 220000 })),
+  });
+  const decision = { type: "resolve", nextAction: "Prepare proposal", dueDate: day };
+  await f.send(assigned, "renewal.review", decision, 409);
+  const task = saved(result, "tasks");
+  assert.equal((await f.repository.get("fixture", "tasks", task.id)).version, task.version);
+});
+
+test("finishing a marketed renewal closes the review task and keeps its history", async (t) => {
+  const f = await fixture(t);
+  const [r, d] = await f.ready();
+  const result = await f.send(r, "renewal.review", {
+    type: "receive",
+    ownerId: actor,
+    dueDate: day,
+    nextAction: "Review missing price",
+    offer: {
+      ...term(f.p),
+      premiumCents: null,
+      effectiveDate: null,
+      expirationDate: null,
+      coverage: "unknown",
+      reference: "Incomplete schedule",
+      document: null,
+    },
+  });
+  const loss = await f.write(d, "opportunity.close", lost);
+  const closed = await f.market(saved(result, "renewals"), finish([loss]));
+  assert.equal(saved(closed, "tasks").id, saved(result, "tasks").id);
+  assert.equal(saved(closed, "tasks").data.status, "done");
+  assert.equal(saved(closed, "renewals").data.premiumReview.history.length, 1);
+});

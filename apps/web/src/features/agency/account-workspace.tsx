@@ -812,6 +812,7 @@ function AttentionList({
           {items.slice(0, visible).map((item) => (
             <li key={`${item.record.kind}:${item.record.id}`}>
               {item.record.kind === "tasks" &&
+              !(item.record as AmsRecord<"tasks">).data.renewalReview &&
               session.writableKinds.includes("tasks") ? (
                 <TaskComplete
                   task={item.record as AmsRecord<"tasks">}
@@ -1558,6 +1559,7 @@ function AccountActivity({
                 restore: "Record restored",
                 "policy.issue": "Policy issued",
                 "policy.endorse": "Endorsement recorded",
+                "renewal.review": "Renewal review updated",
                 "task.complete": "Task completed",
                 "task.reopen": "Task reopened",
                 "task.followUp": "Follow-ups updated",
