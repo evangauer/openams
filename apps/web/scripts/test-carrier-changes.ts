@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import {
   parseChanges,
-  pairedHeader,
+  pairedTermHeader,
   type AmsRecord,
   type ChangeResult,
 } from "@openams/contracts";
 import {
+  amount,
   attention,
   changeRows,
   entryCsv,
+  issueCommand,
   pairedTemplate,
   prioritize,
+  recordCommand,
+  recordPlan,
+  renewalDraft,
   summary,
   type Batch,
   type SourceRow,
@@ -33,7 +38,11 @@ const unavailable = {
   issue: "Unsupported layout",
 };
 const template = pairedTemplate(sha256, [unavailable, source]);
-assert.equal(template, pairedHeader + "\r\n0002,,,,,,," + sha256 + ",1,3\r\n");
+// One template covers endorsements, cancellations and renewals.
+assert.equal(
+  template,
+  pairedTermHeader + "\r\n0002,,,,,,,,,," + sha256 + ",1,3\r\n",
+);
 assert.throws(() => pairedTemplate(sha256, [unavailable]));
 assert.throws(() => pairedTemplate(sha256, Array(51).fill(source)));
 const form = new FormData();
@@ -57,6 +66,27 @@ assert.throws(() => entryCsv(sha256, source, form));
 form.set("kind", "cancellation");
 const [cancel] = parseChanges(entryCsv(sha256, source, form));
 assert.equal(cancel.delta, null);
+// A renewal entry carries the new term's end and full premium, never a change.
+form.set("kind", "renewal");
+form.set("date", "2027-01-01");
+form.set("amount", "25");
+assert.throws(() => entryCsv(sha256, source, form));
+form.set("end", "2028-01-01");
+form.set("premium", "1100.5");
+form.set("prior", "0001");
+const [renewed] = parseChanges(entryCsv(sha256, source, form));
+assert.deepEqual(
+  [renewed.kind, renewed.delta, renewed.expirationDate, renewed.premium],
+  ["renewal", null, "2028-01-01", 110050],
+);
+assert.equal(renewed.priorNumber, "0001");
+assert.deepEqual(renewed.source, { sha256, message: 1, transaction: 3 });
+assert.equal(amount(renewed), 110050);
+assert.equal(amount(fact), -302);
+form.set("prior", "=1");
+assert.throws(() => entryCsv(sha256, source, form));
+form.set("prior", "");
+form.set("kind", "cancellation");
 form.set("reference", "=2+1");
 assert.throws(() => entryCsv(sha256, source, form));
 
@@ -142,3 +172,123 @@ assert.equal(changeRows({}, [batch(held)])[0].state, "held");
 console.log(
   "Carrier change templates, signed amounts, review priority and historical snapshots passed.",
 );
+
+// Recording a row uses the ordinary policy commands, and only while the last
+// check still describes the policy.
+const issuedTerm = {
+  id: "term",
+  kind: "policies",
+  version,
+  data: { number: "0002", premiumCents: 100000, status: "active" },
+} as AmsRecord<"policies">;
+const live: Book = { ...book, policies: [issuedTerm] };
+const offered = (extra: Partial<ChangeResult>): ChangeResult => ({
+  ...match,
+  status: "exception",
+  recordable: true,
+  issues: ["Nothing recorded"],
+  ...extra,
+});
+const entryFor = (row: ChangeResult, source = live) =>
+  changeRows(source, [batch(row)])[0];
+const endorsement = entryFor(offered({}));
+assert.match(summary(endorsement.row), /Not on the policy yet/);
+const plan = recordPlan(endorsement, "2026-06-01")!;
+assert.deepEqual(
+  [plan.kind, plan.from, plan.to, plan.scheduled],
+  ["endorsement", 100000, 99698, false],
+);
+// A future date is saved as scheduled, as it would be by hand.
+assert.equal(recordPlan(endorsement, "2026-01-01")!.scheduled, true);
+assert.deepEqual(recordCommand(plan, fact, "Carrier file, row 1", "c1"), {
+  id: "c1",
+  kind: "policies",
+  recordId: "term",
+  expectedVersion: version,
+  reason: "Carrier file, row 1",
+  action: "policy.endorse",
+  data: {
+    effectiveDate: "2026-02-01",
+    sourceReference: "E-12",
+    premiumDeltaCents: -302,
+  },
+});
+const cancelling = entryFor(offered({ fact: cancel }));
+const cancelPlan = recordPlan(cancelling, "2026-06-01")!;
+assert.deepEqual([cancelPlan.from, cancelPlan.to], [100000, 100000]);
+const cancelCommand = recordCommand(cancelPlan, cancel, "Nonpayment", "c2");
+assert.equal(cancelCommand.action, "policy.cancel");
+assert.equal(cancelCommand.reason, "Nonpayment");
+assert.deepEqual(cancelCommand.data, {
+  effectiveDate: "2026-02-01",
+  sourceReference: "E-12",
+});
+const renewing = entryFor(offered({ fact: renewed }));
+const renewPlan = recordPlan(renewing, "2026-06-01")!;
+assert.deepEqual([renewPlan.from, renewPlan.to], [100000, 110050]);
+const renewCommand = recordCommand(renewPlan, renewed, "Carrier file", "c3");
+assert.equal(renewCommand.action, "policy.renew");
+assert.deepEqual(renewCommand.data, {
+  number: "0002",
+  effectiveDate: "2027-01-01",
+  expirationDate: "2028-01-01",
+  premiumCents: 110050,
+});
+const draftTerm = {
+  id: "next",
+  kind: "policies",
+  version: "e".repeat(64),
+  data: { number: "0002", previousPolicyId: "term", status: "draft" },
+} as AmsRecord<"policies">;
+assert.equal(renewalDraft([issuedTerm, draftTerm], renewPlan), draftTerm);
+assert.equal(renewalDraft([issuedTerm], renewPlan), undefined);
+assert.deepEqual(issueCommand(draftTerm, renewed, "Carrier file", "c4"), {
+  id: "c4",
+  kind: "policies",
+  action: "policy.issue",
+  recordId: "next",
+  expectedVersion: "e".repeat(64),
+  data: { sourceReference: "E-12" },
+  reason: "Carrier file",
+});
+// No offer once the policy moved, a renewal term appeared, the row is held or
+// closed, the check did not offer it, or the view is historical.
+const moved = { ...issuedTerm, version: "f".repeat(64) };
+for (const entry of [
+  entryFor(offered({}), { ...live, policies: [moved] }),
+  entryFor(offered({ fact: renewed }), { ...live, policies: [issuedTerm, draftTerm] }),
+  entryFor(offered({ status: "held" })),
+  entryFor(offered({ status: "dismissed" })),
+  entryFor(offered({ recordable: undefined })),
+  entryFor(offered({}), {}),
+])
+  assert.equal(recordPlan(entry, "2026-06-01"), null);
+// A saved draft the check already knows about is not a surprise.
+const known = offered({
+  fact: renewed,
+  recordable: undefined,
+  recorded: {
+    kind: "renewal",
+    status: "draft",
+    effectiveDate: "2027-01-01",
+    reference: "",
+    delta: null,
+    termId: "next",
+  },
+});
+assert.equal(
+  entryFor(known, { ...live, policies: [issuedTerm, draftTerm] }).stale,
+  false,
+);
+// Once that draft is issued, the row asks for a recheck.
+assert.equal(
+  entryFor(known, {
+    ...live,
+    policies: [
+      issuedTerm,
+      { ...draftTerm, data: { ...draftTerm.data, status: "active" } },
+    ],
+  }).stale,
+  true,
+);
+console.log("Carrier change queue, renewal entry and record-on-policy checks passed.");

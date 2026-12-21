@@ -46,7 +46,10 @@ export async function matchChanges(
   facts: ChangeFact[],
 ) {
   const endorsements = facts.some((f) => f.kind === "endorsement");
-  const numbers = new Set(facts.map((f) => f.number));
+  const renewals = facts.some((f) => f.kind === "renewal");
+  const numbers = new Set(
+    facts.flatMap((f) => (f.priorNumber ? [f.number, f.priorNumber] : f.number)),
+  );
   // Capture the audit boundary before reading other collections. Check it
   // again under the write lock so even a newly added competing term counts.
   let page = await repository.history(
@@ -56,10 +59,17 @@ export async function matchChanges(
     endorsements ? 100 : 1,
   );
   const sequence = page.items[0]?.sequence ?? 0;
-  const terms = await collect(repository, tenant, "policies", (p) =>
-    numbers.has(p.data.number),
+  // A renewed term may carry a new number, so keep every linked successor too.
+  const terms = await collect(
+    repository,
+    tenant,
+    "policies",
+    (p) =>
+      numbers.has(p.data.number) || (renewals && !!p.data.previousPolicyId),
   );
-  const ids = new Set(terms.map((p) => p.id));
+  const ids = new Set(
+    terms.filter((p) => numbers.has(p.data.number)).map((p) => p.id),
+  );
   const schedules =
     endorsements && ids.size
       ? await collect(repository, tenant, "policychanges", (p) =>
@@ -121,15 +131,18 @@ export async function matchChanges(
   }
   const results = facts.map((fact) => {
     const candidates = terms.filter((p) => p.data.number === fact.number);
-    const result = compare(
-      fact,
-      candidates,
-      schedules,
-      events,
-      applied,
-      !!page.nextCursor,
-      firstSeen,
-    );
+    const result =
+      fact.kind === "renewal"
+        ? compareRenewal(fact, terms)
+        : compare(
+            fact,
+            candidates,
+            schedules,
+            events,
+            applied,
+            !!page.nextCursor,
+            firstSeen,
+          );
     if (duplicates.has(eventKey(fact))) {
       result.status = "duplicate";
       result.issues.unshift(
@@ -200,6 +213,7 @@ function compare(
     row.policyLine = p.line;
     issues.push("Line differs from the policy.");
   }
+  const same = !issues.length;
   let candidates: ChangeEvent[] = [];
   if (fact.kind === "cancellation") {
     if (p.status === "cancelled" && p.cancellationDate)
@@ -223,10 +237,13 @@ function compare(
       issues.push(
         "Check the cancellation premium separately. The cancellation record has no premium adjustment.",
       );
-    if (!candidates.length)
+    if (!candidates.length) {
+      // The amount note above is advice. It does not block recording.
+      if (p.status === "active" && same) row.recordable = true;
       return exception(
         "No recorded cancellation. Verify the notice and carrier confirmation.",
       );
+    }
   } else {
     if (amsPolicyStatusAt(p, date) === "cancelled")
       issues.push("The effective date is in a recorded cancellation interval.");
@@ -260,12 +277,22 @@ function compare(
     (fact.kind === "cancellation" && candidates.length === 1
       ? candidates[0]
       : undefined);
-  if (!event)
+  if (!event) {
+    // Offer to record an endorsement only when nothing else is in doubt.
+    if (
+      fact.kind === "endorsement" &&
+      !issues.length &&
+      p.status === "active" &&
+      fact.delta !== null &&
+      p.premiumCents + fact.delta >= 0
+    )
+      row.recordable = true;
     return exception(
       fact.kind === "cancellation"
         ? "No cancellation recorded with this reference or effective date."
         : "No endorsement recorded with this reference or effective date.",
     );
+  }
   row.recorded = event;
   if (!references.length) issues.push("Carrier reference differs.");
   if (event.effectiveDate !== date) issues.push("Effective date differs.");
@@ -289,6 +316,128 @@ function compare(
       );
     }
   }
+  if (!issues.length) row.status = "matched";
+  return row;
+}
+
+const identity = ({ data: p }: Policy) =>
+  JSON.stringify([
+    p.accountId,
+    norm(p.line),
+    norm(p.carrier),
+    p.carrierId,
+    p.carrierNaic,
+  ]);
+
+// A renewal is recorded as the term that follows the expiring one. The file
+// supplies the new term's dates and premium; the expiring term supplies the
+// insured. A number or date alone never chooses between insureds.
+function compareRenewal(fact: ChangeFact, terms: Policy[]): ChangeResult {
+  const issues: string[] = [];
+  const row: ChangeResult = { fact, status: "exception", issues };
+  const exception = (issue: string) => {
+    issues.push(issue);
+    return row;
+  };
+  const date = fact.effectiveDate;
+  if (!fact.expirationDate || fact.premium === undefined)
+    return exception("The renewal has no expiration date or term premium.");
+  const family = terms.filter(
+    (p) => p.data.number === (fact.priorNumber ?? fact.number),
+  );
+  if (!family.length)
+    return exception(
+      fact.priorNumber
+        ? "No policy with the prior number."
+        : "No policy with this exact number.",
+    );
+  if (new Set(family.map(identity)).size !== 1)
+    return exception(
+      "Number shared across accounts, lines or carriers. Verify the insured.",
+    );
+  const priors = family.filter(
+    ({ data: p }) => p.expirationDate === date && p.status !== "draft",
+  );
+  if (priors.length !== 1)
+    return exception(
+      "No single issued term ends on the renewal date. Check for a gap or overlap.",
+    );
+  const prior = priors[0],
+    p = prior.data;
+  row.policyId = prior.id;
+  row.policyVersion = prior.version;
+  row.accountId = p.accountId;
+  if (norm(p.carrier) !== norm(fact.carrier)) {
+    row.policyCarrier = p.carrier;
+    issues.push("Carrier differs from the policy.");
+  }
+  if (norm(p.line) !== norm(fact.line)) {
+    row.policyLine = p.line;
+    issues.push("Line differs from the policy.");
+  }
+  if (!["active", "expired"].includes(p.status))
+    issues.push(
+      `The expiring term is ${p.status}. Check its history before relying on a renewal.`,
+    );
+  if (p.nonrenewal)
+    issues.push("A nonrenewal notice is recorded on the expiring term.");
+  // Linked successors, plus any term of the same insured that starts that day.
+  const next = terms.filter(
+    (t) =>
+      t.id !== prior.id &&
+      (t.data.previousPolicyId === prior.id ||
+        (t.data.number === fact.number &&
+          t.data.effectiveDate === date &&
+          identity(t) === identity(prior))),
+  );
+  if (next.length > 1)
+    return exception(
+      "More than one term follows the expiring term. Check for a duplicate renewal.",
+    );
+  if (!next.length) {
+    if (
+      terms.some(
+        (t) =>
+          t.id !== prior.id &&
+          t.data.number === fact.number &&
+          t.data.effectiveDate < fact.expirationDate! &&
+          t.data.expirationDate > date,
+      )
+    )
+      return exception(
+        "Another term with this number overlaps the renewal dates. Check the policy history.",
+      );
+    if (!issues.length) row.recordable = true;
+    return exception("No renewal term is recorded for these dates.");
+  }
+  const term = next[0].data;
+  row.recorded = {
+    kind: "renewal",
+    status: term.status === "draft" ? "draft" : "issued",
+    effectiveDate: term.effectiveDate,
+    reference: term.sourceReference,
+    delta: null,
+    termId: next[0].id,
+    number: term.number,
+    expirationDate: term.expirationDate,
+    premium: term.premiumCents,
+  };
+  if (term.previousPolicyId !== prior.id)
+    issues.push("The term starting that day is not linked to the expiring term.");
+  if (term.number !== fact.number) issues.push("Policy number differs.");
+  if (term.effectiveDate !== date) issues.push("Effective date differs.");
+  if (term.expirationDate !== fact.expirationDate)
+    issues.push("Expiration date differs.");
+  if (term.premiumCents !== fact.premium)
+    issues.push(
+      "Term premium differs from the recorded term. Check for a later endorsement.",
+    );
+  if (term.status === "draft")
+    issues.push(
+      "The renewal term is still a draft. Check it and record issuance on the policy.",
+    );
+  else if (term.status !== "active" && term.status !== "expired")
+    issues.push(`The renewal term is ${term.status}.`);
   if (!issues.length) row.status = "matched";
   return row;
 }

@@ -5,7 +5,13 @@ import { readCsvRows } from "./csv.js";
 // An accompanying AL3 file can only corroborate its own position and number.
 export const changeHeader =
   "policy_number,carrier,line,transaction_type,effective_date,reference,premium_delta";
-export const pairedHeader = changeHeader + ",source_sha256,message,transaction";
+const sourceColumns = ",source_sha256,message,transaction";
+export const pairedHeader = changeHeader + sourceColumns;
+// A renewal needs the new term's end and full premium. Files without renewals
+// keep the shorter header.
+export const termHeader =
+  changeHeader + ",expiration_date,term_premium,prior_policy_number";
+export const pairedTermHeader = termHeader + sourceColumns;
 export const changeLimit = 50;
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const position = z.number().int().min(1).max(250);
@@ -16,7 +22,8 @@ const label = z
   .min(1)
   .max(150)
   .regex(/^[^\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+$/u);
-const kind = z.enum(["endorsement", "cancellation"]);
+const kind = z.enum(["endorsement", "cancellation", "renewal"]);
+const premium = z.number().int().min(0).max(100_000_000_000);
 const fact = z
   .object({
     number: label,
@@ -26,6 +33,11 @@ const fact = z
     effectiveDate: z.iso.date(),
     reference: label,
     delta: currency.nullable(),
+    // Renewals only: the new term's end, its full premium and, when the
+    // carrier changed the number, the number of the expiring term.
+    expirationDate: z.iso.date().optional(),
+    premium: premium.optional(),
+    priorNumber: label.optional(),
     source: z
       .object({ sha256: hash, message: position, transaction: position })
       .strict()
@@ -45,10 +57,17 @@ const event = z
       "withdrawn",
       "cancelled",
       "reinstated",
+      "issued",
+      "draft",
     ]),
     revision: z.number().int().positive().optional(),
     scheduleId: z.string().optional(),
     reinstatedOn: z.iso.date().optional(),
+    // The recorded renewal term.
+    termId: z.string().optional(),
+    number: z.string().max(500).optional(),
+    expirationDate: z.iso.date().optional(),
+    premium: premium.optional(),
   })
   .strict();
 export type ChangeEvent = z.infer<typeof event>;
@@ -79,6 +98,9 @@ const result = z
     policyLine: z.string().max(500).optional(),
     accountId: z.string().optional(),
     recorded: event.optional(),
+    // The policy matched and nothing is recorded for this change yet, so a
+    // reviewer may record it on the policy from this row.
+    recordable: z.literal(true).optional(),
     issues: z.array(z.string()),
     status: z.enum([
       "matched",
@@ -103,18 +125,17 @@ export const carrierBatch = z
   .strict();
 export type CarrierBatch = z.infer<typeof carrierBatch>;
 
+const headers = [changeHeader, pairedHeader, termHeader, pairedTermHeader];
 export function parseChanges(text: string): ChangeFact[] {
   const [header, ...rows] = readCsvRows(text);
-  const paired = header?.join(",") === pairedHeader;
-  const fields = (paired ? pairedHeader : changeHeader).split(",");
-  if (
-    !header ||
-    fields.length !== header.length ||
-    fields.some((f, i) => header[i] !== f)
-  )
+  const layout = headers.find((h) => h === header?.join(","));
+  if (!layout)
     throw new Error(
       "Use the change file template with the exact column order.",
     );
+  const fields = layout.split(",");
+  const paired = layout.endsWith(sourceColumns);
+  const terms = layout.startsWith(termHeader);
   if (!rows.length || rows.length > changeLimit)
     throw new Error(`Use 1 to ${changeLimit} changes per file.`);
   const seen = new Set<string>();
@@ -124,27 +145,35 @@ export function parseChanges(text: string): ChangeFact[] {
       throw new Error(`Change ${index + 1} · ${message}`);
     };
     if (row.length !== fields.length) problem("Check the number of columns.");
-    const [
-      number,
-      carrier,
-      line,
-      kind,
-      effectiveDate,
-      reference,
-      money,
-      sha256,
-      m,
-      t,
-    ] = row;
+    const [number, carrier, line, kind, effectiveDate, reference, money] = row;
+    const [end = "", full = "", prior = ""] = terms ? row.slice(7, 10) : [];
+    const [sha256, m, t] = paired ? row.slice(-3) : [];
+    const renewal = kind === "renewal";
+    if (renewal && !terms)
+      problem("Use the renewal template for a renewal.");
     if (!money && kind === "endorsement")
       problem("Enter the signed premium change, including zero.");
     if (money && !/^[+-]?\d{1,10}(?:\.\d{1,2})?$/.test(money))
       problem("Use a signed amount with at most two decimals.");
-    const [dollars, cents = ""] = money.replace(/^[+-]/, "").split(".");
-    const delta = money
-      ? (money.startsWith("-") ? -1 : 1) *
-        (Number(dollars) * 100 + Number(cents.padEnd(2, "0")))
-      : null;
+    const cents = (amount: string) => {
+      const [dollars, part = ""] = amount.replace(/^[+-]/, "").split(".");
+      return (
+        (amount.startsWith("-") ? -1 : 1) *
+        (Number(dollars) * 100 + Number(part.padEnd(2, "0")))
+      );
+    };
+    if (renewal) {
+      if (money)
+        problem("Leave the premium change blank and enter the term premium.");
+      if (!end || end <= effectiveDate)
+        problem("Enter the new term's expiration date after its start.");
+      if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(full))
+        problem("Enter the full term premium with at most two decimals.");
+    } else if (end || full || prior) {
+      problem(
+        "Leave the expiration date, term premium and prior number blank unless the change is a renewal.",
+      );
+    }
     if (paired) {
       if (original && original !== sha256)
         problem("Use one AL3 original per file.");
@@ -162,7 +191,12 @@ export function parseChanges(text: string): ChangeFact[] {
       kind,
       effectiveDate,
       reference,
-      delta,
+      delta: money ? cents(money) : null,
+      ...(renewal && {
+        expirationDate: end,
+        premium: cents(full),
+        ...(prior && prior !== number && { priorNumber: prior }),
+      }),
       ...(paired && {
         source: { sha256, message: Number(m), transaction: Number(t) },
       }),

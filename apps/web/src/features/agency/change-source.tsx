@@ -146,12 +146,21 @@ function PairedEntry({
                 <option value="">Choose type</option>
                 <option value="endorsement">Endorsement</option>
                 <option value="cancellation">Cancellation</option>
+                <option value="renewal">Renewal</option>
               </select>
             </label>
             <label className="agency-field">
-              <span>Effective date</span>
+              <span>
+                {kind === "renewal" ? "New term starts" : "Effective date"}
+              </span>
               <input required type="date" name="date" />
             </label>
+            {kind === "renewal" && (
+              <label className="agency-field">
+                <span>New term ends</span>
+                <input required type="date" name="end" />
+              </label>
+            )}
             {["carrier", "line", "reference"].map((name) => (
               <label key={name} className="agency-field">
                 <span>
@@ -160,19 +169,40 @@ function PairedEntry({
                 <input name={name} required maxLength={150} />
               </label>
             ))}
-            <label className="agency-field">
-              <span>
-                Premium change ($){kind === "cancellation" ? " · Optional" : ""}
-              </span>
-              <input
-                key={kind}
-                type="number"
-                step="0.01"
-                name="amount"
-                required={kind !== "cancellation"}
-                placeholder="Use a minus sign for a credit"
-              />
-            </label>
+            {kind === "renewal" ? (
+              <>
+                <label className="agency-field">
+                  <span>Term premium ($)</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    name="premium"
+                    required
+                    placeholder="Full premium for the new term"
+                  />
+                </label>
+                <label className="agency-field">
+                  <span>Expiring policy number · Only if it changed</span>
+                  <input name="prior" maxLength={150} />
+                </label>
+              </>
+            ) : (
+              <label className="agency-field">
+                <span>
+                  Premium change ($)
+                  {kind === "cancellation" ? " · Optional" : ""}
+                </span>
+                <input
+                  key={kind}
+                  type="number"
+                  step="0.01"
+                  name="amount"
+                  required={kind !== "cancellation"}
+                  placeholder="Use a minus sign for a credit"
+                />
+              </label>
+            )}
           </fieldset>
           <label className="dr-check">
             <input type="checkbox" required disabled={busy} />I checked the
@@ -264,9 +294,9 @@ export function ChangeSource({
             </button>
           </div>
           <p>
-            OpenAMS will save matches and flag exceptions against recorded
-            policy events. Policy terms, coverage, commissions and receipt
-            status stay unchanged.
+            OpenAMS will save matches and flag exceptions against the policies.
+            The check changes nothing. A change that is not on its policy yet
+            can be recorded from its row after you review it.
           </p>
           {data.facts[0].source && (
             <p className="dr-alert">
@@ -289,7 +319,11 @@ export function ChangeSource({
               <span>
                 {dateLabel(fact.effectiveDate)}
                 <small>
-                  {fact.delta !== null ? money(fact.delta) : "No amount"}
+                  {fact.kind === "renewal" && fact.premium !== undefined
+                    ? money(fact.premium) + " term premium"
+                    : fact.delta !== null
+                      ? money(fact.delta)
+                      : "No amount"}
                 </small>
               </span>
             </div>

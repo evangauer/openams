@@ -129,10 +129,12 @@ renewal. Managers can compare terms, place discrepancies on hold and record
 a resolution before staff record issuance. Only the policy number and position
 come from the supported AL3 layout. Staff verify terms against the original.
 
-[Endorsement and cancellation reconciliation](docs/carrier-files.md#reconcile-endorsements-and-cancellations)
-checks selected change files against recorded events. Managers can review
-premium differences, scheduled changes, reinstatements and duplicates in
-one queue. Policy changes remain separate servicing actions.
+[Policy changes from carrier files](docs/carrier-files.md#check-and-record-policy-changes)
+checks renewals, endorsements and cancellations in a change file against the
+policies. Managers can review premium differences, scheduled changes,
+reinstatements and duplicates in one queue. A change that is not on its
+policy yet can be recorded from its row after review. Nothing updates a
+policy without that step.
 
 [Download exceptions](docs/carrier-files.md#manage-download-exceptions)
 brings unresolved changes and issuance holds into one daily queue. OpenAMS

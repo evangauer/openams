@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { changeHeader, pairedHeader, parseChanges } from "@openams/contracts";
+import {
+  changeHeader,
+  pairedHeader,
+  pairedTermHeader,
+  parseChanges,
+  termHeader,
+} from "@openams/contracts";
 import { setup } from "./support/submission-fixture.mjs";
 import { fileHash } from "../dist/files.js";
 
@@ -816,4 +822,302 @@ test("a full change file creates one check per row and paged handoffs exclude ea
   const remaining = await f.list("desk");
   assert.equal(remaining.length, 100);
   assert.deepEqual(new Set(remaining.map((r) => r.id)), seen);
+});
+
+const terms = (...rows) => [termHeader, ...rows].join("\n") + "\n";
+const other = (...fields) => item(...fields) + ",,,";
+const renewal = (
+  number = "FX-702",
+  premium = "1100.00",
+  prior = "",
+  date = "2027-01-01",
+  end = "2028-01-01",
+  ref = "REN-1",
+) =>
+  [number, carrier, line, "renewal", date, ref, "", end, premium, prior].join(
+    ",",
+  );
+const renew = async (f, prior, patch = {}) => {
+  const result = await f.post("commands", {
+    kind: "policies",
+    recordId: prior.id,
+    expectedVersion: prior.version,
+    id: randomUUID(),
+    action: "policy.renew",
+    data: {
+      effectiveDate: "2027-01-01",
+      expirationDate: "2028-01-01",
+      premiumCents: 110000,
+      ...patch,
+    },
+  });
+  return result.records.find((r) => r.id !== prior.id);
+};
+
+test("a renewal needs the renewal template with its own end date and full premium", () => {
+  const [change, renewed, renumbered] = parseChanges(
+    terms(other(), renewal(), renewal("FX-900", "0", "FX-702")),
+  );
+  assert.equal(change.delta, -12525);
+  assert.equal(change.expirationDate, undefined);
+  assert.deepEqual(
+    [renewed.kind, renewed.delta, renewed.expirationDate, renewed.premium],
+    ["renewal", null, "2028-01-01", 110000],
+  );
+  assert.equal(renewed.priorNumber, undefined);
+  assert.deepEqual(
+    [renumbered.number, renumbered.priorNumber, renumbered.premium],
+    ["FX-900", "FX-702", 0],
+  );
+  // Naming the same number as the prior one adds nothing.
+  assert.equal(
+    parseChanges(terms(renewal("FX-702", "1", "FX-702")))[0].priorNumber,
+    undefined,
+  );
+  const paired = parseChanges(
+    [pairedTermHeader, renewal() + "," + "a".repeat(64) + ",1,2"].join("\n"),
+  );
+  assert.deepEqual(paired[0].source, {
+    sha256: "a".repeat(64),
+    message: 1,
+    transaction: 2,
+  });
+  for (const value of [
+    // A renewal cannot use the shorter template.
+    csv(item().replace("endorsement", "renewal")),
+    terms(renewal("FX-702", "")),
+    terms(renewal("FX-702", "-5")),
+    terms(renewal("FX-702", "1100.00", "", "2027-01-01", "2027-01-01")),
+    terms(renewal("FX-702", "1100.00", "", "2027-01-01", "")),
+    terms(renewal().replace(",REN-1,,", ",REN-1,10,")),
+    // Other changes keep the renewal columns blank.
+    terms(item() + ",2028-01-01,,"),
+    terms(item() + ",,5,"),
+    terms(item() + ",,,FX-1"),
+    terms(item()),
+  ])
+    assert.throws(() => parseChanges(value));
+});
+
+test("unrecorded changes are offered for recording, and the ordinary policy commands turn the next check into matches", async (t) => {
+  const f = await fixture(t);
+  const first = await f.issue();
+  const second = await f.issue("FX-703");
+  const hash = await f.upload(
+    terms(
+      other(),
+      other("FX-703", "cancellation", "2026-05-15", "CAN-24", ""),
+      renewal(),
+    ),
+  );
+  const batch = await f.run(hash);
+  assert.deepEqual(
+    batch.data.rows.map((r) => [r.status, r.recordable, r.policyId]),
+    [
+      ["exception", true, first.id],
+      ["exception", true, second.id],
+      ["exception", true, first.id],
+    ],
+  );
+  assert.match(batch.data.rows[2].issues[0], /No renewal term is recorded/);
+  // Checking alone changes nothing.
+  for (const p of [first, second])
+    assert.deepEqual(await f.repository.get("fixture", "policies", p.id), p);
+  const open = async () =>
+    (await f.repository.list("fixture", "carrierwork", { limit: 20 })).items
+      .filter((w) => w.data.sourceId === batch.id)
+      .map((w) => [w.data.row, w.data.category, w.data.status])
+      .sort();
+  assert.deepEqual(await open(), [
+    [0, "endorsement", "open"],
+    [1, "cancellation", "open"],
+    [2, "renewal", "open"],
+  ]);
+
+  const endorsed = await f.endorse(first);
+  await f.cancel(second);
+  const draft = await renew(f, endorsed);
+  assert.equal(draft.data.status, "draft");
+  assert.equal(draft.data.previousPolicyId, first.id);
+  // A draft is shown for comparison and is not yet a match.
+  const pending = await f.run(hash, batch);
+  assert.deepEqual(
+    pending.data.rows.map((r) => r.status),
+    ["matched", "matched", "exception"],
+  );
+  assert.equal(pending.data.rows[2].recordable, undefined);
+  assert.equal(pending.data.rows[2].recorded.status, "draft");
+  assert.match(pending.data.rows[2].issues[0], /still a draft/);
+
+  const issued = await f.update(draft, "policy.issue", {
+    sourceReference: "REN-1",
+  });
+  const checked = await f.run(hash, pending);
+  assert.deepEqual(
+    checked.data.rows.map((r) => [r.status, r.recordable, r.issues.length]),
+    [
+      ["matched", undefined, 0],
+      ["matched", undefined, 0],
+      ["matched", undefined, 0],
+    ],
+  );
+  assert.deepEqual(checked.data.rows[2].recorded, {
+    kind: "renewal",
+    status: "issued",
+    effectiveDate: "2027-01-01",
+    reference: "REN-1",
+    delta: null,
+    termId: issued.id,
+    number: "FX-702",
+    expirationDate: "2028-01-01",
+    premium: 110000,
+  });
+  assert.equal(checked.data.rows[2].policyId, first.id);
+  assert.deepEqual(await open(), [
+    [0, "endorsement", "closed"],
+    [1, "cancellation", "closed"],
+    [2, "renewal", "closed"],
+  ]);
+  // The same renewal in a second file is a duplicate, never a second match.
+  const again = await f.run(await f.upload(terms(renewal()), "again.changes.csv"));
+  assert.equal(again.data.rows[0].status, "duplicate");
+  // A later endorsement on a renewed term shows on a recheck.
+  const earlier = await f.issue("FX-710", {
+    effectiveDate: "2025-01-01",
+    expirationDate: "2026-01-01",
+  });
+  const current = await f.update(
+    await renew(f, earlier, {
+      effectiveDate: "2026-01-01",
+      expirationDate: "2027-01-01",
+    }),
+    "policy.issue",
+    { sourceReference: "REN-7" },
+  );
+  const row = renewal("FX-710", "1100.00", "", "2026-01-01", "2027-01-01", "REN-7");
+  const past = await f.run(await f.upload(terms(row), "past.changes.csv"));
+  assert.equal(past.data.rows[0].status, "matched");
+  await f.endorse(current, day, "END-30", 5000);
+  const later = await f.run(past.data.sha256, past);
+  assert.equal(later.data.rows[0].status, "exception");
+  assert.match(later.data.rows[0].issues[0], /later endorsement/);
+});
+
+test("a renewal follows a changed number and is never offered when the expiring term or its successor is in doubt", async (t) => {
+  const f = await fixture(t);
+  const first = await f.issue();
+  const run = async (...rows) =>
+    (await f.run(await f.upload(terms(...rows), randomUUID() + ".changes.csv")))
+      .data.rows;
+  const [renumbered, missing, gap, wrongCarrier] = await run(
+    renewal("FX-900", "1100.00", "FX-702"),
+    renewal("FX-900", "1100.00", "FX-000", "2027-01-01", "2028-01-01", "REN-0"),
+    renewal("FX-702", "1100.00", "", "2027-02-01", "2028-02-01", "REN-2"),
+    renewal("FX-702", "1100.00", "", "2027-01-01", "2028-01-01", "REN-3").replace(
+      carrier,
+      "Another Fixture",
+    ),
+  );
+  assert.deepEqual(
+    [renumbered.status, renumbered.recordable, renumbered.policyId],
+    ["exception", true, first.id],
+  );
+  assert.match(missing.issues[0], /prior number/);
+  assert.equal(missing.recordable, undefined);
+  assert.match(gap.issues[0], /No single issued term ends/);
+  assert.equal(gap.policyId, undefined);
+  assert.equal(wrongCarrier.recordable, undefined);
+  assert.equal(wrongCarrier.policyCarrier, carrier);
+
+  // A notice of nonrenewal keeps the renewal in review.
+  const noticed = await f.update(first, "policy.nonrenew", {
+    noticeDate: "2026-06-01",
+    sourceReference: "NR-1",
+  });
+  const [afterNotice] = await run(renewal());
+  assert.equal(afterNotice.recordable, undefined);
+  assert.match(afterNotice.issues[0], /nonrenewal notice/);
+  const cleared = await f.update(noticed, "policy.withdrawNonrenewal", {
+    sourceReference: "NR-2",
+  });
+
+  // The new number is recorded on the linked term and matches by the prior one.
+  const issued = await f.update(
+    await renew(f, cleared, { number: "FX-900", premiumCents: 120000 }),
+    "policy.issue",
+    { sourceReference: "REN-1" },
+  );
+  const [different, exact, unknown] = await run(
+    renewal("FX-900", "1100.00", "FX-702"),
+    renewal("FX-900", "1200.00", "FX-702", "2027-01-01", "2028-01-01", "REN-4"),
+    renewal("FX-901", "1200.00", "FX-702", "2027-01-01", "2028-01-01", "REN-5"),
+  );
+  assert.equal(different.status, "exception");
+  assert.equal(different.recordable, undefined);
+  assert.equal(different.recorded.premium, 120000);
+  assert.match(different.issues[0], /Term premium differs/);
+  assert.equal(exact.status, "matched");
+  assert.equal(exact.recorded.termId, issued.id);
+  assert.match(unknown.issues[0], /Policy number differs/);
+
+  // A cancelled expiring term is never renewed from a file.
+  const cancelled = await f.cancel(await f.issue("FX-705"), "2026-09-01", "CAN-9");
+  const [afterCancel] = await run(renewal("FX-705"));
+  assert.equal(afterCancel.policyId, cancelled.id);
+  assert.equal(afterCancel.recordable, undefined);
+  assert.match(afterCancel.issues[0], /expiring term is cancelled/);
+
+  // An unlinked term already covering the dates stops the offer.
+  await f.issue("FX-706");
+  await f.issue("FX-707", {
+    effectiveDate: "2027-03-01",
+    expirationDate: "2028-03-01",
+  });
+  const [overlap] = await run(renewal("FX-707", "1100.00", "FX-706"));
+  assert.equal(overlap.recordable, undefined);
+  assert.match(overlap.issues[0], /overlaps the renewal dates/);
+});
+
+test("an endorsement or cancellation is offered only when the policy is active and nothing else is in doubt", async (t) => {
+  const f = await fixture(t);
+  await f.issue();
+  await f.endorse(await f.issue("FX-703"), day, "OTHER-1", 1000);
+  await f.cancel(await f.issue("FX-704"), "2026-02-01", "CAN-1");
+  await f.command("policies", {
+    accountId: f.account.id,
+    number: "FX-708",
+    line,
+    carrier,
+    effectiveDate: "2026-01-01",
+    expirationDate: "2027-01-01",
+    premiumCents: 100000,
+  });
+  const batch = await f.run(
+    await f.upload(
+      csv(
+        item(),
+        // More credit than the term premium.
+        item("FX-702", "endorsement", day, "END-99", "-1000.01"),
+        // The same date is already recorded under another reference.
+        item("FX-703"),
+        // Inside a recorded cancellation.
+        item("FX-704"),
+        item("FX-704", "cancellation", "2026-03-01", "CAN-2", ""),
+        item("FX-702", "cancellation", "2026-05-15", "CAN-24", "-40.00"),
+        item("FX-702", "endorsement", day, "END-18", "0").replace(
+          line,
+          "General liability",
+        ),
+        // Only a draft exists.
+        item("FX-708"),
+      ),
+    ),
+  );
+  assert.deepEqual(
+    batch.data.rows.map((r) => r.recordable ?? false),
+    [true, false, false, false, false, true, false, false],
+  );
+  assert.equal(batch.data.rows[2].recorded.reference, "OTHER-1");
+  // The amount note stays with a recordable cancellation.
+  assert.match(batch.data.rows[5].issues[0], /cancellation premium separately/);
 });

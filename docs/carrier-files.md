@@ -14,8 +14,8 @@ to its sender, or require a carrier password. No download software is bundled.
 Confirm that your software and agreements allow the export and its use here.
 Compatibility with any particular download product is unverified.
 
-A receipt confirms storage. Staff start [automated change checks](#reconcile-endorsements-and-cancellations)
-and review exceptions separately. Treat each original as
+A receipt confirms storage. Staff start [change checks](#check-and-record-policy-changes),
+review exceptions and record changes on policies separately. Treat each original as
 untrusted and scan it before opening. There is no automatic expiry or delete
 action for received files. Check retention requirements before use.
 
@@ -171,8 +171,8 @@ deliveries still need a separate check against the source.
    exact policy number only. Check the insured, transaction type, carrier and
    dates on the original before selecting the proposal and term. Even a single
    candidate requires an explicit choice. If none fits, check the original
-   separately. Use the [change queue](#reconcile-endorsements-and-cancellations)
-   for endorsements and cancellations.
+   separately. Use the [change queue](#check-and-record-policy-changes)
+   for endorsements, cancellations and renewals without a proposal.
 4. Enter the carrier, line, dates, premium, taxes and fees from the original.
    Enter zero only for a verified zero. Check the wording, limits, deductibles
    and exclusions against the agreed terms and declarations. Record what you
@@ -242,18 +242,25 @@ independent of the folder connector test below.
    [review history](screenshots/download-cleared.png). The policy should
    still be a draft until you record issuance separately.
 
-## Reconcile endorsements and cancellations
+## Check and record policy changes
 
-In **Documents → Download reconciliation → Endorsements & cancellations**, a
-manager or administrator can check a batch against recorded policy events.
-The folder connector only delivers files. A manager starts each run. The
-checks save a review and any exact links without applying an endorsement,
-cancelling or reinstating a policy, changing commissions, moving money,
-marking the original reviewed or acknowledging a delivery.
+In **Documents → Download reconciliation → Policy changes**, a manager or
+administrator can check a batch of renewals, endorsements and cancellations
+against the policies. The folder connector only delivers files. A manager
+starts each run. A check saves a review and any exact links. It changes no
+policy.
+
+When a change is not on its policy yet, the manager can review the row and
+[record it on the policy](#record-a-change-on-the-policy) in one step.
+Recording uses the same policy actions staff use by hand, under the
+manager's name. Nothing here marks the original reviewed, acknowledges a
+delivery, contacts a carrier or moves money.
 
 ### Prepare a change file
 
-Choose **Download template** or start with this [fictional example](examples/Policy-activity.changes.csv).
+Choose **Download template** or start with a fictional example:
+[endorsements and cancellations](examples/Policy-activity.changes.csv) or
+[a renewal with other changes](examples/Renewal-download.changes.csv).
 Use an authorized export or verified transcription. Keep the exact header
 and column order in a UTF-8 file ending in `.changes.csv`. Use one to 50
 changes per file, up to 200,000 bytes. Quote fields containing commas and
@@ -261,16 +268,23 @@ double embedded quotes. Preserve leading zeroes and punctuation in numbers.
 
 | Column | Expected value |
 | --- | --- |
-| `policy_number` | Exact number as recorded in OpenAMS |
+| `policy_number` | Exact number as recorded in OpenAMS. For a renewal, the number of the new term |
 | `carrier` and `line` | Recorded carrier and line of business |
-| `transaction_type` | `endorsement` or `cancellation` |
-| `effective_date` | Transaction date in `YYYY-MM-DD` form |
+| `transaction_type` | `endorsement`, `cancellation` or `renewal` |
+| `effective_date` | Transaction date in `YYYY-MM-DD` form. For a renewal, the day the new term starts |
 | `reference` | Carrier reference identifying this change on the term |
-| `premium_delta` | Signed dollar change to two decimal places. Use a minus sign for a credit. Enter a verified zero for a no-cost endorsement. Leave an unknown cancellation amount blank. |
+| `premium_delta` | Signed dollar change to two decimal places. Use a minus sign for a credit. Enter a verified zero for a no-cost endorsement. Leave an unknown cancellation amount blank. Leave it blank for a renewal |
+| `expiration_date` | Renewals only. The day the new term ends |
+| `term_premium` | Renewals only. The full premium for the new term, before taxes and fees |
+| `prior_policy_number` | Renewals only, and only when the carrier changed the number. The number of the expiring term |
+
+The last three columns are the renewal template. A file with no renewals may
+use the first seven columns alone, as earlier files do. In the longer
+template, leave the last three blank for endorsements and cancellations.
 
 Use plain text up to 150 characters for the number, carrier, line and reference.
 Amounts exclude currency signs and thousands separators. Never enter the
-full term premium in place of a change.
+full term premium as an endorsement's change.
 
 For a stored AL3 file, choose **Carrier files → Enter policy change**. Check
 the insured, select a supported transaction, verify the details against the
@@ -304,7 +318,7 @@ validate dates, actions, references or amounts.
    reason without counting a match. A reviewer can reopen a closed exception.
    Prior revisions are read-only.
 
-The check requires one issued term on the effective date. The expiration
+An endorsement or cancellation requires one issued term on the effective date. The expiration
 date is eligible only for a cancellation. Ambiguous terms and numbers shared
 across accounts, lines or carriers stay unresolved. Carrier, line and
 reference comparisons ignore case and repeated whitespace. A recorded
@@ -320,6 +334,66 @@ Policy and schedule searches stop after ten pages of up to 100 records each.
 An incomplete search prevents saving. An endorsement with incomplete history
 in the most recent 1,000 audit entries stays in review. If the agency changes
 during a run, refresh the records and recheck the affected file.
+
+A renewal is matched to the term it follows. The check finds the one issued
+term with the expiring number that ends on the renewal's start date, on the
+same account, carrier and line. It then looks for the term that follows it,
+linked as its renewal or starting that day under the renewal's number.
+**Matched** means that term is issued and agrees on the number, both dates
+and the term premium. A draft, a different premium or date, an unlinked
+term, a nonrenewal notice or a cancelled expiring term stays in review. A
+later endorsement on the new term changes its premium, so a recheck of an
+old renewal row then shows a premium difference.
+
+### Record a change on the policy
+
+A row reads **Not on the policy yet** when the check found the policy, the
+carrier and line agree and nothing is recorded for the change. Open **Review
+file** and choose the record button on that row. The panel shows exactly what
+will be saved, including the premium before and after.
+
+| Change | What recording saves |
+| --- | --- |
+| Endorsement | The endorsement with the file's date, reference and signed premium change. A future date is saved as a scheduled endorsement, as it is by hand |
+| Cancellation | The cancellation with the file's date and reference and the reason you enter. A premium amount in the file is shown and not saved, because a cancellation record has no premium field |
+| Renewal | A new term linked to the expiring one, with the file's number, dates and term premium, recorded as issued with the file's reference. Coverages, taxes, fees, commission rate and producer are copied from the expiring term |
+
+Check the insured and the values against the carrier document, tick the
+confirmation and choose **Record on policy**. OpenAMS saves the change and
+rechecks the file, and the row becomes **Matched** with a link to what was
+recorded. The policy history shows the change under your name with your note.
+
+- The offer disappears when anything is in doubt: a carrier or line
+  difference, a draft-only policy, a credit larger than the term premium, a
+  date inside a recorded cancellation, another change already recorded for
+  that date, or incomplete history. Resolve those through ordinary servicing.
+- If the policy changed after the check, the row asks for a recheck first.
+- A renewal is saved in two steps. If the second step fails, the new term
+  stays a draft and the row says so. Open it, check it and record issuance.
+- After recording a renewal, open the new term and correct anything that
+  changed at renewal, such as limits, taxes or fees.
+- Recording a renewed term as issued creates the same expected commission as
+  issuing any term.
+
+Reinstatements and new business cannot be sent in a change file yet.
+
+### Rehearse a renewal download
+
+Use an isolated local admin workspace. Create **Foxglove Workshop** with two
+issued **Evergreen Fixture** policies: **GL-3310**, General liability,
+February 1, 2026 through February 1, 2027 at $2,250, and **BA-7702**, Business
+auto, for the same dates at $1,800.
+
+1. Upload [Renewal-download.changes.csv](examples/Renewal-download.changes.csv)
+   in **Carrier files**, open **Policy changes** and run the file. All three
+   rows read **Not on the policy yet**. Both policies are unchanged.
+2. Open the endorsement row and record it. The panel shows $2,250.00 →
+   $2,335.00. After saving, the row is **Matched** and GL-3310 shows $2,335.
+3. Record the cancellation with a fictional reason. BA-7702 becomes cancelled
+   effective September 30, 2026.
+4. Record the renewal. The panel shows $2,335.00 → $2,475.00. After saving,
+   GL-3310 has a second term from February 1, 2027 to February 1, 2028 at
+   $2,475, linked to the first, and all three rows are **Matched**.
 
 ### Rehearse a change batch
 

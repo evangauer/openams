@@ -1,12 +1,14 @@
 import {
   changeLimit,
   pairedHeader,
+  pairedTermHeader,
   parseChanges,
   type AmsRecord,
+  type ChangeFact,
   type ChangeResult,
 } from "@openams/contracts";
 import type { Al3Preview } from "@openams/contracts/al3-preview";
-import type { Book } from "./model";
+import type { AmsCommand, Book } from "./model";
 export type Batch = AmsRecord<"carrierchanges">;
 export type SourceRow = Al3Preview["rows"][number];
 export const states = {
@@ -36,6 +38,21 @@ export function changeRows(book: Book, batches: Batch[], historical = false) {
       ...((book.accounts || []) as AmsRecord<"accounts">[]),
     ].map((p) => [p.id, p]),
   );
+  // Terms that follow another, to notice a renewal saved since the last check.
+  const followers = new Map<string, AmsRecord<"policies">[]>();
+  for (const p of terms.values()) {
+    const prior = !p.archivedAt && p.data?.previousPolicyId;
+    if (prior) followers.set(prior, [...(followers.get(prior) || []), p]);
+  }
+  const renewed = (row: ChangeResult) => {
+    if (row.fact.kind !== "renewal" || !row.policyId) return false;
+    const known = row.recorded?.termId;
+    return (followers.get(row.policyId) || []).some(
+      (p) =>
+        p.id !== known ||
+        (p.data.status === "draft") !== (row.recorded?.status === "draft"),
+    );
+  };
   return batches.flatMap((batch) =>
     batch.data.rows.map((row, index) => {
       const term = row.policyId ? terms.get(row.policyId) : undefined;
@@ -53,6 +70,7 @@ export function changeRows(book: Book, batches: Batch[], historical = false) {
           !term ||
           !!term.archivedAt ||
           term.version !== row.policyVersion ||
+          renewed(row) ||
           (!!id && schedule?.data.status !== row.recorded?.status));
       const state =
         stale && row.status !== "held" && row.status !== "dismissed"
@@ -91,10 +109,113 @@ export function summary(row: ChangeResult) {
   if (row.status === "held" && !row.issues.length)
     return "Fields match. Resolve the hold after review.";
   if (row.status === "dismissed") return "Closed with a reason";
+  if (row.recordable && row.status === "exception")
+    return "Not on the policy yet. Review and record it.";
   if (row.issues.length) return row.issues[0];
   return row.fact.kind === "cancellation"
     ? "Date and reference match"
-    : "Date, reference and premium change match";
+    : row.fact.kind === "renewal"
+      ? "Number, dates and term premium match"
+      : "Date, reference and premium change match";
+}
+/** The amount a row is about: a renewal's term premium, otherwise the change. */
+export const amount = (fact: ChangeFact) =>
+  fact.kind === "renewal" ? (fact.premium ?? null) : fact.delta;
+
+/**
+ * What recording a row would do to its policy. Null unless the latest check
+ * found the policy, found nothing recorded for the change, and the policy has
+ * not changed since.
+ */
+export function recordPlan(entry: Entry, day: string) {
+  const { row, term, stale } = entry;
+  const { fact } = row;
+  if (!row.recordable || row.status !== "exception" || stale || !term)
+    return null;
+  const from = term.data.premiumCents;
+  return fact.kind === "renewal"
+    ? { kind: fact.kind, term, from, to: fact.premium ?? from, scheduled: false }
+    : fact.kind === "endorsement"
+      ? {
+          kind: fact.kind,
+          term,
+          from,
+          to: from + (fact.delta ?? 0),
+          // A future endorsement is saved as scheduled, as it is by hand.
+          scheduled: fact.effectiveDate > day,
+        }
+      : { kind: fact.kind, term, from, to: from, scheduled: false };
+}
+export type RecordPlan = NonNullable<ReturnType<typeof recordPlan>>;
+
+/** The ordinary policy command a person would otherwise enter by hand. */
+export function recordCommand(
+  plan: RecordPlan,
+  fact: ChangeFact,
+  note: string,
+  id: string,
+): AmsCommand {
+  const { term } = plan;
+  const base = {
+    id,
+    kind: "policies" as const,
+    recordId: term.id,
+    expectedVersion: term.version,
+    reason: note,
+  };
+  if (fact.kind === "renewal")
+    return {
+      ...base,
+      action: "policy.renew",
+      data: {
+        number: fact.number,
+        effectiveDate: fact.effectiveDate,
+        expirationDate: fact.expirationDate,
+        premiumCents: fact.premium,
+      },
+    };
+  if (fact.kind === "cancellation")
+    return {
+      ...base,
+      action: "policy.cancel",
+      data: {
+        effectiveDate: fact.effectiveDate,
+        sourceReference: fact.reference,
+      },
+    };
+  return {
+    ...base,
+    action: "policy.endorse",
+    data: {
+      effectiveDate: fact.effectiveDate,
+      sourceReference: fact.reference,
+      premiumDeltaCents: fact.delta,
+    },
+  };
+}
+/** The renewal term saved by {@link recordCommand}, to be recorded as issued. */
+export const renewalDraft = (records: AmsRecord[], plan: RecordPlan) =>
+  records.find(
+    (r): r is AmsRecord<"policies"> =>
+      r.kind === "policies" &&
+      r.id !== plan.term.id &&
+      (r as AmsRecord<"policies">).data.previousPolicyId === plan.term.id,
+  );
+export function issueCommand(
+  draft: AmsRecord<"policies">,
+  fact: ChangeFact,
+  note: string,
+  id: string,
+): AmsCommand {
+  return {
+    id,
+    kind: "policies",
+    action: "policy.issue",
+    recordId: draft.id,
+    expectedVersion: draft.version,
+    data: { sourceReference: fact.reference },
+    reason: note,
+  };
 }
 
 const encode = (fields: string[]) =>
@@ -122,22 +243,37 @@ export function pairedTemplate(hash: string, rows: SourceRow[]) {
     );
   return (
     [
-      pairedHeader,
+      pairedTermHeader,
       ...supported.map((row) =>
-        companion(hash, row, Array<string>(6).fill("")),
+        companion(hash, row, Array<string>(9).fill("")),
       ),
     ].join("\r\n") + "\r\n"
   );
 }
 export function entryCsv(hash: string, row: SourceRow, form: FormData) {
   const get = (name: string) => String(form.get(name) || "").trim();
-  const fields = ["carrier", "line", "kind", "date", "reference", "amount"].map(
-    get,
-  );
-  if ([fields[0], fields[1], fields[4]].some((s) => /^[+=@-]/.test(s)))
-    throw new Error("Use plain text for the carrier, line and reference.");
+  const renewal = get("kind") === "renewal";
+  const fields = [
+    "carrier",
+    "line",
+    "kind",
+    "date",
+    "reference",
+    // A renewal carries its full premium, never a premium change.
+    ...(renewal ? ["", "end", "premium", "prior"] : ["amount"]),
+  ].map((name) => (name ? get(name) : ""));
+  if (
+    [fields[0], fields[1], fields[4], fields[8] ?? ""].some((s) =>
+      /^[+=@-]/.test(s),
+    )
+  )
+    throw new Error(
+      "Use plain text for the carrier, line, reference and prior number.",
+    );
   const csv =
-    [pairedHeader, companion(hash, row, fields)].join("\r\n") + "\r\n";
+    [renewal ? pairedTermHeader : pairedHeader, companion(hash, row, fields)].join(
+      "\r\n",
+    ) + "\r\n";
   parseChanges(csv);
   return csv;
 }

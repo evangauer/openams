@@ -17,7 +17,7 @@ _Last reviewed: November 17, 2026._
 - [Carrier file inbox](docs/carrier-files.md) for manual uploads, paired folders and [direct sender uploads](docs/carrier-files.md#receive-direct-deliveries) with receipt and expected delivery checks
 - [Download reconciliation](docs/carrier-files.md#reconcile-an-issuance-download) for new business and renewals, with manager review, holds and resolution history
 - [Download exceptions](docs/carrier-files.md#manage-download-exceptions) with automatic assignment, staff follow-up and an agency queue for overdue work and manager review
-- [Endorsement and cancellation reconciliation](docs/carrier-files.md#reconcile-endorsements-and-cancellations) for structured batches, including signed premium differences, duplicates and reinstatements
+- [Policy changes from carrier files](docs/carrier-files.md#check-and-record-policy-changes): renewals, endorsements and cancellations in structured batches are checked against policies and can be recorded on the policy after a manager's review, with premium differences, duplicates and reinstatements flagged
 - CSV import with a dry run before anything is saved, and full export
 - [Access keys](docs/access-keys.md) for AI assistants and scripts: read-only or read and
   write keys that act as the person who created them, over the Model Context Protocol.

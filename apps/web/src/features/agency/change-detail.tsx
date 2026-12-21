@@ -3,8 +3,9 @@ import { useState } from "react";
 import type { ChangeInput } from "@openams/contracts";
 import type { OpportunityProps } from "./opportunities";
 import { dateLabel, human, money, today } from "./model";
-import { changePath, type Entry } from "./carrier-change-model";
+import { changePath, recordPlan, type Entry } from "./carrier-change-model";
 import { Original } from "./change-source";
+import { ChangeRecord } from "./change-record";
 export type Decision = NonNullable<ChangeInput["decision"]>;
 export type Run = (decision?: Decision) => void;
 const titles = {
@@ -145,8 +146,18 @@ export function ChangeDetail({
   const difference =
     event && event.delta !== null && fact.delta !== null
       ? fact.delta - event.delta
-      : null;
+      : event?.premium != null && fact.premium != null
+        ? fact.premium - event.premium
+        : null;
   const manager = props.session.members.find((m) => m.id === review?.by)?.name;
+  const day = today(props.session.timeZone);
+  const plan = run && !historical ? recordPlan(entry, day) : null;
+  const renewed =
+    event?.termId &&
+    ((props.book.policies || []) as Entry["term"][]).find(
+      (p) => p?.id === event.termId,
+    );
+  const renewal = fact.kind === "renewal";
   const values = [
     ...(row.policyCarrier !== undefined
       ? [["Carrier", fact.carrier, row.policyCarrier || "Not recorded"]]
@@ -154,17 +165,43 @@ export function ChangeDetail({
     ...(row.policyLine !== undefined
       ? [["Line", fact.line, row.policyLine || "Not recorded"]]
       : []),
-    ["Reference", fact.reference, event?.reference],
+    ...(renewal
+      ? [
+          ...(fact.priorNumber
+            ? [["Expiring number", fact.priorNumber, term?.data.number]]
+            : []),
+          ["Renewal number", fact.number, event?.number],
+        ]
+      : [["Reference", fact.reference, event?.reference]]),
     [
-      "Effective date",
+      renewal ? "Term starts" : "Effective date",
       dateLabel(fact.effectiveDate),
       event && dateLabel(event.effectiveDate),
     ],
-    [
-      "Premium change",
-      fact.delta == null ? "Not supplied" : money(fact.delta),
-      event && (event.delta === null ? "Not recorded" : money(event.delta)),
-    ],
+    ...(renewal
+      ? [
+          [
+            "Term ends",
+            fact.expirationDate ? dateLabel(fact.expirationDate) : "Not supplied",
+            event?.expirationDate && dateLabel(event.expirationDate),
+          ],
+          [
+            "Term premium",
+            fact.premium == null ? "Not supplied" : money(fact.premium),
+            event?.premium == null ? undefined : money(event.premium),
+          ],
+          ...(term
+            ? [["Expiring premium", "—", money(term.data.premiumCents)]]
+            : []),
+        ]
+      : [
+          [
+            "Premium change",
+            fact.delta == null ? "Not supplied" : money(fact.delta),
+            event &&
+              (event.delta === null ? "Not recorded" : money(event.delta)),
+          ],
+        ]),
   ];
   return (
     <section
@@ -182,7 +219,15 @@ export function ChangeDetail({
                 className="agency-button"
                 onClick={() => props.open(term)}
               >
-                Open policy
+                {renewal ? "Open expiring policy" : "Open policy"}
+              </button>
+            )}
+            {renewed && (
+              <button
+                className="agency-button"
+                onClick={() => props.open(renewed)}
+              >
+                Open renewal term
               </button>
             )}
             {schedule && (
@@ -279,11 +324,21 @@ export function ChangeDetail({
           <p className="dr-text">{review.note}</p>
         </div>
       )}
+      {plan && run && (
+        <ChangeRecord
+          key={batch.version}
+          entry={entry}
+          plan={plan}
+          saved={props.saved}
+          recheck={() => run()}
+          locked={locked}
+        />
+      )}
       {run && !historical && (
         <DecisionForm
           key={batch.version}
           entry={entry}
-          day={today(props.session.timeZone)}
+          day={day}
           run={run}
           locked={locked}
         />

@@ -7,12 +7,13 @@ import {
   Search,
   RefreshCw,
 } from "lucide-react";
-import { changeHeader } from "@openams/contracts";
+import { termHeader } from "@openams/contracts";
 import type { OpportunityProps } from "./opportunities";
 import { dateLabel, human, money, today, request } from "./model";
 import { useAccountCommand } from "./account-command";
 import { CarrierFiles, saveCarrierFile } from "./carrier-files";
 import {
+  amount,
   attention,
   changeRows,
   changePath,
@@ -107,6 +108,7 @@ function Rows({
           <option value="">All types</option>
           <option value="cancellation">Cancellations</option>
           <option value="endorsement">Endorsements</option>
+          <option value="renewal">Renewals</option>
         </select>
       </div>
       <div className="cc-items">
@@ -132,7 +134,7 @@ function Rows({
                   </small>
                 </span>
                 <span className="cc-outcome">
-                  {fact.delta !== null ? money(fact.delta) : "—"}
+                  {amount(fact) !== null ? money(amount(fact)!) : "—"}
                   <small>
                     {state === "stale"
                       ? "Policy records changed"
@@ -335,10 +337,11 @@ export function CarrierChanges(props: Props) {
       </button>
       <header className="agency-page-header">
         <div>
-          <h1>Endorsements &amp; cancellations</h1>
+          <h1>Policy changes from carrier files</h1>
           <p>
-            Check carrier changes against recorded events. Reviews never change
-            the policy or move money.
+            Check renewals, endorsements and cancellations against the policies.
+            A policy changes only when you review a row and choose to record it.
+            Nothing is sent to the carrier and no money moves.
           </p>
         </div>
         {!locked && (
@@ -348,7 +351,7 @@ export function CarrierChanges(props: Props) {
                 className="agency-button"
                 onClick={() =>
                   saveCarrierFile(
-                    new Blob([changeHeader + "\r\n"], { type: "text/csv" }),
+                    new Blob([termHeader + "\r\n"], { type: "text/csv" }),
                     "template.changes.csv",
                   )
                 }

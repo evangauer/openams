@@ -92,7 +92,7 @@ original or the detailed review. Ordinary issuance and win commands enforce
 current clearance for linked records. Reviewing a download never writes a
 policy or changes the file-level receipt.
 
-[Change reconciliation](carrier-files.md#reconcile-endorsements-and-cancellations)
+[Change reconciliation](carrier-files.md#check-and-record-policy-changes)
 runs one `carrier.reconcile` command per selected file. The server reads
 the stored change file and any paired original within the agency. It compares
 policy terms, cancellations, reinstatements, scheduled endorsements and
@@ -102,6 +102,14 @@ AL3 positions, then saves a manager-only `carrierchanges` revision. The
 ordinary audit entry excludes the file digest, change details and review notes.
 Upload keys cannot run a reconciliation. The source, policy and file-level
 review status are independent of the reconciliation.
+
+A reconciliation never writes a policy. When a row's policy is found and
+nothing is recorded for the change, the server marks the row `recordable`.
+The web app then lets a manager send the ordinary `policy.endorse`,
+`policy.cancel` or `policy.renew` and `policy.issue` commands with the row's
+values, followed by another `carrier.reconcile` that links the row to the
+recorded event. Those commands keep their own validation, audit entries and
+expected commission. A client of the API can do the same.
 
 [Download exceptions](carrier-files.md#manage-download-exceptions) use a
 restricted `carrierwork` record keyed by source kind, review ID and row.
