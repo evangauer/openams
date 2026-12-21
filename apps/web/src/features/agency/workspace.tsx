@@ -4,6 +4,8 @@ import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
 import dynamic from "next/dynamic";
 import { isRenewalClosed } from "@openams/contracts";
+import { exportRows } from "./csv-export";
+import { canViewRenewalReport } from "./renewal-report-model";
 import { marketingPath } from "./renewal-model";
 import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
@@ -183,6 +185,9 @@ const CarrierChanges = dynamic(() =>
 );
 const DownloadReconciliation = dynamic(() =>
   import("./download-reconciliation").then((m) => m.DownloadReconciliation),
+);
+const RenewalReport = dynamic(() =>
+  import("./renewal-report").then((m) => m.RenewalReport),
 );
 const RenewalIntake = dynamic(() =>
   import("./renewal-intake").then((m) => m.RenewalIntake),
@@ -1316,6 +1321,8 @@ export function AgencyWorkspace({
                   ? id => navigate("renewals/intake/mail/" + id) : undefined}
                 openAccount={(id) => navigate(`accounts/${id}`)}
               />
+            ) : view === "reports" && accountId === "renewals" && canViewRenewalReport(session) ? (
+              <RenewalReport book={book} session={session} navigate={navigate} />
             ) : view === "reports" ? (
               <Reports book={book} session={session} navigate={navigate} />
             ) : view === "audit" ? (
@@ -3014,8 +3021,14 @@ function Reports({
       <PageHeader
         eyebrow="YOUR BOOK, IN FOCUS"
         title="Agency reports"
-        description="Calculated from saved agency records. Active status reflects recorded carrier activity; review effective dates when assessing coverage."
-      />
+        description="Calculated from saved agency records. Active status reflects recorded carrier activity and you should review effective dates when assessing coverage."
+      >
+        {canViewRenewalReport(session) && (
+          <button className="agency-button primary" onClick={() => navigate("reports/renewals")}>
+            Renewal operations <ArrowRight size={16} />
+          </button>
+        )}
+      </PageHeader>
       <div className="agency-metrics">
         <button onClick={() => navigate("policies")}>
           <span>Active-term premium</span>
@@ -3258,12 +3271,6 @@ function Settings({
   );
 }
 function downloadCsv(records: AmsRecord[], book: Book) {
-  const escape = (value: unknown) => {
-    let text =
-      typeof value === "object" ? JSON.stringify(value) : String(value ?? "");
-    if (/^[=+@\-\t\r]/.test(text)) text = `'${text}`;
-    return `"${text.replaceAll('"', '""')}"`;
-  };
   const keys = [
     ...new Set(records.flatMap((record) => Object.keys(record.data))),
   ].filter((key) => !["storageKey", "policySnapshots"].includes(key));
@@ -3276,17 +3283,7 @@ function downloadCsv(records: AmsRecord[], book: Book) {
       ...keys.map((key) => dataOf(record)[key]),
     ]),
   ];
-  const url = URL.createObjectURL(
-    new Blob(
-      ["\uFEFF" + rows.map((row) => row.map(escape).join(",")).join("\r\n")],
-      { type: "text/csv;charset=utf-8" },
-    ),
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `agency-${records[0]?.kind || "records"}-${today()}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  exportRows(rows, `agency-${records[0]?.kind || "records"}-${today()}.csv`);
 }
 
 function ProducerReport({

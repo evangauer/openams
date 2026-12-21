@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   guardPlacement,
   guardRenewal,
+  recordRenewalDates,
   marketRenewal,
   requireRenewalReview,
 } from "./renewal-marketing.js";
@@ -49,6 +50,7 @@ import {
   AmsLinkedEndorsementSchema,
   AmsPolicyServiceSchema,
   AmsRenewalMarketingSchema,
+  AmsRenewalCheckInSchema,
   AmsPremiumReviewSchema,
   AmsServiceUpdateSchema,
   AmsCertificatePreparationSchema,
@@ -599,6 +601,8 @@ export class AmsService {
             kind !== "reminders" &&
             // Closed exceptions retain former owners. Routing validates new assignments.
             kind !== "carrierwork" &&
+            // A check-in cannot change the case owner, including former staff.
+            !(kind === "renewals" && command.action === "renewal.checkIn") &&
             // A lost opportunity retains its original producer after reassignment.
             !(
               kind === "opportunities" &&
@@ -859,6 +863,13 @@ export class AmsService {
           AMS_DATA_SCHEMAS[kind] as unknown as z.ZodType<AmsData<K>>,
           value,
         );
+        if (kind === "renewals") {
+          recordRenewalDates(
+            data as AmsData<"renewals">,
+            previous as AmsRecord<"renewals"> | undefined,
+            command.action, now, businessDate,
+          );
+        }
         if (Buffer.byteLength(JSON.stringify(data)) > 128_000)
           throw new AmsError(
             413,
@@ -2530,6 +2541,17 @@ export class AmsService {
           { ...deal.data, followUp: input.followUp },
           deal,
         );
+      } else if (
+        command.action === "renewal.checkIn" && original?.kind === "renewals"
+      ) {
+        const renewal = original as AmsRecord<"renewals">;
+        const answers = parseAms(AmsRenewalCheckInSchema, command.data);
+        if (nonterminalRenewals.has(renewal.data.stage) && answers.spreadsheet !== "unknown")
+          throw new AmsError(422, "renewal_open", "Record spreadsheet use after closing the renewal.");
+        await save("renewals", {
+          ...renewal.data,
+          checkIn: { ...answers, by: actor.userId, at: now },
+        }, renewal);
       } else if (
         command.action === "renewal.review" &&
         (original?.kind === "renewals" || original?.kind === "policies")

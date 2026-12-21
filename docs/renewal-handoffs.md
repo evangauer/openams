@@ -22,3 +22,19 @@ A $1,600 annual premium followed immediately by a $1,920 annual offer with verif
 **Needs review** shows increases and uncertain comparisons. **Handoffs** shows outstanding assignments even below the threshold. Check **Waiting**, **Due now** and **Unassigned** before the end of the day. A changed source revision returns to **Needs review** on refresh. Check the latest source and record it again to reopen the same task. Recording identical evidence again preserves its disposition and adds a receipt to history. Retry an uncertain save with **Retry same save** to avoid adding a second receipt. The case shows the latest 20 events. Earlier revisions and the account audit retain the history.
 
 This workflow uses offers recorded by staff. It does not fetch offers, send messages, submit business or bind coverage.
+
+## Run the renewal operations report
+
+Managers and administrators can open **Reports → Renewal operations**. Refresh to include a teammate’s latest saves. Dates use the agency time zone.
+
+1. Expand **Expiring within 90 days without a renewal case** to check active or scheduled terms, including imported policies. This list covers the entire agency regardless of the case filters. Open the policy and check for a replacement or nonrenewal before starting work.
+2. Filter cases by owner and expiration date, including both endpoints. Each case counts once, even if it covers several policies. Select an owner in the chart to see their open cases. **Unassigned** includes cases whose owner can no longer work renewals.
+3. Choose **Overdue now**, **Waiting** or a measure to see the matching cases. A waiting case can also be overdue. The earliest due date includes placement requirements, market follow-ups and linked download issues. Open a row to review the source and hand off work. **Export CSV** includes every matching case, including rows beyond the first page.
+4. Check **Follow-ups and handoffs** for cases whose explicit renewal follow-up date passed, including dates later moved or closed. This records a missed date, without assuming whether anyone contacted the client. Duplicate tasks count cases with multiple unfinished premium review tasks. Repeated evidence and unrelated tasks do not count.
+5. Median time to first owner starts at case creation. An owner recorded at creation counts as zero. Cases awaiting assignment and older cases with unknown timing are excluded. Earlier missed dates and closure dates may be unavailable.
+
+### Record team feedback
+
+Anyone who can edit a renewal can open **Team check-in** on the case. Record whether a handoff needed a separate message and why the team returned to the previous AMS, if applicable. After closure, record whether the team used a spreadsheet to finish. Answers are visible to teammates with access to the case. Keep reasons brief and leave out private details.
+
+The report uses the latest saved answers for each case and excludes unknown answers from each denominator. Select **Previous system used** to read the reasons. Earlier answers remain in the record history. Saving feedback does not change the owner, follow-up, review task or outcome.

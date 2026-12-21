@@ -1125,8 +1125,24 @@ const premiumReview = z.object({
   }).strict()).min(1).max(20),
 }).strict();
 
+const renewalAnswer = z.enum(["unknown", "yes", "no"]);
+const renewalCheckIn = z.object({
+  sideMessage: renewalAnswer,
+  spreadsheet: renewalAnswer,
+  previousSystem: renewalAnswer,
+  reason: z.string().trim().max(500),
+}).strict();
+export const AmsRenewalCheckInSchema = renewalCheckIn.refine(
+  (input) => (input.previousSystem === "yes") === Boolean(input.reason),
+  "Give a reason only when the previous system was needed.",
+);
 export const AmsRenewalSchema = z
   .object({
+    // Missing times on existing cases are unknown. Null means still unassigned.
+    firstAssignedAt: z.string().datetime().nullable().optional(),
+    firstOverdueDate: AmsDate.optional(),
+    closedAt: z.string().datetime().optional(),
+    checkIn: renewalCheckIn.extend({ by: AmsId, at: z.string().datetime() }).optional(),
     premiumReview: premiumReview.optional(),
     marketing: z.array(renewalPlacement).min(1).max(100).optional(),
     accountId: AmsId,
@@ -2012,6 +2028,7 @@ export const AmsCommandSchema = z
       "renewal.close",
       "renewal.market",
       "renewal.review",
+      "renewal.checkIn",
       "task.followUp",
       "reminder.deliver",
       "reminder.dismiss",

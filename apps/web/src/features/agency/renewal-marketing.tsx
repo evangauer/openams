@@ -20,6 +20,7 @@ import { bindingTask, currentBinding } from "./binding-model";
 import { quotedMarkets } from "./opportunity-model";
 import type { OpportunityProps } from "./opportunities";
 import type { EditIntent } from "./editor";
+import { RenewalCheckIn } from "./renewal-check-in";
 import { PremiumHandoff } from "./premium-handoff";
 import { increaseThreshold } from "./premium-comparison";
 import { RenewalDialog } from "./renewal-dialog";
@@ -873,6 +874,12 @@ function CaseView({
               Open account
             </button>
           </section>
+          <RenewalCheckIn
+            key={record.id + "/" + record.version}
+            current={current}
+            session={session}
+            saved={props.saved}
+          />
         </aside>
       </div>
       {dialog && (

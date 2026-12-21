@@ -229,3 +229,112 @@ test("Agency setting, source revisions, permissions and managed follow-up cannot
     task.version,
   );
 });
+
+test("Renewal reporting dates survive handoffs and late closure, with explicit attributed check-ins", async (t) => {
+  const { send, renewal, receive } = await fixture(t);
+  assert.equal(renewal.data.firstAssignedAt, null);
+  const update = (record, data) => cmd(record, "update", data);
+  for (const field of ["firstAssignedAt", "closedAt", "firstOverdueDate"]) {
+    await send(
+      update(renewal, {
+        [field]:
+          field === "firstOverdueDate" ? "2026-01-01" : renewal.createdAt,
+      }),
+      rep,
+      409,
+    );
+  }
+  const first = saved(
+    await send(cmd(renewal, "renewal.review", receive)),
+    "renewals",
+  );
+  assert.equal(first.data.firstAssignedAt, first.updatedAt);
+  const answers = {
+    sideMessage: "yes",
+    spreadsheet: "unknown",
+    previousSystem: "yes",
+    reason: "Needed the original schedule",
+  };
+  const check = (r, data = answers) => cmd(r, "renewal.checkIn", data);
+  await send(check(first), { role: "viewer" }, 403);
+  await send(check(first), { role: "accountant" }, 403);
+  await send(check(first), { tenant: "another-agency" }, 404);
+  await send(check(first, { ...answers, by: "lead" }), rep, 400);
+  await send(check(first, { ...answers, reason: "   " }), rep, 400);
+  await send(check(first, { ...answers, spreadsheet: "no" }), rep, 422);
+  const request = check(first);
+  const result = await send(request, rep);
+  assert.equal(result.records.length, 1);
+  const r = saved(result, "renewals");
+  assert.deepEqual(r.data.checkIn, { ...answers, by: "rep", at: r.updatedAt });
+  assert.deepEqual(r.data.premiumReview, first.data.premiumReview);
+  assert.equal((await send(request)).replayed, true);
+  await send(check(first), rep, 409);
+  await send(
+    update(r, { checkIn: { ...r.data.checkIn, reason: "Edited" } }),
+    rep,
+    409,
+  );
+  const moved = saved(
+    await send(
+      cmd(r, "renewal.review", {
+        type: "assign",
+        ownerId: "lead",
+        nextAction: "Confirm values",
+        dueDate: "2027-01-01",
+      }),
+      manager,
+    ),
+    "renewals",
+  );
+  assert.equal(moved.data.firstAssignedAt, first.updatedAt);
+  const closed = saved(
+    await send(
+      cmd(moved, "renewal.close", { stage: "lost" }, "Client declined"),
+      manager,
+    ),
+    "renewals",
+  );
+  assert.equal(closed.data.closedAt, closed.updatedAt);
+  const final = saved(
+    await send(check(closed, { ...answers, spreadsheet: "no" }), producer),
+    "renewals",
+  );
+  assert.equal(final.data.checkIn.spreadsheet, "no");
+  assert.equal(final.data.checkIn.by, "member-1");
+  const { checkIn, ...rest } = final.data;
+  const { checkIn: old, ...prior } = closed.data;
+  assert.deepEqual(rest, prior);
+});
+
+test("An explicit renewal follow-up becomes overdue only after the agency day, even after rescheduling", async () => {
+  const { recordRenewalDates } = await import("../dist/renewal-marketing.js");
+  const at = "2026-12-21T02:00:00.000Z";
+  const data = { stage: "review", ownerId: "rep", followUpDate: "2026-12-20" };
+  recordRenewalDates(data, undefined, "create", at, "2026-12-20");
+  assert.equal(data.firstAssignedAt, at);
+  const same = { ...data };
+  recordRenewalDates(same, { data }, "update", at, "2026-12-20");
+  assert.equal(same.firstOverdueDate, undefined);
+  const moved = { ...same, followUpDate: "2026-12-26" };
+  recordRenewalDates(moved, { data: same }, "update", at, "2026-12-21");
+  assert.equal(moved.firstOverdueDate, "2026-12-20");
+  const closed = { ...moved, followUpDate: null, stage: "lost" };
+  recordRenewalDates(
+    closed,
+    { data: moved },
+    "renewal.close",
+    at,
+    "2026-12-27",
+  );
+  assert.equal(closed.firstOverdueDate, "2026-12-20");
+  const legacy = { stage: "review", ownerId: "rep" };
+  recordRenewalDates(
+    legacy,
+    { data: { ...legacy } },
+    "update",
+    at,
+    "2026-12-21",
+  );
+  assert.equal(legacy.firstAssignedAt, undefined);
+});

@@ -57,6 +57,40 @@ function baseline(d: Data) {
   ];
 }
 
+// Run on every save, including policy servicing, marketing, intake and closure.
+// Never infer historical first assignments from the most recent 20 handoffs.
+export function recordRenewalDates(
+  data: Renewal["data"],
+  before: Renewal | undefined,
+  action: string,
+  at: string,
+  day: string,
+) {
+  const prior = before?.data;
+  if (
+    data.firstAssignedAt !== prior?.firstAssignedAt ||
+    data.firstOverdueDate !== prior?.firstOverdueDate ||
+    data.closedAt !== prior?.closedAt ||
+    (action !== "renewal.checkIn" &&
+      digest(data.checkIn ?? null) !== digest(prior?.checkIn ?? null))
+  )
+    conflict(
+      "Renewal dates and team check-ins are managed by the renewal workflow.",
+    );
+  if (!prior) data.firstAssignedAt = data.ownerId ? at : null;
+  else if (prior.firstAssignedAt === null && data.ownerId)
+    data.firstAssignedAt = at;
+  if (prior && !isRenewalClosed(prior.stage) && !before?.archivedAt) {
+    if (
+      !prior.firstOverdueDate &&
+      prior.followUpDate &&
+      prior.followUpDate < day
+    )
+      data.firstOverdueDate = prior.followUpDate;
+    if (isRenewalClosed(data.stage)) data.closedAt = at;
+  }
+}
+
 // These links and the two shared requirements have one writer. Ordinary edits,
 // including application preparation, may still add market-specific items.
 export function guardRenewal(
