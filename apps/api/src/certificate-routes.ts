@@ -1,3 +1,4 @@
+import { requestReference } from "./request-reference.js";
 import express, {
   type Router,
   type Request,
@@ -161,6 +162,7 @@ export function mountCertificateRoutes(
   );
   router.post(
     "/ams/certificates/:id/prepare",
+    requestReference("certificate_prepare"),
     handle(async (req, res, actor) => {
       if (!amsCanWrite(actor.role, "certificates"))
         throw new AmsError(

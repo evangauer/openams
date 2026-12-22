@@ -174,8 +174,11 @@ export class AgencyRequestError extends Error {
     public status: number,
     public code: string,
     message: string,
+    reference?: string | null,
   ) {
-    super(message);
+    super(reference && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(reference)
+      ? `${message} Request reference ${reference.slice(0, 13)}.`
+      : message);
   }
 }
 /**
@@ -288,6 +291,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
         STATUS_MESSAGES[response.status] ||
         value.error ||
         "The request failed.",
+      response.headers.get("x-request-id"),
     );
   }
   return value as T;

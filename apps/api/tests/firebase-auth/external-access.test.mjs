@@ -187,6 +187,7 @@ test("an agency that isn't active records invitations but sends no email", async
     201,
   );
   assert.equal(result.emailed, false);
+  assert.equal(result.mailStatus, "manual");
   assert.equal(result.invitation.status, "pending");
   assert.equal(sentMail.length, 0);
 });
@@ -318,7 +319,8 @@ test("certificate and mailbox routes honor agency access before work starts", as
   }
 });
 
-test("an active agency's invitation is emailed, and a failed send is reported as not sent", async () => {
+test("an active agency's invitation is emailed, and a failed send is reported as not sent", async (t) => {
+  const log = t.mock.method(console, "warn", () => {});
   const accessPath = `/internal/access/v1/agencies/${people.avery.tenantId}`;
   const before = await json(await call(accessPath, { bearer: "controller" }), 200);
   await json(await setAccess(people.avery.tenantId, { state: "active", message: null }), 200);
@@ -327,6 +329,7 @@ test("an active agency's invitation is emailed, and a failed send is reported as
     201,
   );
   assert.equal(emailed.emailed, true);
+  assert.equal(emailed.mailStatus, "submitted");
   assert.equal(sentMail.length, 1);
   assert.equal(sentMail[0].to, "morgan.member@harbor-test.example");
   assert.equal(sentMail[0].agencyName, "Harbor Test Agency");
@@ -343,6 +346,11 @@ test("an active agency's invitation is emailed, and a failed send is reported as
   );
   mailFails = false;
   assert.equal(failed.emailed, false);
+  assert.equal(failed.mailStatus, "failed");
+  const warnings = log.mock.calls.map(call => call.arguments[0]).filter(line => line.includes("invitation_mail_failed"));
+  assert.equal(warnings.length, 1);
+  assert.equal(JSON.parse(warnings[0]).status, 201);
+  assert.doesNotMatch(warnings[0], /quinn|viewer|@|token|harbor|address/i);
   assert.match(failed.token, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(failed.invitation.status, "pending");
   assert.equal(sentMail.length, 1);

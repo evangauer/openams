@@ -88,6 +88,7 @@ export async function identityRequest<T>(
       response.status,
       value.error || "request_failed",
       value.message || "The request failed.",
+      response.headers.get("x-request-id"),
     );
   return value as T;
 }

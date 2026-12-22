@@ -101,6 +101,19 @@ for (const [code, expected] of [
   await refusal(() => identityRequest("invitations"));
   assert.deepEqual(events, expected, `identity 401 ${code}`);
 }
+// Only a reference issued in the expected format is shown alongside a refusal.
+for (const reference of ["6c42d765-632e-4b89-aaab-c7e4d43c9205", "bad-header"]) {
+  globalThis.fetch = async () => Response.json({ error: "invalid_request", message: "Check the input." }, {
+    status: 400, headers: { "x-request-id": reference },
+  });
+  for (const run of [() => request("commands"), () => identityRequest("invitations", {})]) {
+    const failure = await refusal(run);
+    assert.equal(failure.code, "invalid_request");
+    assert.equal(failure.message, reference === "bad-header" ? "Check the input." : "Check the input. Request reference 6c42d765-632e.");
+  }
+}
+globalThis.fetch = async () => Response.json(answer.body, { status: answer.status });
+
 // --- Coming back: only the same person in the same agency resumes this tab, and the
 // check itself never announces the session ending again.
 const me = { userId: "u1", tenantId: "t1" };
@@ -158,7 +171,7 @@ const api = createServer((incoming, response) => {
       response.end(JSON.stringify(check.body));
       return;
     }
-    response.writeHead(200, { "content-type": "application/json" });
+    response.writeHead(200, { "content-type": "application/json", "x-request-id": "6c42d765-632e-4b89-aaab-c7e4d43c9205" });
     response.end(JSON.stringify({ uploaded: true }));
   });
 });
@@ -205,6 +218,7 @@ paths.length = 0;
 check = { status: 200, body: { ok: true } };
 response = await upload();
 assert.equal(response.status, 200);
+assert.equal(response.headers.get("x-request-id"), "6c42d765-632e-4b89-aaab-c7e4d43c9205");
 assert.deepEqual(paths, ["/ams/upload-check", "/ams/accounts/acc_1/documents"]);
 
 api.close();

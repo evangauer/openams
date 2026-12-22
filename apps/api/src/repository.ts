@@ -14,6 +14,7 @@ export class AmsError extends Error {
     public status: number,
     public code: string,
     message: string,
+    public field?: string,
   ) {
     super(message);
   }

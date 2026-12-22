@@ -54,6 +54,8 @@ async function proxy(
       signal: AbortSignal.timeout(20_000),
     });
     const output = new Headers(noStore);
+    const reference = upstream.headers.get("x-request-id");
+    if (reference) output.set("x-request-id", reference);
     const type = upstream.headers.get("content-type");
     if (type) output.set("content-type", type);
     const response = new NextResponse(upstream.body, { status: upstream.status, headers: output });

@@ -39,6 +39,13 @@ const initials = (name: string) =>
     .slice(0, 2)
     .toUpperCase();
 
+type IssuedInvitation = {
+  invitation: IdentityInvitation;
+  emailed?: boolean;
+  mailStatus?: "submitted" | "manual" | "failed";
+  token?: string;
+};
+
 export function TeamManagement({
   session,
   changed,
@@ -91,7 +98,7 @@ export function TeamManagement({
   }
   /** What to say after an invitation is created or resent, and the link if none was emailed. */
   function issued(
-    result: { invitation: IdentityInvitation; emailed?: boolean; token?: string },
+    result: IssuedInvitation,
     verb: "created" | "resent",
   ) {
     const address = result.invitation.email;
@@ -108,7 +115,10 @@ export function TeamManagement({
         link: invitationLink(window.location.origin, result.invitation.id, result.token),
       });
     }
-    return `No email was sent to ${address}. Use “Copy invitation” and send it to them yourself.`;
+    const reason = result.mailStatus === "failed"
+      ? `Email to ${address} failed. The invitation is still valid.`
+      : `No email was sent to ${address}.`;
+    return `${reason} Use “Copy invitation” and send it to them yourself.`;
   }
   async function copy() {
     if (!fresh) return;
@@ -135,11 +145,7 @@ export function TeamManagement({
             event.preventDefault();
             const address = email.trim().toLowerCase();
             void run(async () => {
-              const result = await identityRequest<{
-                invitation: IdentityInvitation;
-                emailed?: boolean;
-                token?: string;
-              }>("invitations", { email: address, role });
+              const result = await identityRequest<IssuedInvitation>("invitations", { email: address, role });
               setEmail("");
               return issued(result, "created");
             });
@@ -228,11 +234,7 @@ export function TeamManagement({
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
-                        const result = await identityRequest<{
-                          invitation: IdentityInvitation;
-                          emailed?: boolean;
-                          token?: string;
-                        }>(`invitations/${invite.id}/resend`, {});
+                        const result = await identityRequest<IssuedInvitation>(`invitations/${invite.id}/resend`, {});
                         return issued(result, "resent");
                       })
                     }
