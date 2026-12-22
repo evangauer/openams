@@ -48,10 +48,10 @@ type IssuedInvitation = {
 
 export function TeamManagement({
   session,
-  changed,
+  onMembersChanged,
 }: {
   session: Pick<AgencySession, "actor" | "members" | "workspaceName">;
-  changed?: () => void;
+  onMembersChanged?: () => void;
 }) {
   const actorRole = session.actor.role;
   const manager = actorRole === "admin" || actorRole === "manager";
@@ -81,7 +81,7 @@ export function TeamManagement({
   useEffect(() => {
     load().catch((failure: Error) => setError(failure.message));
   }, [load]);
-  async function run(action: () => Promise<string | void>) {
+  async function run(kind: "invitation" | "member", action: () => Promise<string | void>) {
     setBusy(true);
     setError("");
     setNotice("");
@@ -89,7 +89,9 @@ export function TeamManagement({
       const done = await action();
       if (done) setNotice(done);
       await load();
-      changed?.();
+      // Invitations are already refreshed by load(). Reloading the whole book
+      // would unmount this form and discard the only copy of a manual link.
+      if (kind === "member") onMembersChanged?.();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The request failed.");
     } finally {
@@ -144,9 +146,9 @@ export function TeamManagement({
           onSubmit={(event) => {
             event.preventDefault();
             const address = email.trim().toLowerCase();
-            void run(async () => {
+            void run("invitation", async () => {
               const result = await identityRequest<IssuedInvitation>("invitations", { email: address, role });
-              setEmail("");
+              setEmail(current => current === email ? "" : current);
               return issued(result, "created");
             });
           }}
@@ -233,7 +235,7 @@ export function TeamManagement({
                     className="agency-button quiet"
                     disabled={busy}
                     onClick={() =>
-                      void run(async () => {
+                      void run("invitation", async () => {
                         const result = await identityRequest<IssuedInvitation>(`invitations/${invite.id}/resend`, {});
                         return issued(result, "resent");
                       })
@@ -248,7 +250,7 @@ export function TeamManagement({
                     className="agency-button quiet"
                     disabled={busy}
                     onClick={() =>
-                      void run(async () => {
+                      void run("invitation", async () => {
                         await identityRequest(`invitations/${invite.id}/revoke`, {});
                         if (fresh?.invite.id === invite.id) setFresh(null);
                         return `The invitation for ${invite.email} was revoked.`;
@@ -293,7 +295,7 @@ export function TeamManagement({
                     value={member.role}
                     disabled={busy || !member.active}
                     onChange={(event) =>
-                      void run(async () => {
+                      void run("member", async () => {
                         await identityRequest(`members/${member.id}/role`, {
                           role: event.target.value,
                         });
@@ -314,7 +316,7 @@ export function TeamManagement({
                     className="agency-button quiet"
                     disabled={busy}
                     onClick={() =>
-                      void run(async () => {
+                      void run("member", async () => {
                         const result = await identityRequest<{
                           sessionsRevoked?: boolean;
                         }>(
@@ -338,7 +340,7 @@ export function TeamManagement({
                       disabled={busy}
                       onClick={() => {
                         if (!window.confirm(`Reset ${member.name}'s authenticator? They'll be signed out and set up a new one at their next sign-in.`)) return;
-                        void run(async () => {
+                        void run("member", async () => {
                           const result = await identityRequest<{ sessionsRevoked?: boolean }>(`members/${member.id}/reset-mfa`, {});
                           return result.sessionsRevoked
                             ? `${member.name}'s authenticator was reset and their sessions were signed out. They'll set up a new one at their next sign-in.`
@@ -461,7 +463,7 @@ export function TeamPage({
         <section className="agency-panel agency-team-panel">
           <h2>{manager && hosted ? "Invite and manage" : "Your team"}</h2>
           {hosted ? (
-            <TeamManagement session={session} changed={refresh} />
+            <TeamManagement session={session} onMembersChanged={refresh} />
           ) : local ? (
             <LocalTeam session={session} signIn={signIn} />
           ) : (
