@@ -5,12 +5,27 @@ Administrators and managers can use **Settings → Migration reconciliation** or
 ## Compare what was saved
 
 1. Keep the source name and the mapped files from [CSV preparation](../skills/migrate-book/SKILL.md). Check source counts and base premium against independent totals from the previous system. A file that omitted a client cannot prove the client was migrated.
-2. Import reviewed batches through **Settings → Import agency records**. After a save, check **Saved record comparison**. This also appears when a valid batch is entirely made up of existing records. It uses the chosen column mapping. A retry preserves existing data, so a matched ID can still have changed fields.
-3. For a full comparison, choose the same import source and select the complete files for each type together. Use `accounts.csv`, `policies.csv`, `contacts.csv`, `exposures.csv`, `notes.csv` and `tasks.csv` with template headers. Numbered files like `accounts.batch-001.csv` also work. Avoid selecting both the full file and its batches. The comparison accepts up to 50,000 rows and 50 MB combined. The workspace stops loading above 10,000 records per type. Import batch limits still apply separately.
+2. Import each file through **Settings → Import agency records**, as described in [bring in a whole file](#bring-in-a-whole-file). When the import finishes, check **Saved record comparison**. This also appears when every row of a file is already present. It uses the chosen column mapping. A retry preserves existing data, so a matched ID can still have changed fields. Rows you left out appear as missing. A row that repeats another, or that could not be read, is not in the comparison.
+3. For a full comparison, choose the same import source and select the complete files for each type together. Use `accounts.csv`, `policies.csv`, `contacts.csv`, `exposures.csv`, `notes.csv` and `tasks.csv` with template headers. Numbered files like `accounts.batch-001.csv` also work. Avoid selecting both the full file and its batches. The comparison accepts up to 50,000 rows and 50 MB combined. The workspace stops loading above 10,000 records per type.
 4. Review missing rows, differences, ambiguous identities and records outside the files. A different policy term may appear as a missing row and a saved term outside the files. The report compares only the selected types. Archived accounts are flagged. Other archived records are absent from the working book. Resolve these through record history before retrying.
 5. **Open record** shows the saved item. Check the original and the row number before editing. **Export CSV** includes the entire selection, including rows beyond the first page. Keep the export with agency records. It includes identifiers, file names, differences and premiums in cents. It omits note bodies, attachment storage paths and source contact fields.
 
 The source name is case-insensitive. Account and related record IDs are case-sensitive. A term uses the account, carrier, policy number and effective date. The comparison checks record links and mapped fields, including the import defaults for omitted columns. All policy terms and documents on the selected source’s accounts count toward the corresponding saved totals, including later additions. Review individual differences even when the premium difference is zero. Premium excludes taxes and fees.
+
+## Bring in a whole file
+
+Choose the full list for each record type, up to 50,000 rows and 50 MB. Your browser reads it, and nothing is saved before you choose **Import**.
+
+- **Dates and amounts** can stay as the previous system wrote them. When dates look like `3/4/2026`, choose whether the month or the day comes first. The screen shows one of the file's own dates in words. Dollar signs, thousands separators, a percent sign on the commission rate and a midnight after a date are read. Two-digit years are refused.
+- **Commission rates** that are all below 1 are read as fractions, so `0.15` is 15%. The screen shows one of the file's own rates and lets you choose percentages instead.
+- **Rows that need attention** are grouped by reason with their row numbers, counting the header as row 1. One bad row never stops the check of the others. **Download these rows** gives you those rows with your own columns and what to fix in each. Correct that file and import it like any other.
+- **Leaving rows out** is your choice. Until you tick it, nothing can be imported while a row has a problem.
+- **The import** is sent in parts of up to 250 rows and saved in sets of up to 50. If one row of a set is refused, the others are saved and that row is listed. If the server is busy or an answer is lost, the same part is sent again and saved rows are kept.
+- **Stop** ends the import after the current part. **Continue import** finishes it. If the page is closed on the way, choose the same file and source name again. Rows already saved are reported as present.
+
+Each record has its own history entry with its row number in the file.
+
+The automated fictional rehearsal loads 1,200 clients and 5,000 terms from two files written the way an older system writes them. It leaves out seven unusable rows, loses answers, stops and continues, corrects the rows left out and accepts the terms. Run it from a built checkout with `node --import tsx --test scripts/first-load.test.mjs`. It also runs during `npm run check`.
 
 ## Check ownership and files
 
@@ -22,9 +37,9 @@ The source name is case-insensitive. Account and related record IDs are case-sen
 
 ## Accept imported terms
 
-Imported terms are drafts. A manager or administrator can record issuance for many of them at once from a full comparison, instead of opening each policy.
+Imported terms are drafts. A manager or administrator can record issuance for many of them at once from a comparison, instead of opening each policy.
 
-1. Choose the import source and select the complete files, as above. **Accept imported terms** counts the draft terms that agree with their source rows in every mapped field and raise no other check, with their base premium.
+1. Finish the import of the policy file, or choose the import source here and select the complete files, as above. To come back to a file with its own column names, choose it again in **Import agency records** and validate it. **Accept imported terms** counts the draft terms that agree with their source rows in every mapped field and raise no other check, with their base premium.
 2. Compare that count and premium with the previous system's own totals. The comparison proves the terms match the files. It cannot prove the files were complete, or that the previous system showed each term as issued. Leave out of the files, or accept by hand, any term that was quoted or never issued.
 3. Choose **Review and accept**, enter a note saying how you confirmed the terms, and confirm. The note is saved in each policy's history.
 

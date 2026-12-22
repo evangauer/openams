@@ -594,17 +594,21 @@ export class FirestoreAmsRepository implements AmsRepository {
         );
     else queries.push(collection);
     const found = new Map<string, string>();
-    for (const query of queries) {
-      let after: string | null = null;
-      for (;;) {
-        let page: Query = query.orderBy(FieldPath.documentId()).select("value");
-        if (after !== null) page = page.startAfter(after);
-        const { docs } = await page.limit(LIST_BATCH_SIZE).get();
-        for (const doc of docs) found.set(doc.id, String(doc.get("value")));
-        if (docs.length < LIST_BATCH_SIZE) break;
-        after = docs.at(-1)!.id;
-      }
-    }
+    await Promise.all(
+      queries.map(async (query) => {
+        let after: string | null = null;
+        for (;;) {
+          let page: Query = query
+            .orderBy(FieldPath.documentId())
+            .select("value");
+          if (after !== null) page = page.startAfter(after);
+          const { docs } = await page.limit(LIST_BATCH_SIZE).get();
+          for (const doc of docs) found.set(doc.id, String(doc.get("value")));
+          if (docs.length < LIST_BATCH_SIZE) break;
+          after = docs.at(-1)!.id;
+        }
+      }),
+    );
     return [...found.values()];
   }
   /**
@@ -773,13 +777,20 @@ class BufferedAttempt {
     private refs: Refs,
     private recordRef: (kind: AmsKind, id: string) => DocumentReference,
   ) {}
-  private async read(ref: DocumentReference): Promise<DocumentSnapshot> {
-    return this.tx.get(ref);
+  /** What this attempt has read. Nobody else can change it before the commit. */
+  private reads = new Map<string, Promise<DocumentSnapshot>>();
+  private read(ref: DocumentReference): Promise<DocumentSnapshot> {
+    let read = this.reads.get(ref.path);
+    if (!read) this.reads.set(ref.path, (read = this.tx.get(ref)));
+    return read;
   }
   private async epoch(id: string) {
     const buffered = this.epochs.get(id);
     if (buffered !== undefined) return buffered;
     let stored = this.storedEpochs.get(id);
+    // An account that begins in this transaction has nothing stored yet.
+    if (this.revisions.has(revisionKey({ kind: "accounts", id, revision: 1 })))
+      stored = 0;
     if (stored === undefined) {
       const doc = await this.read(this.refs.epoch(id));
       stored = Number(doc.exists ? doc.get("epoch") : 0);

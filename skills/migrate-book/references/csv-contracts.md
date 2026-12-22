@@ -17,8 +17,8 @@ are made up.
 | Order | `accounts` → `policies` → `contacts`, `exposures`, `notes`, `tasks` |
 | Header row | Required, first row. Names are matched after lowercasing. |
 | Columns | Any order. Optional columns may be left out. An unknown or repeated column refuses the whole file. |
-| Rows | 1 to 250 data rows per web upload (`npm run check:import` checks larger files offline—seconds for a few thousand rows, schema ceiling 50,000—and splits into ≤ 250-row batches). Blank lines are skipped. |
-| Size | At most 200,000 UTF-8 bytes per web upload file, and under the 300 KiB JSON request limit (`check:import` budgets both when splitting) |
+| Rows | 1 to 50,000 data rows per file, on the web and in `npm run check:import`. Blank lines are skipped. |
+| Size | At most 50 MB per file |
 | Row width | Every row has exactly as many fields as the header |
 | Quoting | Quote a cell that contains a comma, a double quote or a line break. Write a double quote inside a quoted cell as `""`. A quote in the middle of an unquoted cell is an error. |
 | Whitespace | Leading and trailing spaces are trimmed from every cell |

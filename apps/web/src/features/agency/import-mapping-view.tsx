@@ -1,7 +1,8 @@
 // The column-matching step and the reconciliation panel of the Import agency records
 // dialog. Both are controlled and render only what they are given; reading files and
 // calling the API stay in import-dialog.tsx.
-import { useId } from "react";
+import { useId, useState } from "react";
+import { ArrowDownToLine } from "lucide-react";
 import { importHeaders, type ImportKind } from "./import-csv";
 import {
   IGNORE_COLUMN,
@@ -106,7 +107,8 @@ export function ImportColumnMapping({
         {check.ready ? (
           <p>
             <strong>Ready to validate.</strong> {check.mapped} mapped, {check.ignored} ignored,{" "}
-            {table.rows.length} {table.rows.length === 1 ? "row" : "rows"} read locally.
+            {table.rows.length.toLocaleString()}{" "}
+            {table.rows.length === 1 ? "row" : "rows"} read locally.
           </p>
         ) : (
           <>
@@ -131,6 +133,115 @@ export function ImportColumnMapping({
   );
 }
 
+/** How the file writes something that could be read two ways, with one of its own values. */
+export function ImportReading<T extends string>({
+  label,
+  value,
+  options,
+  note,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: Record<T, string>;
+  note: string;
+  onChange: (value: T) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="import-reading">
+      <label className="agency-field">
+        <span>{label}</span>
+        <select
+          value={value}
+          aria-describedby={id}
+          onChange={(event) => onChange(event.target.value as T)}
+        >
+          {(Object.keys(options) as T[]).map((option) => (
+            <option key={option} value={option}>
+              {options[option]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p id={id}>{note}</p>
+    </div>
+  );
+}
+
+const SHOWN_GROUPS = 8;
+const SHOWN_ROWS = 6;
+/** What needs attention, once per reason, with the rows it affects. */
+export function ImportProblems({
+  problems,
+  download,
+  leaveOut,
+  others,
+  onLeaveOut,
+}: {
+  problems: { line: number; message: string }[];
+  download: () => void;
+  /** Whether these rows are left out, or null when that isn't a choice now. */
+  leaveOut: boolean | null;
+  /** Rows that can be imported without them. */
+  others: number;
+  onLeaveOut: (leave: boolean) => void;
+}) {
+  const [all, showAll] = useState(false);
+  const groups = new Map<string, number[]>();
+  for (const { line, message } of problems) {
+    const reason = message.replace(/\brow \d+\b/, "an earlier row");
+    groups.set(reason, [...(groups.get(reason) ?? []), line]);
+  }
+  const reasons = [...groups].sort((a, b) => b[1].length - a[1].length);
+  const rows = (count: number) =>
+    `${count.toLocaleString("en-US")} ${count === 1 ? "row" : "rows"}`;
+  return (
+    <section className="import-problems" aria-label="Rows that need attention">
+      <h3>
+        {rows(problems.length)} {problems.length === 1 ? "needs" : "need"} attention
+      </h3>
+      <ul>
+        {reasons.slice(0, all ? undefined : SHOWN_GROUPS).map(([reason, lines]) => (
+          <li key={reason}>
+            <strong>{rows(lines.length)}</strong>
+            <span>
+              {reason}
+              <small>
+                Row {lines.slice(0, SHOWN_ROWS).map((n) => n.toLocaleString("en-US")).join(", ")}
+                {lines.length > SHOWN_ROWS &&
+                  ` and ${(lines.length - SHOWN_ROWS).toLocaleString("en-US")} more`}
+              </small>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {reasons.length > SHOWN_GROUPS && !all && (
+        <button type="button" className="agency-button" onClick={() => showAll(true)}>
+          Show {reasons.length - SHOWN_GROUPS} more
+        </button>
+      )}
+      <div>
+        <button type="button" className="agency-button" onClick={download}>
+          <ArrowDownToLine size={15} /> Download these rows
+        </button>
+        <p>Each row comes with what to fix. Correct the file and import it afterwards.</p>
+      </div>
+      {leaveOut !== null && (
+        <label className="import-leave">
+          <input
+            type="checkbox"
+            checked={leaveOut}
+            onChange={(event) => onLeaveOut(event.target.checked)}
+          />
+          Leave {problems.length === 1 ? "this row" : "these rows"} out and import the
+          other {others.toLocaleString("en-US")}
+        </label>
+      )}
+    </section>
+  );
+}
+
 export function ImportReconciliationSummary({
   kind,
   reconciliation,
@@ -145,19 +256,19 @@ export function ImportReconciliationSummary({
       <dl className="import-recon-counts">
         <div>
           <dt>Source rows</dt>
-          <dd>{r.sourceRows}</dd>
+          <dd>{r.sourceRows.toLocaleString()}</dd>
         </div>
         <div>
           <dt>Ready</dt>
-          <dd>{r.ready}</dd>
+          <dd>{r.ready.toLocaleString()}</dd>
         </div>
         <div>
           <dt>Already present</dt>
-          <dd>{r.existing}</dd>
+          <dd>{r.existing.toLocaleString()}</dd>
         </div>
         <div>
           <dt>Errors</dt>
-          <dd>{r.errors}</dd>
+          <dd>{r.errors.toLocaleString()}</dd>
         </div>
       </dl>
       {p && (
@@ -180,6 +291,12 @@ export function ImportReconciliationSummary({
               <th scope="row">In rows with errors</th>
               <td>{money(p.errors)}</td>
             </tr>
+            {p.unread > 0 && (
+              <tr>
+                <th scope="row">Rows whose premium cannot be read</th>
+                <td>{p.unread.toLocaleString()}</td>
+              </tr>
+            )}
             {p.unaccounted !== 0 && (
               <tr>
                 <th scope="row">Not reported by the dry run</th>
@@ -192,8 +309,8 @@ export function ImportReconciliationSummary({
       {r.balanced ? (
         <p className="import-recon-state" role="status">
           {kind === "policies" && p
-            ? `Balanced: ${r.sourceRows} source rows and ${money(p.source)} premium are fully accounted for.`
-            : `Balanced: all ${r.sourceRows} source rows are accounted for.`}
+            ? `Balanced: ${r.sourceRows.toLocaleString()} source rows and ${money(p.source)} premium are fully accounted for.`
+            : `Balanced: all ${r.sourceRows.toLocaleString()} source rows are accounted for.`}
         </p>
       ) : (
         <p className="import-recon-state" role="alert">

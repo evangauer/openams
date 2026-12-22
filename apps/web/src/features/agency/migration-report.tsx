@@ -42,6 +42,7 @@ const filters = {
   "All rows": () => true,
 };
 type Filter = keyof typeof filters;
+const number = (n: number) => n.toLocaleString("en-US");
 type Props = { book: Book; session: AgencySession };
 
 export function MigrationResults({
@@ -51,12 +52,15 @@ export function MigrationResults({
   session,
   openRecord,
   saved,
+  working,
 }: Props & {
   source: string;
   files: MigrationFile[];
   openRecord?: (record: AmsRecord) => void;
   /** Called with changed records. Without it, terms cannot be accepted here. */
   saved?: (records: AmsRecord[]) => void;
+  /** Whether terms are being accepted right now. */
+  working?: (busy: boolean) => void;
 }) {
   const scope = openRecord ? "source" : "batch";
   const report = useMemo(
@@ -79,7 +83,7 @@ export function MigrationResults({
       <div className="rr-box">
         <div className="rr-tools">
           <h2>Saved record comparison</h2>
-          <strong role="status">{review} to review</strong>
+          <strong role="status">{number(review)} to review</strong>
         </div>
         <div className="agency-table-scroll">
           <table data-narrow="columns">
@@ -96,10 +100,10 @@ export function MigrationResults({
               {totals.map((t) => (
                 <tr key={t.kind}>
                   <td>{labels[t.kind]}</td>
-                  <td>{t.source}</td>
-                  <td>{t.saved}</td>
-                  <td>{t.matched}</td>
-                  {openRecord && <td>{t.outside}</td>}
+                  <td>{number(t.source)}</td>
+                  <td>{number(t.saved)}</td>
+                  <td>{number(t.matched)}</td>
+                  {openRecord && <td>{number(t.outside)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -125,10 +129,12 @@ export function MigrationResults({
         still need review.{" "}
         {openRecord
           ? "Outside files includes later additions under these accounts."
-          : "This check covers the selected batch only."}{" "}
+          : "This check covers this file only."}{" "}
         {premium && "Premium excludes taxes and fees."}
       </p>
-      {saved && <MigrationAccept source={source} rows={rows} saved={saved} />}
+      {saved && (
+        <MigrationAccept source={source} rows={rows} saved={saved} working={working} />
+      )}
       <section className="rr-box rr-cases">
         <div className="rr-tools">
           <select
@@ -156,7 +162,7 @@ export function MigrationResults({
           >
             {(Object.keys(filters) as Filter[]).map((k) => (
               <option key={k} value={k}>
-                {k} ({selected.filter(filters[k]).length})
+                {k} ({number(selected.filter(filters[k]).length)})
               </option>
             ))}
           </select>

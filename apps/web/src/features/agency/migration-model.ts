@@ -53,7 +53,8 @@ const term = (
 ) => JSON.stringify([account, lower(carrier), lower(number), date]);
 const docKey = (account: unknown, name: unknown, policy: string) =>
   JSON.stringify([account, name, policy]);
-function sourceKey(kind: MigrationKind, d: Fields) {
+/** What makes two source rows the same record. */
+export function sourceKey(kind: MigrationKind, d: Fields) {
   if (kind === "policies")
     return term(d.accountExternalId, d.carrier, d.number, d.effectiveDate);
   if (kind === "owners") return String(d.accountExternalId);
@@ -211,7 +212,7 @@ export function reconcileMigration(
     const input = batches.flatMap((f) =>
       f.rows.map((raw, i) => ({
         raw,
-        line: i + 2,
+        line: f.lines?.[i] ?? i + 2,
         file: f.name,
         key: sourceKey(kind, raw),
       })),

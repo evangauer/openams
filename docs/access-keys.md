@@ -47,6 +47,10 @@ record type and the rows. `apply_import` takes the same three things and that
 fingerprint, checks the rows again, and refuses if they differ from what was validated or
 if any row has an error.
 
+A row that is refused while it is being saved is reported with its reason, and the rest
+of the batch is still imported. If the result says `stopped`, some rows have no sure
+answer yet. Send the same call again: rows already saved are kept.
+
 That is a check that the rows did not change. It is not a check that a person approved.
 A program holding a write key can call `validate_import` and `apply_import` one after the
 other with nobody looking. The review between the two calls is a procedure, and it is

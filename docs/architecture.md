@@ -35,7 +35,7 @@ the browser validates the same way on the server.
   storage, team membership and the agency calendar are injected, so self-hosted,
   Cloud and local evaluation differ only in the dependencies they pass.
 - **`import.ts`**, **`correspondence.ts`**, **`task-follow-up.ts`**: CSV migration with a
-  dry run, filing original emails with attachments, and durable reminders.
+  dry run, saved in sets of up to 50 rows, filing original emails with attachments, and durable reminders.
 - **`mailboxes.ts`**, **`mailbox-providers.ts`**, **`mailbox-store.ts`**: optional
   read-only Gmail and Microsoft 365 ingestion, durable sync checkpoints and a
   staff-reviewed queue. Encrypted grants and unfiled originals are separate from

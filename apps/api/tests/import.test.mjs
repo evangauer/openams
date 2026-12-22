@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { openRepository } from "./support/backend.mjs";
 import { AmsService } from "../dist/service.js";
 import { planImport, applyImport } from "../dist/import.js";
+import { AmsError } from "../dist/repository.js";
 import { AmsListSchema } from "@openams/contracts";
 const actor = {
   tenantId: "fixture-agency",
@@ -208,13 +209,17 @@ for (const adapter of ["sqlite"])
       ];
       let calls = 0;
       const interrupted = {
-        createImportedRecord: async (...args) => {
-          if (++calls === 2) throw new Error("Simulated process interruption");
-          return service.createImportedRecord(...args);
+        // The first row is saved. Nobody hears back about the second.
+        saveImport: async (as, set) => {
+          if (++calls === 1)
+            throw new AmsError(409, "fixture_refusal", "Refused together");
+          if (calls === 3) throw new Error("Simulated process interruption");
+          return service.saveImport(as, set);
         },
       };
       const first = await apply(kind, rows, interrupted);
       assert.equal(first.complete, false);
+      assert.equal(first.stopped, true);
       assert.equal(first.created, 1);
       assert.equal(first.errors, 1);
       const resumed = await apply(kind, rows);
@@ -282,13 +287,24 @@ for (const adapter of ["sqlite"])
         (e) => e.code === "reviewed_import_required",
       );
       await assert.rejects(
-        service.createImportedRecord({ ...actor, role: "member" }, injected),
+        service.saveImport({ ...actor, role: "member" }, [injected]),
         (e) => e.code === "manager_required",
       );
       await assert.rejects(
-        service.createImportedRecord(actor, injected),
+        service.saveImport(actor, [injected]),
         (e) => e.code === "duplicate_record",
       );
+      for (const rows of [
+        [],
+        [{ ...injected, action: "update" }],
+        [{ ...injected, data: { ...record.data, importOrigin: null } }],
+        [{ ...injected, kind: "invoices" }],
+        Array.from({ length: 51 }, () => ({ ...injected, id: randomUUID() })),
+      ])
+        await assert.rejects(
+          service.saveImport(actor, rows),
+          (e) => e.code === "invalid_import",
+        );
       if (kind === "contacts") {
         await assert.rejects(
           service.execute(actor, {
@@ -537,4 +553,205 @@ test("an imported book is owned from its file and accepted in reviewed sets of u
     })
   ).records[0];
   await assert.rejects(accept([bare]), (e) => e.code === "evidence_required");
+});
+
+test("a large file is saved in sets, keeps its own row numbers and loses only the rows at fault", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const service = new AmsService({ repository, members: async () => [] });
+  const source = "Legacy fixture";
+  const accounts = {
+    source,
+    kind: "accounts",
+    rows: Array.from({ length: 120 }, (_, i) => ({
+      externalId: "ACC-" + i,
+      name: "Fictional client " + i,
+    })),
+    lines: Array.from({ length: 120 }, (_, i) => 1002 + i * 2),
+  };
+  for (const lines of [
+    accounts.lines.slice(1),
+    [...accounts.lines].reverse(),
+    accounts.lines.map(() => 5),
+    accounts.lines.map((_, i) => i),
+  ])
+    await assert.rejects(
+      planImport(actor, { ...accounts, lines }, repository),
+      (e) => e.code === "invalid_request",
+    );
+  const plan = await planImport(actor, accounts, repository);
+  assert.equal(plan.ready, 120);
+  assert.deepEqual([plan.rows[0].line, plan.rows[119].line], [1002, 1240]);
+
+  // Someone records one of the clients between the review and the import.
+  const sets = [];
+  const contested = {
+    saveImport: async (as, rows) => {
+      if (!sets.length)
+        await service.execute(actor, {
+          id: randomUUID(),
+          kind: "accounts",
+          action: "create",
+          data: { source, externalId: "ACC-7", name: "Recorded by hand" },
+          reason: "",
+        });
+      sets.push(rows.length);
+      return service.saveImport(as, rows);
+    },
+  };
+  const saved = await applyImport(
+    actor,
+    accounts,
+    repository,
+    contested,
+    plan.fingerprint,
+  );
+  assert.deepEqual(sets, [50, ...Array(50).fill(1), 50, 20]);
+  assert.deepEqual(
+    [saved.created, saved.errors, saved.processedRows, saved.stopped, saved.complete],
+    [119, 1, 120, false, false],
+  );
+  const failed = saved.outcomes.find((row) => row.status === "error");
+  assert.equal(failed.line, 1002 + 7 * 2);
+  assert.match(failed.message, /already exists/);
+  // Every record has its own entry, naming its row in the file.
+  const client = saved.outcomes[3];
+  const [entry] = (
+    await repository.history(actor.tenantId, client.recordId)
+  ).items;
+  assert.equal(entry.records.length, 1);
+  assert.match(entry.reason, /CSV row 1008;/);
+
+  // Sending it again only reports what is there.
+  const again = await planImport(actor, accounts, repository);
+  assert.deepEqual([again.ready, again.existing, again.errors], [0, 120, 0]);
+
+  // An account answers to the id it has now, and only within its source.
+  const first = await repository.get(actor.tenantId, "accounts", saved.outcomes[0].recordId);
+  const change = (record, data) =>
+    service.execute(actor, {
+      id: randomUUID(),
+      kind: record.kind,
+      action: "update",
+      recordId: record.id,
+      expectedVersion: record.version,
+      data,
+      reason: "Corrected",
+    });
+  await change(first, { externalId: "ACC-MOVED" });
+  const term = (accountExternalId, number, patch) => ({
+    accountExternalId,
+    number,
+    line: "General liability",
+    carrier: "Evergreen Fixture",
+    effectiveDate: "2026-03-01",
+    expirationDate: "2027-03-01",
+    premiumCents: 100,
+    ...patch,
+  });
+  const terms = {
+    source: source.toUpperCase(),
+    kind: "policies",
+    rows: [
+      term("ACC-0", "FX-1"),
+      term("ACC-MOVED", "FX-1"),
+      term("ACC-1", "FX-1"),
+      term("ACC-1", "FX-2"),
+    ],
+  };
+  const reviewed = await planImport(actor, terms, repository);
+  assert.deepEqual(
+    reviewed.rows.map((row) => row.status),
+    ["error", "ready", "ready", "ready"],
+  );
+  terms.rows.shift();
+  const { fingerprint } = await planImport(actor, terms, repository);
+  const imported = await applyImport(actor, terms, repository, service, fingerprint);
+  assert.equal(imported.complete, true);
+  // A voided term is still the term this row was about.
+  const voided = await repository.get(
+    actor.tenantId,
+    "policies",
+    imported.outcomes[1].recordId,
+  );
+  await service.execute(actor, {
+    id: randomUUID(),
+    kind: "policies",
+    action: "policy.void",
+    recordId: voided.id,
+    expectedVersion: voided.version,
+    data: {},
+    reason: "Entered by mistake",
+  });
+  const cased = await planImport(
+    actor,
+    {
+      ...terms,
+      rows: terms.rows.map((row) => ({
+        ...row,
+        number: row.number.toLowerCase(),
+        carrier: row.carrier.toUpperCase(),
+      })),
+    },
+    repository,
+  );
+  assert.deepEqual(
+    cased.rows.map((row) => [row.status, row.recordId]),
+    imported.outcomes.map((row) => ["existing", row.recordId]),
+  );
+  // A note can't be linked to it.
+  const linked = await planImport(
+    actor,
+    {
+      source,
+      kind: "notes",
+      rows: ["FX-1", "FX-2"].map((policyNumber) => ({
+        externalId: policyNumber,
+        accountExternalId: "ACC-1",
+        body: "Fictional call",
+        occurredAt: "2026-03-02T10:00:00Z",
+        policyNumber,
+        policyCarrier: "Evergreen Fixture",
+        policyEffectiveDate: "2026-03-01",
+      })),
+    },
+    repository,
+  );
+  assert.deepEqual(
+    linked.rows.map((row) => row.status),
+    ["error", "ready"],
+  );
+});
+
+test("an import that runs out of time stops between sets and carries on when it is sent again", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T12:00:00Z") });
+  const service = new AmsService({ repository, members: async () => [] });
+  const slow = {
+    saveImport: async (...args) => {
+      t.mock.timers.tick(25_000);
+      return service.saveImport(...args);
+    },
+  };
+  const input = {
+    source: "Legacy fixture",
+    kind: "accounts",
+    rows: Array.from({ length: 200 }, (_, i) => ({
+      externalId: "ACC-" + i,
+      name: "Fictional client " + i,
+    })),
+  };
+  const { fingerprint } = await planImport(actor, input, repository);
+  const apply = () => applyImport(actor, input, repository, slow, fingerprint);
+  const first = await apply();
+  assert.deepEqual(
+    [first.created, first.processedRows, first.stopped, first.complete],
+    [100, 100, true, false],
+  );
+  const second = await apply();
+  assert.deepEqual(
+    [second.created, second.existing, second.stopped, second.complete],
+    [100, 100, false, true],
+  );
 });

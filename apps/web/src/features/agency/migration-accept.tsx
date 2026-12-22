@@ -17,7 +17,8 @@ import {
 
 const unconfirmed = (e: unknown) =>
   !(e instanceof AgencyRequestError) || e.status >= 500 || e.status === 408;
-const terms = (n: number) => `${n} ${n === 1 ? "term" : "terms"}`;
+const number = (n: number) => n.toLocaleString("en-US");
+const terms = (n: number) => `${number(n)} ${n === 1 ? "term" : "terms"}`;
 
 /**
  * Records issuance for the imported drafts that agree with their source rows,
@@ -28,10 +29,12 @@ export function MigrationAccept({
   source,
   rows,
   saved,
+  working,
 }: {
   source: string;
   rows: MigrationRow[];
   saved: (records: AmsRecord[]) => void;
+  working?: (busy: boolean) => void;
 }) {
   const drafts = acceptableDrafts(rows);
   const held = heldDrafts(rows);
@@ -60,6 +63,7 @@ export function MigrationAccept({
     const state = queue.current;
     const total = state.sets.reduce((n, set) => n + set.length, 0);
     setBusy(true);
+    working?.(true);
     setError("");
     setRetry(false);
     try {
@@ -79,19 +83,20 @@ export function MigrationAccept({
       if (unconfirmed(e)) {
         setRetry(true);
         setError(
-          `The save could not be confirmed after ${state.done} of ${total}. Retry to check the same save safely.`,
+          `The save could not be confirmed after ${number(state.done)} of ${number(total)}. Retry to check the same save safely.`,
         );
       } else {
         // The set was refused whole. Start again from the current comparison.
         queue.current = null;
         setError(
-          `Stopped after ${state.done} of ${total}. Earlier sets are saved. ` +
+          `Stopped after ${number(state.done)} of ${number(total)}. Earlier sets are saved. ` +
             (e instanceof Error ? e.message : "Refresh and try again."),
         );
       }
       report({ done: state.done, total });
     } finally {
       setBusy(false);
+      working?.(false);
     }
   }
 
@@ -104,7 +109,7 @@ export function MigrationAccept({
         {progress && (
           <strong role="status">
             {busy ? "Accepting · " : "Accepted "}
-            {progress.done} of {progress.total}
+            {number(progress.done)} of {number(progress.total)}
           </strong>
         )}
       </div>

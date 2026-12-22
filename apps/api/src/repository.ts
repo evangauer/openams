@@ -153,6 +153,9 @@ export function repeatableId(value: unknown) {
   const hex = digest(value);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
+/** The unique key an account holds for its id in the system it came from. */
+export const accountKey = (account: { source: string; externalId: string }) =>
+  `account:${account.source.toLowerCase()}:${account.externalId}`;
 /** The unique key an imported record holds, so the same source row is never saved twice. */
 export const importKey = (
   kind: AmsKind,

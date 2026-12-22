@@ -12,6 +12,8 @@ export interface MigrationFile {
   kind: MigrationKind;
   name: string;
   rows: Record<string, unknown>[];
+  /** Each row's number in the file, when some rows were left out. */
+  lines?: number[];
 }
 export const inventoryHeaders = {
   owners: ["account_external_id", "service_owner_email", "producer_email"],

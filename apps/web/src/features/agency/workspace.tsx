@@ -90,7 +90,6 @@ import { ContentsView } from "./policy-contents";
 import { StatementImport, StatementReview } from "./statements";
 import { CarrierFiles } from "./carrier-files";
 import { AccessKeys } from "./access-keys";
-import { ImportDialog } from "./import-dialog";
 import { TaskFollowUp, ReminderQueue } from "./task-follow-up";
 import { CorrespondenceDetail } from "./account-correspondence";
 import { EmailComposer } from "./email-composer";
@@ -195,6 +194,9 @@ const CarrierChanges = dynamic(() =>
 );
 const DownloadReconciliation = dynamic(() =>
   import("./download-reconciliation").then((m) => m.DownloadReconciliation),
+);
+const ImportDialog = dynamic(() =>
+  import("./import-dialog").then((m) => m.ImportDialog),
 );
 const MigrationReport = dynamic(() =>
   import("./migration-report").then((m) => m.MigrationReport),
@@ -1826,6 +1828,7 @@ export function AgencyWorkspace({
             session={session}
             close={() => setImporting(false)}
             done={() => void refresh()}
+            saved={saved}
           />
         )}
         {intent && (

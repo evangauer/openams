@@ -76,12 +76,15 @@ sample** downloads a sample CSV (a made-up book of 8 accounts, 12 policies, cont
 notes and tasks). Choose that file as the CSV file, then **Validate without importing**
 to see a dry run before anything is saved.
 
-For a CSV with different headers, review the suggested field for each column.
-Choose which columns to ignore. The browser sends only the mapped rows when you
-validate. Keep the same source name across batches. Import accounts first, then
-policy terms, then dependent records. Imported terms start as drafts. A manager
-can accept the ones that agree with their source rows together from the
-[migration comparison](docs/migration-reconciliation.md#accept-imported-terms).
+Choose the whole list, up to 50,000 rows. For a CSV with different headers, review
+the suggested field for each column and choose which columns to ignore. Dates like
+`3/14/2026` and amounts like `$1,250.00` are read as they are. The browser sends only
+the mapped rows when you validate. Rows that can't be imported are listed with the
+reason. You can download them to correct, and choose to import the others without
+them. Keep the same source name for every file. Import accounts first, then policy
+terms, then dependent records. Imported terms start as drafts. A manager can accept
+the ones that agree with their source rows together, right after the import or from
+the [migration comparison](docs/migration-reconciliation.md#accept-imported-terms).
 
 To check a whole mapped book on your computer, compare the files with counts and
 base premium from the source system. Try these totals from the fictional sample:

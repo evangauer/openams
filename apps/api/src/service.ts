@@ -83,6 +83,7 @@ import {
 } from "@openams/contracts";
 import {
   AmsError,
+  accountKey,
   accountOf,
   digest,
   importKey,
@@ -208,6 +209,17 @@ function submissionAddress(item: SubmissionItem | undefined) {
 /** One agency record per insured, carrier, number and start of a term. */
 const termKey = (policy: AmsData<"policies">) =>
   `policy:${policy.accountId}:${policy.carrier.toLowerCase()}:${policy.number.toLowerCase()}:${policy.effectiveDate}`;
+/** Kinds whose imported records keep where they came from. */
+const attributed: AmsKind[] = ["contacts", "exposures", "notes", "tasks"];
+/** The unique key an imported row claims when it is saved. */
+function importedKey({ kind, data }: AmsCommand) {
+  if (kind === "accounts") return accountKey(data as AmsData<"accounts">);
+  if (kind === "policies") return termKey(data as AmsData<"policies">);
+  return importKey(
+    kind,
+    data.importOrigin as { source: string; externalId: string },
+  );
+}
 const nonterminalRenewals = new Set([
   "review",
   "collecting",
@@ -241,12 +253,31 @@ export function parseAms<T>(schema: z.ZodType<T, unknown>, value: unknown): T {
     `${issue?.path.join(".") || "Request"}: ${issue?.message || "invalid value"}`,
   );
 }
+/** The most reviewed import rows saved together. A set is saved whole or not at all. */
+export const IMPORT_SET = 50;
+/** What the calling workflow has already checked. Nothing here comes from a request. */
+interface Verified {
+  document?: boolean;
+  import?: boolean;
+  worker?: boolean;
+  correspondence?: boolean;
+  certificate?: boolean;
+  form?: boolean;
+  recorded?: RecordedRows;
+  /** Changes saved in one transaction, with what they all need read once. */
+  together?: {
+    tx: AmsTransaction;
+    members: AmsMember[];
+    workspace: AmsRecord<"workspace"> | null;
+    timeZone: string;
+  };
+}
 export class AmsService {
   constructor(private deps: AmsServiceDependencies) {}
   /** What each agency's renewals were last opened for, so a pass costs nothing twice a day. */
   private renewalsOpened = new Map<string, string>();
   async execute(actor: AmsActor, input: unknown): Promise<AmsCommandResult> {
-    return this.run(actor, input, false);
+    return this.run(actor, input);
   }
   /** Only the authenticated upload service supplies verified immutable file metadata. */
   async createDocument(
@@ -255,7 +286,7 @@ export class AmsService {
   ): Promise<AmsCommandResult> {
     if (input.action !== "create" || input.kind !== "documents")
       throw new AmsError(400, "invalid_upload", "Invalid document operation.");
-    return this.run(actor, input, true);
+    return this.run(actor, input, { document: true });
   }
   /** Only a reviewed, rendered submission can create an opportunity output. */
   async fileOpportunityOutput(actor: AmsActor, input: AmsCommand) {
@@ -268,7 +299,7 @@ export class AmsService {
         "invalid_output",
         "Invalid submission operation.",
       );
-    return this.run(actor, input, true);
+    return this.run(actor, input, { document: true });
   }
   /** Only the PDF ingestion/rendering routes may attest to template bytes or a generated draft. */
   async registerPdfTemplate(actor: AmsActor, input: AmsCommand) {
@@ -281,7 +312,7 @@ export class AmsService {
         "invalid_template",
         "Invalid template operation.",
       );
-    return this.run(actor, input, false, false, false, false, true);
+    return this.run(actor, input, { certificate: true });
   }
   async prepareCertificate(actor: AmsActor, input: AmsCommand) {
     if (input.action !== "certificate.prepare" || input.kind !== "certificates")
@@ -290,13 +321,17 @@ export class AmsService {
         "invalid_preparation",
         "Invalid certificate operation.",
       );
-    return this.run(actor, input, false, false, false, false, true);
+    return this.run(actor, input, { certificate: true });
   }
-  /** Reviewed imports may retain source attribution, never impersonate an audit actor. */
-  async createImportedRecord(
+  /**
+   * Saves rows of a reviewed import together: all of them or none, each with its own
+   * history and receipt. They may retain source attribution, never impersonate an
+   * audit actor.
+   */
+  async saveImport(
     actor: AmsActor,
-    input: AmsCommand,
-  ): Promise<AmsCommandResult> {
+    rows: AmsCommand[],
+  ): Promise<AmsCommandResult[]> {
     if (!["admin", "manager"].includes(actor.role))
       throw new AmsError(
         403,
@@ -304,16 +339,52 @@ export class AmsService {
         "An agency administrator or manager must review imports.",
       );
     if (
-      input.action !== "create" ||
-      !["contacts", "exposures", "notes", "tasks"].includes(input.kind) ||
-      !input.data.importOrigin
+      !rows.length ||
+      rows.length > IMPORT_SET ||
+      rows.some(
+        ({ action, kind, data }) =>
+          action !== "create" ||
+          !(attributed.includes(kind)
+            ? data.importOrigin
+            : ["accounts", "policies"].includes(kind)),
+      )
     )
-      throw new AmsError(
-        400,
-        "invalid_import",
-        "Invalid attributed import operation.",
+      throw new AmsError(400, "invalid_import", "Invalid import operation.");
+    const { repository } = this.deps;
+    const [members, workspace, timeZone] = await Promise.all([
+      this.deps.members(actor.tenantId),
+      repository.get(actor.tenantId, "workspace", "agency"),
+      this.deps.timeZone?.(actor.tenantId),
+    ]);
+    return repository.transact(actor.tenantId, async (tx) => {
+      // Read at once what each row would otherwise wait for in turn. The rest of the
+      // agency waits for less time to save its own work.
+      const accounts = new Set(
+        rows.flatMap(({ data }) =>
+          typeof data.accountId === "string" ? [data.accountId] : [],
+        ),
       );
-    return this.run(actor, input, false, true);
+      await Promise.all([
+        tx.get("workspace", "agency"),
+        ...rows.flatMap((row) => [
+          tx.receipt(row.id),
+          tx.keyOwner(importedKey(row)),
+        ]),
+        ...[...accounts].flatMap((id) => [
+          tx.get("accounts", id),
+          tx.accountEpoch(id),
+        ]),
+      ]);
+      const results: AmsCommandResult[] = [];
+      for (const row of rows)
+        results.push(
+          await this.run(actor, row, {
+            import: true,
+            together: { tx, members, workspace, timeZone: timeZone ?? "UTC" },
+          }),
+        );
+      return results;
+    });
   }
   /**
    * Opens the renewals that have come close enough to their expiration, up to `limit`.
@@ -358,9 +429,7 @@ export class AmsService {
               data: { policyIds: together.map(({ id }) => id) },
               reason: "",
             },
-            false,
-            false,
-            true,
+            { worker: true },
           );
           opened.push(...records);
         } catch (error) {
@@ -415,9 +484,7 @@ export class AmsService {
               data: {},
               reason: "Process due in-app reminder",
             },
-            false,
-            false,
-            true,
+            { worker: true },
           ),
         );
       } catch (error) {
@@ -440,7 +507,7 @@ export class AmsService {
   async publishForm(actor: AmsActor, command: AmsCommand) {
     if (command.action !== "form.publish" || command.kind !== "forms")
       throw new AmsError(400, "invalid_publish", "Invalid form operation.");
-    return this.run(actor, command, false, false, false, false, false, true);
+    return this.run(actor, command, { form: true });
   }
   /**
    * Saves a checked submission from the public form endpoint and opens its follow-up
@@ -468,12 +535,7 @@ export class AmsService {
         data: input,
         reason: "",
       },
-      false,
-      false,
-      false,
-      false,
-      false,
-      true,
+      { form: true },
     );
   }
   async fileCorrespondence(actor: AmsActor, command: AmsCommand) {
@@ -483,7 +545,7 @@ export class AmsService {
         "invalid_filing",
         "Invalid email filing operation.",
       );
-    return this.run(actor, command, false, false, false, true);
+    return this.run(actor, command, { correspondence: true });
   }
   /** Only the recorder (carrier-recording.ts) says which rows it has just recorded. */
   async recheckRecorded(
@@ -493,29 +555,14 @@ export class AmsService {
   ) {
     if (command.action !== "carrier.reconcile")
       throw new AmsError(400, "invalid_recording", "Invalid recheck.");
-    return this.run(
-      actor,
-      command,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      recorded,
-    );
+    return this.run(actor, command, { recorded });
   }
   private async run(
     actor: AmsActor,
     input: unknown,
-    verifiedDocument: boolean,
-    verifiedImport = false,
-    verifiedWorker = false,
-    verifiedCorrespondence = false,
-    verifiedCertificate = false,
-    verifiedForm = false,
-    recorded?: RecordedRows,
+    verified: Verified = {},
   ): Promise<AmsCommandResult> {
+    const { recorded, together } = verified;
     const command = parseAms(AmsCommandSchema, input);
     let changes: Awaited<ReturnType<typeof prepareChanges>> | undefined;
     const assignment = command.action === "carrier.assign";
@@ -542,7 +589,7 @@ export class AmsService {
     } else if (
       !amsCanWrite(
         actor.role,
-        verifiedCorrespondence ? "correspondence" : command.kind,
+        verified.correspondence ? "correspondence" : command.kind,
       )
     )
       throw new AmsError(
@@ -550,7 +597,7 @@ export class AmsService {
         "permission_denied",
         "Your role cannot change these records.",
       );
-    if (command.action === "opportunity.prepare" && !verifiedDocument)
+    if (command.action === "opportunity.prepare" && !verified.document)
       throw new AmsError(
         403,
         "renderer_required",
@@ -558,20 +605,20 @@ export class AmsService {
       );
     if (
       ["reminder.deliver", "renewal.open"].includes(command.action) &&
-      !verifiedWorker
+      !verified.worker
     )
       throw new AmsError(
         403,
         "worker_required",
         "Reminders are delivered and due renewals are opened automatically.",
       );
-    if (command.action === "correspondence.file" && !verifiedCorrespondence)
+    if (command.action === "correspondence.file" && !verified.correspondence)
       throw new AmsError(
         403,
         "verified_email_required",
         "File the original email through the email import or mailbox workflow.",
       );
-    if (command.action === "certificate.prepare" && !verifiedCertificate)
+    if (command.action === "certificate.prepare" && !verified.certificate)
       throw new AmsError(
         403,
         "renderer_required",
@@ -580,7 +627,7 @@ export class AmsService {
     if (
       (command.action === "form.publish" ||
         command.action === "formSubmission.receive") &&
-      !verifiedForm
+      !verified.form
     )
       throw new AmsError(
         403,
@@ -617,22 +664,23 @@ export class AmsService {
     const approvedTemplates = command.action.startsWith("certificate.")
       ? ((await this.deps.certificateTemplates?.(actor.tenantId)) ?? [])
       : [];
-    const members = await this.deps.members(actor.tenantId);
+    const members =
+      together?.members ?? (await this.deps.members(actor.tenantId));
     const memberIds = new Set(
       members.filter((member) => member.active).map((member) => member.id),
     );
     const now = (this.deps.now?.() ?? new Date()).toISOString();
-    const configuredWorkspace = await this.deps.repository.get(
-      actor.tenantId,
-      "workspace",
-      "agency",
-    );
+    const configuredWorkspace = together
+      ? together.workspace
+      : await this.deps.repository.get(actor.tenantId, "workspace", "agency");
     const timeZone = parseAms(
       AmsTimeZone,
       configuredWorkspace?.data.timeZone ??
         (command.action === "workspace.configure"
           ? command.data.timeZone
-          : ((await this.deps.timeZone?.(actor.tenantId)) ?? "UTC")),
+          : (together?.timeZone ??
+            (await this.deps.timeZone?.(actor.tenantId)) ??
+            "UTC")),
     );
     const createId = this.deps.createId ?? randomUUID;
     const fingerprint = digest(command);
@@ -684,7 +732,7 @@ export class AmsService {
             command.recordId,
           )
         : [];
-    return this.deps.repository.transact(actor.tenantId, async (tx) => {
+    const change = async (tx: AmsTransaction): Promise<AmsCommandResult> => {
       const receipt = await tx.receipt(command.id);
       if (receipt) {
         if (receipt.actorId !== actor.userId || receipt.hash !== fingerprint)
@@ -987,9 +1035,9 @@ export class AmsService {
                 "Choose a different account for this relationship.",
               );
           }
-          const previous = await tx.get("accounts", id);
+          const stored = previous && (await tx.get("accounts", id));
           if (
-            previous?.data.insuredEntities.some(
+            stored?.data.insuredEntities.some(
               (entity) =>
                 !account.insuredEntities.some((item) => item.id === entity.id),
             )
@@ -1012,10 +1060,7 @@ export class AmsService {
         if (kind === "invoices")
           await tx.unique(`invoice:${String(values.number).toLowerCase()}`, id);
         if (kind === "accounts" && values.externalId)
-          await tx.unique(
-            `account:${String(values.source).toLowerCase()}:${values.externalId}`,
-            id,
-          );
+          await tx.unique(accountKey(data as AmsData<"accounts">), id);
         if (values.importOrigin) {
           const origin = values.importOrigin as {
             source: string;
@@ -1915,7 +1960,7 @@ export class AmsService {
           target,
         );
       } else if (command.action === "create") {
-        if (command.data.importOrigin && !verifiedImport)
+        if (command.data.importOrigin && !verified.import)
           throw new AmsError(
             422,
             "reviewed_import_required",
@@ -1929,11 +1974,11 @@ export class AmsService {
           );
         if (
           immutableKinds.includes(command.kind) &&
-          !(command.kind === "documents" && verifiedDocument) &&
+          !(command.kind === "documents" && verified.document) &&
           !(
             ["certificatetemplates", "applicationtemplates"].includes(
               command.kind,
-            ) && verifiedCertificate
+            ) && verified.certificate
           )
         )
           throw new AmsError(
@@ -4788,7 +4833,10 @@ export class AmsService {
         result,
       });
       return result;
-    });
+    };
+    return together
+      ? change(together.tx)
+      : this.deps.repository.transact(actor.tenantId, change);
   }
   private requireInitialState(kind: AmsKind, data: Record<string, unknown>) {
     if (kind === "accounts" && data.status === "archived")

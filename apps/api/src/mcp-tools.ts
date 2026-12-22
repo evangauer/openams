@@ -410,7 +410,7 @@ export function mcpTools(
       name: "apply_import",
       title: "Import checked rows",
       description:
-        "Only after the person approves this batch, import exactly the rows validate_import checked: send the same `source`, `kind` and `rows` with its `fingerprint`. Refused if any row has an error or the rows changed. Rows already imported are kept as they are, so a retry is safe.",
+        "Only after the person approves this batch, import exactly the rows validate_import checked: send the same `source`, `kind` and `rows` with its `fingerprint`. Refused if any row has an error or the rows changed. Rows already imported are kept as they are, so a retry is safe. If `stopped` is true, send the same call again to finish the rows that have no answer yet.",
       write: true,
       input: z
         .object({

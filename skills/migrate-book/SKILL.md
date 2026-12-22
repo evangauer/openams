@@ -8,7 +8,7 @@ license: AGPL-3.0-only
 
 You are helping agency staff prepare CSV exports from their previous system for OpenAMS.
 All of the work happens on their workstation. Nothing reaches OpenAMS until a person
-uploads a prepared batch under **Import agency records → Validate without importing**,
+uploads a prepared file under **Import agency records → Validate without importing**,
 reads the dry run and confirms it.
 
 This skill does not import anything. Its steps are built so that no cell of a real
@@ -101,10 +101,11 @@ rules that decide the shape of a migration:
   `policy_carrier` and `policy_effective_date` are all present and match a policy already
   imported on that same account. Supplying one or two of the three is an error.
   Contacts and exposures cannot carry a policy link.
-- **Batches are small.** One upload file holds 1 to 250 data rows, stays under 200,000
-  UTF-8 bytes, and keeps serialized JSON under the 300 KiB API body limit.
+- **One upload file holds a whole list**, up to 50,000 data rows and 50 MB. The import
+  screen sends it in parts and lists the rows it can't use. Rows sent through an access
+  key are limited to 250 at a time.
 - **Re-importing is safe and does not update.** A row whose identity already exists is
-  reported as existing and the current record is kept, except that a premium mismatch blocks the batch. To change an imported record, edit
+  reported as existing and the current record is kept, except that a different premium is reported as an error on that row. To change an imported record, edit
   it in OpenAMS.
 
 ## Steps
@@ -171,9 +172,6 @@ The conversion script follows rule 3 as well. It prints counts per output file a
 rows it cannot convert, the source file, the row number and the rule that failed. It
 does not print the row.
 
-The mapped files may be longer than 250 rows at this stage. The check in the next step
-reads full files; splitting comes after.
-
 ### 4. Check offline
 
 From the root of an OpenAMS checkout (after `npm install`), run the local checker against
@@ -232,9 +230,10 @@ number and rule, and extend the profiling script if you need a count or a shape;
 only the value itself will explain it, the user looks at that row. Tell the user the final counts per
 kind. Do not describe a file as ready while it has errors.
 
-### 5. Split into batches
+### 5. Split into smaller files, only if the user wants them
 
-When every checked file has 0 errors, write upload batches to a new, unused folder:
+The import screen takes each mapped file whole. An agency that prefers to review smaller
+files can split them when every checked file has 0 errors, into a new, unused folder:
 
 ```sh
 npm run check:import -- --source "Legacy export" --dir ~/openams-migration/mapped \
@@ -257,14 +256,13 @@ the model that calls them. Give the user this order and stay available for error
 1. Sign in to OpenAMS as an administrator or manager and open **Settings → Import
    agency records**.
 2. Enter the same source name used in the check.
-3. For each batch, choose the record type and the file, then **Validate without
+3. For each file, choose the record type and the file, then **Validate without
    importing**. Read the result. Nothing is saved until they confirm.
-4. Import every `accounts` batch before validating `policies`, and every `policies`
-   batch before notes or tasks that link a policy. Related rows are matched against what
-   is already in the workspace, so a later kind fails validation until the earlier
-   batches are imported.
-5. If an import stops partway, validate and import that exact file again. Rows already
-   saved are reported as existing; nothing is duplicated.
+4. Import `accounts` before validating `policies`, and `policies` before notes or tasks
+   that link a policy. Related rows are matched against what is already in the workspace,
+   so a later kind fails validation until the earlier files are imported.
+5. If an import stops partway, choose **Continue import**, or validate and import that
+   exact file again. Rows already saved are reported as existing; nothing is duplicated.
 
 ### 7. After the import
 
@@ -272,17 +270,18 @@ Remind the user what the import deliberately leaves for people:
 
 - Assign task owners, and any producer or service owner the files left blank.
 - Record issuance for the draft policy terms. A manager can accept the terms that agree
-  with their source rows together in **Reports → Migration reconciliation**, after
+  with their source rows together, below the finished import or in **Reports →
+  Migration reconciliation**, after
   comparing the count and premium with the previous system's own totals. Only terms
   the previous system showed as issued belong there; the rest are opened one by one.
 - Link exposures and carrier connections to policies where needed.
-- Decide how long to keep the raw exports and batches, then delete them from the
+- Decide how long to keep the raw exports and mapped files, then delete them from the
   workstation in line with the agency's retention policy.
 
 ## What to report
 
 End with a short summary: the source name used, row counts per kind (ready and errors),
 the decisions the user made on mapping, anything dropped or converted (for example,
-completed tasks turned into notes), and the batch folder path. Leave client values out of
+completed tasks turned into notes), and the path of the mapped files. Leave client values out of
 the summary, and say plainly that you worked from headers, counts and shapes and did not
 read the rows.
