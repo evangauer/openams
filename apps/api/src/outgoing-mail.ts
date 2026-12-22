@@ -24,6 +24,8 @@ import {
 import type { MailboxVault } from "./mailbox-credentials.js";
 import type { MailboxOAuth } from "./mailbox-oauth.js";
 import type { MailboxProvider } from "./mailbox-providers.js";
+import { documentCopy } from "./document-copy.js";
+import { HEIC } from "./heic.js";
 import { createMailSendClient, SEND_LIMIT } from "./mailbox-send.js";
 import type {
   EmailTemplate,
@@ -41,6 +43,8 @@ import {
 import type { AmsService } from "./service.js";
 
 type Dependencies = {
+  /** For tests: how long the photos' JPEG copies may take. */
+  photoMs?: number;
   store: MailboxStore;
   repository: AmsRepository;
   files: AmsFiles;
@@ -59,6 +63,12 @@ const PROVIDERS: MailboxProvider[] = ["gmail", "microsoft365"];
 /** Long enough for the provider call and saving its answer; then a person must check. */
 const ATTEMPT_MS = 120_000;
 const MAX_OPEN = 100;
+const MAX_PHOTOS = 8;
+/**
+ * How long the photos' JPEG copies may take. The web app stops waiting after a minute,
+ * and an email must never leave after the person was told that it failed.
+ */
+const PHOTO_MS = 30_000;
 const line = (max: number) =>
   z
     .string()
@@ -549,6 +559,13 @@ export class OutgoingMail {
     sender: { name: string; address: string } | null,
   ) {
     const attachments = [];
+    const started = performance.now();
+    if (context.documents.filter(({ data }) => data.mediaType === HEIC).length > MAX_PHOTOS)
+      throw new AmsError(
+        422,
+        "too_many_photos",
+        `Attach up to ${MAX_PHOTOS} iPhone (HEIC) photos to one email.`,
+      );
     for (const { data } of context.documents) {
       const bytes = await this.deps.files.get(data.storageKey);
       if (fileHash(bytes) !== data.sha256)
@@ -557,10 +574,21 @@ export class OutgoingMail {
           "document_integrity_failure",
           `The stored file ${data.name} no longer matches its record. It was not attached.`,
         );
+      // Many people can't open an iPhone photo, so the email holds a JPEG of it.
+      const copy = await documentCopy(data, bytes, "email");
+      if (
+        data.mediaType === HEIC &&
+        performance.now() - started > (this.deps.photoMs ?? PHOTO_MS)
+      )
+        throw new AmsError(
+          503,
+          "photos_slow",
+          "Making JPEG copies of the photos took too long, so nothing was sent. Try again, or attach fewer photos.",
+        );
       attachments.push({
-        filename: data.name,
-        content: bytes,
-        contentType: data.mediaType,
+        filename: copy.name,
+        content: copy.bytes,
+        contentType: copy.mediaType,
       });
     }
     const answered = context.reply?.data.messageId ?? "";

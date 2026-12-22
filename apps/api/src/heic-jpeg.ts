@@ -27,7 +27,13 @@ interface Heif {
   HeifDecoder: new () => { decode(bytes: Uint8Array): HeifImage[] };
 }
 
-async function convert(bytes: Uint8Array): Promise<HeicMessage> {
+export type HeicRequest = {
+  bytes: Uint8Array;
+  /** The longest side the copy may have. */
+  maxSide?: number;
+};
+
+async function convert({ bytes, maxSide = MAX_SIDE }: HeicRequest): Promise<HeicMessage> {
   const canvas = await import("@napi-rs/canvas");
   const heif = createRequire(import.meta.url)("libheif-js/wasm-bundle.js") as Heif;
   await heif.ready;
@@ -68,13 +74,22 @@ async function convert(bytes: Uint8Array): Promise<HeicMessage> {
   page
     .getContext("2d")
     .putImageData(new canvas.ImageData(data.subarray(0, across * down * 4), across, down), 0, 0);
-  return { jpeg: page.toBuffer("image/jpeg", 90) };
+  const scale = maxSide / Math.max(across, down);
+  if (scale >= 1) return { jpeg: page.toBuffer("image/jpeg", 90) };
+  const small = canvas.createCanvas(
+    Math.max(1, Math.round(across * scale)),
+    Math.max(1, Math.round(down * scale)),
+  );
+  const context = small.getContext("2d");
+  context.imageSmoothingQuality = "high";
+  context.drawImage(page, 0, 0, small.width, small.height);
+  return { jpeg: small.toBuffer("image/jpeg", 85) };
 }
 
 if (process.send) {
   process.once("disconnect", () => process.exit(0));
-  process.once("message", ({ bytes }: { bytes: Uint8Array }) => {
-    void convert(bytes)
+  process.once("message", (request: HeicRequest) => {
+    void convert(request)
       .catch((): HeicMessage => ({ failed: "photo" }))
       .then((message) => process.send!(message, () => process.exit(0)));
   });

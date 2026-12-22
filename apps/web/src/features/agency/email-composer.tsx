@@ -32,7 +32,10 @@ import {
   templateValues,
   type EmailFields,
   type EmailStart,
+  attachedAs,
 } from "./email-model";
+import { saveCarrierFile } from "./carrier-files";
+import { workspaceHeaders } from "./workspace-tenant";
 import {
   dateLabel,
   request,
@@ -476,7 +479,10 @@ export function EmailComposer({
               <dt>Attached</dt>
               <dd>
                 {attached.length
-                  ? attached.map((d) => d.data.name).join(", ")
+                  ? attached
+                      .map(({ data }) => attachedAs(data))
+                      .map(({ name, note }) => (note ? `${name} (${note})` : name))
+                      .join(", ")
                   : "Nothing"}
               </dd>
               {message.followUpDate && (
@@ -651,6 +657,7 @@ export function EmailComposer({
                           <small>
                             {(d.data.bytes / 1024 / 1024).toFixed(1)} MB · added{" "}
                             {dateLabel(d.createdAt)}
+                            {attachedAs(d.data).note && " · goes out as a JPEG copy"}
                           </small>
                         </span>
                       </label>
@@ -826,10 +833,15 @@ export function EmailComposer({
                 onClick={() =>
                   void run("download", async () => {
                     const draft = await saveIfNeeded();
-                    const link = document.createElement("a");
-                    link.href = `/api/agency/outgoing-mail/${draft.id}/draft`;
-                    link.download = "email-draft.eml";
-                    link.click();
+                    const response = await fetch(
+                      `/api/agency/outgoing-mail/${draft.id}/draft`,
+                      { headers: workspaceHeaders(), cache: "no-store" },
+                    );
+                    if (!response.ok) {
+                      const { message } = await response.json().catch(() => ({}));
+                      throw new Error(message || "The draft could not be downloaded.");
+                    }
+                    saveCarrierFile(await response.blob(), "email-draft.eml");
                     setNotice("Draft downloaded. OpenAMS has not sent it.");
                   })
                 }

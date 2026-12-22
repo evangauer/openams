@@ -22,10 +22,13 @@ let last: Promise<unknown> = Promise.resolve();
  * stays as it is. The copy has none of its hidden details, such as where it was taken.
  * One at a time: each takes hundreds of megabytes while it is opened.
  */
-export async function heicToJpeg(bytes: Buffer, timeoutMs = 30_000): Promise<Converted> {
+export async function heicToJpeg(
+  bytes: Buffer,
+  { timeoutMs = 30_000, maxSide }: { timeoutMs?: number; maxSide?: number } = {},
+): Promise<Converted> {
   if (waiting >= MAX_WAITING) return { failed: "busy" };
   waiting += 1;
-  const next = last.then(() => convert(bytes, timeoutMs));
+  const next = last.then(() => convert(bytes, timeoutMs, maxSide));
   last = next;
   try {
     return await next;
@@ -35,7 +38,7 @@ export async function heicToJpeg(bytes: Buffer, timeoutMs = 30_000): Promise<Con
 }
 /** The name of a photo's JPEG copy. */
 export const jpegName = (name: string) => `${name.replace(/\.hei[cf]$/i, "")}.jpg`;
-function convert(bytes: Buffer, timeoutMs: number) {
+function convert(bytes: Buffer, timeoutMs: number, maxSide?: number) {
   return new Promise<Converted>((resolve) => {
     const child = fork(new URL("./heic-jpeg.js", import.meta.url), [], {
       env: {},
@@ -56,7 +59,7 @@ function convert(bytes: Buffer, timeoutMs: number) {
     child.on("message", (message: HeicMessage) =>
       finish("jpeg" in message ? { jpeg: Buffer.from(message.jpeg) } : message),
     );
-    child.send({ bytes }, (error) => {
+    child.send({ bytes, maxSide }, (error) => {
       if (error) finish({ failed: "stopped" });
     });
   });

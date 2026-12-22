@@ -20,7 +20,9 @@ authorized test mailboxes before sending real client email.
 
 Drafts are private to their author. A sent email becomes account correspondence
 that everyone with account access can read. Attachments are linked to their
-existing documents, not copied. A follow-up date creates a task for the sender.
+existing documents, not copied. An iPhone (HEIC) photo goes out as a JPEG copy, up to
+2,400 pixels a side; the original stays on the account. A follow-up date creates a task
+for the sender.
 
 Without a connected mailbox, **Download draft** produces an `.eml` file to open in a
 mail program. OpenAMS does not record that as sent. File the sent email on the
@@ -83,7 +85,7 @@ or permissions.
 ## Current limits
 
 - Plain text only. Up to 20 recipients in each of To and Cc, no Bcc, 20
-  attachments and 100 unfinished emails per person.
+  attachments (8 of them HEIC photos) and 100 unfinished emails per person.
 - A Gmail message can be 20 MB. Microsoft 365 accepts about 2 MB of attachments
   through this route; download the draft for anything larger.
 - One mailbox per provider per person. Shared and delegated mailboxes, scheduled

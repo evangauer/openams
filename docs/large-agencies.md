@@ -76,8 +76,8 @@ An iPhone saves photos as HEIC, which Windows and many carriers can't open. A HE
 filed exactly as it was taken. **Download as JPEG**, on the document's page and in the client portal, makes a copy at
 up to 6,000 pixels a side, without hidden details such as where the photo was taken. Colors
 can differ slightly. The copy isn't saved. A [market packet](opportunities.md) includes one by
-itself; to attach one to an email, add it to the account first. An iPhone or iPad uploading from its browser sends a JPEG by
-itself.
+itself, and an [email](outgoing-email.md) carries a smaller one, up to 2,400 pixels a side.
+An iPhone or iPad uploading from its browser sends a JPEG by itself.
 
 The photo is opened on the server by [libheif](https://github.com/strukturag/libheif)
 (LGPL-3.0), one at a time, in a process of its own. A 12-megapixel photo takes about 340 MB

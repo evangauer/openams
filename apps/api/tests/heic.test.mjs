@@ -37,7 +37,10 @@ test("a copy is upright, and bad photos end their reader, not the server", async
   assert.equal(copy.includes("Exif"), false, "no hidden details");
   assert.deepEqual(await heicToJpeg(letter.subarray(0, 900)), { failed: "photo" });
   assert.deepEqual(await heicToJpeg(Buffer.concat([letter.subarray(0, 24), Buffer.alloc(5000, 7)])), { failed: "photo" });
-  assert.deepEqual(await heicToJpeg(letter, 1), { failed: "stopped" });
+  assert.deepEqual(await heicToJpeg(letter, { timeoutMs: 1 }), { failed: "stopped" });
+  const { jpeg: small } = await heicToJpeg(letter, { maxSide: 600 });
+  assert.equal(pictureSize(small).height, 600);
+  assert.ok(Math.abs(pictureSize(small).width / 600 - width / height) < 0.01, "the same shape");
   const both = await Promise.all([heicToJpeg(letter), heicToJpeg(letter)]);
   assert.ok(both.every((result) => result.jpeg.equals(copy)));
 });

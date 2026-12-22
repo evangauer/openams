@@ -10,6 +10,7 @@ import {
 import {
   addAddress,
   applyTemplate,
+  attachedAs,
   emailProblem,
   emailState,
   parseAddresses,
@@ -139,6 +140,11 @@ assert.match(
   html({ status: "sent", error: { code: "x", message: "Storage paused." } }),
   /This email was sent\. Storage paused\..*File it again/,
 );
+assert.deepEqual(attachedAs({ name: "IMG_2041.HEIC" }), {
+  name: "IMG_2041.jpg",
+  note: "JPEG copy of IMG_2041.HEIC",
+});
+assert.deepEqual(attachedAs({ name: "terms.pdf" }), { name: "terms.pdf", note: "" });
 console.log(
   "Email from the record: recipients, templates, replies and signatures come from the account, and no state claims more than is known.",
 );

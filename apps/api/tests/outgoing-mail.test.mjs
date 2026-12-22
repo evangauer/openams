@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,7 +10,8 @@ import {
   emailBlanks,
   fillEmailTemplate,
 } from "@openams/contracts";
-import { fileHash } from "../dist/files.js";
+import { pictureSize } from "../dist/document-text.js";
+import { fileHash, verifiedFile } from "../dist/files.js";
 import {
   authorizationPurpose,
   startAuthorization,
@@ -133,10 +134,12 @@ async function fixture(t, provider = "gmail") {
     ).records[0];
   const account = await create("accounts", { name: "Fictional Workshop" });
   const other = await create("accounts", { name: "Fictional Neighbor" });
-  const document = async (accountId, name = "terms.pdf", size = 40) => {
-    const bytes = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(size, 65)]);
+  const document = async (accountId, name = "terms.pdf", size = 40, content) => {
+    const bytes =
+      content ?? Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(size, 65)]);
+    const { mediaType } = verifiedFile(name, bytes);
     const storageKey = `ams-documents/agency/${randomUUID()}/${fileHash(bytes)}`;
-    await files.put(storageKey, bytes, "application/pdf");
+    await files.put(storageKey, bytes, mediaType);
     return (
       await service.createDocument(owner, {
         id: randomUUID(),
@@ -146,7 +149,7 @@ async function fixture(t, provider = "gmail") {
         data: {
           accountId,
           name,
-          mediaType: "application/pdf",
+          mediaType,
           bytes: bytes.length,
           sha256: fileHash(bytes),
           storageKey,
@@ -453,6 +456,56 @@ test(`${backend}: sending stays off without the setting or in a demo, while draf
   assert.equal(mailboxRuntime(env).sending, false);
   assert.equal(mailboxRuntime({ ...env, AMS_MAILBOX_SEND: "1" }).sending, true);
   assert.equal(mailboxRuntime({ AMS_MAILBOX_SEND: "1" }).sending, false);
+});
+
+test(`${backend}: an iPhone photo is emailed as a JPEG while the account keeps the original`, async (t) => {
+  const f = await fixture(t, "microsoft365");
+  const sender = await f.connect();
+  const bytes = await readFile(new URL("./fixtures/photo-letter.heic", import.meta.url));
+  const photo = await f.document(f.account.id, "IMG_2041.HEIC", 0, bytes);
+  const terms = await f.document(f.account.id);
+  const draft = await f.write({ documentIds: [photo.id, terms.id] });
+  const downloaded = await simpleParser(await f.mail.download(member, draft.id));
+  await f.send(draft, sender);
+  assert.equal(f.provided.sent.length, 1);
+  for (const { attachments } of [downloaded, await simpleParser(f.provided.sent[0])]) {
+    assert.deepEqual(
+      attachments.map((a) => [a.filename, a.contentType]),
+      [["IMG_2041.jpg", "image/jpeg"], ["terms.pdf", "application/pdf"]],
+    );
+    const { width, height } = pictureSize(attachments[0].content);
+    assert.ok(height > width && height <= 2400, `${width} x ${height}`);
+  }
+  const [record] = await f.filed();
+  assert.equal(record.data.sha256, fileHash(f.provided.sent[0]));
+  assert.ok(record.data.documentIds.includes(photo.id), "The email links to the original");
+  const kept = await f.repository.get("agency", "documents", photo.id);
+  assert.ok((await f.files.get(kept.data.storageKey)).equals(bytes));
+
+  // A photo that can't be opened, or too many of them: nobody is contacted.
+  const broken = await f.document(f.account.id, "broken.heic", 0, bytes.subarray(0, 900));
+  const [current] = (await f.mail.list(member)).senders;
+  const unsent = await f.write({ documentIds: [broken.id] });
+  await rejected(f.send(unsent, current), "photo_not_converted");
+  const slow = new OutgoingMail({ ...f.deps, photoMs: 0 });
+  const late = await f.write({ documentIds: [photo.id] });
+  await rejected(
+    slow.send(member, late.id, {
+      expectedRevision: late.revision,
+      senderId: current.id,
+      from: current.address,
+    }),
+    "photos_slow",
+  );
+  const many = [];
+  for (let n = 0; n < 9; n++) many.push((await f.document(f.account.id, `${n}.heic`, 0, bytes)).id);
+  const crowded = await f.write({ documentIds: many });
+  await rejected(f.send(crowded, current), "too_many_photos");
+  assert.equal(f.provided.sent.length, 1);
+  assert.deepEqual(
+    (await f.mail.list(member)).items.map((m) => m.status),
+    ["draft", "draft", "draft"],
+  );
 });
 
 test(`${backend}: read and send consents cannot be exchanged for each other`, async (t) => {

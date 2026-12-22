@@ -7,6 +7,7 @@ import {
   type AmsMailboxProvider,
   type AmsOutgoingMessage,
 } from "@openams/contracts";
+import { isHeicName } from "../photo-types";
 import { sameAccount } from "./account-identity-model";
 import { dateLabel, type AgencySession, type AmsRecord, type Book } from "./model";
 
@@ -72,6 +73,12 @@ export const documentsOf = (book: Book, account: Account) =>
       (d) => !d.archivedAt && sameAccount(book, d.data.accountId, account.id),
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+/** What the recipient gets: an iPhone photo goes out as a JPEG they can open. */
+export const attachedAs = ({ name }: { name: string }) =>
+  isHeicName(name)
+    ? { name: name.replace(/\.hei[cf]$/i, "") + ".jpg", note: `JPEG copy of ${name}` }
+    : { name, note: "" };
 
 /** People on the account, then the policy's carrier, each with an address on record. */
 export function suggestedRecipients(book: Book, account: Account, policyId: string) {
