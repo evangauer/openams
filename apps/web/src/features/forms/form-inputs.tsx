@@ -2,6 +2,7 @@
 // The inputs of a hosted form, one per question type. They hold no state of their own:
 // the runner owns the answers and tells each input its value and its problem.
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useFileTypes } from "../photo-types";
 import { Check, FileText, Loader2, Paperclip, TriangleAlert, X } from "lucide-react";
 import {
   AMS_FORM_UPLOADS_PER_FIELD,
@@ -424,6 +425,7 @@ function FileQuestion({
   onFiles: (files: File[]) => void;
   onRemove: (key: string) => void;
 }) {
+  const fileTypes = useFileTypes(".pdf,.jpg,.jpeg,.png,.docx,.xlsx,.csv,application/pdf,image/jpeg,image/png");
   const input = useRef<HTMLInputElement>(null);
   const group = useRef<HTMLDivElement>(null);
   const drop = useRef<HTMLButtonElement>(null);
@@ -504,7 +506,7 @@ function FileQuestion({
         type="file"
         hidden
         multiple
-        accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx,.csv,application/pdf,image/jpeg,image/png"
+        accept={fileTypes}
         onChange={(event) => {
           onFiles([...(event.target.files ?? [])]);
           event.target.value = "";

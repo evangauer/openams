@@ -3000,6 +3000,16 @@ function RecordDetail({
               Download original
             </a>
           )}
+          {record.kind === "documents" && d.mediaType === "image/heic" && (
+            <a
+              className="agency-button"
+              href={`/api/agency/documents/${record.id}/content?as=jpeg`}
+              download
+            >
+              <ArrowDownToLine size={16} />
+              Download as JPEG
+            </a>
+          )}
           {writable &&
             [
               "accounts",

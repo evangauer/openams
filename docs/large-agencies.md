@@ -48,7 +48,7 @@ that matched and where it is: the page of a PDF, or the sheet of an Excel file.
 - **Email** (EML). Subject, people, message and the names of attachments. Filing an email
   also files its supported attachments as documents, which are read themselves. Those
   inside an email that was only uploaded as a document are not.
-- **JPEG and PNG.** Recognized like a [scan](#scans).
+- **JPEG, PNG and HEIC.** Recognized like a [scan](#scans).
 
 Pictures inside Word and Excel files are not read. A file holding nothing else is
 reported as having no text. ZIP market packets are found by name only.
@@ -70,6 +70,20 @@ reported as having no text. ZIP market packets are found by name only.
   passing reason is tried four times. What an Office file unpacks to is counted while it
   is unpacked, so a small file can't fill the server's memory.
 
+### iPhone photos
+
+An iPhone saves photos as HEIC, which Windows and many carriers can't open. A HEIC photo is
+filed exactly as it was taken. **Download as JPEG**, on the document's page, makes a copy at
+up to 6,000 pixels a side, without hidden details such as where the photo was taken. Colors
+can differ slightly. Nothing is saved: to send the copy to a carrier or put it in a market
+packet, add it to the account. An iPhone or iPad uploading from its browser sends a JPEG by
+itself.
+
+The photo is opened on the server by [libheif](https://github.com/strukturag/libheif)
+(LGPL-3.0), one at a time, in a process of its own. A 12-megapixel photo takes about 340 MB
+of memory for a few seconds, one of 24 about 550 MB and one of 48 up to 800 MB. When a container has less than
+that free the copy is refused, with the original still there to download.
+
 ### Scans
 
 A scan is a picture, so its text has to be recognized. OpenAMS does this on the same
@@ -82,10 +96,10 @@ nothing is downloaded while it runs.
   are turned. Blank pages count as read. The usual scanner formats work (JPEG, JPEG 2000,
   fax-style CCITT and JBIG2), up to legal size at 600 dpi. Larger pictures are reported as
   unreadable.
-- **Photos.** A JPEG or PNG is treated as one scanned page: a phone picture of a signed
+- **Photos.** A JPEG, PNG or iPhone HEIC is treated as one scanned page: a phone picture of a signed
   form, or a screenshot. Shadows, a page held at an angle, a sideways phone and small
   pictures sent by text are handled. Pictures over 50 million pixels are reported as
-  unreadable without being opened. iPhone HEIC files can't be filed; send them as JPEG.
+  unreadable without being opened.
 - **How good it is.** Clear scans read well. Faint, small or fax-quality ones can have
   wrong letters or numbers. A result found this way says so: check the page before relying
   on a number. A page the engine isn't confident about is reported as unreadable, not

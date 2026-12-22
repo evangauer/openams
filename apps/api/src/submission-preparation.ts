@@ -36,6 +36,10 @@ function attachmentName(file: Document, index: number) {
     .trim();
   const dot = name.lastIndexOf(".");
   const ext = dot < 1 ? "" : name.slice(dot + 1).toLowerCase();
+  if (["heic", "heif"].includes(ext))
+    invalid(
+      "Carriers often can’t open iPhone HEIC photos. Open the document, choose Download as JPEG, then add that copy to the account.",
+    );
   if (
     !["pdf", "jpg", "jpeg", "png", "docx", "xlsx", "txt", "csv"].includes(ext)
   )

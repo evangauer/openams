@@ -10,6 +10,7 @@ import {
   type AmsSearchPassage,
 } from "@openams/contracts";
 import { fileHash, type AmsFiles } from "./files.js";
+import { HEIC } from "./heic.js";
 import type { FileTextMessage } from "./file-text.js";
 import type { PdfTextMessage } from "./pdf-text.js";
 import { wordTokens, type AmsRepository } from "./repository.js";
@@ -55,7 +56,7 @@ export interface DocumentToRead {
   document: AmsRecord<"documents">;
   attempts: number;
 }
-const PICTURES = ["image/jpeg", "image/png"];
+const PICTURES = ["image/jpeg", "image/png", HEIC];
 /** The files that are read. Others are found by name and description. */
 const OTHERS = [
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -236,8 +237,9 @@ export function pictureSize(bytes: Buffer): { width: number; height: number } | 
   return null;
 }
 /** A picture has no text of its own: all of it is left to recognition, if it isn't too big. */
-export function readPicture(bytes: Buffer): DocumentText {
-  const size = pictureSize(bytes);
+export function readPicture(bytes: Buffer, mediaType?: string): DocumentText {
+  // A HEIC photo's size is only known once it is opened, away from here (heic-jpeg.ts).
+  const size = mediaType === HEIC ? { width: 1, height: 1 } : pictureSize(bytes);
   if (!size?.width || !size.height) return unread("failed", 1);
   if (size.width * size.height > MAX_PIXELS) return unread("failed", 1);
   return documentText([""], 1, { picture: true, scan: { pending: [1] } });
@@ -378,7 +380,7 @@ export async function readWaitingDocuments(input: {
       result =
         bytes && fileHash(bytes) === data.sha256
           ? isPicture(document)
-            ? readPicture(bytes)
+            ? readPicture(bytes, data.mediaType)
             : data.mediaType === "application/pdf"
               ? await readPdfText(bytes, { lastTry })
               : await readFileText(bytes, data.mediaType, { lastTry })

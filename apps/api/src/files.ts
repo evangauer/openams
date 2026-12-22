@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
+import { HEIC, isHeic } from "./heic.js";
 import { AmsError } from "./repository.js";
 
 export interface AmsFiles {
@@ -41,6 +42,8 @@ export function verifiedFile(
     png: "image/png",
     jpg: "image/jpeg",
     jpeg: "image/jpeg",
+    heic: HEIC,
+    heif: HEIC,
     txt: "text/plain",
     csv: "text/csv",
     eml: "message/rfc822",
@@ -52,7 +55,7 @@ export function verifiedFile(
     throw new AmsError(
       415,
       "unsupported_file",
-      "Use PDF, PNG, JPEG, TXT, CSV, EML, DOCX or XLSX.",
+      "Use PDF, PNG, JPEG, HEIC, TXT, CSV, EML, DOCX or XLSX.",
     );
   if (
     extension === "pdf" &&
@@ -77,6 +80,8 @@ export function verifiedFile(
       "invalid_image",
       "The JPEG file header is invalid.",
     );
+  if (mediaType === HEIC && !isHeic(bytes))
+    throw new AmsError(415, "invalid_image", "This file is not a HEIC photo.");
   if (
     (extension === "docx" || extension === "xlsx") &&
     !bytes.subarray(0, 2).equals(Buffer.from("PK"))

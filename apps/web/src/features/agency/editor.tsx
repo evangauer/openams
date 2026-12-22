@@ -41,6 +41,7 @@ import {
   accountDuplicateCandidates,
   sameAccount,
 } from "./account-identity-model";
+import { DOCUMENT_TYPES, useFileTypes } from "../photo-types";
 import { originalsForTerm } from "./servicing-model";
 import { HistoryStatus, useAccountHistory } from "./history";
 import { Choice, Picker, initialsOf, type PickerOption } from "./picker";
@@ -202,6 +203,7 @@ export function AgencyEditor({
   /** Leaves the dialog for an account: a search match, or one just created. */
   openAccount?: (id: string) => void;
 }) {
+  const fileTypes = useFileTypes(DOCUMENT_TYPES);
   const action = intent.action || (intent.record ? "update" : "create");
   const scopedAccount = book.accounts?.find(
     (account) => account.id === intent.accountId,
@@ -786,7 +788,7 @@ export function AgencyEditor({
                   <input
                     aria-label="Document file"
                     type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.eml,.docx,.xlsx"
+                    accept={fileTypes}
                     required
                     onChange={(event) =>
                       setFile(event.target.files?.[0] || null)

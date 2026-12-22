@@ -329,7 +329,7 @@ export function FormRunner({
         continue;
       }
       if (!(AMS_FORM_UPLOAD_EXTENSIONS as readonly string[]).includes(extension)) {
-        refuse("Attach a PDF, a photo (JPG or PNG), a Word or Excel file, or a CSV.");
+        refuse("Attach a PDF, a photo (JPG, PNG or HEIC), a Word or Excel file, or a CSV.");
         continue;
       }
       if (!file.size || file.size > AMS_FORM_UPLOAD_MAX_BYTES) {

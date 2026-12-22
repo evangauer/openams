@@ -27,6 +27,7 @@ import {
   type PortalUpload,
   type RequestKind,
 } from "./api";
+import { DOCUMENT_TYPES, useFileTypes } from "../photo-types";
 import { Drawer, Status } from "./primitives";
 
 /** A chosen file keeps one upload ID, so trying again never files it twice. */
@@ -68,6 +69,7 @@ function FilePicker({
   disabled: boolean;
   note: string;
 }) {
+  const fileTypes = useFileTypes(DOCUMENT_TYPES);
   return (
     <div className="cp-attach">
       {files.map(({ id, file }) => (
@@ -91,7 +93,7 @@ function FilePicker({
           {files.length ? "Attach another" : "Attach a file"}
           <input
             type="file"
-            accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.eml,.docx,.xlsx"
+            accept={fileTypes}
             disabled={disabled}
             onChange={(e) => {
               const file = e.target.files?.[0];

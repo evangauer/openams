@@ -431,7 +431,7 @@ export function mountFormRoutes(
       throw new AmsError(
         415,
         "unsupported_file",
-        "Attach a PDF, a photo (JPG or PNG), a Word or Excel file, or a CSV.",
+        "Attach a PDF, a photo (JPG, PNG or HEIC), a Word or Excel file, or a CSV.",
       );
     return verifiedFile(name, bytes);
   }

@@ -2,6 +2,7 @@ import { fork } from "node:child_process";
 import type { AmsFiles } from "./files.js";
 import { fileHash } from "./files.js";
 import { documentText, isPicture, PAGE_BREAK, unread, type DocumentText } from "./document-text.js";
+import { HEIC, heicToJpeg } from "./heic.js";
 import type { AmsRepository } from "./repository.js";
 import type { ScanMessage } from "./scan-text.js";
 
@@ -133,11 +134,15 @@ export async function recognizeWaitingScans(input: {
       });
       continue;
     }
-    const outcome = await recognize(bytes, text.scan.pending, {
-      until: Math.min(input.deadline, Date.now() + TURN_MS),
-      stopped,
-      picture: isPicture(document),
-    });
+    const photo = data.mediaType === HEIC ? await heicToJpeg(bytes) : { jpeg: bytes };
+    const outcome: ScanOutcome =
+      "jpeg" in photo
+        ? await recognize(photo.jpeg, text.scan.pending, {
+            until: Math.min(input.deadline, Date.now() + TURN_MS),
+            stopped,
+            picture: isPicture(document),
+          })
+        : { pages: new Map(), end: "broke" };
     if (outcome.end === "unavailable") {
       console.error("Text recognition could not start, so scans and photos stay unread. It will be retried.");
       break;

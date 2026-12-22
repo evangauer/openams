@@ -25,6 +25,7 @@ import {
   type PortalRequest,
   type PortalSnapshot,
 } from "./api";
+import { DOCUMENT_TYPES, useFileTypes } from "../photo-types";
 import { Drawer, Empty, SearchBox, Status } from "./primitives";
 
 export function RequestsPage({
@@ -169,6 +170,7 @@ export function DocumentsPage({
   team: boolean;
   changed: (message: string) => Promise<void>;
 }) {
+  const fileTypes = useFileTypes(DOCUMENT_TYPES);
   const [query, setQuery] = useState("");
   const [account, setAccount] = useState("");
   const [category, setCategory] = useState("");
@@ -264,7 +266,7 @@ export function DocumentsPage({
                 <input
                   type="file"
                   disabled={busy === "upload"}
-                  accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.eml,.docx,.xlsx"
+                  accept={fileTypes}
                   onChange={(e) => {
                     setFile(e.target.files?.[0] || null);
                     uploadId.current = crypto.randomUUID();

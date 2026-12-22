@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { fileTextNote, passagePlace, searchedInside } from "../src/features/agency/file-text";
+import { isAppleMobile } from "../src/features/photo-types";
 import { readSome } from "../src/features/agency/history-list";
 
 const info = (state: string, pages = 3, readPages = 3) => ({ state, pages, readPages }) as Parameters<typeof fileTextNote>[0];
@@ -49,3 +50,9 @@ async function pagesTest() {
   console.log("PASS file text: results say which files could not be searched, and why.");
 }
 void pagesTest();
+
+// An iPhone sends JPEGs by itself unless a page asks for HEIC, so it is only offered elsewhere.
+assert.equal(isAppleMobile({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)", maxTouchPoints: 5 }), true);
+assert.equal(isAppleMobile({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", maxTouchPoints: 5 }), true);
+assert.equal(isAppleMobile({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", maxTouchPoints: 0 }), false);
+assert.equal(isAppleMobile({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", maxTouchPoints: 10 }), false);
