@@ -11,6 +11,7 @@ import {
   accountScope,
   AmsError,
   digest,
+  onAccounts,
   type AmsRepository,
   type AmsTransaction,
 } from "./repository.js";
@@ -132,20 +133,8 @@ export async function policiesListing(
   const item = await repository.get(tenant, "exposures", itemId);
   if (!item) return [];
   const accountIds = await accountScope(repository, tenant, item.data.accountId);
-  const found: AmsRecord<"policies">[] = [];
-  for (let cursor: string | undefined; ; ) {
-    const page = await repository.list(tenant, "policies", {
-      accountIds,
-      limit: 500,
-      cursor,
-      includeArchived: "false",
-    });
-    found.push(
-      ...page.items.filter(({ data }) => data.exposureIds.includes(itemId)),
-    );
-    if (!page.nextCursor) return found;
-    cursor = page.nextCursor;
-  }
+  const policies = await onAccounts(repository, tenant, "policies", accountIds);
+  return policies.filter(({ data }) => data.exposureIds.includes(itemId));
 }
 export function refuseListed(
   policies: AmsRecord<"policies">[],

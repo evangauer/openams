@@ -446,6 +446,7 @@ function Placement({
           <p>{current.record.data.outcomeReason}</p>
         ) : (
           <>
+            {line.finding && <p>{line.finding.text}</p>}
             <p>
               Start a linked submission for this expiring term. Review changes,
               collect loss runs and choose whether to approach the incumbent or
@@ -801,6 +802,15 @@ function CaseView({
             {l.policy?.data.line || "Term unavailable"} ·{" "}
             {l.policy?.data.number}
             {!closed && l.downloadIssue && <small>Download issue</small>}
+            {!l.deal && l.finding && (
+              <small>
+                {!l.finding.nextPolicyId
+                  ? "Not renewing"
+                  : l.finding.review
+                    ? "Check the new term"
+                    : "Renewed"}
+              </small>
+            )}
             {l.deal && (
               <small>
                 {l.deal.data.stage === "won"

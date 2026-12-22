@@ -1,6 +1,10 @@
-import { amsPolicyStatusAt, type AmsRecord } from "@openams/contracts";
+import {
+  amsPolicyStatusAt,
+  isRenewalClosed,
+  type AmsRecord,
+} from "@openams/contracts";
 import { dateLabel, type Book } from "./model";
-import { marketingPath } from "./renewal-model";
+import { marketingPath, outcomeLabel } from "./renewal-model";
 import { renewalDay } from "./sale-model";
 
 /** Where this term's renewal stands, or when it will open. */
@@ -17,17 +21,22 @@ export function PolicyRenewal({
 }) {
   if (!["active", "scheduled"].includes(amsPolicyStatusAt(policy.data, day)))
     return null;
-  const renewal = ((book.renewals || []) as AmsRecord<"renewals">[]).find(
+  const renewals = ((book.renewals || []) as AmsRecord<"renewals">[]).filter(
     (r) => !r.archivedAt && r.data.policyIds.includes(policy.id),
   );
+  const renewal =
+    renewals.find((r) => !isRenewalClosed(r.data.stage)) ?? renewals[0];
   if (renewal) {
-    const { stage, followUpDate, nextAction } = renewal.data;
-    const closed = ["renewed", "lost"].includes(stage);
+    const { stage, followUpDate, nextAction, policyIds } = renewal.data;
+    const others = policyIds.length - 1;
+    const shared = others
+      ? ` with ${others} other ${others === 1 ? "policy" : "policies"}`
+      : "";
     return (
       <p className="agency-form-note">
-        {closed
-          ? `Renewal ${stage}.`
-          : `Renewal open${followUpDate ? `, follow up ${dateLabel(followUpDate)}` : ""}.${nextAction ? ` ${nextAction.replace(/\.?$/, ".")}` : ""}`}{" "}
+        {isRenewalClosed(stage)
+          ? `${outcomeLabel(stage)}${shared}.`
+          : `Renewal open${shared}${followUpDate ? `, follow up ${dateLabel(followUpDate)}` : ""}.${nextAction ? ` ${nextAction.replace(/\.?$/, ".")}` : ""}`}{" "}
         <button
           type="button"
           className="account-text-button"

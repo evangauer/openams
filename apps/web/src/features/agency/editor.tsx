@@ -63,6 +63,7 @@ import {
   startContents,
   type SavedContents,
 } from "./contents-model";
+import { renewalResult } from "./renewal-model";
 import { ExposureFacts } from "./exposure-facts";
 import { ContentsEditor } from "./policy-contents";
 import {
@@ -110,10 +111,12 @@ const policyNotes: Record<string, string> = {
 /** Company-only fields, hidden while an account is a person. */
 const businessOnly = ["legalName", "dba", "industry", "naics"];
 
-function starting(intent: EditIntent): Values {
+function starting(intent: EditIntent, book: Book): Values {
   if (intent.action && intent.action !== "update") {
     const d = intent.record?.data as Values | undefined;
     if (intent.action === "policy.correct" && d) return { ...d };
+    if (intent.action === "renewal.close" && d)
+      return renewalResult(book, intent.record as AmsRecord<"renewals">);
     if (intent.action === "certificate.issue" && d?.documentId)
       return { documentId: d.documentId };
     if (intent.action === "policy.endorse" && d)
@@ -304,7 +307,7 @@ export function AgencyEditor({
               ? { ownerId: session.defaultOwnerId }
               : {}
           : {}),
-        ...starting(intent),
+        ...starting(intent, book),
       },
       session.timeZone,
     );
@@ -665,7 +668,7 @@ export function AgencyEditor({
       setValues(
         defaults(
           specs,
-          starting({ ...intent, record: result.record }),
+          starting({ ...intent, record: result.record }, book),
           session.timeZone,
         ),
       );

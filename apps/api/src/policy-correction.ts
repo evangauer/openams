@@ -10,11 +10,16 @@ import {
   type AmsKind,
   type AmsRecord,
 } from "@openams/contracts";
-import { isUntouchedRenewal } from "./renewal-opening.js";
+import {
+  isUntouchedRenewal,
+  withdrawPolicies,
+  type RenewalContext,
+} from "./renewal-opening.js";
 import {
   accountScope,
   AmsError,
   digest,
+  onAccounts,
   type AmsRepository,
   type AmsTransaction,
 } from "./repository.js";
@@ -37,27 +42,6 @@ export interface PolicyDependents {
   inUse: string[];
 }
 
-/** Every record of a kind on these accounts, not a page of them. */
-async function onAccounts<K extends AmsKind>(
-  repository: AmsRepository,
-  tenant: string,
-  kind: K,
-  accountIds: string[],
-) {
-  const items: AmsRecord<K>[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await repository.list(tenant, kind, {
-      accountIds,
-      limit: 500,
-      cursor,
-      includeArchived: "false",
-    });
-    items.push(...page.items);
-    cursor = page.nextCursor ?? undefined;
-  } while (cursor);
-  return items;
-}
 const many = (n: number, one: string, more = `${one}s`) =>
   n ? [`${n} ${n === 1 ? one : more}`] : [];
 
@@ -108,7 +92,12 @@ export async function policyDependents(
       !isRenewalClosed(data.stage) &&
       [...data.policyIds, ...data.replacementPolicyIds].includes(policyId),
   );
-  const untouchedRenewals = renewing.filter(isUntouchedRenewal);
+  const untouchedRenewals = renewals.filter(
+    (renewal) =>
+      isUntouchedRenewal(renewal) &&
+      (renewing.includes(renewal) ||
+        renewal.data.findings?.some((f) => f.nextPolicyId === policyId)),
+  );
   return {
     rootId,
     epoch,
@@ -143,7 +132,10 @@ export async function policyDependents(
         about(services).filter((s) => s.data.status !== "completed").length,
         "open service request",
       ),
-      ...many(renewing.length - untouchedRenewals.length, "open renewal"),
+      ...many(
+        renewing.filter((r) => !untouchedRenewals.includes(r)).length,
+        "open renewal",
+      ),
       ...many(
         opportunities.filter(
           ({ data }) =>
@@ -172,6 +164,7 @@ interface Context {
   now: string;
   save: Save;
   dependents: PolicyDependents | undefined;
+  renewals: RenewalContext;
   canonicalAccount: (id: string) => Promise<AmsRecord<"accounts">>;
   expectedCommission: (
     policy: Policy,
@@ -316,6 +309,16 @@ export async function correctPolicy(
         "The policy has invoices. Void them before changing it to direct bill.",
       );
   }
+  // A renewal covers one account and expiration, so the policy looks for another one.
+  if (changed.includes("accountId") || changed.includes("expirationDate"))
+    for (const renewal of dependents.untouchedRenewals)
+      if (
+        renewal.data.policyIds.includes(policy.id) &&
+        !renewal.data.findings?.some(
+          (f) => f.policyId === policy.id && f.nextPolicyId,
+        )
+      )
+        await withdrawPolicies(ctx.renewals, renewal, [policy.id]);
   const saved = await save("policies", next, policy);
   await correctCommission(ctx, dependents, before, saved);
   for (const invoice of dependents.draftInvoices)
@@ -411,6 +414,6 @@ export async function voidPolicy(ctx: Context, policy: Policy) {
   for (const invoice of dependents.draftInvoices)
     await save("invoices", invoice.data, invoice, { archivedAt: now });
   for (const renewal of dependents.untouchedRenewals)
-    await save("renewals", renewal.data, renewal, { archivedAt: now });
+    await withdrawPolicies(ctx.renewals, renewal, [policy.id]);
   await save("policies", policy.data, policy, { archivedAt: now });
 }

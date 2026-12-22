@@ -1,43 +1,67 @@
 import {
   amsCalendarDate,
   amsCanWrite,
-  amsPolicyStatusAt,
   carrierKey,
   DEFAULT_RENEWAL_INCREASE_BPS,
   DEFAULT_RENEWAL_LEAD_DAYS,
   renewalOpensOn,
   sameLine,
+  type AmsCommand,
   type AmsKind,
   type AmsMember,
   type AmsRecord,
 } from "@openams/contracts";
 import {
+  accountScope,
+  AmsError,
   digest,
+  onAccounts,
   type AmsRepository,
   type AmsTransaction,
 } from "./repository.js";
 
 type Policy = AmsRecord<"policies">;
 type Renewal = AmsRecord<"renewals">;
-
-/** The renewal of one policy term. Two people can't open two of them. */
-export const reviewId = (policyId: string) => `review_${digest(policyId)}`;
+type RenewalData = Renewal["data"];
+type Finding = NonNullable<RenewalData["findings"]>[number];
 
 const REVIEW = "Review the expiring policy with the client.";
-const REPLACE = "The carrier is not renewing. Find a replacement.";
-/** Next steps OpenAMS sets by itself. Any other one is a person's plan. */
-const AUTOMATIC: ReadonlySet<string> = new Set([REVIEW, REPLACE]);
+/** Archived by OpenAMS, not by a person, so it can come back. */
+const WITHDRAWN = "No policy on this renewal needs one now.";
+const TITLE = "Renewal review · ";
+const NOT_COMPARED = "Coverages were not compared.";
+const MOST_POLICIES = 100;
+const TEXT_MAX = 500;
+
+/** As many of the sentences as fit, and how many were left out. */
+function sentences(all: string[], room = TEXT_MAX) {
+  let text = "";
+  for (const [at, next] of all.entries()) {
+    const joined = text ? `${text} ${next}` : next;
+    const left = all.length - at - 1;
+    if (joined.length + (left ? 20 : 0) > room)
+      return `${text} And ${left + 1} more.`.trim();
+    text = joined;
+  }
+  return text;
+}
+/** The next step OpenAMS sets by itself. Any other one is a person's plan. */
+const automaticStep = ({ findings = [] }: Pick<RenewalData, "findings">) =>
+  sentences(findings.filter((f) => f.review).map((f) => f.text)) || REVIEW;
 
 /** Opened by itself, and nobody has planned anything on it yet. */
 export const isUntouchedRenewal = ({ data }: Renewal) =>
   data.stage === "review" &&
-  AUTOMATIC.has(data.nextAction) &&
-  data.policyIds.length === 1 &&
+  data.nextAction === automaticStep(data) &&
   !data.marketing &&
   !data.premiumReview &&
   !data.checkIn &&
   !data.waitingOn &&
   !data.notes;
+const isWithdrawn = ({ archivedAt, data }: Renewal) =>
+  Boolean(archivedAt) && data.nextAction === WITHDRAWN;
+const isAutomatic = (renewal: Renewal) =>
+  !renewal.archivedAt && isUntouchedRenewal(renewal);
 
 const dayBefore = (date: string, days: number) =>
   amsCalendarDate(
@@ -57,7 +81,7 @@ type Save = <K extends AmsKind>(
   previous?: AmsRecord<K>,
   options?: { id?: string; archivedAt?: string | null },
 ) => Promise<AmsRecord<K>>;
-interface Context {
+export interface RenewalContext {
   tx: AmsTransaction;
   save: Save;
   today: string;
@@ -65,43 +89,212 @@ interface Context {
   members: AmsMember[];
   workspace: AmsRecord<"workspace"> | null;
   canonicalAccount: (id: string) => Promise<AmsRecord<"accounts">>;
+  /** The account's renewals, read before the transaction and again inside it. */
+  known: Renewal[];
 }
-const leadDays = ({ workspace }: Pick<Context, "workspace">) =>
+
+/** Changes that renewals follow, or that take a policy over from one. */
+const FOLLOWED: ReadonlySet<AmsCommand["action"]> = new Set([
+  "policy.issue",
+  "policy.correct",
+  "policy.void",
+  "policy.cancel",
+  "policy.reinstate",
+  "policy.nonrenew",
+  "policy.withdrawNonrenewal",
+  "policy.service",
+  "renewal.open",
+  "renewal.review",
+]);
+/** The renewals of the account this command is about, archived ones included. */
+export async function renewalsAround(
+  repository: AmsRepository,
+  tenant: string,
+  { kind, action, recordId, data }: AmsCommand,
+) {
+  const planned =
+    kind === "renewals" &&
+    (action === "create" || (action === "update" && "policyIds" in data));
+  if (!planned && !(kind === "policies" && FOLLOWED.has(action))) return [];
+  const accountId = recordId
+    ? (
+        await repository.get(
+          tenant,
+          kind as "policies" | "renewals",
+          recordId,
+        )
+      )?.data.accountId
+    : data.accountId;
+  if (
+    typeof accountId !== "string" ||
+    !(await repository.get(tenant, "accounts", accountId))
+  )
+    return [];
+  return onAccounts(
+    repository,
+    tenant,
+    "renewals",
+    await accountScope(repository, tenant, accountId),
+    "true",
+  );
+}
+
+/** The renewals listing a policy, as they are now. */
+async function listing({ tx, known }: RenewalContext, policyId: string) {
+  const found: Renewal[] = [];
+  for (const { id, data } of known) {
+    if (!data.policyIds.includes(policyId)) continue;
+    const renewal = await tx.get("renewals", id);
+    if (renewal?.data.policyIds.includes(policyId)) found.push(renewal);
+  }
+  return found;
+}
+
+const leadDays = ({ workspace }: RenewalContext) =>
   workspace?.data.renewalLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS;
+const needsRenewal = ({ data, archivedAt }: Policy, today: string) =>
+  !archivedAt &&
+  data.status === "active" &&
+  !data.cancellationDate &&
+  data.expirationDate > today;
+
+const titleOf = (policies: Policy[]) =>
+  (policies.length === 1
+    ? `${TITLE}${policies[0].data.number} · ${policies[0].data.line}`
+    : `${TITLE}${policies.length} policies · ${[...new Set(policies.map((p) => p.data.line))].join(", ")}`
+  ).slice(0, TEXT_MAX);
 
 /**
- * Keeps the renewal of an issued policy in step with it: opens one when the expiration
- * is close enough, follows a corrected date or account, and puts away one that no longer
- * applies. It never changes a renewal a person has started working on.
+ * Saves what OpenAMS knows about a renewal nobody has worked on: its title, its next
+ * step and, once every policy on it was renewed plainly, its outcome.
  */
-export async function followRenewal(ctx: Context, policy: Policy) {
-  const { tx, save, today, now, workspace } = ctx;
-  const id = reviewId(policy.id);
-  const prior = await tx.get("renewals", id);
-  if (prior && !isUntouchedRenewal(prior)) return;
-  const { data } = policy;
-  const inForce = ["active", "scheduled"].includes(
-    amsPolicyStatusAt(data, today),
+async function write(
+  { tx, save }: RenewalContext,
+  data: Partial<RenewalData> & Pick<RenewalData, "policyIds">,
+  previous?: Renewal,
+  id?: string,
+) {
+  const { policyIds } = data;
+  const findings = (data.findings ?? []).filter((f) =>
+    policyIds.includes(f.policyId),
   );
-  const open = Boolean(prior && !prior.archivedAt);
-  if (!inForce || data.cancellationDate) {
-    if (prior && open)
-      await save("renewals", prior.data, prior, { archivedAt: now });
-    return;
+  const policies: Policy[] = [];
+  for (const policyId of policyIds) {
+    const policy = await tx.get("policies", policyId);
+    if (policy) policies.push(policy);
   }
-  const lead = leadDays(ctx);
-  if (!open && !data.nonrenewal) {
-    const opensOn = renewalOpensOn(data.expirationDate, lead);
-    if (!opensOn || opensOn > today) return;
+  const renewed = policyIds.flatMap(
+    (policyId) =>
+      findings.find((f) => f.policyId === policyId && f.nextPolicyId && !f.review) ??
+      [],
+  );
+  const done = renewed.length === policyIds.length;
+  const next = {
+    ...data,
+    findings,
+    ...((!data.title || data.title.startsWith(TITLE)) && {
+      title: titleOf(policies),
+    }),
+    nextAction: automaticStep({ findings }),
+    ...(done && {
+      stage: "renewed" as const,
+      replacementPolicyIds: renewed.map((f) => f.nextPolicyId!),
+      outcomeReason: `${sentences(
+        renewed.map((f) => f.text),
+        TEXT_MAX - NOT_COMPARED.length - 1,
+      )} ${NOT_COMPARED}`,
+      followUpDate: null,
+      nextAction: "",
+    }),
+  };
+  if (!previous) return save("renewals", next, undefined, { id });
+  if (previous.archivedAt || digest(next) !== digest(previous.data))
+    return save("renewals", next, previous, { archivedAt: null });
+}
+
+/** Takes policies off a renewal nobody has worked on, and what a next term said about it. */
+export async function withdrawPolicies(
+  ctx: RenewalContext,
+  renewal: Renewal,
+  gone: string[],
+) {
+  const { data } = renewal;
+  const policyIds = data.policyIds.filter((id) => !gone.includes(id));
+  if (!policyIds.length)
+    return ctx.save(
+      "renewals",
+      { ...data, findings: [], nextAction: WITHDRAWN },
+      renewal,
+      { archivedAt: ctx.now },
+    );
+  return write(
+    ctx,
+    {
+      ...data,
+      policyIds,
+      findings: data.findings?.filter(
+        (f) => !f.nextPolicyId || !gone.includes(f.nextPolicyId),
+      ),
+    },
+    renewal,
+  );
+}
+
+const nonrenewalOf = ({ id, data }: Policy): Finding[] =>
+  data.nonrenewal
+    ? [
+        {
+          policyId: id,
+          nextPolicyId: null,
+          review: true,
+          text: `The carrier is not renewing ${data.number}. Find a replacement.`.slice(
+            0,
+            TEXT_MAX,
+          ),
+        },
+      ]
+    : [];
+
+/** One renewal for a client's policies expiring the same day; another if that one is taken. */
+async function slot(
+  { tx }: RenewalContext,
+  accountId: string,
+  expirationDate: string,
+  joins: (open: Renewal) => boolean,
+) {
+  for (let turn = 0; ; turn++) {
+    const id = `renewal_${digest([accountId, expirationDate, turn])}`;
+    const prior = await tx.get("renewals", id);
+    if (!prior || isWithdrawn(prior) || joins(prior)) return { id, prior };
   }
-  const account = await ctx.canonicalAccount(data.accountId);
+}
+
+async function join(
+  ctx: RenewalContext,
+  policies: Policy[],
+  assignedTo: string | null = null,
+) {
+  const { today, workspace, members } = ctx;
+  const { accountId, expirationDate } = policies[0].data;
+  const account = await ctx.canonicalAccount(accountId);
+  const { id, prior } = await slot(
+    ctx,
+    account.id,
+    expirationDate,
+    (open) =>
+      isAutomatic(open) &&
+      open.data.expirationDate === expirationDate &&
+      open.data.policyIds.length + policies.length <= MOST_POLICIES,
+  );
+  const open = prior && !prior.archivedAt ? prior.data : undefined;
   const owner = [
+    assignedTo,
     account.data.serviceOwnerId,
-    data.producerId,
+    ...policies.map((policy) => policy.data.producerId),
     account.data.producerId,
     workspace?.data.defaultOwnerId,
   ].find((candidate) =>
-    ctx.members.some(
+    members.some(
       (m) => m.id === candidate && m.active && amsCanWrite(m.role, "renewals"),
     ),
   );
@@ -110,93 +303,217 @@ export async function followRenewal(ctx: Context, policy: Policy) {
   const review = [2, 1]
     .map((thirds) =>
       dayBefore(
-        data.expirationDate,
-        Math.round(((lead || DEFAULT_RENEWAL_LEAD_DAYS) * thirds) / 3),
+        expirationDate,
+        Math.round(
+          ((leadDays(ctx) || DEFAULT_RENEWAL_LEAD_DAYS) * thirds) / 3,
+        ),
       ),
     )
     .find((day) => day > today);
-  const next = {
-    accountId: data.accountId,
-    title: `Renewal review · ${data.number} · ${data.line}`.slice(0, 500),
-    policyIds: [policy.id],
-    expirationDate: data.expirationDate,
-    ownerId: owner ?? null,
-    followUpDate: review ?? today,
-    nextAction: data.nonrenewal ? REPLACE : REVIEW,
-  };
-  if (!prior) return save("renewals", next, undefined, { id });
-  const merged = {
-    ...prior.data,
-    ...next,
-    ownerId: prior.data.ownerId ?? next.ownerId,
-    followUpDate:
-      open && prior.data.expirationDate === next.expirationDate
-        ? prior.data.followUpDate
-        : next.followUpDate,
-  };
-  if (prior.archivedAt || digest(merged) !== digest(prior.data))
-    return save("renewals", merged, prior, { archivedAt: null });
+  return write(
+    ctx,
+    {
+      ...prior?.data,
+      title: open?.title,
+      accountId: account.id,
+      policyIds: [
+        ...(open?.policyIds ?? []),
+        ...policies.map((policy) => policy.id),
+      ],
+      findings: [...(open?.findings ?? []), ...policies.flatMap(nonrenewalOf)],
+      expirationDate,
+      ownerId: open?.ownerId ?? owner ?? null,
+      followUpDate: open ? open.followUpDate : (review ?? today),
+    },
+    prior ?? undefined,
+    id,
+  );
+}
+
+/** Whether the renewal of a policy should be open by today. */
+const isDue = (ctx: RenewalContext, policy: Policy) => {
+  if (!needsRenewal(policy, ctx.today)) return false;
+  if (policy.data.nonrenewal) return true;
+  const opensOn = renewalOpensOn(policy.data.expirationDate, leadDays(ctx));
+  return Boolean(opensOn && opensOn <= ctx.today);
+};
+
+/** Opens the renewal of policies expiring together, leaving out those that have one. */
+export async function openRenewal(ctx: RenewalContext, policies: Policy[]) {
+  const due: Policy[] = [];
+  for (const policy of policies)
+    if (
+      isDue(ctx, policy) &&
+      (await listing(ctx, policy.id)).every(isWithdrawn)
+    )
+      due.push(policy);
+  if (due.length) return join(ctx, due.slice(0, MOST_POLICIES));
 }
 
 /**
- * The next term was issued. A renewal nobody had to work on is finished; one with a
- * premium increase or another change stays open for a person.
+ * Keeps the renewal of an issued policy in step with it: opens one when the expiration
+ * is close enough, notes a nonrenewal and takes a cancelled policy off. It never changes
+ * a renewal a person has started working on, finished or put away.
  */
-export async function settleRenewal(ctx: Context, next: Policy) {
-  const { tx, save, today, workspace } = ctx;
+export async function followRenewal(ctx: RenewalContext, policy: Policy) {
+  const listed = await listing(ctx, policy.id);
+  const open = listed.find(isAutomatic);
+  if (!open) {
+    if (!listed.every(isWithdrawn) || !isDue(ctx, policy)) return;
+    // It may come back from another date or account with the owner it had.
+    return join(ctx, [policy], listed[0]?.data.ownerId);
+  }
+  const { findings = [] } = open.data;
+  if (findings.some((f) => f.policyId === policy.id && f.nextPolicyId)) return;
+  if (policy.data.cancellationDate || policy.data.status === "cancelled")
+    return withdrawPolicies(ctx, open, [policy.id]);
+  return write(
+    ctx,
+    {
+      ...open.data,
+      findings: [
+        ...findings.filter((f) => f.policyId !== policy.id),
+        ...nonrenewalOf(policy),
+      ],
+    },
+    open,
+  );
+}
+
+/**
+ * The next term was issued. A renewal nobody had to work on is finished once all its
+ * policies are renewed; one with a premium increase or another change waits for a person.
+ */
+export async function settleRenewal(ctx: RenewalContext, next: Policy) {
+  const { tx, today, workspace } = ctx;
   if (!next.data.previousPolicyId) return;
   const previous = await tx.get("policies", next.data.previousPolicyId);
-  const renewal = await tx.get(
-    "renewals",
-    reviewId(next.data.previousPolicyId),
-  );
-  if (
-    !previous ||
-    previous.archivedAt ||
-    !renewal ||
-    renewal.archivedAt ||
-    !isUntouchedRenewal(renewal)
-  )
-    return;
+  if (!previous || previous.archivedAt) return;
+  const renewal = (await listing(ctx, previous.id)).find(isAutomatic);
+  if (!renewal) return;
   const [before, after] = [previous.data, next.data];
   const delta = after.premiumCents - before.premiumCents;
   const threshold =
     workspace?.data.renewalIncreaseBps ?? DEFAULT_RENEWAL_INCREASE_BPS;
   const attention = !before.premiumCents
-    ? "The expiring premium is not on file. Check the renewal terms."
+    ? `The expiring premium of ${before.number} is not on file. Check the renewal terms.`
     : delta > 0 && delta * 10_000 >= threshold * before.premiumCents
-      ? `Premium up ${percent(delta, before.premiumCents)} to ${usd(after.premiumCents)}. Review it with the client.`
+      ? `${before.number}: premium up ${percent(delta, before.premiumCents)} to ${usd(after.premiumCents)}. Review it with the client.`
       : carrierKey(before.carrier) !== carrierKey(after.carrier) ||
           !sameLine(before.line, after.line)
-        ? "The carrier or line changed at renewal. Review the new terms with the client."
+        ? `${before.number}: the carrier or line changed at renewal. Review the new terms with the client.`
         : after.effectiveDate !== before.expirationDate
-          ? "The new term does not start when this one ends. Check the dates."
+          ? `${before.number}: the new term does not start when this one ends. Check the dates.`
           : "";
-  await save(
-    "renewals",
-    attention
-      ? { ...renewal.data, nextAction: attention, followUpDate: today }
-      : {
-          ...renewal.data,
-          stage: "renewed",
-          replacementPolicyIds: [next.id],
-          outcomeReason: `Renewed with ${after.carrier} as ${after.number} at ${usd(after.premiumCents)}${
-            delta
-              ? `, ${delta > 0 ? "up" : "down"} ${percent(delta, before.premiumCents)}`
-              : ", the same premium"
-          }. Coverages were not compared.`.slice(0, 500),
-          followUpDate: null,
-          nextAction: "",
-        },
+  const finding: Finding = {
+    policyId: previous.id,
+    nextPolicyId: next.id,
+    review: Boolean(attention),
+    text: (
+      attention ||
+      `${before.number} renewed with ${after.carrier}${after.number === before.number ? "" : ` as ${after.number}`} at ${usd(after.premiumCents)}${
+        delta
+          ? `, ${delta > 0 ? "up" : "down"} ${percent(delta, before.premiumCents)}`
+          : ", the same premium"
+      }.`
+    ).slice(0, TEXT_MAX),
+  };
+  return write(
+    ctx,
+    {
+      ...renewal.data,
+      findings: [
+        ...(renewal.data.findings ?? []).filter(
+          (f) => f.policyId !== previous.id,
+        ),
+        finding,
+      ],
+      ...(attention && { followUpDate: today }),
+    },
     renewal,
   );
+}
+
+/**
+ * A person plans the renewal of a policy. They take over one that only opened by itself,
+ * with every policy on it, or start one with the policies they chose.
+ */
+export async function planRenewal(
+  ctx: RenewalContext,
+  policy: Policy,
+  also: Policy[],
+) {
+  const chosen = [policy, ...also];
+  if (new Set(chosen.map((p) => p.id)).size !== chosen.length)
+    throw new AmsError(422, "invalid_servicing", "List each policy once.");
+  for (const { id, data } of chosen) {
+    const taken = (await listing(ctx, id)).find(
+      (r) => !isWithdrawn(r) && !isAutomatic(r),
+    );
+    if (taken)
+      throw new AmsError(
+        409,
+        "servicing_state",
+        taken.archivedAt
+          ? `The renewal review of ${data.number} is archived. Ask a manager to restore it.`
+          : `A renewal review has already been started for ${data.number}. Open it in Renewals.`,
+      );
+  }
+  const own = (await listing(ctx, policy.id)).find(isAutomatic);
+  const accountId = (await ctx.canonicalAccount(policy.data.accountId)).id;
+  const { id, prior } = own
+    ? { id: own.id, prior: own }
+    : await slot(ctx, accountId, policy.data.expirationDate, () => false);
+  const kept: Policy[] = [];
+  for (const policyId of own?.data.policyIds ?? []) {
+    const listed =
+      chosen.find((p) => p.id === policyId) ??
+      (await ctx.tx.get("policies", policyId));
+    if (listed) kept.push(listed);
+  }
+  const policies = [
+    ...kept,
+    ...chosen.filter((p) => !kept.some((k) => k.id === p.id)),
+  ];
+  await takeOver(ctx, policies.map((p) => p.id), id);
+  return {
+    id,
+    previous: prior ?? undefined,
+    data: {
+      ...prior?.data,
+      accountId,
+      title: titleOf(policies),
+      policyIds: policies.map((p) => p.id),
+      findings: own?.data.findings ?? [],
+      expirationDate: policy.data.expirationDate,
+    },
+  };
+}
+
+/** Policies on a renewal a person planned leave the ones that opened by themselves. */
+export async function takeOver(
+  ctx: RenewalContext,
+  policyIds: string[],
+  renewalId: string,
+) {
+  for (const { id, data } of ctx.known) {
+    if (id === renewalId || !data.policyIds.some((p) => policyIds.includes(p)))
+      continue;
+    const other = await ctx.tx.get("renewals", id);
+    if (
+      other &&
+      isAutomatic(other) &&
+      other.data.policyIds.some((p) => policyIds.includes(p))
+    )
+      await withdrawPolicies(ctx, other, policyIds);
+  }
 }
 
 /** The last expiration date whose renewals were opened, kept as this key's owner. */
 export const RENEWALS_OPENED = "renewals:opened-through";
 const ACCOUNTS_AT_ONCE = 30;
 
-/** Issued policies expiring on these days that no renewal and no next term covers. */
+/** Issued policies expiring on these days that no renewal and no next term covers, by client and day. */
 export async function policiesToRenew(
   repository: AmsRepository,
   tenant: string,
@@ -221,22 +538,34 @@ export async function policiesToRenew(
       covered.add(next.data.previousPolicyId!);
   const accounts = [...new Set(expiring.map((p) => p.data.accountId))];
   for (let at = 0; at < accounts.length; at += ACCOUNTS_AT_ONCE)
-    for (let cursor: string | undefined; ; ) {
-      const page = await repository.list(tenant, "renewals", {
-        accountIds: accounts.slice(at, at + ACCOUNTS_AT_ONCE),
-        // A renewal someone put away was looked at too.
-        includeArchived: "true",
-        limit: 500,
-        cursor,
-      });
-      for (const { data } of page.items)
-        for (const id of data.policyIds) covered.add(id);
-      if (!page.nextCursor) break;
-      cursor = page.nextCursor;
-    }
-  return expiring
-    .filter((policy) => !covered.has(policy.id))
-    .sort((a, b) => a.data.expirationDate.localeCompare(b.data.expirationDate));
+    for (const renewal of await onAccounts(
+      repository,
+      tenant,
+      "renewals",
+      accounts.slice(at, at + ACCOUNTS_AT_ONCE),
+      // A renewal someone put away was looked at too.
+      "true",
+    ))
+      if (!isWithdrawn(renewal))
+        for (const id of renewal.data.policyIds) covered.add(id);
+  const together = new Map<string, Policy[]>();
+  for (const policy of expiring) {
+    if (covered.has(policy.id)) continue;
+    const { accountId, expirationDate } = policy.data;
+    const key = `${expirationDate}/${accountId}`;
+    const same = together.get(key);
+    if (same) same.push(policy);
+    else together.set(key, [policy]);
+  }
+  return [...together]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .flatMap(([, policies]) => {
+      policies.sort((a, b) => a.data.number.localeCompare(b.data.number));
+      const groups: Policy[][] = [];
+      for (let at = 0; at < policies.length; at += MOST_POLICIES)
+        groups.push(policies.slice(at, at + MOST_POLICIES));
+      return groups;
+    });
 }
 
 /** Days still to look at, or null when today's are done. */

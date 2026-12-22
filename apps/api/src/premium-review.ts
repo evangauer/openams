@@ -10,6 +10,7 @@ import {
   AmsRenewalSchema,
 } from "@openams/contracts";
 import { startService } from "./policy-servicing.js";
+import type { RenewalContext } from "./renewal-opening.js";
 import { AmsError, digest, type AmsTransaction } from "./repository.js";
 
 type Renewal = AmsRecord<"renewals">;
@@ -23,6 +24,7 @@ type SaveTask = (
 ) => Promise<Task>;
 type Context = {
   tx: AmsTransaction;
+  renewals: RenewalContext;
   today: string;
   portalEnabled: boolean;
   members: AmsMember[];
@@ -397,6 +399,7 @@ export async function reviewPremium(
       conflict("Select a renewal case for this action.");
     const creation = await startService(ctx, target, {
       type: "renewal",
+      alsoPolicyIds: [],
       ownerId: input.ownerId,
       dueDate: input.dueDate,
       nextAction: input.nextAction,

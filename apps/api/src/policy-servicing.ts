@@ -9,7 +9,7 @@ import {
   type AmsLinkedEndorsementSchema,
 } from "@openams/contracts";
 import type { z } from "zod";
-import { isUntouchedRenewal, reviewId } from "./renewal-opening.js";
+import { planRenewal, type RenewalContext } from "./renewal-opening.js";
 import { AmsError, digest, type AmsTransaction } from "./repository.js";
 
 type Service = AmsRecord<"services">;
@@ -22,6 +22,7 @@ type Context = {
   at: string;
   members: AmsMember[];
   sameAccount: (a: string, b: string) => Promise<boolean>;
+  renewals: RenewalContext;
 };
 const invalid = (message: string): never => {
   throw new AmsError(422, "invalid_servicing", message);
@@ -104,25 +105,29 @@ export async function startService(
   if (i.type === "renewal") {
     if (i.dueDate >= term.expirationDate)
       return invalid("Plan the renewal review before expiration.");
-    const id = reviewId(p.id);
-    // A person takes over a renewal that only opened by itself.
-    const prior = await ctx.tx.get("renewals", id);
-    if (prior && !isUntouchedRenewal(prior))
-      return conflict(
-        prior.archivedAt
-          ? "The renewal review is archived. Ask a manager to restore it."
-          : "A renewal review has already been started for this term. Open it in Renewals.",
-      );
+    const also: Policy[] = [];
+    for (const id of i.alsoPolicyIds) {
+      const other = await ctx.tx.get("policies", id);
+      if (
+        !other ||
+        other.archivedAt ||
+        !eligible(other, ctx.today) ||
+        other.data.expirationDate !== term.expirationDate ||
+        !(await ctx.sameAccount(other.data.accountId, term.accountId))
+      )
+        return invalid(
+          "Choose current policies on this account that expire the same day.",
+        );
+      also.push(other);
+    }
+    const plan = await planRenewal(ctx.renewals, p, also);
     return {
       kind: "renewals" as const,
-      id,
-      previous: prior ?? undefined,
+      id: plan.id,
+      previous: plan.previous,
       data: {
-        ...prior?.data,
-        ...common,
-        title: title(p, "Renewal review"),
-        policyIds: [p.id],
-        expirationDate: term.expirationDate,
+        ...plan.data,
+        ownerId: i.ownerId,
         followUpDate: i.dueDate,
         nextAction: i.nextAction,
         notes: i.notes,

@@ -130,7 +130,10 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
   renewals: [
     account,
     f("title", "Renewal name", "text", true),
-    f("policyIds", "Expiring terms", "policies", true),
+    {
+      ...f("policyIds", "Expiring terms", "policies", true),
+      hint: "A policy you add here leaves the renewal that opened for it by itself.",
+    },
     f("expirationDate", "Expiration date", "date", true),
     owner,
     f("stage", "Stage", "select", true, [
@@ -360,7 +363,10 @@ export const actionFields: Record<string, FieldSpec[]> = {
     f("premiumCents", "New term premium", "money", true),
   ],
   "renewal.close": [
-    f("stage", "Outcome", "select", true, ["renewed", "lost"]),
+    {
+      ...f("stage", "Outcome", "select", true, ["renewed", "partial", "lost"]),
+      hint: "Partial: some of the policies were renewed and the others were not.",
+    },
     f("replacementPolicyIds", "Issued replacement terms", "policies"),
   ],
   "service.complete": [f("resolution", "How was this resolved?", "long", true)],

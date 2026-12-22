@@ -305,10 +305,10 @@ test("Intake rejects stale, unrelated, duplicate-case and unauthorized links wit
     run(command(policy, { ...intake(mail), ownerId: "inactive" })),
     422,
   );
-  // Each issued policy opened its own renewal. None of them took this evidence.
+  // Each client's policies opened one renewal. None of them took this evidence.
   const opened = (await repository.list(tenant, "renewals", { limit: 10 })).items;
-  assert.equal(opened.length, 3);
-  assert.ok(opened.every((r) => r.revision === 1 && !r.data.premiumReview));
+  assert.deepEqual(opened.map((r) => r.data.policyIds.length).sort(), [1, 2]);
+  assert.ok(opened.every((r) => !r.data.premiumReview));
   assert.equal(
     (await repository.list(tenant, "tasks", { limit: 10 })).items.length,
     0,

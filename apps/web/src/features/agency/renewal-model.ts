@@ -31,6 +31,8 @@ export type Line = {
   offer?: RenewalOffer;
   comparedPolicy?: Policy;
   downloadIssue?: ExceptionRow;
+  /** What OpenAMS noted about this policy by itself. */
+  finding?: NonNullable<Renewal["data"]["findings"]>[number];
 };
 export type Case = {
   record: Renewal;
@@ -97,6 +99,23 @@ export function outcomeLabel(value: string) {
     : value === "renewed"
       ? "Renewed"
       : "Lost";
+}
+
+/** How a renewal ended, as far as the issued next terms on file say. */
+export function renewalResult(book: Book, { data }: Renewal) {
+  const next = ((book.policies || []) as Policy[]).filter(
+    (p) =>
+      !p.archivedAt &&
+      p.data.status === "active" &&
+      data.policyIds.includes(p.data.previousPolicyId ?? ""),
+  );
+  const renewed = new Set(next.map((p) => p.data.previousPolicyId)).size;
+  return {
+    ...(renewed && {
+      stage: renewed === data.policyIds.length ? "renewed" : "partial",
+    }),
+    replacementPolicyIds: next.map((p) => p.id),
+  };
 }
 
 export function sourceWarning(d: Opportunity["data"], policy?: Policy) {
@@ -255,6 +274,7 @@ export function renewalCases(
       return {
         id,
         policy,
+        finding: d.findings?.find((f) => f.policyId === id),
         offer,
         comparison,
         comparedPolicy,

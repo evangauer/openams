@@ -180,7 +180,11 @@ test("an unstarted renewal follows its policy, and one a person started is left 
   const [client, other] = [await f.account({ status: "active" }), await f.account({ name: "Fictional Annex", status: "active" })];
   const near = { effectiveDate: "2025-08-01", expirationDate: "2026-08-01" };
   let policy = await f.add(client.id, near);
-  const renewal = async (id = policy.id) => (await f.list("renewals", "true")).find((r) => r.data.policyIds.includes(id));
+  // A renewal the policy left keeps naming it, archived. The open one is the one meant.
+  const renewal = async (id = policy.id) => {
+    const listed = (await f.list("renewals", "true")).filter((r) => r.data.policyIds.includes(id));
+    return listed.find((r) => !r.archivedAt) ?? listed[0];
+  };
   const act = async (action, data, by = "manager-1") => (policy = f.pick(await f.run("policies", action, data, policy, by), "policies"));
   assert.equal((await renewal()).data.ownerId, null);
 
@@ -224,10 +228,120 @@ test("a plain renewal finishes itself and a premium increase waits for a person"
   };
   const plain = await renew("HO-1", 189_000);
   assert.deepEqual([plain.renewal.data.stage, plain.renewal.data.replacementPolicyIds], ["renewed", [plain.next.id]]);
-  assert.equal(plain.renewal.data.outcomeReason, "Renewed with Evergreen Fixture as HO-1 at $1,890.00, up 5%. Coverages were not compared.");
+  assert.equal(plain.renewal.data.outcomeReason, "HO-1 renewed with Evergreen Fixture at $1,890.00, up 5%. Coverages were not compared.");
   assert.ok(plain.renewal.data.closedAt);
   const up = await renew("HO-2", 216_000);
-  assert.deepEqual([up.renewal.data.stage, up.renewal.data.nextAction, up.renewal.data.followUpDate], ["review", "Premium up 20% to $2,160.00. Review it with the client.", "2026-06-15"]);
+  assert.deepEqual([up.renewal.data.stage, up.renewal.data.nextAction, up.renewal.data.followUpDate], ["review", "HO-2: premium up 20% to $2,160.00. Review it with the client.", "2026-06-15"]);
   const moved = await renew("HO-3", 180_000, { carrier: "Northwind Fixture" });
   assert.match(moved.renewal.data.nextAction, /carrier or line changed/);
+});
+
+test("policies of one client that expire the same day share one renewal, settled policy by policy", async (t) => {
+  const f = await office(t);
+  await f.lead(0);
+  const [client, neighbor] = [await f.account({ status: "active", serviceOwnerId: "member-1" }), await f.account({ name: "Fictional Neighbor", status: "active" })];
+  const term = (accountId, number, line = "Homeowners", expirationDate = "2026-07-10") =>
+    f.add(accountId, { number, line, effectiveDate: "2025-07-10", expirationDate });
+  const home = await term(client.id, "HO-1");
+  const auto = await term(client.id, "PA-1", "Personal auto");
+  const umbrella = await term(client.id, "UM-1", "Umbrella");
+  const later = await term(client.id, "BO-1", "Boat", "2026-07-11");
+  const [first, second] = [await term(neighbor.id, "HO-7"), await term(neighbor.id, "PA-7", "Personal auto")];
+  await f.lead(90);
+  const { records } = await f.service.processDueReminders(tenant);
+  assert.equal(records.length, 3, "one save for each client and day");
+  const about = async (policy, archived = "false") =>
+    (await f.list("renewals", archived)).filter((r) => r.data.policyIds.includes(policy.id));
+  let [shared] = await about(home);
+  assert.deepEqual(shared.data.policyIds, [home.id, auto.id, umbrella.id]);
+  assert.equal(shared.data.title, "Renewal review · 3 policies · Homeowners, Personal auto, Umbrella");
+  assert.deepEqual([shared.revision, shared.data.ownerId, shared.data.expirationDate], [1, "member-1", "2026-07-10"]);
+  assert.deepEqual((await about(later))[0].data.policyIds, [later.id]);
+
+  const renew = async (policy, premiumCents) => {
+    const [draft] = await f.run("policies", "policy.renew", { effectiveDate: "2026-07-10", expirationDate: "2027-07-10", premiumCents }, policy);
+    return f.pick(await f.run("policies", "policy.issue", { sourceReference: "Renewal" }, draft), "policies");
+  };
+  // One plain renewal is noted and the rest wait.
+  await renew(home, 183_600);
+  [shared] = await about(auto);
+  assert.deepEqual([shared.data.stage, shared.data.nextAction], ["review", "Review the expiring policy with the client."]);
+  const nextAuto = await renew(auto, 225_000);
+  const nextUmbrella = await renew(umbrella, 180_000);
+  [shared] = await about(auto);
+  assert.deepEqual(
+    [shared.data.stage, shared.data.nextAction, shared.data.followUpDate],
+    ["review", "PA-1: premium up 25% to $2,250.00. Review it with the client.", "2026-06-15"],
+  );
+  // A term entered by mistake takes back what it said, and the last plain one finishes it.
+  await f.run("policies", "policy.void", {}, nextAuto, "manager-1");
+  assert.equal((await about(auto))[0].data.nextAction, "Review the expiring policy with the client.");
+  const again = await renew(auto, 180_000);
+  [shared] = await about(auto);
+  assert.equal(shared.data.stage, "renewed");
+  assert.deepEqual(new Set(shared.data.replacementPolicyIds), new Set([(await f.list("policies")).find((p) => p.data.previousPolicyId === home.id).id, again.id, nextUmbrella.id]));
+  assert.match(shared.data.outcomeReason, /^HO-1 renewed .*, up 2%\. PA-1 renewed .*, the same premium\. UM-1 renewed .* Coverages were not compared\.$/);
+
+  // Two that need a person are both named.
+  await renew(first, 240_000);
+  const other = await renew(second, 252_000);
+  const [pair] = await about(first);
+  assert.equal(pair.data.nextAction, "HO-7: premium up 33.3% to $2,400.00. Review it with the client. PA-7: premium up 40% to $2,520.00. Review it with the client.");
+  // Only some renewed: the person says so, with the terms that did.
+  await refused(f.run("renewals", "renewal.close", { stage: "renewed", replacementPolicyIds: [other.id] }, pair), "replacement_required");
+  await refused(f.run("renewals", "renewal.close", { stage: "partial", replacementPolicyIds: [other.id, again.id] }, pair), "account_mismatch");
+  await refused(f.run("renewals", "renewal.close", { stage: "lost", replacementPolicyIds: [other.id] }, pair), "invalid_renewal");
+  const [closed] = await f.run("renewals", "renewal.close", { stage: "partial", replacementPolicyIds: [other.id] }, pair);
+  assert.equal(closed.data.stage, "partial");
+});
+
+test("a policy joins and leaves its client's renewal until a person takes the renewal over", async (t) => {
+  const f = await office(t);
+  const client = await f.account({ status: "active" });
+  const near = { effectiveDate: "2025-08-01", expirationDate: "2026-08-01" };
+  const add = (number, extra) => f.add(client.id, { ...near, number, line: `Line ${number}`, ...extra });
+  const about = async (policy, archived = "false") =>
+    (await f.list("renewals", archived)).filter((r) => r.data.policyIds.includes(policy.id));
+  const act = async (policy, action, data) => f.pick(await f.run("policies", action, data, await f.get(policy), "manager-1"), "policies");
+  const ids = async (policy) => (await about(policy)).map((r) => r.data.policyIds.length);
+  const [a, b] = [await add("A-1"), await add("B-1")];
+  const [shared] = await about(a);
+  assert.deepEqual(shared.data.policyIds, [a.id, b.id]);
+  await act(b, "policy.nonrenew", { noticeDate: "2026-06-14", sourceReference: "Notice" });
+  assert.equal((await about(a))[0].data.nextAction, "The carrier is not renewing B-1. Find a replacement.");
+
+  await act(b, "policy.cancel", { effectiveDate: "2026-06-10", sourceReference: "Notice" });
+  assert.deepEqual([await ids(a), await ids(b)], [[1], []]);
+  assert.equal((await about(a))[0].data.nextAction, "Review the expiring policy with the client.");
+  await act(b, "policy.reinstate", { effectiveDate: "2026-06-10", sourceReference: "Reinstated" });
+  assert.deepEqual((await about(b)).map((r) => r.id), [shared.id]);
+  // A corrected date finds its own renewal, and going back finds this one again.
+  await act(b, "policy.correct", { expirationDate: "2026-08-05" });
+  assert.deepEqual([await ids(a), await ids(b)], [[1], [1]]);
+  await act(b, "policy.correct", { expirationDate: "2026-08-01" });
+  assert.deepEqual([await ids(a), (await about(b, "true")).filter((r) => r.archivedAt).length], [[2], 1]);
+
+  // Planned from one policy, it keeps the others. Later policies share the next renewal.
+  const [planned] = await f.run("policies", "policy.service", { type: "renewal", ownerId: "member-1", dueDate: "2026-06-20", nextAction: "Ask about the roof", notes: "" }, await f.get(a));
+  assert.deepEqual([planned.id, planned.data.policyIds], [shared.id, [a.id, b.id]]);
+  const [c, d] = [await add("C-1"), await add("D-1")];
+  const [next] = await about(c);
+  assert.notEqual(next.id, shared.id);
+  assert.deepEqual(next.data.policyIds, [c.id, d.id]);
+  // Moving one onto the renewal a person works on takes it off the automatic one.
+  await f.run("renewals", "update", { policyIds: [a.id, b.id, d.id] }, planned);
+  assert.deepEqual([(await about(d)).map((r) => r.id), await ids(c)], [[shared.id], [1]]);
+  // One renewal by hand for the rest leaves nothing behind.
+  const [mine] = await f.run("renewals", "create", { accountId: client.id, title: "Mine", policyIds: [c.id], expirationDate: "2026-08-01" });
+  assert.deepEqual((await about(c)).map((r) => r.id), [mine.id]);
+
+  // Started before its day with the others that expire then, or without them.
+  await f.lead(30);
+  const later = { effectiveDate: "2025-12-01", expirationDate: "2026-12-01" };
+  const [e, g, h] = [await add("E-1", later), await add("G-1", later), await add("H-1", { ...later, expirationDate: "2026-12-02" })];
+  const plan = (also) => f.run("policies", "policy.service", { type: "renewal", ownerId: "member-1", dueDate: "2026-07-01", nextAction: "Start early", notes: "", alsoPolicyIds: also.map((p) => p.id) }, e);
+  await refused(plan([h]), "invalid_servicing");
+  await refused(plan([e]), "invalid_servicing");
+  const [early] = await plan([g]);
+  assert.deepEqual([early.data.policyIds, early.data.title], [[e.id, g.id], "Renewal review · 2 policies · Line E-1, Line G-1"]);
 });

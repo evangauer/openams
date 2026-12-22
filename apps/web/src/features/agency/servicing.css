@@ -239,6 +239,18 @@
   max-width: 230px;
   margin-right: auto;
 }
+.sr-together {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sr-together legend {
+  padding: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
 .sr-dialog .op-hint {
   margin-bottom: 8px;
 }

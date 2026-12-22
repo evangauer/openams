@@ -339,6 +339,29 @@ export const revisionKey = (
   record: Pick<AmsRecord, "kind" | "id" | "revision">,
 ) => `${record.kind}_${record.id}_${record.revision}`;
 
+/** Every record of a kind on these accounts, not a page of them. */
+export async function onAccounts<K extends AmsKind>(
+  repository: AmsRepository,
+  tenant: string,
+  kind: K,
+  accountIds: string[],
+  includeArchived: AmsQuery["includeArchived"] = "false",
+) {
+  const items: AmsRecord<K>[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await repository.list(tenant, kind, {
+      accountIds,
+      limit: 500,
+      cursor,
+      includeArchived,
+    });
+    items.push(...page.items);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return items;
+}
+
 /** Resolve one-level retained identities without erasing original foreign keys. */
 export async function accountScope(
   repository: AmsRepository,

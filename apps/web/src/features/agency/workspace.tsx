@@ -2704,6 +2704,7 @@ function RecordDetail({
         "policySnapshots",
         "postBind",
         "marketing",
+        "findings",
         "premiumReview",
         "renewalReview",
         "reinstatements",

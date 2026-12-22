@@ -212,6 +212,26 @@ export function serviceBook(
   };
 }
 
+/** The client's other current policies that expire the same day and have no renewal yet. */
+export function expiringTogether(book: Book, { policy, account }: ServiceTerm, day: string) {
+  const accounts = [account.id, ...account.data.consolidatedAccountIds];
+  const taken = new Set(
+    ((book.renewals || []) as Renewal[])
+      .filter((r) => !r.archivedAt)
+      .flatMap((r) => r.data.policyIds),
+  );
+  return ((book.policies || []) as Term[]).filter(
+    (p) =>
+      p.id !== policy.id &&
+      !p.archivedAt &&
+      p.data.expirationDate === policy.data.expirationDate &&
+      accounts.includes(p.data.accountId) &&
+      p.data.status === "active" &&
+      ["scheduled", "active"].includes(amsPolicyStatusAt(p.data, day)) &&
+      !taken.has(p.id),
+  );
+}
+
 export function renewalBrief(book: Book, term: ServiceTerm) {
   const { id, data: p } = term.policy;
   // Keep notes internal, limited to this term and editable before saving.
@@ -309,6 +329,7 @@ export function servicingData(
       return {
         type: mode,
         ...assignment,
+        alsoPolicyIds: f.getAll("alsoPolicyIds").map(String),
         nextAction: read("nextAction"),
         notes: read("notes"),
       };

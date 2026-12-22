@@ -1312,8 +1312,20 @@ export const AmsRenewalCheckInSchema = renewalCheckIn.refine(
   (input) => (input.previousSystem === "yes") === Boolean(input.reason),
   "Give a reason only when the previous system was needed.",
 );
+/** What OpenAMS noted about one policy on a renewal by itself. */
+const renewalFinding = z
+  .object({
+    policyId: AmsId,
+    /** The term that follows it, once issued. */
+    nextPolicyId: reference,
+    /** A person has to look at it before the renewal is finished. */
+    review: z.boolean(),
+    text: AmsText,
+  })
+  .strict();
 export const AmsRenewalSchema = z
   .object({
+    findings: z.array(renewalFinding).max(100).optional(),
     // Missing times on existing cases are unknown. Null means still unassigned.
     firstAssignedAt: z.string().datetime().nullable().optional(),
     firstOverdueDate: AmsDate.optional(),
@@ -1536,6 +1548,8 @@ export const AmsPolicyServiceSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("renewal"),
       ...serviceAssignment,
+      /** The account's other policies expiring the same day that this review covers. */
+      alsoPolicyIds: z.array(AmsId).max(99).default([]),
       nextAction: AmsText,
       notes: note,
     })

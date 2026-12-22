@@ -119,10 +119,12 @@ import {
 import {
   finishWindow,
   followRenewal,
+  openRenewal,
   policiesToRenew,
   renewalWindow,
-  reviewId,
+  renewalsAround,
   settleRenewal,
+  takeOver,
 } from "./renewal-opening.js";
 import {
   checkOpportunityEdit,
@@ -335,8 +337,9 @@ export class AmsService {
         window.through,
       );
       let changed = false;
-      for (const policy of due.slice(0, limit))
+      for (const together of due.slice(0, limit))
         try {
+          const [policy] = together;
           const { records } = await this.run(
             {
               tenantId,
@@ -350,7 +353,7 @@ export class AmsService {
               kind: "policies",
               recordId: policy.id,
               expectedVersion: policy.version,
-              data: {},
+              data: { policyIds: together.map(({ id }) => id) },
               reason: "",
             },
             false,
@@ -642,6 +645,11 @@ export class AmsService {
             command.recordId,
           )
         : undefined;
+    const knownRenewals = await renewalsAround(
+      this.deps.repository,
+      actor.tenantId,
+      command,
+    );
     const listing =
       command.action === "archive" &&
       command.kind === "exposures" &&
@@ -1348,6 +1356,7 @@ export class AmsService {
         members,
         workspace,
         canonicalAccount,
+        known: knownRenewals,
       };
       /** An issued policy makes the account a client and gives it a producer. */
       const welcomeClient = async (policy: AmsRecord<"policies">) => {
@@ -1452,6 +1461,7 @@ export class AmsService {
         portalEnabled: this.deps.portalEnabled?.(actor) ?? false,
         members,
         sameAccount,
+        renewals,
       };
       if (command.items) {
         const moved =
@@ -1926,7 +1936,13 @@ export class AmsService {
             holderEmail: holder.data.email,
           };
         }
-        await save(command.kind, creation);
+        const created = await save(command.kind, creation);
+        if (created.kind === "renewals")
+          await takeOver(
+            renewals,
+            (created as AmsRecord<"renewals">).data.policyIds,
+            created.id,
+          );
       } else if (command.action === "update" && original) {
         if (
           immutableKinds.includes(command.kind) ||
@@ -1974,6 +1990,15 @@ export class AmsService {
           };
         }
         await save(command.kind, merged, original);
+        if (original.kind === "renewals" && Array.isArray(command.data.policyIds))
+          await takeOver(
+            renewals,
+            (merged as AmsData<"renewals">).policyIds.filter(
+              (id) =>
+                !(original as AmsRecord<"renewals">).data.policyIds.includes(id),
+            ),
+            original.id,
+          );
       } else if (
         (command.action === "archive" || command.action === "restore") &&
         original
@@ -2063,7 +2088,23 @@ export class AmsService {
         command.action === "renewal.open" &&
         original?.kind === "policies"
       ) {
-        if (!(await followRenewal(renewals, original as AmsRecord<"policies">)))
+        const { policyIds } = parseAms(
+          z.object({ policyIds: z.array(AmsId).min(1).max(100) }).strict(),
+          command.data,
+        );
+        const together: AmsRecord<"policies">[] = [];
+        for (const id of policyIds) {
+          const policy = await tx.get("policies", id);
+          const { accountId, expirationDate } = (
+            original as AmsRecord<"policies">
+          ).data;
+          if (
+            policy?.data.accountId === accountId &&
+            policy.data.expirationDate === expirationDate
+          )
+            together.push(policy);
+        }
+        if (!(await openRenewal(renewals, together)))
           throw new AmsError(
             409,
             "renewal_not_due",
@@ -2170,6 +2211,7 @@ export class AmsService {
           now,
           save,
           dependents,
+          renewals,
           canonicalAccount,
           expectedCommission,
         };
@@ -3055,14 +3097,20 @@ export class AmsService {
         const outcome = parseAms(
           z
             .object({
-              stage: z.enum(["renewed", "lost"]),
+              stage: z.enum(["renewed", "partial", "lost"]),
               replacementPolicyIds: z.array(AmsId).max(100).default([]),
             })
             .strict(),
           command.data,
         );
         reason();
-        if (outcome.stage === "renewed") {
+        if (outcome.stage === "lost" && outcome.replacementPolicyIds.length)
+          throw new AmsError(
+            422,
+            "invalid_renewal",
+            "A renewal with a replacement term is renewed or partially renewed.",
+          );
+        if (outcome.stage !== "lost") {
           if (!outcome.replacementPolicyIds.length)
             throw new AmsError(
               422,
@@ -3086,19 +3134,37 @@ export class AmsService {
                 "account_mismatch",
                 "Replacement terms must belong to this account.",
               );
-          for (const id of renewal.data.policyIds)
-            if (
-              !replacements.some(
+          const { policyIds } = renewal.data;
+          const renewed = policyIds.filter((id) =>
+            replacements.some(
+              (policy) =>
+                policy.data.previousPolicyId === id &&
+                policy.data.status === "active",
+            ),
+          );
+          if (outcome.stage === "renewed" && renewed.length < policyIds.length)
+            throw new AmsError(
+              422,
+              "replacement_required",
+              policyIds.length > 1
+                ? "Each expiring policy needs an active replacement term linked to it. Choose partial when only some were renewed."
+                : "Each expiring policy needs an active replacement term linked to it.",
+            );
+          if (
+            outcome.stage === "partial" &&
+            (!renewed.length ||
+              renewed.length === policyIds.length ||
+              replacements.some(
                 (policy) =>
-                  policy.data.previousPolicyId === id &&
-                  policy.data.status === "active",
-              )
-            )
-              throw new AmsError(
-                422,
-                "replacement_required",
-                "Each expiring policy needs an active replacement term linked to it.",
-              );
+                  policy.data.status !== "active" ||
+                  !policyIds.includes(policy.data.previousPolicyId ?? ""),
+              ))
+          )
+            throw new AmsError(
+              422,
+              "replacement_required",
+              "A partial renewal lists the active replacement terms of the policies that were renewed, and leaves out at least one that was not.",
+            );
         }
         await completeReviewTask(servicing, save, renewal);
         await save(
@@ -4729,7 +4795,7 @@ export class AmsService {
         followUpTaskId: null,
         followUp: null,
       },
-      renewals: { stage: "review", replacementPolicyIds: [] },
+      renewals: { stage: "review", replacementPolicyIds: [], findings: [] },
       tasks: {
         status: "open",
         completedAt: null,
@@ -4903,16 +4969,13 @@ export class AmsService {
       );
     if (
       record.kind === "renewals" &&
-      record.id.startsWith("review_") &&
-      Array.isArray(patch.policyIds) &&
-      !patch.policyIds.some(
-        (id) => typeof id === "string" && reviewId(id) === record.id,
-      )
+      "findings" in patch &&
+      digest(patch.findings ?? null) !== digest(current.findings ?? null)
     )
       throw new AmsError(
         422,
-        "invalid_servicing",
-        "Keep the original policy on this renewal review. Other terms can be added.",
+        "server_owned_field",
+        "OpenAMS notes what it finds about each policy by itself.",
       );
     if (
       record.kind === "renewals" &&

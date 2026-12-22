@@ -25,6 +25,7 @@ import {
   canOwn,
   eligibleCopies,
   reviewDate,
+  expiringTogether,
   renewalBrief,
   serviceDraft,
   servicingData,
@@ -314,6 +315,7 @@ function Planning({
   const valid = (id?: string | null) => members.find((m) => m.id === id)?.id;
   const d = term.policy.data;
   const renewal = mode === "renewal";
+  const together = renewal ? expiringTogether(book, term, day) : [];
   const requirements = term.requests.filter(
     ({ data: { postBind: b } }) =>
       b.kind === "requirement" && !b.blocksId && !b.closure,
@@ -355,6 +357,22 @@ function Planning({
               {r.data.title} · due {dateLabel(r.data.dueDate)}
             </label>
           ))}
+        {together.length > 0 && (
+          <fieldset className="agency-span sr-together">
+            <legend>Also expiring that day</legend>
+            {together.map((p) => (
+              <label className="sr-check" key={p.id}>
+                <input
+                  name="alsoPolicyIds"
+                  type="checkbox"
+                  value={p.id}
+                  defaultChecked
+                />
+                {p.data.line} · {p.data.number} · {p.data.carrier}
+              </label>
+            ))}
+          </fieldset>
+        )}
         {mode === "requirement" && (
           <>
             <Field label="Required item" wide>

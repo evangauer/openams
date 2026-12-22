@@ -347,28 +347,41 @@ policy closer than that is added. An administrator or manager can change the num
 days under **Settings → Agency details and calendar**, or enter 0 to open each renewal by
 hand. The policy shows the day its renewal opens, or a link once it has.
 
+**One renewal covers all of a client's policies that expire the same day.** A home, auto and
+umbrella ending on June 1 are one line on the renewal list and one follow-up. Each policy
+keeps its own marketing, quotes and result inside it. Policies that expire on different days
+get separate renewals.
+
 - It goes to the account's service owner, then the policy's or the account's producer,
   then the agency's default owner. Its follow-up date is two thirds of the way ahead of
   expiration (60 days for 90). One opened later than that is due a third of the way ahead,
   or today.
 - A policy that already has a renewal or a next term does not get another. Neither does
   one whose renewal was archived.
-- Until someone works on it, it follows its policy. A corrected date or account carries
-  over, a cancellation or a voided policy archives it, and a reinstatement brings it back.
-  A nonrenewal notice changes its next step to finding a replacement.
-- When the next term is issued with the same carrier and line, on time, and below the
-  agency's premium increase threshold, an untouched renewal is marked renewed. Its outcome
-  says that coverages were not compared. Any other change stays open with the reason as
-  its next action, due today.
-- Once a person changes the plan, marketing, notes or stage, only people change it.
+- Until someone works on it, it follows its policies. A policy added later joins it. A
+  corrected date or account moves the policy to the renewal of that day and client. A
+  cancelled or voided policy comes off, and a reinstatement puts it back. The last policy
+  to come off archives the renewal. A nonrenewal notice changes its next step to finding a
+  replacement, and names the policy.
+- When a next term is issued with the same carrier and line, on time, and below the
+  agency's premium increase threshold, that policy is done. Once every policy on an
+  untouched renewal is done, it is marked renewed. Its outcome lists each one and says
+  that coverages were not compared. Any other change keeps it open, due today, with each
+  policy to review and the reason as its next action.
+- Once a person changes the next action, marketing, notes or stage, only people change it.
+  A policy added after that gets another renewal, shared by any later ones.
+- To move a policy onto a renewal someone works on, edit that renewal and add it under
+  **Expiring terms**. It leaves the one that opened by itself.
 
 The first day this runs in an agency, every policy already inside the window gets its
-renewal at once. Nothing is sent to clients or carriers.
+renewal at once. Nothing is sent to clients or carriers. Renewals already open when this
+version is installed stay as they are.
 
 ### Start renewal preparation
 
 Open the linked renewal if one exists. Otherwise choose **Start renewal review**
-and check the owner, date and next action. The suggested date is 90 days before
+and check the owner, date and next action. The client's other policies that expire the same
+day are included unless you clear them. The suggested date is 90 days before
 expiration, or today if the review window has started. Edit the snapshot of
 premium, coverage details, linked exposures, claims on file, open service items
 and scheduled changes. Verify loss history and current exposures independently.
@@ -427,7 +440,8 @@ Renewals appear in the shared market and bind queues. They are excluded from
 the new-business win rate. Reports count a partially renewed case as completed
 and show it separately. The full retention percentage divides fully renewed
 cases by all completed cases. Cases without linked marketing can still use
-**Close renewal**. Carrier decisions and issuance happen outside OpenAMS. The workflow
+**Close renewal**. It starts from the next terms on file: **Renewed** needs one for every
+policy, and **Partial** is for a client who kept some policies and not others. Carrier decisions and issuance happen outside OpenAMS. The workflow
 records the evidence staff provide.
 
 ## Try it locally
