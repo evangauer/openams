@@ -125,9 +125,10 @@ start after an upgrade takes longer for a large file. It has no index of words: 
 for common words is immediate, but one for a word few records contain reads the text and
 can take a few seconds among 100,000 notes.
 
-Policies are found by number, by the term they renew and by their scheduled endorsements,
-and a policy's own changes by the policy, so checking a carrier file takes the same time in
-a book of any size.
+Policies are found by number, by the term they renew, by the day they expire and by their
+scheduled endorsements, and a policy's own changes by the policy. Checking a carrier file
+and opening the day's [renewals](opportunities.md#renewals-that-open-by-themselves) take
+the same time in a book of any size.
 
 Firestore keeps `accountId`, `recentAt`, `status`, `words` and `links` beside each record, and
 `accounts` and `records` beside each change-log entry. A document also has the words of its file

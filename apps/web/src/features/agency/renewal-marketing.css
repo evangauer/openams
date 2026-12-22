@@ -291,6 +291,9 @@
   height: 16px;
   accent-color: var(--color-ink);
 }
+.rm-dialog .rm-review + .rm-review {
+  margin-top: 12px;
+}
 .rm-dialog .rm-review h3 {
   font-size: 15px;
 }

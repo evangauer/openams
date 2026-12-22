@@ -10,14 +10,16 @@ import {
 import type { AmsCommandResult, AmsRecord } from "@openams/contracts";
 import {
   AgencyRequestError,
+  findAccount,
   request,
   today,
   dateLabel,
   type Book,
   type AgencySession,
 } from "./model";
-import { certificateDefaults } from "./certificate-model";
+import { certificateDefaults, certificateEmail } from "./certificate-model";
 import { useAccountCommand } from "./account-command";
+import { WriteEmail } from "./write-email";
 
 type Certificate = AmsRecord<"certificates">;
 type Template = AmsRecord<"certificatetemplates">;
@@ -543,6 +545,14 @@ export function CertificateTemplates({
   );
 }
 
+/** A moment as a date and time field shows it on this device. */
+const localTime = (iso: string) => {
+  const at = new Date(iso);
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 19);
+};
+
 export function CertificateServicing({
   record,
   book,
@@ -559,6 +569,7 @@ export function CertificateServicing({
   open: (record: AmsRecord) => void;
 }) {
   const canWrite = session.writableKinds.includes("certificates");
+  const account = findAccount(book, record.data.accountId);
   const [recipient, setRecipient] = useState(
     record.data.holderEmail || record.data.holderName,
   );
@@ -577,7 +588,7 @@ export function CertificateServicing({
         kind: "certificates",
         recordId: record.id,
         expectedVersion: record.version,
-        reason: "Staff recorded external delivery",
+        reason: "Staff recorded delivery",
         data: {
           recipient,
           method,
@@ -660,17 +671,44 @@ export function CertificateServicing({
         <>
           <h3>Delivery</h3>
           <p>
-            Download the issued PDF and send it using your agency’s approved
-            channel. An email draft does not send a message or confirm delivery.
+            Send the issued PDF, then record its delivery below. An email your
+            mailbox accepted can still bounce.
           </p>
-          {record.data.holderEmail && (
-            <a
-              className="agency-button"
-              href={`/api/agency/certificates/${record.id}/email-draft`}
-            >
-              Download email draft with PDF
-            </a>
-          )}
+          <div className="email-actions">
+            {canWrite && record.data.documentId && (
+              <WriteEmail
+                className="agency-button primary"
+                label="Email certificate"
+                accountId={record.data.accountId}
+                book={book}
+                session={session}
+                filed={saved}
+                start={() => ({
+                  to: record.data.holderEmail,
+                  documentId: record.data.documentId!,
+                  ...certificateEmail(
+                    record,
+                    account?.data.legalName || account?.data.name || "",
+                  ),
+                })}
+                sent={(email) => {
+                  setRecipient(email.to.slice(0, 200));
+                  setMethod("email");
+                  setEvidence(email.reference);
+                  setDeliveredAt(localTime(email.at));
+                  setConfirmed(false);
+                }}
+              />
+            )}
+            {record.data.holderEmail && (
+              <a
+                className="agency-button"
+                href={`/api/agency/certificates/${record.id}/email-draft`}
+              >
+                Download email draft with PDF
+              </a>
+            )}
+          </div>
           {canWrite && (
             <form onSubmit={delivery}>
               <fieldset
@@ -736,7 +774,7 @@ export function CertificateServicing({
                     required
                     onChange={(e) => setConfirmed(e.target.checked)}
                   />
-                  I confirm delivery occurred outside OpenAMS and have recorded
+                  I confirm this certificate was delivered and have recorded
                   the supporting reference.
                 </label>
               </fieldset>
@@ -746,7 +784,7 @@ export function CertificateServicing({
               >
                 {mutation.uncertain
                   ? "Retry same delivery record"
-                  : "Record external delivery"}
+                  : "Record delivery"}
               </button>
             </form>
           )}
@@ -771,7 +809,7 @@ export function CertificateServicing({
                   Recorded by{" "}
                   {session.members.find((m) => m.id === d.recordedBy)?.name ||
                     d.recordedBy}
-                  ; staff-attested external delivery.
+                  ; staff-attested delivery.
                 </small>
               </li>
             ))}

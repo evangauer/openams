@@ -51,7 +51,7 @@ async function setup(t) {
   const run = (input, actor = rep) => service.execute(actor, input);
   const create = async (kind, data) =>
     pick(await run({ id: randomUUID(), kind, action: "create", data }), kind);
-  const account = await create("accounts", { name: "Fictional Workshop" });
+  const account = await create("accounts", { name: "Fictional Workshop", status: "active" });
   const issue = async (account) => {
     const draft = await create("policies", {
       accountId: account.id,
@@ -305,10 +305,10 @@ test("Intake rejects stale, unrelated, duplicate-case and unauthorized links wit
     run(command(policy, { ...intake(mail), ownerId: "inactive" })),
     422,
   );
-  assert.equal(
-    (await repository.list(tenant, "renewals", { limit: 10 })).items.length,
-    0,
-  );
+  // Each issued policy opened its own renewal. None of them took this evidence.
+  const opened = (await repository.list(tenant, "renewals", { limit: 10 })).items;
+  assert.equal(opened.length, 3);
+  assert.ok(opened.every((r) => r.revision === 1 && !r.data.premiumReview));
   assert.equal(
     (await repository.list(tenant, "tasks", { limit: 10 })).items.length,
     0,

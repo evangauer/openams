@@ -10,6 +10,10 @@ authorized test mailboxes before sending real client email.
 
 1. Choose **Write email** on an account, or on a policy term, contact or document.
    Choose **Reply** on a filed email to keep its thread.
+   Other screens open the same message already written: a bind request, a market packet
+   or follow-up, a loss run request, an endorsement request, a policy delivery and a
+   certificate. After it is sent, the record it was written for has the date, recipient
+   and reference filled in for the person to save.
 2. Start blank or from a template. Templates fill in from the record. A value the
    record does not have stays visible, such as `{{policy}}`, and blocks sending.
 3. Add recipients. Suggestions come from the account's contacts and, once a policy

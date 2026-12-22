@@ -248,6 +248,7 @@ async function fixture(t) {
     });
   const account = await execute("accounts", "create", {
     name: "Example Roofing",
+    status: "active",
   });
   let policy = await execute("policies", "create", {
     accountId: account.id,

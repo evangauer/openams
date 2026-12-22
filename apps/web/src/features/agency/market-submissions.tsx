@@ -77,8 +77,8 @@ export function MarketSubmissions({
         )}
       </div>
       <p className="op-hint">
-        Record activity that happened outside OpenAMS. Saving does not send a
-        submission or bind coverage.
+        Save a market first, then open Market activity to email its packet or
+        log a reply. Saving here does not send a submission or bind coverage.
       </p>
       <datalist id="op-market-names">
         {directoryNames.map((name) => (

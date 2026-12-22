@@ -17,19 +17,27 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { AMS_DATA_SCHEMAS } from "@openams/contracts";
+import {
+  AMS_DATA_SCHEMAS,
+  AmsId,
+  AmsIssuedPolicySchema,
+} from "@openams/contracts";
 import {
   fields,
   actionFields,
   actionLabels,
   correctable,
+  issuedEvidence,
   type FieldSpec,
 } from "./fields";
 import { carrierNameOptions } from "./carrier-model";
+import { directoryRate } from "./carrier-change-model";
+import { addMonths, lineNames, renewalPlan, termMonths } from "./sale-model";
 import {
   AgencyRequestError,
   command,
   dateLabel,
+  findAccount,
   human,
   request,
   recordTitle,
@@ -62,9 +70,6 @@ export interface EditIntent {
 }
 type Values = Record<string, unknown>;
 
-/** Same month and day next year; Feb 29 becomes Feb 28. */
-const plusYear = (date: string) =>
-  `${Number(date.slice(0, 4)) + 1}${date.slice(4) === "-02-29" ? "-02-28" : date.slice(4)}`;
 const plusDays = (date: string, days: number) => {
   const next = new Date(`${date}T12:00:00Z`);
   next.setUTCDate(next.getUTCDate() + days);
@@ -76,6 +81,7 @@ const accountLinked = [
   "policyIds",
   "documentId",
   "documentIds",
+  "sourceDocumentId",
   "exposureIds",
   "supersedesId",
   "serviceId",
@@ -104,7 +110,11 @@ function starting(intent: EditIntent): Values {
       ? {
           number: d.number,
           effectiveDate: d.expirationDate,
-          expirationDate: plusYear(String(d.expirationDate)),
+          // The next term is as long as this one.
+          expirationDate: addMonths(
+            String(d.expirationDate),
+            termMonths(String(d.effectiveDate), String(d.expirationDate)),
+          ),
           premiumCents: d.premiumCents,
         }
       : intent.initial || {};
@@ -222,6 +232,9 @@ export function AgencyEditor({
     (account) => account.id === intent.accountId,
   );
   const upload = intent.kind === "documents";
+  const adding = intent.kind === "policies" && action === "create";
+  // Most policies are added once the carrier has issued them.
+  const [issued, setIssued] = useState(adding);
   const specs = upload
     ? ([
         { key: "accountId", label: "Account", type: "account", required: true },
@@ -258,6 +271,7 @@ export function AgencyEditor({
       : action === "policy.correct"
         ? correctable(session.actor.role)
         : actionFields[action] || [];
+  if (adding && issued) specs.push(...issuedEvidence);
   const has = (key: string) => specs.some((spec) => spec.key === key);
   const [values, setValues] = useState(() => {
     const initial = defaults(
@@ -281,14 +295,31 @@ export function AgencyEditor({
     );
     // A new policy term runs a year unless someone says otherwise.
     if (
-      action === "create" &&
-      intent.kind === "policies" &&
+      adding &&
       typeof initial.effectiveDate === "string" &&
       !intent.initial?.expirationDate
     )
-      initial.expirationDate = plusYear(initial.effectiveDate);
-    return initial;
+      initial.expirationDate = addMonths(initial.effectiveDate, 12);
+    return adding ? { ...initial, ...known(initial) } : initial;
   });
+  /** What the account and the carrier directory already say about a new policy. */
+  function known(policy: Values) {
+    const producer = (
+      findAccount(book, String(policy.accountId || "")) as
+        | AmsRecord<"accounts">
+        | undefined
+    )?.data.producerId;
+    return {
+      producerId:
+        session.members.find((m) => m.active && m.id === producer)?.id || null,
+      commissionBps:
+        directoryRate(
+          book,
+          String(policy.carrier || ""),
+          "newCommissionBps",
+        ) ?? undefined,
+    };
+  }
   const touched = useRef(new Set<string>());
   const form = useRef<HTMLFormElement>(null);
   // A new account starts with a search of the book, so the same client isn't added twice.
@@ -399,7 +430,12 @@ export function AgencyEditor({
         has("expirationDate") &&
         !touched.current.has("expirationDate")
       )
-        next.expirationDate = plusYear(value);
+        next.expirationDate = addMonths(value, 12);
+      // The account names the producer and the carrier directory the rate.
+      if (adding && (key === "accountId" || key === "carrier")) {
+        const follows = key === "carrier" ? "commissionBps" : "producerId";
+        if (!touched.current.has(follows)) next[follows] = known(next)[follows];
+      }
       // A renewal is due when the first of its expiring terms ends.
       if (
         intent.kind === "renewals" &&
@@ -452,10 +488,15 @@ export function AgencyEditor({
       };
     }
     const correcting = action === "policy.correct" && current;
+    const recording = adding && issued;
+    if (adding && !issued)
+      for (const { key } of issuedEvidence) delete data[key];
     if ((!lifecycle && !upload) || correcting) {
-      const parsed = AMS_DATA_SCHEMAS[intent.kind].safeParse(
-        correcting ? { ...current.data, ...data } : data,
-      );
+      const parsed = (
+        recording
+          ? AmsIssuedPolicySchema.extend({ accountId: AmsId }).strict()
+          : AMS_DATA_SCHEMAS[intent.kind]
+      ).safeParse(correcting ? { ...current.data, ...data } : data);
       if (!parsed.success) {
         setError(
           parsed.error.issues
@@ -489,7 +530,7 @@ export function AgencyEditor({
       return;
     }
     const fingerprint = JSON.stringify({
-      action,
+      action: recording ? "policy.add" : action,
       data,
       reason,
       file: file ? [file.name, file.size, file.lastModified] : null,
@@ -522,7 +563,7 @@ export function AgencyEditor({
       } else {
         const result = await command({
           id: pending.current.id,
-          action,
+          action: recording ? "policy.add" : action,
           kind: intent.kind,
           ...(current
             ? { recordId: current.id, expectedVersion: current.version }
@@ -611,6 +652,12 @@ export function AgencyEditor({
         session={session}
         accountId={accountId || undefined}
         quickDates={action === "create"}
+        term={
+          (adding || action === "policy.renew") &&
+          typeof values.effectiveDate === "string"
+            ? values.effectiveDate
+            : undefined
+        }
       />
     );
     if (action === "policy.endorse" && spec.key === "coverages")
@@ -798,6 +845,20 @@ export function AgencyEditor({
                   ))}
                 </div>
               )}
+              {adding && (
+                <div className="agency-field agency-span">
+                  <label id="agency-policy-stage">Has the carrier issued it?</label>
+                  <Choice
+                    labelledBy="agency-policy-stage"
+                    value={issued ? "issued" : "draft"}
+                    options={[
+                      { id: "issued", label: "Yes, it’s issued" },
+                      { id: "draft", label: "Not yet, save a draft" },
+                    ]}
+                    onChange={(value) => setIssued(value === "issued")}
+                  />
+                </div>
+              )}
               {essentials.map(renderField)}
               {extras.length > 0 && (
                 <button
@@ -911,6 +972,13 @@ export function AgencyEditor({
                         action === "commission.receive"
                       ? "Records a completed financial transaction. No money is moved."
                       : "The original record and every saved revision remain in the audit history.")}
+              </p>
+            )}
+            {adding && (
+              <p className="agency-form-note">
+                {issued
+                  ? `Saves the policy as issued with its expected commission. ${renewalPlan(book, String(values.expirationDate || ""), today(session.timeZone))} Nothing is sent to the carrier.`
+                  : "A draft isn’t in force. Record it as issued once the carrier confirms."}
               </p>
             )}
             {error && (
@@ -1158,6 +1226,7 @@ function Field({
   session,
   accountId,
   quickDates,
+  term,
 }: {
   spec: FieldSpec;
   value: unknown;
@@ -1166,6 +1235,8 @@ function Field({
   session: AgencySession;
   accountId?: string;
   quickDates?: boolean;
+  /** The start of the term an expiration date belongs to. */
+  term?: string;
 }) {
   const id = `agency-field-${spec.key}`;
   const labelId = `${id}-label`;
@@ -1255,7 +1326,18 @@ function Field({
           { label: "Tomorrow", date: plusDays(day, 1) },
           { label: "Next week", date: plusDays(day, 7) },
         ]
-      : [];
+      : term && spec.key === "expirationDate"
+        ? [
+            { label: "6 months", date: addMonths(term, 6) },
+            { label: "1 year", date: addMonths(term, 12) },
+          ]
+        : [];
+  const suggested =
+    spec.key === "carrier"
+      ? carrierNameOptions(book)
+      : spec.key === "line"
+        ? lineNames
+        : null;
   const amount = ["money", "signedMoney", "percent"].includes(type);
   return (
     <div className={`agency-field ${wide ? "agency-span" : ""}`}>
@@ -1439,16 +1521,16 @@ function Field({
             type={type}
             required={spec.required}
             value={String(value || "")}
-            // A carrier is typed as before, with the directory's names offered.
-            list={spec.key === "carrier" ? `${id}-names` : undefined}
-            autoComplete={spec.key === "carrier" ? "off" : undefined}
+            // A carrier or line is typed as before, with the usual names offered.
+            list={suggested ? `${id}-names` : undefined}
+            autoComplete={suggested ? "off" : undefined}
             onChange={(e) =>
               set(type === "date" ? e.target.value || null : e.target.value)
             }
           />
-          {spec.key === "carrier" && (
+          {suggested && (
             <datalist id={`${id}-names`}>
-              {carrierNameOptions(book).map((name) => (
+              {suggested.map((name) => (
                 <option key={name} value={name} />
               ))}
             </datalist>

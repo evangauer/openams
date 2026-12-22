@@ -477,6 +477,25 @@
   color: var(--color-ink-muted);
   margin-top: 5px;
 }
+.op-packet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+}
+.issued-more summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.issued-more summary small {
+  margin-left: 6px;
+  font-weight: 400;
+  color: var(--color-ink-muted);
+}
+.issued-more[open] > .op-grid {
+  margin-top: 14px;
+}
 .op-confirm {
   font-size: 12px;
   cursor: pointer;
@@ -501,7 +520,7 @@
   margin: 0;
 }
 .op-activity-type {
-  margin-bottom: 13px;
+  margin: 13px 0;
 }
 .op-activity .op-confirm {
   scroll-margin: 18px;

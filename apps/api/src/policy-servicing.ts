@@ -9,6 +9,7 @@ import {
   type AmsLinkedEndorsementSchema,
 } from "@openams/contracts";
 import type { z } from "zod";
+import { isUntouchedRenewal, reviewId } from "./renewal-opening.js";
 import { AmsError, digest, type AmsTransaction } from "./repository.js";
 
 type Service = AmsRecord<"services">;
@@ -83,8 +84,6 @@ function eligible(p: Policy, day: string) {
   );
 }
 
-export const reviewId = (policyId: string) => `review_${digest(policyId)}`;
-
 function title(p: Policy, label: string) {
   return `${label} · ${p.data.number} · ${p.data.line}`.slice(0, 500);
 }
@@ -106,8 +105,9 @@ export async function startService(
     if (i.dueDate >= term.expirationDate)
       return invalid("Plan the renewal review before expiration.");
     const id = reviewId(p.id);
+    // A person takes over a renewal that only opened by itself.
     const prior = await ctx.tx.get("renewals", id);
-    if (prior)
+    if (prior && !isUntouchedRenewal(prior))
       return conflict(
         prior.archivedAt
           ? "The renewal review is archived. Ask a manager to restore it."
@@ -116,7 +116,9 @@ export async function startService(
     return {
       kind: "renewals" as const,
       id,
+      previous: prior ?? undefined,
       data: {
+        ...prior?.data,
         ...common,
         title: title(p, "Renewal review"),
         policyIds: [p.id],

@@ -51,8 +51,9 @@ opportunity. You can add a market in **Planned** status before you start.
    on the account unchanged. A packet can hold up to 8 of them.
 
 The summary is for underwriting review. Confirm the required carrier forms and
-obtain signatures separately. The team handles delivery and records what actually
-happened. Preparing a file leaves opportunity stages and market statuses unchanged.
+obtain signatures separately. To send the packet, choose **Market activity** on that
+market and **Email this packet**, or download it and deliver it another way. Preparing
+a file leaves opportunity stages and market statuses unchanged.
 
 ## Include an ACORD application
 
@@ -70,16 +71,18 @@ the agency calendar. **No date** finds earlier submissions awaiting a schedule.
 **My day** shows the assigned producer’s first five due markets, earliest first.
 Choose a row to open that exact market.
 
-1. After an external submission, choose its planned market. Enter the actual
-   date, channel, contact or destination, reference if available and next review
-   date. If you used an OpenAMS packet, select the exact saved copy and check it
-   before confirming. Choose **No OpenAMS packet** if you used other materials.
-   A linked packet must match the opportunity and destination and cannot postdate
-   the submission. History retains the copy, source revision and file checksum.
+1. Choose the planned market. If it has a saved packet, **Email this packet** opens a
+   [message from your own mailbox](outgoing-email.md) to the market's submission
+   address with the packet attached. Once it is sent, the date, channel, recipient and
+   reference are filled in for you to save. For a submission made another way, enter
+   those yourself. Select the exact saved copy you used and check it before confirming,
+   or choose **No OpenAMS packet**. The next follow-up is suggested a week out. A linked
+   packet must match the opportunity and destination and cannot postdate the
+   submission. History retains the copy, source revision and file checksum.
 2. **Schedule follow-up** sets or moves the date without recording contact.
-   **Follow-up draft** can copy a message based on the account name, line,
-   submission date and reference. Review the text and recipient before using it
-   outside the application. Copying leaves the history and date unchanged.
+   **Follow-up draft** writes a message from the account name, line, submission date
+   and reference. Choose **Write email** to review and send it, or **Copy text**.
+   Neither changes the history or the date until you save the activity.
 3. After a real follow-up, choose **Log follow-up**, enter the activity and set a
    new date. Record a quote with its premium and terms, or give a reason for a
    decline or withdrawal. Each response clears that market from the queue. A
@@ -94,7 +97,7 @@ quote advances it to **Quoted** unless already **Presented**. Withdrawing the
 last current quote returns a quoted or presented opportunity to **Submitted**.
 Reassigning the opportunity moves its due items to the new producer. Closing it
 or archiving the account removes its markets from the active queue. These dates
-are independent of lost-opportunity tasks. No email or reminder is sent.
+are independent of lost-opportunity tasks. Nothing is sent by itself.
 
 ## Record market responses
 
@@ -128,11 +131,35 @@ or in the account's **Files** tab. Each copy retains its source revision. Review
 again after changes and save a new copy. If the PDF font cannot reproduce a
 character, preparation stops. Verify the source wording before trying again.
 
+## Record a sale
+
+When the carrier has issued the policy, open the opportunity and choose **Record sale**.
+One save does what used to take several screens.
+
+1. Choose the quote the client took. With one quote it is already chosen. **A quote that
+   isn't recorded here** starts from the opportunity alone.
+2. Enter the policy number and what confirms it: a declarations page, a binder or an
+   email. Choosing a filed document names it for you. The line, carrier, premium, dates,
+   producer and commission rate come from the quote, the opportunity and the
+   [carrier and market directory](carriers-and-markets.md). Check them against the
+   carrier's policy and change what differs. **6 months** and **1 year** set the
+   expiration date.
+3. Confirm that you checked, and choose **Save sale**.
+
+Saving adds the issued policy, records its expected commission and marks the opportunity
+won against that policy. A prospect or inactive account becomes an active client. The
+policy's [renewal opens by itself](#renewals-that-open-by-themselves) when it is due. All
+of it is saved, or none of it. Nothing is sent to the carrier.
+
+To track the client's choice, the bind request and the confirmation first, use **Proposal
+to bind** below. An opportunity already tracked there, or one that places a renewal,
+records its policy there too.
+
 ## Track a proposal through issuance
 
 Open a saved opportunity with a current quote and choose **Proposal to bind**.
 This is a record of the team's work. Staff contact the client and carrier,
-obtain any required signatures and verify coverage outside OpenAMS.
+obtain any required signatures and verify coverage themselves.
 
 1. **Client choice**. Select the quote and the exact comparison the client
    reviewed. Open the PDF and verify the wording. If the quote has changed,
@@ -146,11 +173,13 @@ obtain any required signatures and verify coverage outside OpenAMS.
    before the request and which can wait until issued term review. Record
    evidence for each satisfied item or who authorized a waiver and why.
    Resolve missing information, shared requirements and the chosen market's
-   requirements before proceeding. Review the saved draft before copying it.
-   The draft includes the agreed terms and underwriter instructions. Internal
-   conditions, other quotes and authorization references stay out of the draft.
-3. **Confirmation**. Copying does not send anything. After sending the reviewed
-   request externally, record its date, reference and next follow-up. Verify
+   requirements before proceeding. **Write email** opens the saved draft as a
+   [message from your own mailbox](outgoing-email.md) for you to review and send.
+   **Copy text** is there for a carrier portal. The draft includes the agreed terms
+   and underwriter instructions. Internal conditions, other quotes and authorization
+   references stay out of the draft.
+3. **Confirmation**. After sending the request, record its date, reference and next
+   follow-up. They are filled in when you sent it from here. Verify
    that the saved wording and destination match what was sent. Record the
    carrier's written confirmation separately, with its reference and a date to
    check for issuance. A receipt alone does not confirm coverage. Compare
@@ -162,13 +191,14 @@ obtain any required signatures and verify coverage outside OpenAMS.
    against the proposal and policy](carrier-files.md#reconcile-an-issuance-download).
    A hold or outdated review blocks issuance and the final win until resolved.
    The producer sees dated holds in bind work.
-5. **Issued term**. Record issuance separately in **Policy terms**. Choose
-   the active term on the same account. At least the carrier or line must
-   match. Compare the dates, premium, taxes and fees, then check limits,
-   deductibles, exclusions and endorsements against the original documents.
-   Document the review and resolve any differences before choosing **Reconcile
-   and record win**. This links the reviewed policy version and closes the
-   opportunity. It leaves the policy unchanged.
+5. **Issued term**. Choose **Not in OpenAMS yet: add it now** and enter the number and
+   the carrier's confirmation; the agreed terms fill in the rest. If the policy is
+   already under **Policy terms**, choose that active term on the same account. At least the
+   carrier or line must match. Compare the dates, premium, taxes and fees, then check
+   limits, deductibles, exclusions and endorsements against the original documents.
+   Document the review and resolve any differences before choosing **Reconcile and
+   record win**. This links the reviewed policy version and closes the opportunity. A
+   policy that was already on file stays unchanged.
 
 Use **Opportunities → Bind work** for open choices, earliest reviews first.
 **My day → Bind reviews** shows the assigned producer items due today or
@@ -186,9 +216,9 @@ decision even after a new choice.
 Save pending edits, reopen the opportunity and choose **Record outcome**. Include
 the reason for the decision.
 
-- **Won** links an issued policy term on this account for an opportunity that
-  never used **Proposal to bind**. For a tracked choice, record the win through
-  issued term review. Record issuance separately in **Policy terms**.
+- **Won** links an issued policy term already on this account for an opportunity that
+  never used **Proposal to bind**. When the policy is not on file yet, use **Record
+  sale**. For a tracked choice, record the win through issued term review.
 - **Lost** asks for the main reason (price, coverage or terms, stayed with the current
   agent or carrier, service or relationship, no market would quote, client stopped
   responding, timing, agency chose not to pursue, or other) and for what happened in
@@ -274,10 +304,12 @@ Search by account, line, carrier or policy number. Use **Due now** with
    delivery or a delivery exemption.
 4. Check the issued term and any revision warning. **File policy or endorsement**
    lets you upload the original under the correct document category. Open
-   **Record delivery** to review the copyable draft. Copying leaves the work open.
-   Check recipients, wording and attachments and deliver outside OpenAMS.
+   **Record delivery** and choose the copy. **Write email** opens a message to the
+   account's main contact with that copy attached. Check the recipient, wording and
+   attachments before sending it, or deliver the copy another way.
 5. After delivery, select the exact filed copy or identify the copy held
-   elsewhere. Record the recipient, method, date and receipt reference and
+   elsewhere. Record the recipient, method, date and receipt reference (filled in when
+   you sent it from here) and
    confirm the event. A filed copy retains its SHA-256 in the record. If no
    delivery is needed, document the authority under **Delivery not required**.
    **Completed work** retains the outcome when you plan another delivery.
@@ -286,8 +318,9 @@ Search by account, line, carrier or policy number. Use **Due now** with
 
 Choose **Log endorsement request** and record who asked, when, the requested
 effective date, instructions and source reference. The change description appears
-in the carrier draft. Keep internal comments out of that field. After sending
-the request externally, choose **Record sent request** and set the follow-up date.
+in the carrier draft. Keep internal comments out of that field. Choose **Record sent
+request** to email the draft from your own mailbox or copy its text, then save what was
+sent and the follow-up date.
 A withdrawal or carrier decline needs an explanation and evidence.
 
 Compare the written response against the instructions before choosing **Record
@@ -302,6 +335,31 @@ the scheduled change returns the request for follow-up. Once applied, record
 delivery of the endorsement separately. Logging or sending a request alone
 leaves the policy unchanged.
 
+### Renewals that open by themselves
+
+OpenAMS opens a renewal for each issued policy 90 days before it expires, or as soon as a
+policy closer than that is added. An administrator or manager can change the number of
+days under **Settings → Agency details and calendar**, or enter 0 to open each renewal by
+hand. The policy shows the day its renewal opens, or a link once it has.
+
+- It goes to the account's service owner, then the policy's or the account's producer,
+  then the agency's default owner. Its follow-up date is two thirds of the way ahead of
+  expiration (60 days for 90). One opened later than that is due a third of the way ahead,
+  or today.
+- A policy that already has a renewal or a next term does not get another. Neither does
+  one whose renewal was archived.
+- Until someone works on it, it follows its policy. A corrected date or account carries
+  over, a cancellation or a voided policy archives it, and a reinstatement brings it back.
+  A nonrenewal notice changes its next step to finding a replacement.
+- When the next term is issued with the same carrier and line, on time, and below the
+  agency's premium increase threshold, an untouched renewal is marked renewed. Its outcome
+  says that coverages were not compared. Any other change stays open with the reason as
+  its next action, due today.
+- Once a person changes the plan, marketing, notes or stage, only people change it.
+
+The first day this runs in an agency, every policy already inside the window gets its
+renewal at once. Nothing is sent to clients or carriers.
+
 ### Start renewal preparation
 
 Open the linked renewal if one exists. Otherwise choose **Start renewal review**
@@ -311,8 +369,9 @@ premium, coverage details, linked exposures, claims on file, open service items
 and scheduled changes. Verify loss history and current exposures independently.
 Continue in **Renewals**. Starting a review creates no replacement term.
 
-All communication in these steps is external. OpenAMS prepares text and records
-staff-confirmed events. It does not send a message or request coverage.
+OpenAMS prepares text and records staff-confirmed events. An email leaves only when a
+person reviews it and presses **Send** in their own connected mailbox. OpenAMS does not
+request or confirm coverage.
 
 ## Market a renewal
 
@@ -328,8 +387,8 @@ number, line or market. Select the expiring policy within a case to work on it.
    submission. Planned markets have no recorded contact.
 2. In **Review exposures and loss runs**, compare current operations, schedules
    and claims with the expiring term. Review open service items and scheduled
-   changes. Copy the loss run request if useful and verify authorization before
-   sending it outside OpenAMS. Set due dates for outstanding items. Document
+   changes. **Review loss run request draft** writes the request for you to email or
+   copy; verify authorization first. Set due dates for outstanding items. Document
    each request, receipt or waiver. **File loss runs** lets you file a claims
    document and reference it as evidence when received. Internal review notes
    stay out of the packet. Include a document in a submission only by selecting
@@ -343,8 +402,8 @@ number, line or market. Select the expiring policy within a case to work on it.
    limits, deductibles and exclusions.
 4. Use **Proposal to bind** to record the client's decision, satisfy conditions
    and document the external request and written confirmation. After clearing
-   issuance requirements, open an existing replacement or choose **Create
-   replacement draft**. Check the policy number, billing and dates. The draft
+   issuance requirements, add the issued policy at **Issued term**, open an existing
+   replacement or choose **Create replacement draft**. Check the policy number, billing and dates. The draft
    takes the line, carrier, dates and premium from the chosen quote. Verify
    coverage, schedules, taxes, fees and commission against the actual policy
    before recording issuance. Enter those details on the new term. The
@@ -363,14 +422,14 @@ Renewals appear in the shared market and bind queues. They are excluded from
 the new-business win rate. Reports count a partially renewed case as completed
 and show it separately. The full retention percentage divides fully renewed
 cases by all completed cases. Cases without linked marketing can still use
-**Close renewal**. All outreach, carrier decisions and issuance happen outside
-OpenAMS. The workflow records the evidence staff provide.
+**Close renewal**. Carrier decisions and issuance happen outside OpenAMS. The workflow
+records the evidence staff provide.
 
 ## Try it locally
 
 In a fresh fictional demo, open **Taproom expansion** to prepare an application
-and compare two quotes with different event coverage. Save a comparison,
-open **Proposal to bind** and try a fictional decision. Add a condition due
+and compare two quotes with different event coverage. Choose **Record sale** to turn one
+into a policy, or save a comparison, open **Proposal to bind** and try a fictional decision. Add a condition due
 today, save the plan and look for it in **My day**. **Distribution to retailers**
 has two open requirements for the same prospect on a separate line.
 Open **Market follow-ups → Due now** for **Service fleet** in the fresh demo.

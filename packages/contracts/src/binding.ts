@@ -19,8 +19,8 @@ export function bindingBlockers(b: AmsBinding, at: "request" | "issue") {
 /** Only the chosen option and the producer's outward-facing instructions. */
 export function bindingDraft(b: AmsBinding) {
   return [
-    `Please bind ${b.line} for ${b.applicant} with ${b.carrier}.`,
-    `The requested term runs from ${b.effectiveDate} to ${b.expirationDate}.`,
+    `Please bind ${b.line} coverage for ${b.applicant} with ${b.carrier}.`,
+    `The requested term runs from ${written(b.effectiveDate)} to ${written(b.expirationDate)}.`,
     `The quoted premium is ${usd(b.premiumCents)}.`,
     b.terms,
     b.instructions,
@@ -30,6 +30,11 @@ export function bindingDraft(b: AmsBinding) {
     .join("\n\n");
 }
 
+const written = (date: string) =>
+  new Intl.DateTimeFormat("en-US", {
+    dateStyle: "long",
+    timeZone: "UTC",
+  }).format(new Date(`${date}T00:00:00Z`));
 const usd = (cents: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
     cents / 100,

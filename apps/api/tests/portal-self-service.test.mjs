@@ -111,8 +111,8 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     state: "NY",
     postalCode: "12207",
   };
-  let account = await create("accounts", { name: "Example Workshop", address });
-  const other = await create("accounts", { name: "Other Account" });
+  let account = await create("accounts", { name: "Example Workshop", status: "active", address });
+  const other = await create("accounts", { name: "Other Account", status: "active" });
   const liability = await policyFor(account.id, "General liability");
   const vehicle = await create("exposures", {
     accountId: account.id,

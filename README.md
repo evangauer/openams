@@ -108,8 +108,9 @@ Nothing is sent to carriers, mailboxes or payment providers.
 new business from intake through outcomes and follow-up. Track outstanding items,
 prepare a separate packet for each market and compare selected quotes in a client
 PDF. Use **Market follow-ups** to record activity, link the packet used and set
-the next review date. **Proposal to bind** tracks the client’s choice, conditions,
-request and written confirmation through review of the issued policy.
+the next review date. **Record sale** turns a won quote into the issued policy, an
+active client and a scheduled renewal in one save. **Proposal to bind** tracks the
+client’s choice, conditions, request and written confirmation first.
 [Post-bind servicing](docs/opportunities.md#service-an-issued-policy) connects
 the issued term to delivery, outstanding requirements, endorsement requests and
 renewal preparation. **My day** shows each person their due reviews.
@@ -122,6 +123,8 @@ terms in one place, and shows them wherever that market is named.
 In the fictional demo, open **Tools → Opportunities → Taproom expansion →
 Prepare submission** to try it. Nothing is sent automatically.
 
+[Renewals open by themselves](docs/opportunities.md#renewals-that-open-by-themselves)
+90 days before a policy expires, or on the schedule an agency sets.
 [Renewal marketing](docs/opportunities.md#market-a-renewal) starts in **Renewals**
 or on a serviced policy. Review exposures and loss runs, compare the incumbent
 and other markets against the expiring premium, then track each line through an

@@ -21,6 +21,8 @@ import {
   type AmsRecord,
   type Book,
 } from "./model";
+import type { SentEmail } from "./email-model";
+import { EmailDraft } from "./write-email";
 import {
   lossRunRequest,
   marketingData,
@@ -117,7 +119,7 @@ function Plan({ current, line, session }: Props) {
   );
 }
 
-function Collection({ current, line, session, book }: Props) {
+function Collection({ current, line, session, book, saved }: Props) {
   const d = line.deal!.data;
   const source = d.renewal!;
   const day = today(session.timeZone);
@@ -129,7 +131,7 @@ function Collection({ current, line, session, book }: Props) {
     exposures: exposures.status,
     losses: losses.status,
   });
-  const [copied, setCopied] = useState("");
+  const [sent, setSent] = useState<SentEmail>();
   const files = ((book.documents || []) as AmsRecord<"documents">[]).filter(
     (f) =>
       !f.archivedAt &&
@@ -163,24 +165,21 @@ function Collection({ current, line, session, book }: Props) {
             {name === "losses" && (
               <details className="rm-disclosure">
                 <summary>Review loss run request draft</summary>
-                <p>{draft}</p>
-                <button
-                  className="agency-button"
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(draft);
-                      setCopied(
-                        "Copied. Check authorization before sending externally.",
-                      );
-                    } catch {
-                      setCopied("Select the text above to copy it.");
-                    }
+                <EmailDraft
+                  accountId={current.account.id}
+                  book={book}
+                  session={session}
+                  filed={saved}
+                  text={draft}
+                  start={{
+                    policyId: line.id,
+                    subject: `Loss run request: policy ${line.policy!.data.number}`,
                   }}
-                >
-                  Copy request
-                </button>{" "}
-                <small role="status">{copied}</small>
+                  sent={(email) => {
+                    setSent(email);
+                    setStatus((now) => ({ ...now, losses: "requested" }));
+                  }}
+                />
               </details>
             )}
             <div className="op-grid">
@@ -194,7 +193,7 @@ function Collection({ current, line, session, book }: Props) {
                   }
                 >
                   <option value="needed">Needed</option>
-                  <option value="requested">Requested externally</option>
+                  <option value="requested">Requested</option>
                   <option value="received">
                     {name === "exposures"
                       ? "Reviewed"
@@ -234,11 +233,19 @@ function Collection({ current, line, session, book }: Props) {
               <label className="agency-field agency-span">
                 <span>{label} notes and evidence</span>
                 <textarea
+                  key={name === "losses" ? sent?.id : undefined}
                   rows={2}
                   name={name + "Note"}
                   required={status[name] !== "needed"}
                   maxLength={500}
-                  defaultValue={row.note}
+                  defaultValue={
+                    name === "losses" && sent
+                      ? [`${sent.reference}, to ${sent.to}`, row.note]
+                          .filter(Boolean)
+                          .join("\n")
+                          .slice(0, 500)
+                      : row.note
+                  }
                   placeholder={
                     status[name] === "waived"
                       ? "Who authorized the waiver and why?"
@@ -426,7 +433,8 @@ export function RenewalDialog(props: Props) {
             ) : (
               <>
                 <small className="op-hint">
-                  Internal records only. Nothing is sent or bound.
+                  Saving records your review. It does not send or bind
+                  anything.
                 </small>
                 <button
                   className="agency-button"

@@ -125,7 +125,7 @@ function RequestCard({
       )}
       {submitted && (
         <p>
-          Sent externally to {submitted.recipient} · {human(submitted.method)} ·{" "}
+          Sent to {submitted.recipient} · {human(submitted.method)} ·{" "}
           {dateLabel(submitted.occurredOn)} · {submitted.reference}
         </p>
       )}

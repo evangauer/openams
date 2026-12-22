@@ -14,7 +14,9 @@ import {
   emailProblem,
   emailState,
   parseAddresses,
+  sentEmail,
   startingFields,
+  submissionAddress,
   suggestedRecipients,
   templateValues,
 } from "../src/features/agency/email-model";
@@ -109,6 +111,36 @@ assert.equal(
   startingFields({ replyTo: email({ direction: "outbound", to: "main@example.test, second@example.test" }) }, "").to,
   "main@example.test, second@example.test",
 );
+
+// Wording another screen prepared, with the signature under it.
+const prepared = startingFields(
+  { to: "submit@example.test", policyId: "p1", documentId: "d1", subject: "Loss run request", body: "Please send them." },
+  "Member",
+);
+assert.deepEqual(
+  [prepared.to, prepared.policyId, prepared.subject, prepared.body, prepared.documentIds],
+  ["submit@example.test", "p1", "Loss run request", "Please send them.\n\nMember", ["d1"]],
+);
+assert.equal(startingFields({ body: "Only this." }, "").body, "Only this.");
+// A carrier that no policy names yet, found under any of its names.
+assert.deepEqual(
+  suggestedRecipients(book, account, "", "example mutual").map((r) => r.email),
+  ["main@example.test", "second@example.test", "submit@example.test", "underwriter@example.test"],
+);
+assert.equal(submissionAddress(book, "Example Mutual"), "submit@example.test");
+assert.equal(submissionAddress(book, "Nobody Mutual"), "");
+// What the record it was written for says about it, on the agency's calendar day.
+const gone = sentEmail(
+  email({ direction: "outbound", subject: "Bind request", to: "Desk <desk@example.test>, two@example.test", messageAt: "2027-01-06T03:30:00.000Z" }),
+  "America/New_York",
+);
+assert.deepEqual(gone, {
+  id: "e1",
+  at: "2027-01-06T03:30:00.000Z",
+  on: "2027-01-05",
+  to: "desk@example.test, two@example.test",
+  reference: "Email “Bind request”, Jan 5, 2027",
+});
 
 // Only a confirmed email may be called sent, and no state claims delivery.
 const message = (patch: Partial<AmsOutgoingMessage>): AmsOutgoingMessage => ({

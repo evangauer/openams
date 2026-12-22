@@ -186,7 +186,7 @@ async function fixture(t, provider = "gmail") {
       id: randomUUID(),
       kind: "accounts",
       action: "create",
-      data: { name: "Fictional Workshop" },
+      data: { name: "Fictional Workshop", status: "active" },
       reason: "",
     })
   ).records[0];

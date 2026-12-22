@@ -101,7 +101,7 @@ export function OutcomeFields({ record, book, session, today, task }: Props) {
           <p className="agency-span op-hint">
             {issued.length
               ? "Link the matching term. Recording this win does not change the policy."
-              : "Record an issued term in Policy terms before closing this opportunity as won."}
+              : "No issued policy is on this account yet. Go back and choose Record sale to add it."}
           </p>
         </>
       )}

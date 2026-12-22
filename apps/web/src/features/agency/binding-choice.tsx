@@ -4,6 +4,7 @@ import { useState } from "react";
 import { amsCalendarDate, type AmsBinding } from "@openams/contracts";
 import { dateLabel, money, type AmsRecord } from "./model";
 import { quotedMarkets, type Opportunity } from "./opportunity-model";
+import { addMonths, onlyQuote, termMonths } from "./sale-model";
 
 export function Check({ children }: { children: React.ReactNode }) {
   return (
@@ -19,21 +20,39 @@ export function Choice({
   files,
   day,
   timeZone,
+  contact,
 }: {
   record: Opportunity;
+  /** The person this account's instructions usually come from. */
+  contact: string;
   files: AmsRecord<"documents">[];
   day: string;
   timeZone: string;
 }) {
   const quotes = quotedMarkets(record.data.markets);
-  const [marketId, pick] = useState("");
-  const [proposal, select] = useState("");
-  const market = quotes.find((m) => m.id === marketId);
-  const comparisons = files.filter((f) =>
-    f.data.submissionOutput?.comparison?.options.some(
-      (o) => o.marketId === marketId,
-    ),
+  const comparing = (marketId: string) =>
+    files.filter((f) =>
+      f.data.submissionOutput?.comparison?.options.some(
+        (o) => o.marketId === marketId,
+      ),
+    );
+  /** What there is only one of is already chosen. */
+  const only = (marketId: string) => {
+    const saved = marketId ? comparing(marketId) : [];
+    return !marketId || saved.length > 1 ? "" : saved[0]?.id || "external";
+  };
+  const [marketId, pick] = useState(
+    () => onlyQuote(record.data.markets)?.id || "",
   );
+  const [proposal, select] = useState(() => only(marketId));
+  const market = quotes.find((m) => m.id === marketId);
+  const comparisons = comparing(marketId);
+  const start =
+    record.data.preparation?.effectiveDate || record.data.expirationDate || "";
+  const [term, setTerm] = useState({
+    from: start,
+    to: start && addMonths(start, 12),
+  });
   const file = comparisons.find((f) => f.id === proposal);
   const wording = file?.data.submissionOutput?.comparison?.options.find(
     (o) => o.marketId === marketId,
@@ -64,7 +83,7 @@ export function Choice({
               value={q.id}
               onChange={() => {
                 pick(q.id);
-                select("");
+                select(only(q.id));
               }}
             />
             <span>
@@ -128,6 +147,7 @@ export function Choice({
                   rows={3}
                   maxLength={2000}
                   name="terms"
+                  defaultValue={market.terms}
                   placeholder="Use the accepted wording. This goes into the request draft."
                 />
               </label>
@@ -139,6 +159,7 @@ export function Choice({
               name="chosenBy"
               maxLength={500}
               required
+              defaultValue={contact}
               placeholder="Client or authorized representative"
             />
           </label>
@@ -149,6 +170,7 @@ export function Choice({
               name="decisionOn"
               min={prepared > earliest ? prepared : earliest}
               max={day}
+              defaultValue={day}
               required
             />
           </label>
@@ -171,13 +193,30 @@ export function Choice({
                   ? record.data.expirationDate || undefined
                   : undefined
               }
-              defaultValue={record.data.preparation?.effectiveDate || ""}
+              value={term.from}
+              onChange={(e) =>
+                setTerm({
+                  from: e.target.value,
+                  to: e.target.value
+                    ? addMonths(
+                        e.target.value,
+                        termMonths(term.from, term.to),
+                      )
+                    : term.to,
+                })
+              }
               required
             />
           </label>
           <label className="agency-field">
             <span>Requested expiration date</span>
-            <input type="date" name="expirationDate" required />
+            <input
+              type="date"
+              name="expirationDate"
+              required
+              value={term.to}
+              onChange={(e) => setTerm({ ...term, to: e.target.value })}
+            />
           </label>
           <div className="agency-span">
             <Check key={proposal}>
@@ -196,8 +235,11 @@ export function Plan({
   binding: b,
   conditions,
   update,
+  destination,
 }: {
   binding: AmsBinding;
+  /** Where this carrier takes bind requests, as far as the records say. */
+  destination: string;
   conditions: Conditions;
   update: (rows: Conditions) => void;
 }) {
@@ -213,7 +255,7 @@ export function Plan({
           <input
             name="recipient"
             maxLength={500}
-            defaultValue={b.recipient}
+            defaultValue={destination}
             placeholder="Underwriting desk, email or portal"
           />
         </label>

@@ -350,6 +350,36 @@ export const AmsPolicySchema = z
       ),
     "Reinstatements must follow their cancellations, remain within the term, and retain their order.",
   );
+const issuedPolicy = AmsPolicySchema.shape;
+/**
+ * A policy the carrier has already issued, recorded in one step. Its account, producer
+ * and the term it renews come from where it is recorded when they are known there.
+ */
+export const AmsIssuedPolicySchema = z
+  .object({
+    number: issuedPolicy.number,
+    line: issuedPolicy.line,
+    carrier: issuedPolicy.carrier,
+    carrierId: issuedPolicy.carrierId,
+    carrierNaic: issuedPolicy.carrierNaic,
+    mga: issuedPolicy.mga,
+    effectiveDate: issuedPolicy.effectiveDate,
+    expirationDate: issuedPolicy.expirationDate,
+    billing: issuedPolicy.billing,
+    premiumCents: issuedPolicy.premiumCents,
+    taxCents: issuedPolicy.taxCents,
+    feeCents: issuedPolicy.feeCents,
+    commissionBps: issuedPolicy.commissionBps,
+    producerId: issuedPolicy.producerId,
+    coverages: issuedPolicy.coverages,
+    exposureIds: issuedPolicy.exposureIds,
+    notes: issuedPolicy.notes,
+    sourceDocumentId: issuedPolicy.sourceDocumentId,
+    /** Where the carrier's confirmation is: declarations, a binder or an email. */
+    sourceReference: AmsText,
+  })
+  .strict();
+export type AmsIssuedPolicy = z.infer<typeof AmsIssuedPolicySchema>;
 /** Recorded status as of a calendar date; does not determine carrier coverage. */
 export function amsPolicyStatusAt(
   policy: z.infer<typeof AmsPolicySchema>,
@@ -773,13 +803,22 @@ export const AmsBindingActionSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("reconcile"),
-      policyId: AmsId,
-      policyVersion: submissionVersion,
+      policyId: AmsId.optional(),
+      policyVersion: submissionVersion.optional(),
+      /** The issued policy, when it is not in OpenAMS yet. */
+      issued: AmsIssuedPolicySchema.optional(),
       reviewed: z.literal(true),
       review: bindingText,
       resolution: z.string().trim().max(2000),
     })
-    .strict(),
+    .strict()
+    .refine(
+      (value) =>
+        value.issued
+          ? !value.policyId && !value.policyVersion
+          : value.policyId && value.policyVersion,
+      "Choose the issued term, or enter it.",
+    ),
   z
     .object({
       type: z.literal("stop"),
@@ -790,6 +829,16 @@ export const AmsBindingActionSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 export type AmsBindingAction = z.infer<typeof AmsBindingActionSchema>;
+/** A won opportunity and the policy it became, recorded together. */
+export const AmsSaleSchema = z
+  .object({
+    /** The quote the client took, when it was tracked here. */
+    marketId: AmsId.nullable().default(null),
+    policy: AmsIssuedPolicySchema,
+    confirmed: z.literal(true),
+  })
+  .strict();
+export type AmsSale = z.input<typeof AmsSaleSchema>;
 
 // Only the number and transaction position are read from the supported AL3
 // layout. Everything else is an explicit transcription from the original.
@@ -1092,6 +1141,15 @@ export const AmsOpportunitySchema = z
   });
 
 export const DEFAULT_RENEWAL_INCREASE_BPS = 1500;
+/** How long before a policy expires its renewal opens by itself, unless an agency changes it. */
+export const DEFAULT_RENEWAL_LEAD_DAYS = 90;
+/** The day a policy's renewal opens by itself, or null when the agency opens its own. */
+export const renewalOpensOn = (expirationDate: string, leadDays: number) =>
+  leadDays
+    ? new Date(Date.parse(`${expirationDate}T00:00:00Z`) - leadDays * 86_400_000)
+        .toISOString()
+        .slice(0, 10)
+    : null;
 const renewalOffer = z.object({
   policyId: AmsId,
   policyVersion: AmsText,
@@ -1853,6 +1911,8 @@ export const AmsWorkspaceProfileSchema = z
     name: AmsText,
     timeZone: AmsTimeZone,
     renewalIncreaseBps: z.number().int().min(0).max(100_000).optional(),
+    /** 0: the agency opens each renewal itself. */
+    renewalLeadDays: z.number().int().min(0).max(365).optional(),
     email: z.union([z.literal(""), z.string().email().max(254)]).default(""),
     phone: optionalText,
     billingMode: z.enum(["direct", "mixed", "agency"]).default("direct"),
@@ -2096,6 +2156,7 @@ export const AmsCommandSchema = z
       "account.bulkAssign",
       "account.consolidate",
       "account.undoConsolidation",
+      "policy.add",
       "policy.issue",
       "policy.issueMany",
       "policy.service",
@@ -2119,7 +2180,9 @@ export const AmsCommandSchema = z
       "opportunity.download",
       "opportunity.binding",
       "opportunity.close",
+      "opportunity.sell",
       "opportunity.reschedule",
+      "renewal.open",
       "renewal.close",
       "renewal.market",
       "renewal.review",

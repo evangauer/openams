@@ -8,6 +8,7 @@ import {
   type AmsKind,
   type AmsRecord,
 } from "@openams/contracts";
+import { isUntouchedRenewal } from "./renewal-opening.js";
 import {
   accountScope,
   AmsError,
@@ -26,6 +27,8 @@ export interface PolicyDependents {
   epoch: number;
   commissions: Commission[];
   draftInvoices: AmsRecord<"invoices">[];
+  /** Renewals of this policy that opened by themselves and nobody has worked on. */
+  untouchedRenewals: AmsRecord<"renewals">[];
   /** Terms that renew this one. */
   successors: Policy[];
   /** Open or settled work that would lose its policy, in words. */
@@ -98,6 +101,12 @@ export async function policyDependents(
   const live = successors.filter((term) => !term.archivedAt);
   const posted = about(invoices).filter((i) => i.data.status === "posted");
   const received = about(commissions).filter((c) => c.data.receivedCents !== 0);
+  const renewing = renewals.filter(
+    ({ data }) =>
+      !isRenewalClosed(data.stage) &&
+      [...data.policyIds, ...data.replacementPolicyIds].includes(policyId),
+  );
+  const untouchedRenewals = renewing.filter(isUntouchedRenewal);
   return {
     rootId,
     epoch,
@@ -108,6 +117,7 @@ export async function policyDependents(
         Number(!b.data.adjustsCommissionId),
     ),
     draftInvoices: about(invoices).filter((i) => i.data.status === "draft"),
+    untouchedRenewals,
     successors: live,
     inUse: [
       ...live.map((term) => `the next term, ${term.data.number}`),
@@ -131,14 +141,7 @@ export async function policyDependents(
         about(services).filter((s) => s.data.status !== "completed").length,
         "open service request",
       ),
-      ...many(
-        renewals.filter(
-          ({ data }) =>
-            !isRenewalClosed(data.stage) &&
-            [...data.policyIds, ...data.replacementPolicyIds].includes(policyId),
-        ).length,
-        "open renewal",
-      ),
+      ...many(renewing.length - untouchedRenewals.length, "open renewal"),
       ...many(
         opportunities.filter(
           ({ data }) =>
@@ -384,5 +387,7 @@ export async function voidPolicy(ctx: Context, policy: Policy) {
     await save("commissions", commission.data, commission, { archivedAt: now });
   for (const invoice of dependents.draftInvoices)
     await save("invoices", invoice.data, invoice, { archivedAt: now });
+  for (const renewal of dependents.untouchedRenewals)
+    await save("renewals", renewal.data, renewal, { archivedAt: now });
   await save("policies", policy.data, policy, { archivedAt: now });
 }

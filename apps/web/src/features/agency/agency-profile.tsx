@@ -1,6 +1,10 @@
 "use client";
 import { useState } from "react";
-import { AmsWorkspaceProfileSchema, DEFAULT_RENEWAL_INCREASE_BPS } from "@openams/contracts";
+import {
+  AmsWorkspaceProfileSchema,
+  DEFAULT_RENEWAL_INCREASE_BPS,
+  DEFAULT_RENEWAL_LEAD_DAYS,
+} from "@openams/contracts";
 import { useAccountCommand } from "./account-command";
 import type { AgencySession, AmsRecord, Book } from "./model";
 import "./agency-profile.css";
@@ -45,6 +49,9 @@ export function AgencyProfileForm({
   const [threshold, setThreshold] = useState(
     String((values.renewalIncreaseBps ?? DEFAULT_RENEWAL_INCREASE_BPS) / 100),
   );
+  const [lead, setLead] = useState(
+    String(values.renewalLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS),
+  );
   const [ack, setAck] = useState(false);
   const mutation = useAccountCommand(saved);
   const canManage = session.writableKinds.includes("workspace");
@@ -59,6 +66,7 @@ export function AgencyProfileForm({
       data: {
         ...values,
         renewalIncreaseBps: Math.round(Number(threshold) * 100),
+        renewalLeadDays: Number(lead),
         calendarAcknowledged: true,
       },
       reason: "Reviewed agency details, calendar, and operating preferences.",
@@ -144,6 +152,19 @@ export function AgencyProfileForm({
             value={threshold}
             onChange={(event) => setThreshold(event.target.value)}
           />
+        </label>
+        <label>
+          Open renewals this many days before a policy expires
+          <input
+            type="number"
+            min="0"
+            max="365"
+            step="1"
+            required
+            value={lead}
+            onChange={(event) => setLead(event.target.value)}
+          />
+          <small>Enter 0 to open each renewal yourself.</small>
         </label>
         <label>
           Default servicing owner

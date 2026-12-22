@@ -57,12 +57,17 @@ operation; inspect orphan objects under the normal storage-retention procedure.
 
 ## 4. Deliver through the agency's channel
 
-For an issued certificate with a holder email, **Download email draft with PDF**
-creates an `.eml` with the exact issued attachment and `X-Unsent: 1`. Import it into
-a compatible email client (client support varies), review the recipient and send
-it there, or attach the downloaded PDF to a new message. OpenAMS does not send the draft; delivery stays in the agency’s email client.
+**Email certificate** opens a [message from your own mailbox](outgoing-email.md) to the
+holder with the exact issued PDF attached. Nothing leaves until you review it and press
+**Send**. The recipient, channel, time and reference below are then filled in for you to
+confirm.
 
-Only after delivery actually occurs, use **Record external delivery** with the
+Without a connected mailbox, **Download email draft with PDF** (for a certificate with a
+holder email) creates an `.eml` with the same attachment and `X-Unsent: 1`. Import it into
+a compatible email client (client support varies), review the recipient and send
+it there, or attach the downloaded PDF to a new message. OpenAMS does not send that draft.
+
+Only after delivery actually occurs, use **Record delivery** with the
 recipient, channel, timestamp and supporting reference. This is a staff attestation,
 not provider-verified delivery. The server records the actor, timestamp, document
 ID and fingerprint. Downloading a PDF or `.eml` never records delivery. Delivery

@@ -383,7 +383,7 @@ export async function reviewPremium(
       kind: "renewals",
       data: Renewal["data"],
       previous?: Renewal,
-      options?: { id: string },
+      options?: { id: string; archivedAt?: null },
     ) => Promise<Renewal>),
   target: Renewal | AmsRecord<"policies">,
   input: PremiumReviewInput,
@@ -391,6 +391,7 @@ export async function reviewPremium(
   createId: () => string,
 ) {
   let r: Case;
+  let previous = target.kind === "renewals" ? target : undefined;
   if (target.kind === "policies") {
     if (input.type !== "intake" || target.id !== input.policyId)
       conflict("Select a renewal case for this action.");
@@ -402,6 +403,7 @@ export async function reviewPremium(
       notes: "",
     });
     if (creation.kind !== "renewals") conflict("Choose an issued term.");
+    previous = creation.previous;
     r = { id: creation.id, data: AmsRenewalSchema.parse(creation.data) };
   } else r = target;
   const d = r.data;
@@ -517,8 +519,8 @@ export async function reviewPremium(
         waitingOn: status === "waiting" ? reason : "",
       }),
     },
-    target.kind === "renewals" ? target : undefined,
-    { id: r.id },
+    previous,
+    { id: r.id, archivedAt: null },
   );
   if (duplicate) return;
   const policies = new Set([...offers, ...intake].map((item) => item.policyId));

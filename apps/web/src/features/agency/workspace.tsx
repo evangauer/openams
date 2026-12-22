@@ -84,7 +84,7 @@ import {
   CertificateServicing,
   CertificateTemplates,
 } from "./certificates";
-import { PolicyHistory } from "./policy-history";
+import { PolicyHistory, PolicyRenewal } from "./policy-history";
 import { StatementImport, StatementReview } from "./statements";
 import { CarrierFiles } from "./carrier-files";
 import { AccessKeys } from "./access-keys";
@@ -2854,6 +2854,14 @@ function RecordDetail({
               ? "A nonrenewal notice is on file; current term dates still apply."
               : ""}
           </p>
+        )}
+        {record.kind === "policies" && !record.archivedAt && (
+          <PolicyRenewal
+            policy={record as AmsRecord<"policies">}
+            book={book}
+            day={today(session.timeZone)}
+            navigate={navigate}
+          />
         )}
         {record.kind === "policies" && (
           <PolicyHistory policy={record as AmsRecord<"policies">} />

@@ -68,6 +68,10 @@ const LINKS = {
     kind: "policies",
     value: "json_extract(value,'$.data.previousPolicyId')",
   },
+  expires: {
+    kind: "policies",
+    value: "json_extract(value,'$.data.expirationDate')",
+  },
   policy: {
     kind: "policychanges",
     value: "json_extract(value,'$.data.policyId')",

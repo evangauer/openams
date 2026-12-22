@@ -169,15 +169,21 @@ export function accountOf(record: AmsRecord): string | null {
 /** Kinds found by what they point to, however large the book is. */
 export type LinkedKind = "policies" | "policychanges";
 export type RecordLink =
-  `number:${string}` | `previous:${string}` | `policy:${string}`;
+  | `number:${string}`
+  | `previous:${string}`
+  | `expires:${string}`
+  | `policy:${string}`;
 export const numberLink = (number: string): RecordLink =>
   `number:${policyNumberKey(number)}`;
 /** What a record can be found by with `linked`. */
 export function recordLinks(record: AmsRecord): RecordLink[] {
   if (record.kind === "policies") {
-    const { number, previousPolicyId } = (record as AmsRecord<"policies">).data;
+    const { number, previousPolicyId, expirationDate } = (
+      record as AmsRecord<"policies">
+    ).data;
     return [
       numberLink(number),
+      `expires:${expirationDate}`,
       ...(previousPolicyId ? [`previous:${previousPolicyId}` as const] : []),
     ];
   }

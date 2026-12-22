@@ -1,7 +1,9 @@
 import {
-  carrierNames,
+  amsCalendarDate,
+  carrierIndex,
   emailBlanks,
   fillEmailTemplate,
+  findCarrier,
   type AmsEmailField,
   type AmsEmailTemplate,
   type AmsMailboxProvider,
@@ -18,6 +20,11 @@ export type EmailStart = {
   documentId?: string;
   replyTo?: AmsRecord<"correspondence">;
   to?: string;
+  /** Wording another screen prepared. The signature goes under it. */
+  subject?: string;
+  body?: string;
+  /** Suggests this carrier's addresses when no policy names one yet. */
+  carrier?: string;
   draft?: AmsOutgoingMessage;
 };
 export type EmailFields = {
@@ -80,16 +87,24 @@ export const attachedAs = ({ name }: { name: string }) =>
     ? { name: name.replace(/\.hei[cf]$/i, "") + ".jpg", note: `JPEG copy of ${name}` }
     : { name, note: "" };
 
+const directory = (book: Book) =>
+  ((book.carriers || []) as AmsRecord<"carriers">[]).filter((c) => !c.archivedAt);
+/** Where a carrier takes submissions, when the directory says. */
+export const submissionAddress = (book: Book, carrier: string) =>
+  findCarrier(carrierIndex(directory(book)), carrier)?.data.submissionEmail || "";
 /** People on the account, then the policy's carrier, each with an address on record. */
-export function suggestedRecipients(book: Book, account: Account, policyId: string) {
-  const policy = policiesOf(book, account).find((p) => p.id === policyId);
+export function suggestedRecipients(
+  book: Book,
+  account: Account,
+  policyId: string,
+  about = "",
+) {
+  const policy = policiesOf(book, account).find((p) => p.id === policyId)?.data;
   const carrier =
-    policy &&
-    ((book.carriers || []) as AmsRecord<"carriers">[]).find(
-      (c) =>
-        !c.archivedAt &&
-        (c.id === policy.data.carrierId ||
-          (!policy.data.carrierId && carrierNames(c.data).includes(carrierNames({ name: policy.data.carrier, aliases: [] })[0]!))),
+    directory(book).find((c) => c.id === policy?.carrierId) ??
+    findCarrier(
+      carrierIndex(directory(book)),
+      policy?.carrierId ? "" : policy?.carrier || about,
     );
   const rows = [
     ...contactsOf(book, account).map((c) => ({
@@ -165,7 +180,7 @@ export function startingFields(start: EmailStart, signature: string): EmailField
       documentIds: draft.documentIds,
       followUpDate: draft.followUpDate ?? "",
     };
-  const subject = replyTo?.data.subject ?? "";
+  const subject = replyTo?.data.subject ?? start.subject?.slice(0, 500) ?? "";
   return {
     policyId: start.policyId ?? replyTo?.data.policyId ?? "",
     replyToId: replyTo?.id ?? null,
@@ -176,12 +191,29 @@ export function startingFields(start: EmailStart, signature: string): EmailField
         : senderAddress(replyTo.data.from)
       : (start.to ?? ""),
     cc: "",
-    subject: subject && !/^re:/i.test(subject) ? `Re: ${subject}`.slice(0, 500) : subject,
-    body: signature ? `\n\n${signature}` : "",
+    subject: replyTo && subject && !/^re:/i.test(subject) ? `Re: ${subject}`.slice(0, 500) : subject,
+    body: signature ? `${start.body ?? ""}\n\n${signature}` : (start.body ?? ""),
     documentIds: start.documentId ? [start.documentId] : [],
     followUpDate: "",
   };
 }
+
+/** What an email that has gone out says to the record it was written for. */
+export function sentEmail(
+  { id, data }: AmsRecord<"correspondence">,
+  timeZone = "UTC",
+) {
+  const at = data.messageAt ?? data.filedAt;
+  const on = amsCalendarDate(new Date(at), timeZone);
+  return {
+    id,
+    at,
+    on,
+    to: parseAddresses(data.to).addresses.join(", ").slice(0, 500),
+    reference: `Email “${data.subject.slice(0, 400)}”, ${dateLabel(on)}`,
+  };
+}
+export type SentEmail = ReturnType<typeof sentEmail>;
 
 /** The first thing to fix before this can be reviewed for sending, or null. */
 export function emailProblem(fields: EmailFields): string | null {

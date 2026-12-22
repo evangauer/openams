@@ -55,6 +55,30 @@ export function checkOpportunityEdit(
     );
 }
 
+/** An open opportunity whose policy can be recorded without the bind steps. */
+export function checkSale(
+  deal: AmsData<"opportunities">,
+  marketId: string | null,
+) {
+  if (deal.closedAt)
+    throw new AmsError(
+      409,
+      "opportunity_closed",
+      "This opportunity already has an outcome.",
+    );
+  if (deal.binding || deal.renewal)
+    throw new AmsError(
+      409,
+      "binding_state",
+      "Record the issued policy in Proposal to bind, where this choice is tracked.",
+    );
+  if (
+    marketId &&
+    !deal.markets.some((m) => m.id === marketId && m.status === "quoted")
+  )
+    throw new AmsError(422, "quote_required", "Choose a current quote.");
+}
+
 export function followUpChanges(
   opportunity: AmsData<"opportunities">,
   plan: AmsOpportunityFollowUp,

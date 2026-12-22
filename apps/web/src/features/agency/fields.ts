@@ -115,12 +115,12 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
       ...f("billing", "Billing", "select", true, ["direct", "agency"]),
       labels: { direct: "Direct bill", agency: "Agency bill" },
     },
+    f("producerId", "Producer", "member"),
+    f("commissionBps", "Commission rate", "percent"),
     more(f("carrierNaic", "Carrier NAIC")),
     more(f("mga", "MGA / wholesaler")),
     more(f("taxCents", "Taxes", "money")),
     more(f("feeCents", "Fees", "money")),
-    more(f("commissionBps", "Commission rate", "percent")),
-    more(f("producerId", "Producer", "member")),
     more(f("coverages", "Coverages", "coverages")),
     more(f("exposureIds", "Covered exposures", "exposures")),
     moreNotes,
@@ -281,6 +281,14 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
   forms: [],
   formsubmissions: [],
 };
+/** Where the carrier's confirmation is, for a policy added as already issued. */
+export const issuedEvidence: FieldSpec[] = [
+  span({
+    ...f("sourceReference", "Carrier confirmation", "text", true),
+    hint: "What confirms it and where to find it: the declarations page, a binder or an email.",
+  }),
+  span(f("sourceDocumentId", "Issued policy document", "document")),
+];
 export const actionFields: Record<string, FieldSpec[]> = {
   "policyChange.review": [
     f(
@@ -433,6 +441,7 @@ export const actionLabels: Record<string, string> = {
   "policy.withdrawNonrenewal": "Withdraw nonrenewal notice",
   "commission.adjust": "Create linked adjustment",
   "journal.reverseCommission": "Reverse commission receipt",
+  "policy.add": "Add issued policy",
   "policy.service": "Start policy servicing",
   "service.progress": "Record service activity",
   "policy.issue": "Record issued policy",
@@ -448,7 +457,9 @@ export const actionLabels: Record<string, string> = {
   "opportunity.market": "Record market activity",
   "opportunity.prepare": "Prepare opportunity document",
   "opportunity.close": "Close opportunity",
+  "opportunity.sell": "Record sale",
   "opportunity.reschedule": "Change opportunity follow-up",
+  "renewal.open": "Open renewal",
   "renewal.market": "Renewal marketing",
   "renewal.review": "Renewal premium review",
   "renewal.close": "Close renewal",

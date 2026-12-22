@@ -4,7 +4,11 @@ import { marketingPath } from "./renewal-model";
 import { servicingPath } from "./servicing-model";
 import { useState } from "react";
 import { Check as Tick } from "lucide-react";
-import { downloadCurrent } from "@openams/contracts";
+import {
+  carrierIndex,
+  downloadCurrent,
+  findCarrier,
+} from "@openams/contracts";
 import type { AmsBindingAction } from "@openams/contracts";
 import {
   Dialog,
@@ -21,8 +25,21 @@ import { dateLabel, findAccount, money, today, type AmsRecord } from "./model";
 import type { OpportunityProps } from "./opportunities";
 import type { Opportunity } from "./opportunity-model";
 import { Choice, Plan, Check } from "./binding-choice";
-import { BindingHistory, RecordEvent, Reconcile } from "./binding-review";
+import {
+  BindingHistory,
+  NEW_POLICY,
+  RecordEvent,
+  Reconcile,
+} from "./binding-review";
+import {
+  boundFields,
+  issuedPolicy,
+  renewalPlan,
+  renews,
+  type IssuedFields,
+} from "./sale-model";
 import { bindingCommand, blockers } from "./binding-model";
+import type { Carrier } from "./carrier-model";
 import "./binding.css";
 
 type Mode = AmsBindingAction["type"] | "history";
@@ -41,9 +58,15 @@ export function BindingDialog({
   book,
   session,
   saved,
+  filed,
   back,
   navigate,
-}: OpportunityProps & { record: Opportunity; back: () => void }) {
+}: OpportunityProps & {
+  record: Opportunity;
+  back: () => void;
+  /** Takes records that are not this opportunity, such as a filed email. */
+  filed: OpportunityProps["saved"];
+}) {
   const d = record.data;
   const b = d.binding;
   const account = findAccount(book, canonicalAccountId(book, d.accountId));
@@ -54,6 +77,20 @@ export function BindingDialog({
   const active = !!b && !b.stopped && !b.reconciliation;
   const applicant = account?.data.legalName || account?.data.name || "";
   const waiting = b ? blockers(record, b, applicant) : [];
+  const contact =
+    ((book.contacts || []) as AmsRecord<"contacts">[]).find(
+      (c) =>
+        !c.archivedAt &&
+        c.data.primary &&
+        sameAccount(book, c.data.accountId, d.accountId),
+    )?.data.name ||
+    (account?.data.type === "person" ? account.data.name : "");
+  const destination =
+    b?.recipient ||
+    (b &&
+      findCarrier(carrierIndex((book.carriers || []) as Carrier[]), b.carrier)
+        ?.data.submissionEmail) ||
+    "";
   if (b?.download) {
     const reviewed = book.policies?.find(
       (p) => p.id === b.download?.policyId,
@@ -101,6 +138,14 @@ export function BindingDialog({
       (!d.renewal || p.data.previousPolicyId === d.renewal.policyId) &&
       sameAccount(book, d.accountId, p.data.accountId),
   );
+  // A renewal in a carrier download is reconciled with the term that download names.
+  const enterable =
+    !!b && !b.download && session.writableKinds.includes("policies");
+  const [picked, pick] = useState(enterable && !policies.length ? NEW_POLICY : "");
+  const [fields, setFields] = useState<IssuedFields | null>(null);
+  const [problem, setProblem] = useState("");
+  const issuedFields = fields || (b ? boundFields(book, d, b) : null);
+  const adding = mode === "reconcile" && picked === NEW_POLICY && issuedFields;
   const step =
     mode === "select" || !active ? 0 : b?.confirmation ? 3 : b?.request ? 2 : 1;
   function go(next?: Mode) {
@@ -121,13 +166,16 @@ export function BindingDialog({
     waiting.length > 0 && (mode === "request" || mode === "reconcile");
   function submit(form: FormData) {
     if (locked || !editable || mode === "history" || blocked) return;
+    const issued = adding ? issuedPolicy(adding) : undefined;
+    setProblem(issued && "problem" in issued ? issued.problem : "");
+    if (issued && "problem" in issued) return;
     void mutation.run(() => ({
       kind: "opportunities",
       action: "opportunity.binding",
       id: crypto.randomUUID(),
       recordId: record.id,
       expectedVersion: record.version,
-      data: bindingCommand(mode, form, conditions, policies),
+      data: bindingCommand(mode, form, conditions, policies, issued?.policy),
       reason: "",
     }));
   }
@@ -326,11 +374,13 @@ export function BindingDialog({
                   files={files}
                   day={day}
                   timeZone={session.timeZone || "UTC"}
+                  contact={contact}
                 />
               )}
               {mode === "plan" && b && (
                 <Plan
                   binding={b}
+                  destination={destination}
                   conditions={conditions}
                   update={(rows) => {
                     setDirty(true);
@@ -339,10 +389,31 @@ export function BindingDialog({
                 />
               )}
               {(mode === "request" || mode === "confirm") && !blocked && b && (
-                <RecordEvent binding={b} day={day} />
+                <RecordEvent
+                  binding={b}
+                  day={day}
+                  email={{ accountId: d.accountId, book, session, filed }}
+                />
               )}
               {mode === "reconcile" && b && (
-                <Reconcile binding={b} policies={policies} />
+                <Reconcile
+                  binding={b}
+                  policies={policies}
+                  id={picked}
+                  pick={pick}
+                  issued={
+                    enterable && issuedFields
+                      ? {
+                          fields: issuedFields,
+                          set: setFields,
+                          book,
+                          session,
+                          accountId: d.accountId,
+                          renewed: renews(d),
+                        }
+                      : undefined
+                  }
+                />
               )}
               {mode === "stop" && b && (
                 <>
@@ -386,9 +457,9 @@ export function BindingDialog({
               />
             )}
           </DialogBody>
-          {mutation.error && (
+          {(problem || mutation.error) && (
             <p role="alert" className="op-error">
-              {mutation.error}
+              {problem || mutation.error}
             </p>
           )}
           <DialogFooter>
@@ -404,7 +475,9 @@ export function BindingDialog({
             ) : (
               <>
                 <small className="op-hint">
-                  Internal record only. Nothing is sent or bound here.
+                  {adding
+                    ? `Adds the policy, its expected commission and the win. ${renewalPlan(book, adding.expirationDate, day)}`
+                    : "Saving records this step. It does not send or bind anything."}
                 </small>
                 <button
                   className="agency-button"
@@ -435,8 +508,10 @@ export function BindingDialog({
                     disabled={
                       locked ||
                       blocked ||
-                      (mode === "reconcile" && !policies.length) ||
-                      (mode === "plan" && !dirty)
+                      (mode === "reconcile" && !policies.length && !enterable) ||
+                      (mode === "plan" &&
+                        !dirty &&
+                        destination === b?.recipient)
                     }
                   >
                     {mutation.busy ? "Saving…" : actions[mode]}

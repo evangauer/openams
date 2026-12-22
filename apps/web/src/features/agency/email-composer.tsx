@@ -251,6 +251,8 @@ export function EmailComposer({
   const [templateId, setTemplateId] = useState("");
   const [replacing, setReplacing] = useState<string | null>(null);
   const [templateName, setTemplateName] = useState("");
+  // Stays open when the last file is unticked.
+  const [attaching] = useState(fields.documentIds.length > 0);
   const newId = useRef(crypto.randomUUID());
   const touched = useRef(Boolean(start.draft));
   const manager = ["admin", "manager"].includes(session.actor.role);
@@ -261,7 +263,12 @@ export function EmailComposer({
   const sender = senders.find((s) => s.id === senderId) ?? senders[0];
   const signature = sender?.signature ?? "";
   const documents = useMemo(() => documentsOf(book, account), [book, account]);
-  const suggestions = suggestedRecipients(book, account, fields.policyId);
+  const suggestions = suggestedRecipients(
+    book,
+    account,
+    fields.policyId,
+    start.carrier,
+  );
   const problem = emailProblem(fields);
   const editing = !message || message.status === "draft";
 
@@ -628,7 +635,7 @@ export function EmailComposer({
                   onChange={(e) => change({ body: e.target.value })}
                 />
               </label>
-              <details className="email-more" open={fields.documentIds.length > 0 || undefined}>
+              <details className="email-more" open={attaching || undefined}>
                 <summary>
                   <Paperclip size={14} /> Attachments from this account
                   {fields.documentIds.length ? ` (${fields.documentIds.length})` : ""}

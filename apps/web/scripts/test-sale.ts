@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { AmsOpportunitySchema, type AmsBinding } from "@openams/contracts";
+import type { Book } from "../src/features/agency/model";
+import {
+  addMonths,
+  boundFields,
+  changeIssued,
+  daysAfter,
+  issuedPolicy,
+  listedRate,
+  onlyQuote,
+  renewalDay,
+  renewalPlan,
+  saleFields,
+  termMonths,
+} from "../src/features/agency/sale-model";
+
+// Terms: the same day, or the month's last when it has no such day.
+assert.deepEqual(
+  [
+    addMonths("2027-01-05", 12),
+    addMonths("2028-02-29", 12),
+    addMonths("2027-08-31", 6),
+    addMonths("2027-12-15", 6),
+    addMonths("2027-02-20", -2),
+  ],
+  ["2028-01-05", "2029-02-28", "2028-02-29", "2028-06-15", "2026-12-20"],
+);
+assert.equal(daysAfter("2027-02-26", 3), "2027-03-01");
+assert.equal(termMonths("2027-01-05", "2027-07-05"), 6);
+assert.equal(termMonths("2027-01-05", "2027-09-01"), 12);
+assert.equal(termMonths("", ""), 12);
+
+const book = {
+  workspace: [{ data: { billingMode: "agency" } }],
+  carriers: [
+    {
+      id: "north",
+      archivedAt: null,
+      data: { name: "Example North", aliases: ["Northern"], newCommissionBps: 1500, renewalCommissionBps: 1250 },
+    },
+    { id: "south", archivedAt: null, data: { name: "Example South", aliases: [] } },
+  ],
+} as unknown as Book;
+const day = "2026-12-22";
+const deal = (extra: object = {}) =>
+  AmsOpportunitySchema.parse({
+    accountId: "a1",
+    producerId: "producer-1",
+    title: "Home 2027",
+    targetYear: 2027,
+    line: "Homeowners",
+    stage: "quoted",
+    markets: [
+      { id: "n", carrier: "Northern", status: "quoted", submittedOn: "2026-12-01", premiumCents: 180050, terms: "$1,000 deductible" },
+      { id: "s", carrier: "Example South", status: "declined", submittedOn: "2026-12-01" },
+    ],
+    ...extra,
+  });
+
+// The one quote fills the policy.
+const won = deal({ preparation: { effectiveDate: "2027-01-15" } });
+assert.equal(onlyQuote(won.markets)?.id, "n");
+const fields = saleFields(book, won, onlyQuote(won.markets), day);
+assert.deepEqual(fields, {
+  number: "",
+  line: "Homeowners",
+  carrier: "Northern",
+  mga: "",
+  effectiveDate: "2027-01-15",
+  expirationDate: "2028-01-15",
+  billing: "agency",
+  premium: "1800.5",
+  tax: "",
+  fee: "",
+  rate: "15",
+  producerId: "producer-1",
+  notes: "Quote terms: $1,000 deductible",
+  sourceReference: "",
+  sourceDocumentId: "",
+});
+const two = deal().markets.map((m) => ({ ...m, status: "quoted" as const, premiumCents: 100 }));
+assert.equal(onlyQuote(two), undefined, "With two quotes a person says which was taken");
+// Without a planned date it starts when the present coverage ends, unless that is long past.
+assert.equal(saleFields(book, deal({ expirationDate: "2027-02-20" }), undefined, day).effectiveDate, "2027-02-20");
+assert.equal(saleFields(book, deal({ expirationDate: "2025-02-20" }), undefined, day).effectiveDate, day);
+
+// Changing one field keeps the others in step, and never replaces what a person typed.
+const half = changeIssued(book, { ...fields, expirationDate: "2027-07-15" }, { effectiveDate: "2027-02-01" });
+assert.equal(half.expirationDate, "2027-08-01");
+assert.equal(changeIssued(book, fields, { effectiveDate: "2027-0" }).expirationDate, "2028-01-15", "A half-typed date changes nothing");
+assert.equal(changeIssued(book, fields, { carrier: "Example South" }).rate, "");
+assert.equal(changeIssued(book, { ...fields, rate: "12" }, { carrier: "Example South" }).rate, "12");
+assert.equal(listedRate(book, "Northern", "Example North"), "12.5", "Staying with a carrier earns its renewal rate");
+assert.equal(listedRate(book, "Northern", "Example South"), "15");
+
+// From a choice tracked in Proposal to bind.
+const bound = boundFields(
+  book,
+  deal({ renewal: { caseId: "r", policyId: "p", policyVersion: "a".repeat(64), policyRevision: 1, by: "producer-1", at: "2026-12-01T00:00:00.000Z" }, currentCarrier: "Example North" }),
+  {
+    line: "Homeowners",
+    carrier: "Example North",
+    effectiveDate: "2027-02-01",
+    expirationDate: "2027-08-01",
+    premiumCents: 91000,
+    terms: "Agreed by phone",
+  } as AmsBinding,
+);
+assert.deepEqual(
+  [bound.carrier, bound.effectiveDate, bound.expirationDate, bound.premium, bound.rate, bound.notes],
+  ["Example North", "2027-02-01", "2027-08-01", "910", "12.5", "Agreed terms: Agreed by phone"],
+);
+
+// What gets saved, and what is still missing.
+const done = { ...fields, number: "HO-1", sourceReference: "Declarations page" };
+const problem = (patch: Partial<typeof done>) => {
+  const result = issuedPolicy({ ...done, ...patch });
+  return "problem" in result ? result.problem : "";
+};
+const saved = issuedPolicy({ ...done, tax: "12.10" });
+assert.ok("policy" in saved);
+assert.deepEqual(
+  [saved.policy.premiumCents, saved.policy.taxCents, saved.policy.feeCents, saved.policy.commissionBps, saved.policy.producerId, saved.policy.sourceDocumentId],
+  [180050, 1210, 0, 1500, "producer-1", null],
+);
+assert.equal(problem({}), "");
+assert.match(problem({ premium: " " }), /premium/);
+assert.match(problem({ rate: "150" }), /0 to 100/);
+assert.match(problem({ expirationDate: "2027-01-15" }), /must follow/);
+assert.match(problem({ number: "" }), /^Number/);
+assert.match(problem({ sourceReference: "" }), /^Source Reference/i);
+
+// When its renewal opens.
+const lead = (renewalLeadDays: number) => ({ workspace: [{ data: { renewalLeadDays } }] }) as unknown as Book;
+assert.equal(renewalDay(book, "2028-01-15"), "2027-10-17");
+assert.equal(renewalDay(lead(0), "2028-01-15"), null);
+assert.equal(renewalPlan(book, "2028-01-15", day), "Its renewal opens on Oct 17, 2027.");
+assert.equal(renewalPlan(book, "2027-02-01", day), "Its renewal opens as soon as this is saved.");
+assert.equal(renewalPlan(lead(0), "2028-01-15", day), "Your agency opens renewals itself.");
+assert.equal(renewalPlan(book, "2026-12-01", day), "");
+
+console.log("One sale, typed once: a quote fills the policy, its term, rate and renewal date.");

@@ -98,6 +98,7 @@ async function setup(t, { carrierInbox = false, staff = [] } = {}) {
     ).then((body) => body.records?.[0]);
   const account = await command("accounts", {
     name: "Fictional Workshop",
+    status: "active",
     notes: "Private account note",
     phone: "555-0101",
   });

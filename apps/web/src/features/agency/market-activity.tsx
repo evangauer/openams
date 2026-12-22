@@ -34,13 +34,16 @@ import {
   type AmsRecord,
 } from "./model";
 import { currentBinding } from "./binding-model";
-import { actionLabels, followUpDraft } from "./market-model";
+import { submissionAddress, type SentEmail } from "./email-model";
+import { actionLabels, followUpDraft, submissionDraft } from "./market-model";
 import {
   dollarsToCents,
   type Market,
   type Opportunity,
 } from "./opportunity-model";
 import type { OpportunityProps } from "./opportunities";
+import { daysAfter } from "./sale-model";
+import { EmailDraft, WriteEmail, type EmailHost } from "./write-email";
 
 type Activity = AmsRecord<"marketactivities">;
 type Action = AmsMarketAction["type"];
@@ -162,45 +165,28 @@ function History({
   );
 }
 
-function Draft({ text }: { text: string }) {
-  const [message, setMessage] = useState("");
-  return (
-    <details className="op-draft">
-      <summary>Follow-up draft</summary>
-      <p>{text}</p>
-      <button
-        className="agency-button"
-        type="button"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(text);
-            setMessage("Copied. Review before sending outside OpenAMS.");
-          } catch {
-            setMessage("Select the draft and copy it manually.");
-          }
-        }}
-      >
-        Copy draft
-      </button>
-      <small role="status">{message}</small>
-    </details>
-  );
-}
-
 function ActivityFields({
   type,
   day,
   market,
   files,
   timeZone,
+  sent,
+  email,
 }: {
   type: Action;
   day: string;
   market: Market;
   files: AmsRecord<"documents">[];
   timeZone: string;
+  /** The email this activity records, once it has gone out. */
+  sent?: SentEmail;
+  /** Emails a prepared packet to this market. */
+  email: (packetId: string) => React.ReactNode;
 }) {
-  const [packetId, setPacketId] = useState("");
+  const [packetId, setPacketId] = useState(
+    type === "submission" && files.length === 1 ? files[0].id : "",
+  );
   const file = files.find((f) => f.id === packetId);
   const terminal = type === "declined" || type === "withdrawn";
   const schedule = type === "schedule";
@@ -213,9 +199,10 @@ function ActivityFields({
             <span>Activity date</span>
             <input
               type="date"
+              key={sent?.id}
               name="occurredOn"
               required
-              defaultValue={day}
+              defaultValue={sent?.on || day}
               min={
                 market.tracking?.lastContactOn ||
                 market.submittedOn ||
@@ -226,7 +213,12 @@ function ActivityFields({
           </label>
           <label className="agency-field">
             <span>Channel</span>
-            <select name="method" required defaultValue="">
+            <select
+              key={sent?.id}
+              name="method"
+              required
+              defaultValue={sent ? "email" : ""}
+            >
               <option value="" disabled>
                 Choose channel
               </option>
@@ -239,9 +231,11 @@ function ActivityFields({
           <label className="agency-field agency-span">
             <span>Contact or destination</span>
             <input
+              key={sent?.id}
               required
               name="contact"
               maxLength={500}
+              defaultValue={sent?.to}
               placeholder="Underwriter, email address or portal"
             />
           </label>
@@ -273,7 +267,7 @@ function ActivityFields({
             </select>
           </label>
           {file && (
-            <div className="agency-span">
+            <div className="agency-span op-packet">
               <a
                 className="op-link"
                 href={`/api/agency/documents/${file.id}/content`}
@@ -281,6 +275,7 @@ function ActivityFields({
               >
                 Check selected packet · {file.data.name}
               </a>
+              {email(file.id)}
             </div>
           )}
           <label className="agency-field">
@@ -301,7 +296,13 @@ function ActivityFields({
             type="date"
             required
             min={day}
-            defaultValue={follow && follow > day ? follow : ""}
+            defaultValue={
+              follow && follow > day
+                ? follow
+                : schedule
+                  ? ""
+                  : daysAfter(day, 7)
+            }
           />
         </label>
       )}
@@ -334,9 +335,11 @@ function ActivityFields({
       <label className="agency-field agency-span">
         <span>{terminal ? "Reason" : "Internal note"}</span>
         <textarea
+          key={sent?.id}
           rows={2}
           required={terminal}
           name="note"
+          defaultValue={sent?.reference}
           maxLength={terminal ? 500 : 2000}
         />
       </label>
@@ -348,7 +351,7 @@ function ActivityFields({
       ) : (
         <label className="op-confirm agency-span">
           <input key={packetId} type="checkbox" name="confirmed" required />I
-          confirm this activity took place outside OpenAMS
+          confirm this activity took place
           {file ? " using the selected packet" : ""}.
         </label>
       )}
@@ -362,10 +365,13 @@ export function MarketActivity({
   book,
   session,
   saved,
+  filed,
   back,
   openDeal,
 }: OpportunityProps & {
   record: Opportunity;
+  /** Takes records that are not this opportunity, such as a filed email. */
+  filed: OpportunityProps["saved"];
   market: Market;
   back: () => void;
   openDeal: () => void;
@@ -377,6 +383,18 @@ export function MarketActivity({
   const actions = availableMarketActions(market.status);
   const [type, setType] = useState<Action>(actions[0] || "schedule");
   const [dirty, setDirty] = useState(false);
+  const [sent, setSent] = useState<SentEmail>();
+  const host: EmailHost = { accountId: d.accountId, book, session, filed };
+  const about = {
+    to: submissionAddress(book, market.carrier),
+    carrier: market.carrier,
+  };
+  /** The email went out: what is left is to record it. */
+  const logSent = (next: Action) => (message: SentEmail) => {
+    setType(next);
+    setSent(message);
+    setDirty(true);
+  };
   const writable =
     actions.length > 0 &&
     currentBinding(d)?.marketId !== market.id &&
@@ -489,7 +507,20 @@ export function MarketActivity({
                 name={market.carrier}
               />
             )}
-            {draft && <Draft text={draft} />}
+            {draft && (
+              <details className="op-draft">
+                <summary>Follow-up draft</summary>
+                <EmailDraft
+                  {...host}
+                  text={draft}
+                  start={{
+                    ...about,
+                    subject: `${d.line} submission for ${account?.data.name}`,
+                  }}
+                  sent={logSent("follow_up")}
+                />
+              </details>
+            )}
             {writable && (
               <fieldset disabled={locked}>
                 <div className="op-grid op-activity-type">
@@ -506,6 +537,7 @@ export function MarketActivity({
                         )
                           return;
                         setDirty(false);
+                        setSent(undefined);
                         setType(e.target.value as Action);
                       }}
                     >
@@ -527,6 +559,20 @@ export function MarketActivity({
                     market={market}
                     files={files}
                     timeZone={session.timeZone || "UTC"}
+                    sent={sent}
+                    email={(documentId) => (
+                      <WriteEmail
+                        {...host}
+                        label="Email this packet"
+                        start={() => ({
+                          ...about,
+                          documentId,
+                          subject: `Submission: ${d.line} for ${account?.data.name}`,
+                          body: submissionDraft(account?.data.name || "", d.line),
+                        })}
+                        sent={logSent("submission")}
+                      />
+                    )}
                   />
                 </fieldset>
               </fieldset>

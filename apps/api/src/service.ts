@@ -14,7 +14,6 @@ import {
   checkEndorsement,
   awaitingDelivery,
   scheduleResult,
-  reviewId,
 } from "./policy-servicing.js";
 import {
   requireDownloadClearance,
@@ -38,6 +37,8 @@ import {
   AMS_DATA_SCHEMAS,
   AmsCommandSchema,
   AmsDate,
+  AmsIssuedPolicySchema,
+  AmsSaleSchema,
   AmsSignedCents,
   AmsId,
   AmsMarketActionSchema,
@@ -63,6 +64,7 @@ import {
   amsSubmissionAnswers,
   applicationApproval,
   checkMapping,
+  DEFAULT_RENEWAL_LEAD_DAYS,
   amsCanRead,
   amsCanWrite,
   type AmsActor,
@@ -70,6 +72,7 @@ import {
   type AmsCommand,
   type AmsCommandResult,
   type AmsData,
+  type AmsIssuedPolicy,
   type AmsKind,
   type AmsMember,
   type AmsRecord,
@@ -104,7 +107,16 @@ import {
   voidPolicy,
 } from "./policy-correction.js";
 import {
+  finishWindow,
+  followRenewal,
+  policiesToRenew,
+  renewalWindow,
+  reviewId,
+  settleRenewal,
+} from "./renewal-opening.js";
+import {
   checkOpportunityEdit,
+  checkSale,
   closeOpportunity,
   followUpChanges,
   rescheduleOpportunity,
@@ -217,6 +229,8 @@ export function parseAms<T>(schema: z.ZodType<T, unknown>, value: unknown): T {
 }
 export class AmsService {
   constructor(private deps: AmsServiceDependencies) {}
+  /** What each agency's renewals were last opened for, so a pass costs nothing twice a day. */
+  private renewalsOpened = new Map<string, string>();
   async execute(actor: AmsActor, input: unknown): Promise<AmsCommandResult> {
     return this.run(actor, input, false);
   }
@@ -287,6 +301,64 @@ export class AmsService {
       );
     return this.run(actor, input, false, true);
   }
+  /**
+   * Opens the renewals that have come close enough to their expiration, up to `limit`.
+   * Each day's expirations are looked at once: a policy recorded later opens its own.
+   */
+  private async openDueRenewals(
+    tenantId: string,
+    today: string,
+    lead: number,
+    limit: number,
+  ) {
+    const { repository } = this.deps;
+    const pass = `${today}/${lead}`;
+    if (this.renewalsOpened.get(tenantId) === pass)
+      return { opened: [], more: false };
+    const opened: AmsRecord[] = [];
+    const window = await renewalWindow(repository, tenantId, today, lead);
+    if (window) {
+      const due = await policiesToRenew(
+        repository,
+        tenantId,
+        window.from,
+        window.through,
+      );
+      let changed = false;
+      for (const policy of due.slice(0, limit))
+        try {
+          const { records } = await this.run(
+            {
+              tenantId,
+              userId: "ams_scheduler",
+              name: "Automatic renewals",
+              role: "admin",
+            },
+            {
+              id: randomUUID(),
+              action: "renewal.open",
+              kind: "policies",
+              recordId: policy.id,
+              expectedVersion: policy.version,
+              data: {},
+              reason: "",
+            },
+            false,
+            false,
+            true,
+          );
+          opened.push(...records);
+        } catch (error) {
+          // Someone saved the policy meanwhile. The next pass reads it again.
+          if (!(error instanceof AmsError) || error.status >= 500) throw error;
+          changed = error.code === "stale_record" || changed;
+        }
+      if (due.length > limit || changed) return { opened, more: true };
+      await finishWindow(repository, tenantId, window);
+    }
+    this.renewalsOpened.set(tenantId, pass);
+    return { opened, more: false };
+  }
   /** Internal in-app work only. No carrier actions, email sends or other external effects. */
   async processDueReminders(tenantId: string, limit = 100) {
     const actor: AmsActor = {
@@ -296,18 +368,22 @@ export class AmsService {
       role: "admin",
     };
     const now = this.deps.now?.() ?? new Date();
+    const agency = (
+      await this.deps.repository.get(tenantId, "workspace", "agency")
+    )?.data;
     const zone = parseAms(
       AmsTimeZone,
-      (await this.deps.repository.get(tenantId, "workspace", "agency"))?.data
-        .timeZone ??
-        (await this.deps.timeZone?.(tenantId)) ??
-        "UTC",
+      agency?.timeZone ?? (await this.deps.timeZone?.(tenantId)) ?? "UTC",
     );
-    const jobs = await this.deps.repository.dueReminders(
+    const day = amsCalendarDate(now, zone);
+    const batch = Math.max(1, Math.min(limit, 100));
+    const renewals = await this.openDueRenewals(
       tenantId,
-      amsCalendarDate(now, zone),
-      Math.max(1, Math.min(limit, 100)),
+      day,
+      agency?.renewalLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS,
+      batch,
     );
+    const jobs = await this.deps.repository.dueReminders(tenantId, day, batch);
     const results: AmsCommandResult[] = [];
     let conflicts = 0;
     for (const job of jobs) {
@@ -338,8 +414,11 @@ export class AmsService {
     return {
       processed: results.length,
       conflicts,
-      more: jobs.length === limit,
-      records: results.flatMap((result) => result.records),
+      more: jobs.length === limit || renewals.more,
+      records: [
+        ...renewals.opened,
+        ...results.flatMap((result) => result.records),
+      ],
     };
   }
   /** Only the publish route, which holds the public link index, may assign a link. */
@@ -440,11 +519,14 @@ export class AmsService {
         "renderer_required",
         "Review the submission before filing it.",
       );
-    if (command.action === "reminder.deliver" && !verifiedWorker)
+    if (
+      ["reminder.deliver", "renewal.open"].includes(command.action) &&
+      !verifiedWorker
+    )
       throw new AmsError(
         403,
         "worker_required",
-        "Only the reminder processor can deliver reminders.",
+        "Reminders are delivered and due renewals are opened automatically.",
       );
     if (command.action === "correspondence.file" && !verifiedCorrespondence)
       throw new AmsError(
@@ -1207,10 +1289,73 @@ export class AmsService {
           notes: `Expected from recorded ${transaction.replaceAll("_", " ")} at ${policy.data.commissionBps / 100}% commission. Review against the carrier statement.`,
         });
       };
+      const renewals = {
+        tx,
+        save,
+        today: businessDate,
+        now,
+        members,
+        workspace,
+        canonicalAccount,
+      };
+      /** An issued policy makes the account a client and gives it a producer. */
+      const welcomeClient = async (policy: AmsRecord<"policies">) => {
+        if (
+          !["active", "scheduled"].includes(
+            amsPolicyStatusAt(policy.data, businessDate),
+          )
+        )
+          return;
+        const account = await canonicalAccount(policy.data.accountId);
+        if (!["prospect", "inactive"].includes(account.data.status)) return;
+        await save(
+          "accounts",
+          {
+            ...account.data,
+            status: "active",
+            producerId: account.data.producerId ?? policy.data.producerId,
+          },
+          account,
+        );
+      };
+      /** What follows from an issued term: commission, the client and its renewals. */
+      const issued = async (policy: AmsRecord<"policies">) => {
+        await expectedCommission(
+          policy,
+          policy.data.premiumCents,
+          policy.data.effectiveDate,
+          policy.data.previousPolicyId ? "renewal" : "new_business",
+        );
+        await welcomeClient(policy);
+        await settleRenewal(renewals, policy);
+        await followRenewal(renewals, policy);
+      };
+      /** Records a policy the carrier has already issued, in one step. */
+      const addIssued = async (
+        input: AmsIssuedPolicy,
+        accountId: string,
+        previousPolicyId: string | null = null,
+      ) => {
+        if (!amsCanWrite(actor.role, "policies"))
+          throw new AmsError(
+            403,
+            "permission_denied",
+            "Your role cannot record policies.",
+          );
+        const policy = await save("policies", {
+          ...input,
+          accountId: (await canonicalAccount(accountId)).id,
+          previousPolicyId,
+          status: "active",
+        });
+        await issued(policy);
+        return policy;
+      };
+      const adds = ["create", "policy.add"].includes(command.action);
       const original =
         command.action === "workspace.configure"
           ? workspace
-          : command.action === "create" || changes
+          : adds || changes
             ? null
             : command.recordId
               ? await requireRecord(
@@ -1220,7 +1365,7 @@ export class AmsService {
                 )
               : null;
       if (
-        command.action !== "create" &&
+        !adds &&
         !changes &&
         !(command.action === "workspace.configure" && !original)
       ) {
@@ -1839,6 +1984,24 @@ export class AmsService {
         await save(original.kind, data, original, {
           archivedAt: command.action === "archive" ? now : null,
         });
+      } else if (command.action === "policy.add") {
+        if (command.kind !== "policies")
+          throw new AmsError(400, "invalid_policy", "Enter an issued policy.");
+        const { accountId, ...input } = parseAms(
+          AmsIssuedPolicySchema.extend({ accountId: AmsId }).strict(),
+          command.data,
+        );
+        await addIssued(input, accountId);
+      } else if (
+        command.action === "renewal.open" &&
+        original?.kind === "policies"
+      ) {
+        if (!(await followRenewal(renewals, original as AmsRecord<"policies">)))
+          throw new AmsError(
+            409,
+            "renewal_not_due",
+            "This policy has a renewal or does not need one yet.",
+          );
       } else if (
         command.action === "policy.service" &&
         original?.kind === "policies"
@@ -1849,12 +2012,18 @@ export class AmsService {
           original as AmsRecord<"policies">,
           input,
         );
-        const created = await save(
-          result.kind,
-          result.data,
-          undefined,
-          result.id ? { id: result.id } : {},
-        );
+        const created =
+          result.kind === "renewals"
+            ? await save("renewals", result.data, result.previous, {
+                id: result.id,
+                archivedAt: null,
+              })
+            : await save(
+                "services",
+                result.data,
+                undefined,
+                result.id ? { id: result.id } : {},
+              );
         for (const item of result.requirements || []) {
           await save(
             "services",
@@ -1920,16 +2089,12 @@ export class AmsService {
               "Only a draft can be recorded as issued.",
             );
           await requireDownloadClearance(servicing, draft);
-          await save(
-            "policies",
-            { ...draft.data, ...evidence, status: "active" },
-            draft,
-          );
-          await expectedCommission(
-            draft,
-            draft.data.premiumCents,
-            draft.data.effectiveDate,
-            draft.data.previousPolicyId ? "renewal" : "new_business",
+          await issued(
+            await save(
+              "policies",
+              { ...draft.data, ...evidence, status: "active" },
+              draft,
+            ),
           );
         };
         const correction = {
@@ -1943,7 +2108,10 @@ export class AmsService {
         };
         if (command.action === "policy.correct") {
           reason();
-          await correctPolicy(correction, policy, command.data);
+          await followRenewal(
+            renewals,
+            await correctPolicy(correction, policy, command.data),
+          );
         } else if (command.action === "policy.void") {
           parseAms(z.object({}).strict(), command.data);
           reason();
@@ -2144,16 +2312,19 @@ export class AmsService {
               "date_outside_term",
               "The cancellation date must fall within this term.",
             );
-          await save(
-            "policies",
-            {
-              ...policy.data,
-              status: "cancelled",
-              cancellationDate: change.effectiveDate,
-              cancellationReason: reason(),
-              sourceReference: change.sourceReference,
-            },
-            policy,
+          await followRenewal(
+            renewals,
+            await save(
+              "policies",
+              {
+                ...policy.data,
+                status: "cancelled",
+                cancellationDate: change.effectiveDate,
+                cancellationReason: reason(),
+                sourceReference: change.sourceReference,
+              },
+              policy,
+            ),
           );
         } else if (command.action === "policy.reinstate") {
           if (policy.data.status !== "cancelled")
@@ -2208,7 +2379,7 @@ export class AmsService {
                 "The reinstatement evidence must belong to this account.",
               );
           }
-          await save(
+          const reinstated = await save(
             "policies",
             {
               ...policy.data,
@@ -2233,6 +2404,7 @@ export class AmsService {
             },
             policy,
           );
+          await followRenewal(renewals, reinstated);
         } else if (
           command.action === "policy.nonrenew" ||
           command.action === "policy.withdrawNonrenewal"
@@ -2260,10 +2432,13 @@ export class AmsService {
                 "notice_exists",
                 "Withdraw the existing notice before recording a replacement.",
               );
-            await save(
-              "policies",
-              { ...policy.data, nonrenewal: { ...notice, reason: reason() } },
-              policy,
+            await followRenewal(
+              renewals,
+              await save(
+                "policies",
+                { ...policy.data, nonrenewal: { ...notice, reason: reason() } },
+                policy,
+              ),
             );
           } else {
             parseAms(
@@ -2277,10 +2452,13 @@ export class AmsService {
                 "This term has no recorded nonrenewal notice.",
               );
             reason();
-            await save(
-              "policies",
-              { ...policy.data, nonrenewal: null },
-              policy,
+            await followRenewal(
+              renewals,
+              await save(
+                "policies",
+                { ...policy.data, nonrenewal: null },
+                policy,
+              ),
             );
           }
         } else if (command.action === "policy.renew") {
@@ -2522,6 +2700,18 @@ export class AmsService {
         const input = parseAms(AmsBindingActionSchema, command.data);
         if (["select", "request", "reconcile"].includes(input.type))
           await requireRenewalReview(tx, deal.data);
+        if (input.type === "reconcile" && input.issued) {
+          const policy = await addIssued(
+            {
+              ...input.issued,
+              producerId: input.issued.producerId ?? deal.data.producerId,
+            },
+            deal.data.accountId,
+            deal.data.renewal?.policyId,
+          );
+          input.policyId = policy.id;
+          input.policyVersion = policy.version;
+        }
         const next = await applyBinding(deal, input, {
           tx,
           today: businessDate,
@@ -2617,6 +2807,33 @@ export class AmsService {
             outcomeReason,
             closedAt: now,
             followUpTaskId: task?.id ?? null,
+          },
+          deal,
+        );
+      } else if (
+        command.action === "opportunity.sell" &&
+        original?.kind === "opportunities"
+      ) {
+        const deal = original as AmsRecord<"opportunities">;
+        const sale = parseAms(AmsSaleSchema, command.data);
+        checkSale(deal.data, sale.marketId);
+        const policy = await addIssued(
+          {
+            ...sale.policy,
+            producerId: sale.policy.producerId ?? deal.data.producerId,
+          },
+          deal.data.accountId,
+        );
+        await save(
+          "opportunities",
+          {
+            ...deal.data,
+            stage: "won",
+            policyId: policy.id,
+            closedAt: now,
+            outcomeReason:
+              command.reason ||
+              `Issued by ${policy.data.carrier} as ${policy.data.number}.`,
           },
           deal,
         );

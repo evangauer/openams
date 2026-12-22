@@ -302,7 +302,9 @@ export async function applyBinding(
       "Record the carrier's written confirmation before reviewing issuance.",
     );
   requireReady(d, b, "issue");
-  const policy = await ctx.tx.get("policies", input.policyId);
+  const policy = input.policyId
+    ? await ctx.tx.get("policies", input.policyId)
+    : null;
   if (
     !policy ||
     policy.archivedAt ||

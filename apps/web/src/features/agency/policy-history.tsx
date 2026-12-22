@@ -1,5 +1,54 @@
-import type { AmsRecord } from "@openams/contracts";
-import { dateLabel } from "./model";
+import { amsPolicyStatusAt, type AmsRecord } from "@openams/contracts";
+import { dateLabel, type Book } from "./model";
+import { marketingPath } from "./renewal-model";
+import { renewalDay } from "./sale-model";
+
+/** Where this term's renewal stands, or when it will open. */
+export function PolicyRenewal({
+  policy,
+  book,
+  day,
+  navigate,
+}: {
+  policy: AmsRecord<"policies">;
+  book: Book;
+  day: string;
+  navigate: (path: string) => void;
+}) {
+  if (!["active", "scheduled"].includes(amsPolicyStatusAt(policy.data, day)))
+    return null;
+  const renewal = ((book.renewals || []) as AmsRecord<"renewals">[]).find(
+    (r) => !r.archivedAt && r.data.policyIds.includes(policy.id),
+  );
+  if (renewal) {
+    const { stage, followUpDate, nextAction } = renewal.data;
+    const closed = ["renewed", "lost"].includes(stage);
+    return (
+      <p className="agency-form-note">
+        {closed
+          ? `Renewal ${stage}.`
+          : `Renewal open${followUpDate ? `, follow up ${dateLabel(followUpDate)}` : ""}.${nextAction ? ` ${nextAction.replace(/\.?$/, ".")}` : ""}`}{" "}
+        <button
+          type="button"
+          className="account-text-button"
+          onClick={() => navigate(marketingPath(renewal.id, policy.id))}
+        >
+          Open renewal
+        </button>
+      </p>
+    );
+  }
+  const followed = ((book.policies || []) as AmsRecord<"policies">[]).some(
+    (p) =>
+      !p.archivedAt &&
+      p.data.status !== "draft" &&
+      p.data.previousPolicyId === policy.id,
+  );
+  const opens = !followed && renewalDay(book, policy.data.expirationDate);
+  return opens && opens > day ? (
+    <p className="agency-form-note">Renewal opens {dateLabel(opens)}.</p>
+  ) : null;
+}
 
 export function PolicyHistory({ policy }: { policy: AmsRecord<"policies"> }) {
   const events = policy.data.reinstatements ?? [];

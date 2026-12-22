@@ -37,6 +37,8 @@ import {
   OutcomeHistory,
   outcomeData,
 } from "./opportunity-outcome";
+import { LineNames } from "./issued-policy";
+import { SaleFields, useSale } from "./opportunity-sale";
 import type { OpportunityProps } from "./opportunities";
 
 type Props = OpportunityProps & {
@@ -90,7 +92,9 @@ export function OpportunityEditor(props: Props) {
   );
   const [markets, setMarkets] = useState(d?.markets || []);
   const [dirty, setDirty] = useState(false);
-  const [outcome, setOutcome] = useState(false);
+  const [mode, setMode] = useState<"details" | "outcome" | "sale">("details");
+  const outcome = mode === "outcome";
+  const selling = mode === "sale";
   const [task] = useState(() =>
     (book.tasks as AmsRecord<"tasks">[] | undefined)?.find(
       (t) => t.id === d?.followUpTaskId,
@@ -110,6 +114,15 @@ export function OpportunityEditor(props: Props) {
       ? assigned
       : session.actor.userId);
   const history = useAccountHistory(account);
+  const sale = useSale(book, record, day);
+  const quoted = d?.markets.filter((m) => m.status === "quoted") || [];
+  const sellable =
+    !!record &&
+    !readOnly &&
+    !renewal &&
+    !binding &&
+    session.writableKinds.includes("policies");
+  const [problem, setProblem] = useState("");
   const documents = ((book.documents || []) as AmsRecord<"documents">[]).filter(
     (r) =>
       !r.data.submissionOutput && sameAccount(book, r.data.accountId, account),
@@ -134,6 +147,24 @@ export function OpportunityEditor(props: Props) {
 
   function submit(form: FormData) {
     if (locked || (!outcome && readOnly)) return;
+    setProblem("");
+    if (selling && record) {
+      const result = sale.result(form.has("confirmed"));
+      if ("problem" in result) {
+        setProblem(result.problem);
+        return;
+      }
+      void mutation.run(() => ({
+        kind: "opportunities",
+        action: "opportunity.sell",
+        id: crypto.randomUUID(),
+        recordId: record.id,
+        expectedVersion: record.version,
+        data: result.sale,
+        reason: "",
+      }));
+      return;
+    }
     if (outcome && record) {
       void mutation.run(() => ({
         kind: "opportunities",
@@ -148,6 +179,9 @@ export function OpportunityEditor(props: Props) {
     }
     const data = {
       ...Object.fromEntries(form),
+      title:
+        String(form.get("title")).trim() ||
+        `${form.get("line")} ${form.get("targetYear")}`,
       accountId: account,
       currentPremiumCents: premium,
       expirationDate: form.get("expirationDate") || null,
@@ -189,11 +223,13 @@ export function OpportunityEditor(props: Props) {
       >
         <DialogHeader>
           <DialogTitle>
-            {outcome
-              ? task
-                ? "Change follow-up"
-                : "Record outcome"
-              : d?.title ||
+            {selling
+              ? "Record sale"
+              : outcome
+                ? task
+                  ? "Change follow-up"
+                  : "Record outcome"
+                : d?.title ||
                 (previous ? "Start next attempt" : "New opportunity")}
           </DialogTitle>
           <DialogDescription>
@@ -207,14 +243,24 @@ export function OpportunityEditor(props: Props) {
           </DialogDescription>
         </DialogHeader>
         <form
-          key={outcome ? "outcome" : "details"}
+          key={mode}
           onSubmit={(event) => {
             event.preventDefault();
             submit(new FormData(event.currentTarget));
           }}
         >
           <DialogBody>
-            {outcome && record ? (
+            {selling && record ? (
+              <fieldset disabled={locked} onChange={() => setDirty(true)}>
+                <SaleFields
+                  sale={sale}
+                  record={record}
+                  book={book}
+                  session={session}
+                  day={day}
+                />
+              </fieldset>
+            ) : outcome && record ? (
               <fieldset disabled={locked} onChange={() => setDirty(true)}>
                 <OutcomeFields
                   {...props}
@@ -245,6 +291,28 @@ export function OpportunityEditor(props: Props) {
                     </p>
                   </div>
                 )}
+                {sellable && (
+                  <div className="sp-entry">
+                    <div>
+                      <strong>Sold?</strong>
+                      <p>
+                        {dirty
+                          ? "Save your changes before recording the sale."
+                          : quoted.length === 1
+                            ? `Turn the ${quoted[0].carrier} quote into the issued policy.`
+                            : "Turn this opportunity into the issued policy."}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={locked || dirty}
+                      className={`agency-button${quoted.length ? " primary" : ""}`}
+                      onClick={() => setMode("sale")}
+                    >
+                      Record sale
+                    </button>
+                  </div>
+                )}
                 {record && !readOnly && (
                   <div className="sp-entry">
                     <div>
@@ -258,7 +326,7 @@ export function OpportunityEditor(props: Props) {
                     <button
                       type="button"
                       disabled={locked || dirty}
-                      className="agency-button primary"
+                      className={`agency-button${sellable && quoted.length ? "" : " primary"}`}
                       onClick={props.prepare}
                     >
                       Prepare submission
@@ -279,7 +347,7 @@ export function OpportunityEditor(props: Props) {
                         <p>
                           {d?.binding
                             ? d.binding.carrier
-                            : "Choose a quote and track it through issuance."}
+                            : "Track the choice, bind request and confirmation first."}
                         </p>
                       </div>
                       <button
@@ -395,9 +463,10 @@ export function OpportunityEditor(props: Props) {
                     <label className="agency-field">
                       <span>Opportunity name</span>
                       <input
-                        required
+                        required={!!record}
                         maxLength={500}
                         name="title"
+                        placeholder={record ? "" : "The line and year, if left blank"}
                         defaultValue={d?.title || previous?.data.title || ""}
                       />
                     </label>
@@ -428,10 +497,12 @@ export function OpportunityEditor(props: Props) {
                         name="line"
                         readOnly={!!binding || !!renewal}
                         maxLength={500}
+                        list="op-line-names"
                         defaultValue={
                           d?.line || previous?.data.line || prefill.line
                         }
                       />
+                      <LineNames id="op-line-names" />
                     </label>
                     <label className="agency-field" key={`year-${lineId}`}>
                       <span>Target year</span>
@@ -607,9 +678,9 @@ export function OpportunityEditor(props: Props) {
               </>
             )}
           </DialogBody>
-          {mutation.error && (
+          {(problem || mutation.error) && (
             <p className="op-error" role="alert">
-              {mutation.error}
+              {problem || mutation.error}
             </p>
           )}
           <DialogFooter>
@@ -624,17 +695,17 @@ export function OpportunityEditor(props: Props) {
               </button>
             ) : (
               <>
-                {!outcome && record && !readOnly && !dirty && !binding && (
+                {mode === "details" && record && !readOnly && !dirty && !binding && (
                   <button
                     type="button"
                     className="agency-button"
                     disabled={locked}
-                    onClick={() => setOutcome(true)}
+                    onClick={() => setMode("outcome")}
                   >
                     {renewal ? "Record loss" : "Record outcome"}
                   </button>
                 )}
-                {!outcome &&
+                {mode === "details" &&
                   writable &&
                   record &&
                   d?.stage === "lost" &&
@@ -644,7 +715,7 @@ export function OpportunityEditor(props: Props) {
                         <button
                           type="button"
                           className="agency-button"
-                          onClick={() => setOutcome(true)}
+                          onClick={() => setMode("outcome")}
                         >
                           Change follow-up
                         </button>
@@ -663,15 +734,20 @@ export function OpportunityEditor(props: Props) {
                   className="agency-button quiet"
                   disabled={locked}
                   onClick={
-                    outcome
-                      ? () => {
-                          setOutcome(false);
+                    mode === "details"
+                      ? dismiss
+                      : () => {
+                          setMode("details");
                           setDirty(false);
+                          setProblem("");
                         }
-                      : dismiss
                   }
                 >
-                  {outcome ? "Back" : readOnly ? "Done" : "Cancel"}
+                  {mode !== "details"
+                    ? "Back"
+                    : readOnly
+                      ? "Done"
+                      : "Cancel"}
                 </button>
                 {(outcome || !readOnly) && (
                   <button
@@ -681,8 +757,10 @@ export function OpportunityEditor(props: Props) {
                   >
                     {mutation.busy
                       ? "Saving…"
-                      : outcome
-                        ? task
+                      : selling
+                        ? "Save sale"
+                        : outcome
+                          ? task
                           ? "Save follow-up"
                           : "Save outcome"
                         : record

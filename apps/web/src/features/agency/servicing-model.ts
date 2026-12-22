@@ -7,7 +7,7 @@ import {
   type AmsMember,
   type AmsPostBind,
 } from "@openams/contracts";
-import { money, type AmsRecord, type Book } from "./model";
+import { dateLabel, money, type AmsRecord, type Book } from "./model";
 
 export type Term = AmsRecord<"policies">;
 export type Request = AmsRecord<"services">;
@@ -374,11 +374,11 @@ export function serviceDraft(term: ServiceTerm, item: Work) {
   const name = term.account.data.legalName || term.account.data.name;
   const subject = `${p.line} policy ${p.number} with ${p.carrier} for ${name}`;
   if (request && !issuance)
-    return `Please review the following change to ${subject}, requested for ${request.effectiveDate}.\n\n${item.data.description}\n\nPlease confirm the effective date, wording, premium impact and any outstanding requirements in writing.`;
+    return `Please review the following change to ${subject}, requested for ${dateLabel(request.effectiveDate)}.\n\n${item.data.description}\n\nPlease confirm the effective date, wording, premium impact and any outstanding requirements in writing.`;
   return [
     issuance
-      ? `Please review the endorsement effective ${issuance.effectiveDate} for ${subject}.`
-      : `Please review the policy documents for ${subject}. The policy term runs from ${p.effectiveDate} to ${p.expirationDate}.`,
+      ? `Please review the endorsement effective ${dateLabel(issuance.effectiveDate)} for ${subject}.`
+      : `Please review the policy documents for ${subject}. The policy term runs from ${dateLabel(p.effectiveDate)} to ${dateLabel(p.expirationDate)}.`,
     "Please review the named insured, dates, limits, deductibles and exclusions. Contact us with any questions or corrections.",
   ].join("\n\n");
 }

@@ -451,6 +451,7 @@ export function Opportunities(
           {...props}
           key={editor.record.version}
           record={editor.record}
+          filed={props.saved}
           back={() => setEditor({ record: editor.record })}
           saved={(records) => {
             props.saved(records);
@@ -465,6 +466,7 @@ export function Opportunities(
           {...props}
           record={editor.record}
           market={editor.activity.market}
+          filed={props.saved}
           openDeal={() => setEditor({ record: editor.record })}
           back={() =>
             editor.activity?.returnToEditor
@@ -521,6 +523,9 @@ export function Opportunities(
               setYear("");
               setQuery("");
               close();
+              // A recorded sale ends on the policy it became.
+              const policy = records.find((r) => r.kind === "policies");
+              if (policy) props.open(policy);
             }}
           />
         )

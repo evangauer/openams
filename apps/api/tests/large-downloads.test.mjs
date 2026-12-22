@@ -62,7 +62,7 @@ async function office(repository) {
         ...(previous && { recordId: previous.id, expectedVersion: previous.version }),
       })
     ).records;
-  const account = async (name) => (await run("accounts", "create", { name }))[0];
+  const account = async (name) => (await run("accounts", "create", { name, status: "active" }))[0];
   const issue = async (accountId, number, extra = {}) => {
     const [draft] = await run("policies", "create", {
       accountId, number, line, carrier, effectiveDate: "2026-01-01",

@@ -9,6 +9,9 @@
   resize: vertical;
   line-height: 1.55;
 }
+.email-host {
+  display: contents;
+}
 .email-actions {
   display: flex;
   flex-wrap: wrap;

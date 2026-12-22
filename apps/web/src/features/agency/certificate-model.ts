@@ -102,3 +102,16 @@ export function certificateDefaults(
   }
   return values;
 }
+
+/** Goes to whoever asked for the certificate, so it says only what the PDF shows. */
+export const certificateEmail = (
+  certificate: AmsRecord<"certificates">,
+  insured: string,
+) => ({
+  subject: `Certificate of insurance: ${insured}`.slice(0, 500),
+  body: `Hello,
+
+Please find attached the certificate of insurance for ${insured}, issued to ${certificate.data.holderName}. The certificate and the policy terms describe the coverage.
+
+Please let us know if anything needs to change.`,
+});
