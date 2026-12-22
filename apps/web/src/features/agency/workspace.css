@@ -943,6 +943,9 @@
   border-top: 1px solid var(--agency-line);
   border-bottom: 1px solid var(--agency-line);
 }
+.agency-detail-actions:empty {
+  display: none;
+}
 .agency-detail-body {
   padding: 20px;
 }

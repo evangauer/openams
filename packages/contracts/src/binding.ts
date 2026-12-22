@@ -1,4 +1,6 @@
 import type { AmsBinding, AmsData } from "./index.js";
+import { carrierKey } from "./carriers.js";
+import { sameLine } from "./policy-identity.js";
 
 export function bindingPhase(b: AmsBinding) {
   if (b.stopped) return "stopped";
@@ -32,7 +34,8 @@ const usd = (cents: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(
     cents / 100,
   );
-const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+const sameCarrier = (a: string, b: string) => carrierKey(a) === carrierKey(b);
+const same = (a: string, b: string) => a === b;
 
 type Issued = Pick<
   AmsData<"policies">,
@@ -47,22 +50,27 @@ type Issued = Pick<
 
 /** These facts are comparable. Coverage wording always requires a human review. */
 export function relatedTerm(b: AmsBinding, p: Issued) {
-  return norm(b.carrier) === norm(p.carrier) || norm(b.line) === norm(p.line);
+  return sameCarrier(b.carrier, p.carrier) || sameLine(b.line, p.line);
 }
 
 export function issuedComparison(b: AmsBinding, p: Issued) {
   const rows = [
-    ["Carrier", b.carrier, p.carrier],
-    ["Line", b.line, p.line],
-    ["Effective", b.effectiveDate, p.effectiveDate],
-    ["Expires", b.expirationDate, p.expirationDate],
-    ["Premium", usd(b.premiumCents), usd(p.premiumCents)],
-  ];
-  const differences = rows.map(([label, chosen, issued]) => ({
+    ["Carrier", b.carrier, p.carrier, sameCarrier],
+    ["Line", b.line, p.line, sameLine],
+    ["Effective", b.effectiveDate, p.effectiveDate, same],
+    ["Expires", b.expirationDate, p.expirationDate, same],
+    ["Premium", usd(b.premiumCents), usd(p.premiumCents), same],
+  ] as const;
+  const differences: {
+    label: string;
+    chosen: string;
+    issued: string;
+    different: boolean;
+  }[] = rows.map(([label, chosen, issued, agree]) => ({
     label,
     chosen,
     issued,
-    different: norm(chosen) !== norm(issued),
+    different: !agree(chosen, issued),
   }));
   for (const [label, cents] of [
     ["Taxes", p.taxCents],

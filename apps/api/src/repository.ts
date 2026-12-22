@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  policyNumberKey,
   SEARCH_PREFIX_MIN,
   searchWordMatches,
   searchWords,
@@ -91,6 +92,21 @@ export interface AmsRepository {
     id: string,
     revision: number,
   ): Promise<AmsRecord | null>;
+  /**
+   * Every record of a kind holding one of these links, archived ones included. Never
+   * a part of them: it reads the whole kind when the links aren't indexed yet.
+   */
+  linked<K extends LinkedKind>(
+    tenantId: string,
+    kind: K,
+    links: RecordLink[],
+  ): Promise<AmsRecord<K>[]>;
+  /** Every change-log entry that saved this record, oldest first. */
+  recordHistory(
+    tenantId: string,
+    kind: AmsKind,
+    id: string,
+  ): Promise<AmsAudit[]>;
   transact<T>(
     tenantId: string,
     action: (transaction: AmsTransaction) => Promise<T>,
@@ -149,6 +165,25 @@ export function accountOf(record: AmsRecord): string | null {
     : "accountId" in record.data
       ? record.data.accountId
       : null;
+}
+/** Kinds found by what they point to, however large the book is. */
+export type LinkedKind = "policies" | "policychanges";
+export type RecordLink =
+  `number:${string}` | `previous:${string}` | `policy:${string}`;
+export const numberLink = (number: string): RecordLink =>
+  `number:${policyNumberKey(number)}`;
+/** What a record can be found by with `linked`. */
+export function recordLinks(record: AmsRecord): RecordLink[] {
+  if (record.kind === "policies") {
+    const { number, previousPolicyId } = (record as AmsRecord<"policies">).data;
+    return [
+      numberLink(number),
+      ...(previousPolicyId ? [`previous:${previousPolicyId}` as const] : []),
+    ];
+  }
+  if (record.kind === "policychanges")
+    return [`policy:${(record as AmsRecord<"policychanges">).data.policyId}`];
+  return [];
 }
 export function listFingerprint(
   tenantId: string,

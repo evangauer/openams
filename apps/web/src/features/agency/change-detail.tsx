@@ -333,7 +333,8 @@ export function ChangeDetail({
       )}
       {plan && run && (
         <ChangeRecord
-          key={batch.version}
+          book={props.book}
+          key={"record-" + batch.version}
           entry={entry}
           plan={plan}
           saved={props.saved}
@@ -343,7 +344,8 @@ export function ChangeDetail({
       )}
       {run && !historical && canCreate(entry) && (
         <ChangeCreate
-          key={batch.version}
+          members={props.session.members}
+          key={"create-" + batch.version}
           entry={entry}
           book={props.book}
           saved={props.saved}
@@ -353,7 +355,7 @@ export function ChangeDetail({
       )}
       {run && !historical && (
         <DecisionForm
-          key={batch.version}
+          key={"decide-" + batch.version}
           entry={entry}
           day={day}
           run={run}

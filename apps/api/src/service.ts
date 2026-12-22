@@ -44,6 +44,7 @@ import {
   carrierHandoff,
   carrierResponse,
   reconcileChangesInput,
+  samePolicyNumber,
   AmsDownloadReviewInputSchema,
   type AmsDownloadReviewInput,
   AmsBindingActionSchema,
@@ -96,7 +97,12 @@ import {
   recordMarketActivity,
   verifyMarketPacket,
 } from "./market-activity.js";
-import { guardCarrier } from "./carrier-directory.js";
+import { carrierInUse, guardCarrier } from "./carrier-directory.js";
+import {
+  correctPolicy,
+  policyDependents,
+  voidPolicy,
+} from "./policy-correction.js";
 import {
   checkOpportunityEdit,
   closeOpportunity,
@@ -173,6 +179,9 @@ function submissionAddress(item: SubmissionItem | undefined) {
     country: "US",
   };
 }
+/** One agency record per insured, carrier, number and start of a term. */
+const termKey = (policy: AmsData<"policies">) =>
+  `policy:${policy.accountId}:${policy.carrier.toLowerCase()}:${policy.number.toLowerCase()}:${policy.effectiveDate}`;
 const nonterminalRenewals = new Set([
   "review",
   "collecting",
@@ -523,6 +532,15 @@ export class AmsService {
         if (!page.nextCursor) break;
         cursor = page.nextCursor;
       }
+    const dependents =
+      (command.action === "policy.correct" || command.action === "policy.void") &&
+      command.recordId
+        ? await policyDependents(
+            this.deps.repository,
+            actor.tenantId,
+            command.recordId,
+          )
+        : undefined;
     return this.deps.repository.transact(actor.tenantId, async (tx) => {
       const receipt = await tx.receipt(command.id);
       if (receipt) {
@@ -817,13 +835,8 @@ export class AmsService {
               "Mark an insured entity inactive instead of deleting its identity.",
             );
         }
-        if (kind === "policies") {
-          const policy = data as AmsData<"policies">;
-          await tx.unique(
-            `policy:${policy.accountId}:${policy.carrier.toLowerCase()}:${policy.number.toLowerCase()}:${policy.effectiveDate}`,
-            id,
-          );
-        }
+        if (kind === "policies")
+          await tx.unique(termKey(data as AmsData<"policies">), id);
         if (kind === "statements") {
           const statement = data as AmsData<"statements">;
           await tx.unique(
@@ -1034,6 +1047,12 @@ export class AmsService {
             );
         }
         await validate(kind, data, id);
+        // A corrected or voided term gives back what it was first entered as.
+        if (kind === "policies" && previous) {
+          const held = termKey(previous.data as AmsData<"policies">);
+          if (options.archivedAt || held !== termKey(data as AmsData<"policies">))
+            await tx.release(held, id);
+        }
         const record = versioned({
           id,
           kind,
@@ -1913,7 +1932,23 @@ export class AmsService {
             draft.data.previousPolicyId ? "renewal" : "new_business",
           );
         };
-        if (command.action === "policy.issue") {
+        const correction = {
+          tx,
+          actor,
+          now,
+          save,
+          dependents,
+          canonicalAccount,
+          expectedCommission,
+        };
+        if (command.action === "policy.correct") {
+          reason();
+          await correctPolicy(correction, policy, command.data);
+        } else if (command.action === "policy.void") {
+          parseAms(z.object({}).strict(), command.data);
+          reason();
+          await voidPolicy(correction, policy);
+        } else if (command.action === "policy.issue") {
           await issueDraft(
             policy,
             parseAms(
@@ -3771,10 +3806,9 @@ export class AmsService {
             );
             if (
               policy.data.billing !== "direct" ||
-              policy.data.number.toLowerCase() !==
-                row.policyNumber.toLowerCase() ||
-              policy.data.carrier.toLowerCase() !==
-                statement.data.carrier.toLowerCase() ||
+              !samePolicyNumber(policy.data.number, row.policyNumber) ||
+              (await carrierInUse(tx, policy.data.carrier)) !==
+                (await carrierInUse(tx, statement.data.carrier)) ||
               policy.data.effectiveDate !== row.effectiveDate ||
               (row.transaction != null &&
                 commission.data.transaction !== row.transaction) ||
@@ -4247,6 +4281,8 @@ export class AmsService {
       const accountIds = new Set(
         records.map(accountOf).filter((id): id is string => Boolean(id)),
       );
+      // A policy that moved also belongs in the history of the account it left.
+      if (original?.kind === "policies") accountIds.add(accountOf(original)!);
       const roots = new Set<string>();
       for (const id of accountIds) {
         // Archived accounts may still be recorded by the archive/restore command.

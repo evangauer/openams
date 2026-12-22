@@ -10,6 +10,7 @@ import {
   AmsCertificateSchema,
   AmsPolicySchema,
   AmsTaskSchema,
+  POLICY_NUMBER_SEPARATORS,
   searchWords,
   type AmsAudit,
   type AmsDocumentTextInfo,
@@ -30,6 +31,8 @@ import {
   type AmsReceipt,
   type AmsRepository,
   type AmsTransaction,
+  type LinkedKind,
+  type RecordLink,
 } from "./repository.js";
 
 function hydrate<K extends AmsKind>(value: string): AmsRecord<K> {
@@ -53,6 +56,23 @@ const RECENT =
 const ARCHIVED = "json_extract(value,'$.archivedAt')";
 const STATUS = `CASE WHEN ${ARCHIVED} IS NOT NULL THEN 'archived' ELSE coalesce(json_extract(value,'$.data.status'),json_extract(value,'$.data.stage'),'') END`;
 const READ = `json_extract(value,'$.data.mediaType') IN (${READABLE.map((type) => `'${type}'`).join(",")})`;
+/** policyNumberKey() in SQL. */
+const NUMBER_KEY = [...POLICY_NUMBER_SEPARATORS].reduce(
+  (sql, char) => `replace(${sql},'${char}','')`,
+  "upper(json_extract(value,'$.data.number'))",
+);
+/** recordLinks() in SQL: the kind each link is on, and the indexed value to look up. */
+const LINKS = {
+  number: { kind: "policies", value: NUMBER_KEY },
+  previous: {
+    kind: "policies",
+    value: "json_extract(value,'$.data.previousPolicyId')",
+  },
+  policy: {
+    kind: "policychanges",
+    value: "json_extract(value,'$.data.policyId')",
+  },
+} as const;
 /** Most records one list request checks before returning a cursor. */
 const LIST_SCAN_LIMIT = 1000;
 /** Durable isolated-development adapter. Never selected by production's repository factory. */
@@ -76,6 +96,11 @@ export class SqliteAmsRepository implements AmsRepository {
       CREATE INDEX IF NOT EXISTS ams_records_status ON ams_records(tenant,kind,${STATUS},${RECENT},id);
       CREATE INDEX IF NOT EXISTS ams_audit_account ON ams_audit(tenant,json_extract(value,'$.accountId'),sequence);
       CREATE INDEX IF NOT EXISTS ams_audit_accounts ON ams_audit(tenant,sequence) WHERE json_extract(value,'$.accountIds') IS NOT NULL;`);
+    for (const [name, { kind, value }] of Object.entries(LINKS))
+      this.db.exec(
+        `CREATE INDEX IF NOT EXISTS ams_link_${name} ON ams_records(tenant,${value}) WHERE kind='${kind}'`,
+      );
+    this.indexAuditRecords();
     // Read from the files themselves (document-text.ts). A PDF or picture
     // without a row is waiting.
     // `value` is the DocumentText without its text. An earlier layout is read again.
@@ -93,6 +118,53 @@ export class SqliteAmsRepository implements AmsRepository {
     );
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS ams_keys(tenant TEXT NOT NULL,key TEXT NOT NULL,record_id TEXT NOT NULL,PRIMARY KEY(tenant,key))",
+    );
+  }
+  /** Which change-log entries saved a record. The trigger keeps it once it exists. */
+  private indexAuditRecords() {
+    if (
+      this.db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='ams_audit_records_add'",
+        )
+        .get()
+    )
+      return;
+    const rows = (audit: string, from = "") =>
+      `INSERT OR IGNORE INTO ams_audit_records SELECT ${audit}.tenant,json_extract(r.value,'$.kind')||'/'||json_extract(r.value,'$.id'),${audit}.sequence FROM ${from}json_each(${audit}.value,'$.records') r`;
+    this.db.exec(`BEGIN IMMEDIATE;
+      CREATE TABLE IF NOT EXISTS ams_audit_records(tenant TEXT NOT NULL,record TEXT NOT NULL,sequence INTEGER NOT NULL,PRIMARY KEY(tenant,record,sequence)) WITHOUT ROWID;
+      ${rows("ams_audit", "ams_audit,")};
+      CREATE TRIGGER IF NOT EXISTS ams_audit_records_add AFTER INSERT ON ams_audit BEGIN ${rows("NEW")}; END;
+      COMMIT;`);
+  }
+  linked<K extends LinkedKind>(tenant: string, kind: K, links: RecordLink[]) {
+    return this.serial(() => {
+      const found = new Map<string, AmsRecord<K>>();
+      for (const link of new Set(links)) {
+        const at = link.indexOf(":");
+        const field = LINKS[link.slice(0, at) as keyof typeof LINKS];
+        if (field.kind !== kind) continue;
+        for (const row of this.db
+          .prepare(
+            `SELECT value FROM ams_records WHERE tenant=? AND kind='${field.kind}' AND ${field.value}=?`,
+          )
+          .iterate(tenant, link.slice(at + 1))) {
+          const record: AmsRecord<K> = hydrate<K>(String(row.value));
+          found.set(record.id, record);
+        }
+      }
+      return [...found.values()];
+    });
+  }
+  recordHistory(tenant: string, kind: AmsKind, id: string) {
+    return this.serial(() =>
+      this.db
+        .prepare(
+          "SELECT a.value FROM ams_audit_records r JOIN ams_audit a ON a.tenant=r.tenant AND a.sequence=r.sequence WHERE r.tenant=? AND r.record=? ORDER BY r.sequence",
+        )
+        .all(tenant, `${kind}/${id}`)
+        .map((row) => JSON.parse(String(row.value)) as AmsAudit),
     );
   }
   async dueReminders(tenant: string, date: string, limit = 100) {

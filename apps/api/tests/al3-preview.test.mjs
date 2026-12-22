@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readTransactions, previewAl3 } from "../dist/al3-preview.js";
+import { recordLinks } from "../dist/repository.js";
 
 // Synthetic framing examples only. These are not carrier exports.
 const head = "1MHG176   ".padEnd(176);
@@ -71,7 +72,7 @@ test("bad lengths, nesting, binary payloads and oversized batches fail as a whol
     });
 });
 
-test("comparison scopes every page and handles ambiguity, missing and incomplete results", async () => {
+test("comparison reads one agency's terms by number and handles ambiguity and missing numbers", async () => {
   const sample = bytes(
     head,
     tx,
@@ -82,7 +83,8 @@ test("comparison scopes every page and handles ambiguity, missing and incomplete
     policy("TEST-3"),
     end,
   );
-  const record = (number) => ({
+  const record = (id, number) => ({
+    id,
     data: {
       number,
       carrier: "Fictional Mutual",
@@ -93,13 +95,11 @@ test("comparison scopes every page and handles ambiguity, missing and incomplete
     },
   });
   const repo = {
-    list: async (tenant, kind, opts) => {
+    linked: async (tenant, kind, links) => {
       assert.equal(tenant, "test-tenant");
       assert.equal(kind, "policies");
-      assert.equal(opts.includeArchived, "false");
-      return opts.cursor
-        ? { items: [record("TEST-2")], nextCursor: null }
-        : { items: [record("TEST-1"), record("TEST-2")], nextCursor: "next" };
+      assert.deepEqual(links, ["number:TEST1", "number:TEST2", "number:TEST3"]);
+      return [record("a", "test 1"), record("b", "TEST-2"), record("c", "TEST-2")];
     },
   };
   const { rows } = await previewAl3(sample, repo, "test-tenant");
@@ -107,16 +107,6 @@ test("comparison scopes every page and handles ambiguity, missing and incomplete
   assert.ok(!("notes" in rows[0].candidate));
   assert.equal(rows[1].issue, "Multiple policy terms");
   assert.equal(rows[2].issue, "No matching policy number");
-  const partial = await previewAl3(
-    sample,
-    { list: async () => ({ items: [record("TEST-1")], nextCursor: "later" }) },
-    "test-tenant",
-  );
-  assert.ok(
-    partial.rows.every(
-      (row) => !row.candidate && row.issue === "Policy search incomplete",
-    ),
-  );
 });
 
 const term = (id, data = {}) => ({
@@ -140,15 +130,19 @@ const check = (kind, effectiveDate, transaction = 1, message = 1) => ({
   transaction,
 });
 const sample = bytes(head, tx, policy("TEST-123"), end);
+/** Terms by link, as the repository finds them. */
+const book = (terms) => ({
+  linked: async (tenant, _kind, links) => {
+    assert.equal(tenant, "fixture");
+    return terms.filter((term) =>
+      recordLinks({ kind: "policies", ...term }).some((link) =>
+        links.includes(link),
+      ),
+    );
+  },
+});
 const run = async (terms, ...checks) =>
-  (
-    await previewAl3(
-      sample,
-      { list: async () => ({ items: terms }) },
-      "fixture",
-      checks,
-    )
-  ).rows[0];
+  (await previewAl3(sample, book(terms), "fixture", checks)).rows[0];
 
 test("one bounded comparison handles repeated numbers across messages and term boundaries", async () => {
   const batch = bytes(
@@ -171,18 +165,9 @@ test("one bounded comparison handles repeated numbers across messages and term b
     expirationDate: "2026-01-01",
   });
   const current = term("second", { previousPolicyId: prior.id });
-  let calls = 0;
   const { rows } = await previewAl3(
     batch,
-    {
-      list: async (tenant, kind, opts) => {
-        assert.equal(tenant, "fixture");
-        calls++;
-        return opts.cursor
-          ? { items: [current] }
-          : { items: [prior], nextCursor: "next" };
-      },
-    },
+    book([prior, current]),
     "fixture",
     [
       check("renewal", "2027-01-01", 1, 2),
@@ -191,7 +176,6 @@ test("one bounded comparison handles repeated numbers across messages and term b
       check("cancellation", "2026-06-30", 2, 2),
     ],
   );
-  assert.equal(calls, 2);
   assert.equal(rows[0].candidate.effectiveDate, "2026-01-01");
   assert.match(rows[1].issue, /Multiple terms/);
   assert.equal(rows[1].candidate, null);
@@ -234,7 +218,7 @@ test("renewals require a unique eligible predecessor and flag existing or renumb
   );
 });
 
-test("status, reinstatements, overlaps, ambiguous identity and incomplete scans never produce false certainty", async () => {
+test("status, reinstatements, overlaps and ambiguous identity never produce false certainty", async () => {
   const event = { cancellationDate: "2026-04-01", effectiveDate: "2026-05-01" };
   const active = term("a", { reinstatements: [event] });
   const endorse = check("endorsement", "2026-05-01");
@@ -267,23 +251,24 @@ test("status, reinstatements, overlaps, ambiguous identity and incomplete scans 
     { accountId: "other" },
     { line: "Other" },
   ]) {
+    const known = term("a", { carrierId: "one", carrierNaic: "11111" });
     const later = term("b", {
       effectiveDate: "2027-01-01",
       expirationDate: "2028-01-01",
       ...mismatch,
     });
-    assert.match((await run([active, later], endorse)).issue, /shared/);
+    assert.match((await run([known, later], endorse)).issue, /shared/);
     assert.ok(
       (await run([active, { ...later, archivedAt: "2026-01-01" }], endorse))
         .candidate,
     );
   }
-  const partial = await previewAl3(
-    sample,
-    { list: async () => ({ items: [active], nextCursor: "next" }) },
-    "fixture",
-    [endorse],
-  );
-  assert.equal(partial.rows[0].canCompare, false);
-  assert.equal(partial.rows[0].candidate, null);
+  // A blank identifier is unknown, and a line can go by another name.
+  const later = term("b", {
+    effectiveDate: "2027-01-01",
+    expirationDate: "2028-01-01",
+    carrierNaic: "11111",
+    line: "commercial property",
+  });
+  assert.ok((await run([active, later], endorse)).candidate);
 });

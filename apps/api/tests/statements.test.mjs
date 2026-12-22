@@ -78,8 +78,9 @@ for (const adapter of ["sqlite"])
     assert.equal(negative.data.expectedCents, -1500);
     const rows = [
       {
+        // As the carrier prints it, on a statement in the carrier's group name.
         id: "row-1",
-        policyNumber: "GL-1",
+        policyNumber: "gl1",
         effectiveDate: "2026-01-01",
         transactionDate: "2026-01-01",
         transaction: "new_business",
@@ -105,8 +106,12 @@ for (const adapter of ["sqlite"])
         commissionCents: 9999,
       },
     ];
+    await cmd("carriers", "create", {
+      name: "Example Carrier",
+      aliases: ["Example Carrier Group"],
+    });
     const input = {
-      carrier: "Example Carrier",
+      carrier: "EXAMPLE CARRIER GROUP",
       reference: "NOV-STATEMENT",
       statementDate: "2026-11-05",
       sourceSha256: "a".repeat(64),

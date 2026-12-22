@@ -7,14 +7,17 @@ import {
   dateLabel,
   money,
   type AmsCommand,
+  type AmsMember,
   type AmsRecord,
   type Book,
 } from "./model";
 import {
   createCommand,
+  directoryRate,
   issueCommand,
   type Entry,
 } from "./carrier-change-model";
+import { parseRate } from "./carrier-model";
 import { Picker } from "./picker";
 
 const failed = (e: unknown) =>
@@ -30,12 +33,14 @@ const unconfirmed = (e: unknown) =>
 export function ChangeCreate({
   entry,
   book,
+  members,
   saved,
   recheck,
   locked,
 }: {
   entry: Entry;
   book: Book;
+  members: AmsMember[];
   saved: OpportunityProps["saved"];
   recheck: () => void;
   locked: boolean;
@@ -44,6 +49,17 @@ export function ChangeCreate({
   const label = useId();
   const [open, setOpen] = useState(false);
   const [account, setAccount] = useState("");
+  const listed = directoryRate(book, fact.carrier, "newCommissionBps");
+  const [rate, setRate] = useState(listed === null ? "" : String(listed / 100));
+  // Follows the chosen account until someone picks another person.
+  const [producer, setProducer] = useState<string | null>(null);
+  const accountProducer = (
+    (book.accounts || []) as AmsRecord<"accounts">[]
+  ).find((a) => a.id === account)?.data.producerId;
+  const producers = members.filter((m) => m.active);
+  const producerId =
+    producer ??
+    (producers.some((m) => m.id === accountProducer) ? accountProducer! : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(false);
@@ -80,6 +96,11 @@ export function ChangeCreate({
   async function proceed(note?: string) {
     const state = progress.current;
     if (busy) return;
+    const commissionBps = parseRate(rate);
+    if (Number.isNaN(commissionBps)) {
+      setError("Enter the commission rate as a percent from 0 to 100.");
+      return;
+    }
     if (note !== undefined && !state.pending && state.step === 0)
       state.note = note;
     setBusy(true);
@@ -88,7 +109,10 @@ export function ChangeCreate({
     try {
       if (state.step === 0) {
         const records = await send(() =>
-          createCommand(fact, account, crypto.randomUUID()),
+          createCommand(fact, account, crypto.randomUUID(), {
+            commissionBps: commissionBps ?? 0,
+            producerId: producerId || null,
+          }),
         );
         state.draft = records.find(
           (r): r is AmsRecord<"policies"> => r.kind === "policies",
@@ -165,9 +189,9 @@ export function ChangeCreate({
       </p>
       <p>
         The file carries no coverages, taxes, fees, commission rate or
-        producer. Open the policy afterwards and complete them from the
-        declarations. Recording issuance creates the expected commission, as it
-        does by hand.
+        producer. With a commission rate, the expected commission is recorded
+        too. Add the coverages, taxes and fees afterwards with Correct details
+        on the policy.
       </p>
       <fieldset disabled={busy || retry || locked || progress.current.step > 0}>
         <div className="agency-field">
@@ -183,6 +207,35 @@ export function ChangeCreate({
             required
           />
         </div>
+        <label className="agency-field">
+          <span>Commission rate (%)</span>
+          <input
+            name="rate"
+            inputMode="decimal"
+            value={rate}
+            onChange={(e) => setRate(e.target.value)}
+          />
+          <small>
+            {listed === null
+              ? "Your carrier directory has no new business rate for this carrier."
+              : "From your carrier directory."}
+          </small>
+        </label>
+        <label className="agency-field">
+          <span>Producer</span>
+          <select
+            name="producer"
+            value={producerId}
+            onChange={(e) => setProducer(e.target.value)}
+          >
+            <option value="">Not assigned</option>
+            {producers.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="agency-field">
           <span>Note for the policy history</span>
           <textarea

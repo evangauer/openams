@@ -461,7 +461,9 @@ const accountName = (book: Book, id: string | null) => {
 };
 const statusOf = (record: AmsRecord, timeZone = "UTC") =>
   record.archivedAt
-    ? "archived"
+    ? record.kind === "policies"
+      ? "voided"
+      : "archived"
     : record.kind === "policies"
       ? amsPolicyStatusAt(
           record.data as AmsRecord<"policies">["data"],
@@ -2505,19 +2507,27 @@ function recordActions(
   record: AmsRecord,
   session: AgencySession,
 ): AmsCommand["action"][] {
-  if (record.archivedAt) return ["restore"];
+  // A policy is only ever archived by voiding it. It is added again, not restored.
+  if (record.archivedAt) return record.kind === "policies" ? [] : ["restore"];
   const status = statusOf(record, session?.timeZone);
   switch (record.kind) {
     case "policies": {
       const policy = record as AmsRecord<"policies">;
-      if (policy.data.status === "draft") return ["policy.issue"];
-      if (policy.data.status === "cancelled") return ["policy.reinstate"];
+      const fixes: AmsCommand["action"][] = [
+        ...(policy.data.status === "draft" ? [] : ["policy.correct" as const]),
+        ...(["admin", "manager"].includes(session.actor.role)
+          ? ["policy.void" as const]
+          : []),
+      ];
+      if (policy.data.status === "draft") return ["policy.issue", ...fixes];
+      if (policy.data.status === "cancelled")
+        return ["policy.reinstate", ...fixes];
       const notice: AmsCommand["action"] = policy.data.nonrenewal
         ? "policy.withdrawNonrenewal"
         : "policy.nonrenew";
       return status === "active" || status === "scheduled"
-        ? ["policy.endorse", "policy.renew", "policy.cancel", notice]
-        : ["policy.renew", notice];
+        ? ["policy.endorse", "policy.renew", "policy.cancel", notice, ...fixes]
+        : ["policy.renew", notice, ...fixes];
     }
     case "policychanges":
       return status === "scheduled"
@@ -2749,6 +2759,12 @@ function RecordDetail({
             its records. Saved history and documents remain available.
           </p>
         )}
+        {record.kind === "policies" && record.archivedAt && (
+          <p className="agency-form-note">
+            Voided {dateLabel(record.archivedAt)} as entered in error. It is not
+            in your book or reports. The reason is in the change history.
+          </p>
+        )}
         {downloadDeal && !archivedAccount && (
           <p className="agency-form-note">
             {issueHeld && d.status === "draft"
@@ -2829,9 +2845,8 @@ function RecordDetail({
             saved={saved}
           />
         )}
-        {record.kind === "policies" && (
+        {record.kind === "policies" && Boolean(d.cancellationDate || d.nonrenewal) && (
           <p className="agency-form-note">
-            Current term status: {human(statusOf(record, session?.timeZone))}.{" "}
             {d.cancellationDate
               ? `Cancellation recorded for ${dateLabel(d.cancellationDate)}. `
               : ""}
@@ -3068,7 +3083,12 @@ function RecordDetail({
                 <dd>
                   <DetailValue
                     field={key}
-                    value={value}
+                    value={
+                      // A policy's saved status says how it was issued; its dates say where it stands today.
+                      record.kind === "policies" && key === "status"
+                        ? statusOf(record, session.timeZone)
+                        : value
+                    }
                     book={book}
                     session={session}
                   />

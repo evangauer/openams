@@ -1,7 +1,8 @@
+import { carrierKey } from "./carriers.js";
 import type { AmsBinding, AmsDownloadFacts, AmsRecord } from "./index.js";
+import { sameLine } from "./policy-identity.js";
 type Term = AmsRecord<"policies">;
 type Link = NonNullable<AmsBinding["download"]>;
-const normalize = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 const fields = [
   ["carrier", "Carrier"],
   ["line", "Line"],
@@ -26,7 +27,11 @@ export function compareDownload(
     const missing = reported === null || reported === "";
     const same = (a: string | number, b: string | number) =>
       typeof a === "string" && typeof b === "string"
-        ? normalize(a) === normalize(b)
+        ? key === "line"
+          ? sameLine(a, b)
+          : key === "carrier"
+            ? carrierKey(a) === carrierKey(b)
+            : a === b
         : a === b;
     const termDifference = !missing && !same(recorded, reported);
     const proposalDifference = !missing && !same(selected ?? 0, reported);

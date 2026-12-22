@@ -1,5 +1,6 @@
 import {
   CARRIER_COMMISSION_FIELDS,
+  carrierKey,
   carrierNames,
   type AmsActor,
   type AmsData,
@@ -9,6 +10,10 @@ import { AmsError, type AmsTransaction } from "./repository.js";
 
 type Carrier = AmsRecord<"carriers">;
 const key = (name: string) => `carrier-name:${name}`;
+
+/** The directory entry a name belongs to, or the name as compared when it has none. */
+export const carrierInUse = async (tx: AmsTransaction, name: string) =>
+  (await tx.keyOwner(key(carrierKey(name)))) ?? `name:${carrierKey(name)}`;
 
 /**
  * A name or other name belongs to one entry in use. An archived entry gives its

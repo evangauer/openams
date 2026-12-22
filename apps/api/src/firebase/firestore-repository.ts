@@ -41,6 +41,9 @@ import {
   type AmsRepository,
   type AmsTransaction,
   type CursorPosition,
+  type LinkedKind,
+  type RecordLink,
+  recordLinks,
   wordTokens,
 } from "../repository.js";
 import {
@@ -53,13 +56,13 @@ import {
  * Firestore layout (all documents live under one tenant document):
  *
  *   {root}/{tenantId}/kinds/{kind}/records/i_{id}   { id, kind, queueKey, value,
- *                                                     accountId, recentAt, status, words }
+ *                                                     accountId, recentAt, status, words, links }
  *                                                   documents also: { textState, textQueue, textAttempts,
  *                                                     scanning, scanQueue, scanAttempts, textWords }
  *   {root}/{tenantId}/document_text/i_{id}         { text, value }      (what was read inside a file)
  *   {root}/{tenantId}/revisions/{kind}_{id}_{rev}   { value }            (create-only)
  *   {root}/{tenantId}/receipts/{i_<id> | h_<sha>}   { id, value }        (create-only)
- *   {root}/{tenantId}/audit/{sequence:016}          { sequence, value, accounts }  (create-only)
+ *   {root}/{tenantId}/audit/{sequence:016}          { sequence, value, accounts, records }  (create-only)
  *   {root}/{tenantId}/keys/{sha256(key)}            { key, recordId }    (create-only)
  *   {root}/{tenantId}/epochs/{i_<id> | h_<sha>}     { id, epoch }
  *   {root}/{tenantId}/meta/counters                 { auditSequence }
@@ -71,7 +74,8 @@ import {
  * document-id range scan and dueReminders() a single-field queueKey range scan;
  * neither needs a composite index.
  *
- * accountId, recentAt, status and words (and an audit entry's accounts) only narrow a query; `value` stays the record.
+ * accountId, recentAt, status, words and links (and an audit entry's accounts and records)
+ * only narrow a query; `value` stays the record.
  * The text fields come from the stored file (document-text.ts), not from the record, so
  * saving a document keeps them: textQueue is when to read it, null once it was read.
  * scanQueue is when to recognize pages that are pictures, null when none are left.
@@ -139,15 +143,24 @@ const duplicate = () =>
     "A record with this policy term, invoice number, or external identity already exists.",
   );
 
-/** Raise this when the fields below change meaning; agencies then scan until reindexed. */
-const RECORD_INDEX_VERSION = 1;
+/**
+ * What an agency's records were last indexed for. Raise RECORD_INDEX_VERSION with each
+ * new field: reads that need it scan until the agency is reindexed, others keep going.
+ */
+const LISTS_INDEXED = 1;
+const LINKS_INDEXED = 2;
+const RECORD_INDEX_VERSION = LINKS_INDEXED;
 /** Values one Firestore `in` filter accepts. */
 const IN_LIMIT = 30;
 const REINDEX_BATCH = 100;
 /** Kinds whose text is in the word index. */
 const SEARCHABLE = new Set<AmsKind>(AMS_HISTORY_KINDS);
-/** Every account an audit entry belongs to, as auditMatchesAccount reads it. */
+const auditRecord = (kind: AmsKind, id: string) => `${kind}/${id}`;
+/** Every account an audit entry belongs to, as auditMatchesAccount reads it, and every record it saved. */
 const auditFields = (entry: AmsAudit) => ({
+  records: [
+    ...new Set(entry.records.map(({ kind, id }) => auditRecord(kind, id))),
+  ],
   accounts: [
     ...new Set(
       [entry.accountId, ...(entry.accountIds ?? [])].filter(
@@ -161,6 +174,7 @@ const indexFields = (record: AmsRecord) => ({
   recentAt: recentAt(record),
   status: statusKey(record),
   words: searchTokens(record),
+  links: recordLinks(record),
 });
 
 /** A new document's place in the reading queue. Later saves leave these fields alone. */
@@ -293,8 +307,10 @@ export class FirestoreAmsRepository implements AmsRepository {
     useful: boolean,
     tenantId: string,
     read: (indexed: boolean) => Promise<T>,
+    needs = LISTS_INDEXED,
   ): Promise<T> {
-    if (!useful || !(await this.recordIndexReady(tenantId))) return read(false);
+    if (!useful || !(await this.recordIndexReady(tenantId, needs)))
+      return read(false);
     try {
       return await read(true);
     } catch (error) {
@@ -509,9 +525,87 @@ export class FirestoreAmsRepository implements AmsRepository {
       attempts: Number(doc.get("scanAttempts") ?? 0),
     }));
   }
-  private async recordIndexReady(tenantId: string) {
+  private async recordIndexReady(tenantId: string, needs: number) {
     const doc = await this.refs(tenantId).recordIndex.get();
-    return doc.exists && doc.get("version") === RECORD_INDEX_VERSION;
+    return doc.exists && Number(doc.get("version")) >= needs;
+  }
+  async linked<K extends LinkedKind>(
+    tenantId: string,
+    kind: K,
+    links: RecordLink[],
+  ) {
+    const wanted = new Set<string>(links);
+    return this.withIndex(
+      true,
+      tenantId,
+      async (indexed) => {
+        const records = await this.withAny(
+          this.records(tenantId, kind),
+          "links",
+          indexed ? [...wanted] : null,
+        );
+        return records
+          .map((value) => hydrate<K>(value))
+          .filter((record) =>
+            recordLinks(record).some((link) => wanted.has(link)),
+          );
+      },
+      LINKS_INDEXED,
+    );
+  }
+  async recordHistory(tenantId: string, kind: AmsKind, id: string) {
+    return this.withIndex(
+      true,
+      tenantId,
+      async (indexed) => {
+        const entries = await this.withAny(
+          this.tenant(tenantId).collection("audit"),
+          "records",
+          indexed ? [auditRecord(kind, id)] : null,
+        );
+        return entries
+          .map((value) => JSON.parse(value) as AmsAudit)
+          .filter((entry) =>
+            entry.records.some((r) => r.kind === kind && r.id === id),
+          )
+          .sort((a, b) => a.sequence - b.sequence);
+      },
+      LINKS_INDEXED,
+    );
+  }
+  /**
+   * The stored value of every document whose array field holds any of these, or of
+   * every document in the collection when `wanted` is null.
+   */
+  private async withAny(
+    collection: CollectionReference,
+    field: string,
+    wanted: string[] | null,
+  ) {
+    const queries: Query[] = [];
+    if (wanted)
+      for (let at = 0; at < wanted.length; at += IN_LIMIT)
+        queries.push(
+          collection.where(
+            field,
+            "array-contains-any",
+            wanted.slice(at, at + IN_LIMIT),
+          ),
+        );
+    else queries.push(collection);
+    const found = new Map<string, string>();
+    for (const query of queries) {
+      let after: string | null = null;
+      for (;;) {
+        let page: Query = query.orderBy(FieldPath.documentId()).select("value");
+        if (after !== null) page = page.startAfter(after);
+        const { docs } = await page.limit(LIST_BATCH_SIZE).get();
+        for (const doc of docs) found.set(doc.id, String(doc.get("value")));
+        if (docs.length < LIST_BATCH_SIZE) break;
+        after = docs.at(-1)!.id;
+      }
+    }
+    return [...found.values()];
   }
   /**
    * Gives every stored record of one agency its index fields, then turns indexed reads

@@ -13,6 +13,7 @@ import {
   issueCommand,
   pairedTemplate,
   prioritize,
+  directoryRate,
   recordCommand,
   recordPlan,
   renewalDraft,
@@ -249,6 +250,17 @@ assert.deepEqual(renewCommand.data, {
   expirationDate: "2028-01-01",
   premiumCents: 110050,
 });
+// The directory's renewal rate replaces the expiring term's. The agency's own way of
+// writing a number stays when the carrier only spaced it differently.
+const rates = {
+  carriers: [
+    { id: "c", kind: "carriers", archivedAt: null, data: { name: "Evergreen Fixture", aliases: ["EVG Ins."], newCommissionBps: 1500, renewalCommissionBps: 1000 } },
+  ],
+} as unknown as Book;
+assert.equal(directoryRate(rates, "evg ins", "renewalCommissionBps"), 1000);
+assert.equal(directoryRate(rates, "Another Fixture", "renewalCommissionBps"), null);
+const rated = recordCommand(renewPlan, { ...renewed, number: "00-02" }, "Carrier file", "c3", 1000);
+assert.deepEqual([rated.data!.number, rated.data!.commissionBps], ["0002", 1000]);
 const draftTerm = {
   id: "next",
   kind: "policies",
@@ -432,10 +444,14 @@ assert.deepEqual(createCommand(added, "account-9", "c7"), {
     premiumCents: added.premium,
   },
 });
+assert.deepEqual(
+  createCommand(added, "account-9", "c7", { commissionBps: 1500, producerId: "p" }).data,
+  { ...createCommand(added, "account-9", "c7").data, commissionBps: 1500, producerId: "p" },
+);
 // Someone added a policy under that number since the check: recheck first.
 const appeared = entryFor(
   offered({
-    fact: { ...added, number: "0002" },
+    fact: { ...added, number: "00 02" },
     recordable: undefined,
     creatable: true,
     policyId: undefined,
@@ -454,3 +470,10 @@ assert.deepEqual(draftCommand.data, { sourceReference: added.reference });
 assert.equal(readingLabel(added), "New policy to 2027-03-01");
 assert.equal(amount(added), added.premium);
 console.log("New business is added only to a chosen account or recorded on a matching draft.");
+
+import { actionFields, correctable } from "../src/features/agency/fields";
+// Staff complete a policy's details. A manager also corrects what identifies it.
+const keys = (role: string) => correctable(role).map((spec) => spec.key);
+assert.deepEqual(keys("manager"), actionFields["policy.correct"].map((spec) => spec.key));
+assert.deepEqual(keys("member").sort(), ["coverages", "exposureIds", "feeCents", "mga", "notes", "sourceDocumentId", "taxCents"]);
+console.log("Policy corrections follow the role.");

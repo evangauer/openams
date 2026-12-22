@@ -1,10 +1,14 @@
 import {
+  carrierIndex,
   changeFiles,
   changeLimit,
+  findCarrier,
   isTerm,
   pairedHeader,
   pairedTermHeader,
   parseChanges,
+  policyNumberKey,
+  samePolicyNumber,
   type AmsRecord,
   type ChangeFact,
   type ChangeResult,
@@ -48,7 +52,9 @@ export function changeRows(book: Book, batches: Batch[], historical = false) {
   }
   // A policy added since the check under a number the file reported as new.
   const numbers = new Set(
-    [...terms.values()].filter((p) => !p.archivedAt).map((p) => p.data?.number),
+    [...terms.values()]
+      .filter((p) => !p.archivedAt)
+      .map((p) => policyNumberKey(p.data?.number ?? "")),
   );
   const renewed = (row: ChangeResult) => {
     if (row.fact.kind !== "renewal" || !row.policyId) return false;
@@ -78,7 +84,7 @@ export function changeRows(book: Book, batches: Batch[], historical = false) {
             term.version !== row.policyVersion ||
             renewed(row) ||
             (!!id && schedule?.data.status !== row.recorded?.status)
-          : !!row.creatable && numbers.has(row.fact.number));
+          : !!row.creatable && numbers.has(policyNumberKey(row.fact.number)));
       const state =
         stale && row.status !== "held" && row.status !== "dismissed"
           ? ("stale" as const)
@@ -159,12 +165,32 @@ export function recordPlan(entry: Entry, day: string) {
 }
 export type RecordPlan = NonNullable<ReturnType<typeof recordPlan>>;
 
+/** The agency's own commission rate with a carrier, or null when none is set. */
+export function directoryRate(
+  book: Book,
+  carrier: string,
+  kind: "newCommissionBps" | "renewalCommissionBps",
+) {
+  const entry = findCarrier(
+    carrierIndex((book.carriers || []) as AmsRecord<"carriers">[]),
+    carrier,
+  );
+  return entry?.data[kind] ?? null;
+}
+/** A number the carrier only wrote differently stays as the agency has it. */
+export const renewalNumber = (plan: RecordPlan, fact: ChangeFact) =>
+  samePolicyNumber(plan.term.data.number, fact.number)
+    ? plan.term.data.number
+    : fact.number;
+
 /** The ordinary policy command a person would otherwise enter by hand. */
 export function recordCommand(
   plan: RecordPlan,
   fact: ChangeFact,
   note: string,
   id: string,
+  /** For a renewal: the agency's renewal rate, when its directory has one. */
+  commissionBps: number | null = null,
 ): AmsCommand {
   const { term } = plan;
   const base = {
@@ -179,10 +205,11 @@ export function recordCommand(
       ...base,
       action: "policy.renew",
       data: {
-        number: fact.number,
+        number: renewalNumber(plan, fact),
         effectiveDate: fact.effectiveDate,
         expirationDate: fact.expirationDate,
         premiumCents: fact.premium,
+        ...(commissionBps !== null && { commissionBps }),
       },
     };
   // The draft already holds the term. Recording issuance is the whole change.
@@ -231,6 +258,8 @@ export function createCommand(
   fact: ChangeFact,
   accountId: string,
   id: string,
+  /** What the file doesn't carry, as the reviewer entered it. */
+  terms: { commissionBps?: number; producerId?: string | null } = {},
 ): AmsCommand {
   return {
     id,
@@ -244,6 +273,7 @@ export function createCommand(
       effectiveDate: fact.effectiveDate,
       expirationDate: fact.expirationDate,
       premiumCents: fact.premium,
+      ...terms,
     },
     reason: "",
   };

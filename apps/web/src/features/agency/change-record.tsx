@@ -8,14 +8,18 @@ import {
   money,
   type AmsCommand,
   type AmsRecord,
+  type Book,
 } from "./model";
 import {
+  directoryRate,
   issueCommand,
   recordCommand,
   renewalDraft,
+  renewalNumber,
   type Entry,
   type RecordPlan,
 } from "./carrier-change-model";
+import { rateLabel } from "./carrier-model";
 import { premiumChange } from "./renewal-model";
 
 const failed = (e: unknown) =>
@@ -31,12 +35,14 @@ const unconfirmed = (e: unknown) =>
 export function ChangeRecord({
   entry,
   plan,
+  book,
   saved,
   recheck,
   locked,
 }: {
   entry: Entry;
   plan: RecordPlan;
+  book: Book;
   saved: OpportunityProps["saved"];
   recheck: () => void;
   locked: boolean;
@@ -55,6 +61,10 @@ export function ChangeRecord({
   }>({ step: 0, note: "", pending: null });
   const { term } = plan;
   const number = term.data.number;
+  const rate =
+    fact.kind === "renewal"
+      ? directoryRate(book, term.data.carrier, "renewalCommissionBps")
+      : null;
   const source = `${entry.batch.data.name}, row ${entry.index + 1}`;
 
   async function send(make: () => AmsCommand) {
@@ -81,7 +91,7 @@ export function ChangeRecord({
     try {
       if (state.step === 0) {
         const records = await send(() =>
-          recordCommand(plan, fact, state.note, crypto.randomUUID()),
+          recordCommand(plan, fact, state.note, crypto.randomUUID(), rate),
         );
         state.draft = renewalDraft(records, plan);
         state.step = fact.kind === "renewal" ? 1 : 2;
@@ -171,7 +181,7 @@ export function ChangeRecord({
       {fact.kind === "renewal" && (
         <>
           <p>
-            Adds the term <bdi>{fact.number}</bdi> from{" "}
+            Adds the term <bdi>{renewalNumber(plan, fact)}</bdi> from{" "}
             {dateLabel(fact.effectiveDate)} to{" "}
             {fact.expirationDate && dateLabel(fact.expirationDate)}, linked to
             the expiring term <bdi>{number}</bdi>, and records it as issued with
@@ -182,9 +192,11 @@ export function ChangeRecord({
             {premiumChange(plan.to, plan.from)}
           </p>
           <p>
-            Coverages, taxes, fees, commission rate and producer are copied from
-            the expiring term. Check them against the declarations and correct
-            the new term if they changed.
+            {rate === null
+              ? "Coverages, taxes, fees, commission rate and producer are copied from the expiring term."
+              : `Coverages, taxes, fees and producer are copied from the expiring term. The commission rate is ${rateLabel(rate)}, the renewal rate in your carrier directory.`}{" "}
+            Check them against the declarations. If something changed, use
+            Correct details on the new term.
           </p>
         </>
       )}

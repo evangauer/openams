@@ -1,7 +1,13 @@
 "use client";
 import { useRef, useState } from "react";
 import { Check, FileSpreadsheet, Upload } from "lucide-react";
-import { AmsStatementSchema } from "@openams/contracts";
+import {
+  AmsStatementSchema,
+  carrierIndex,
+  carrierKey,
+  findCarrier,
+  samePolicyNumber,
+} from "@openams/contracts";
 import {
   Dialog,
   DialogContent,
@@ -344,6 +350,11 @@ export function StatementReview({
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const mutation = useAccountCommand(saved);
   const { error, busy, uncertain } = mutation;
+  const directory = carrierIndex(
+    (book.carriers || []) as AmsRecord<"carriers">[],
+  );
+  const carrierOf = (name: string) =>
+    findCarrier(directory, name)?.id ?? carrierKey(name);
   async function match(
     row: Statement["data"]["rows"][number],
     commissionId: string | null,
@@ -407,6 +418,7 @@ export function StatementReview({
         </div>
       )}
       {record.data.rows.map((row) => {
+        // The names and numbers agree however the statement writes them.
         const candidates = (book.commissions || []).filter((item) => {
           const commission = item.data as AmsRecord<"commissions">["data"];
           const policy = book.policies?.find(
@@ -414,9 +426,8 @@ export function StatementReview({
           )?.data as AmsRecord<"policies">["data"] | undefined;
           return (
             policy &&
-            policy.number.toLowerCase() === row.policyNumber.toLowerCase() &&
-            policy.carrier.toLowerCase() ===
-              record.data.carrier.toLowerCase() &&
+            samePolicyNumber(policy.number, row.policyNumber) &&
+            carrierOf(policy.carrier) === carrierOf(record.data.carrier) &&
             policy.effectiveDate === row.effectiveDate
           );
         });

@@ -490,29 +490,48 @@ test("a change to the agency during comparison aborts the scan before any reserv
   assert.equal(checked.data.rows[0].status, "matched");
 });
 
-test("a partial policy search stops the file and truncated history keeps an otherwise exact event in review", async (t) => {
+test("a file checked against a policy that is later voided matches the policy entered in its place", async (t) => {
+  const f = await fixture(t);
+  const wrong = await f.command("accounts", { name: "Fixture Annex" });
+  const mistaken = await f.endorse(await f.issue("FX-702", { accountId: wrong.id }));
+  const hash = await f.upload(csv(item()));
+  const first = await f.run(hash);
+  assert.equal(first.data.rows[0].status, "matched");
+  await f.post(
+    "commands",
+    {
+      id: randomUUID(),
+      kind: "policies",
+      recordId: mistaken.id,
+      expectedVersion: mistaken.version,
+      action: "policy.void",
+      data: {},
+      reason: "Entered on the wrong account",
+    },
+    200,
+    manager,
+  );
+  const missing = await f.run(hash, first);
+  assert.equal(missing.data.rows[0].matchedPolicyId, undefined);
+  assert.match(missing.data.rows[0].issues.join(), /^No policy with this number/);
+  const right = await f.endorse(await f.issue());
+  const again = await f.run(hash, missing);
+  assert.equal(again.data.rows[0].status, "matched");
+  assert.equal(again.data.rows[0].policyId, right.id);
+});
+
+test("a policy whose own history has a gap keeps an otherwise exact event in review", async (t) => {
   const f = await fixture(t);
   await f.endorse(await f.issue());
   const hash = await f.upload(csv(item()));
-  const incomplete = t.mock.method(f.repository, "list", async () => ({
-    items: [],
-    nextCursor: "more",
-  }));
-  await f.run(hash, undefined, undefined, 409);
-  incomplete.mock.restore();
-  const latest = (await f.repository.history("fixture")).items[0];
-  const truncated = t.mock.method(
-    f.repository,
-    "history",
-    async (_tenant, _id, before) => ({
-      items: before === undefined ? [latest] : [],
-      nextCursor: String((before ?? latest.sequence) - 1),
-    }),
+  const history = f.repository.recordHistory.bind(f.repository);
+  const gap = t.mock.method(f.repository, "recordHistory", async (...args) =>
+    (await history(...args)).filter((row) => row.action !== "create"),
   );
   const result = await f.run(hash);
   assert.equal(result.data.rows[0].status, "exception");
   assert.match(result.data.rows[0].issues.join(), /history is incomplete/);
-  truncated.mock.restore();
+  gap.mock.restore();
   const complete = await f.run(hash, result);
   assert.equal(complete.data.rows[0].status, "matched");
 });

@@ -1,3 +1,4 @@
+import { POLICY_DETAIL_FIELDS } from "@openams/contracts";
 import type { AmsKind } from "./model";
 export interface FieldSpec {
   key: string;
@@ -326,6 +327,12 @@ export const actionFields: Record<string, FieldSpec[]> = {
     f("sourceDocumentId", "Endorsement document", "document"),
     f("coverages", "Complete updated coverages", "coverages"),
   ],
+  "policy.correct": [
+    ...fields.policies,
+    f("sourceReference", "Carrier / source reference"),
+    f("sourceDocumentId", "Policy document", "document"),
+  ].sort((a, b) => Number(a.key === "notes") - Number(b.key === "notes")),
+  "policy.void": [],
   "policy.cancel": [
     f("effectiveDate", "Cancellation effective date", "date", true),
     f("sourceReference", "Carrier cancellation reference", "text", true),
@@ -403,6 +410,14 @@ export const actionFields: Record<string, FieldSpec[]> = {
     f("statementReference", "Carrier statement reference", "text", true),
   ],
 };
+/** Everyone else completes a policy's details; its identity and money need a manager. */
+export const correctable = (role: string) =>
+  actionFields["policy.correct"].filter(
+    ({ key }) =>
+      role === "admin" ||
+      role === "manager" ||
+      (POLICY_DETAIL_FIELDS as readonly string[]).includes(key),
+  );
 export const actionLabels: Record<string, string> = {
   "accessKey.create": "Created an access key",
   "accessKey.revoke": "Revoked an access key",
@@ -424,6 +439,8 @@ export const actionLabels: Record<string, string> = {
   "policy.endorse": "Record endorsement",
   "policy.cancel": "Record cancellation",
   "policy.reinstate": "Record reinstatement",
+  "policy.correct": "Correct details",
+  "policy.void": "Void · entered in error",
   "policy.renew": "Create next term",
   "template.approve": "Approved application template",
   "opportunity.download": "Review carrier download",

@@ -122,7 +122,7 @@ list, enter the type and date manually and choose **Check terms**.
 
 Choose **Compare AL3** on an AL3, DAT or numbered file. The preview checks
 the stored digest, reads message and transaction boundaries, then looks for
-existing policy terms in this agency with the exact same number. It excludes
+existing policy terms in this agency with the same number. It excludes
 archived records. Even a single candidate needs a person to verify the carrier,
 account and dates. An unsupported policy group, missing term or
 incomplete search stays unresolved.
@@ -277,7 +277,7 @@ double embedded quotes. Preserve leading zeroes and punctuation in numbers.
 
 | Column | Expected value |
 | --- | --- |
-| `policy_number` | Exact number as recorded in OpenAMS. For a renewal, the number of the new term. For new business, the number the carrier issued |
+| `policy_number` | The policy number. Capitals, spaces and separators may differ from the number in OpenAMS; leading zeros may not. For a renewal, the number of the new term. For new business, the number the carrier issued |
 | `carrier` and `line` | Recorded carrier and line of business |
 | `transaction_type` | `endorsement`, `cancellation`, `reinstatement`, `renewal` or `new_business` |
 | `effective_date` | Transaction date in `YYYY-MM-DD` form. For a renewal or new business, the day the term starts. For a reinstatement, the day coverage resumes |
@@ -458,13 +458,27 @@ before recording anything, or a fresh one with the same two policies.
 
 An endorsement or cancellation requires one issued term on the effective date. The expiration
 date is eligible only for a cancellation. Ambiguous terms and numbers shared
-across accounts, lines or carriers stay unresolved. Carrier, line and
-reference comparisons ignore case and repeated whitespace. A recorded
+across accounts, lines or carriers stay unresolved. A recorded
 endorsement must match the reference, date and signed change to the cent.
 A scheduled change stays pending until applied. Withdrawals, changes during
 a cancellation interval, later reinstatements and nonzero cancellation
 adjustments require review. A cancellation record has no premium adjustment
 to compare.
+
+Carriers rarely write things the way an agency does, so the check compares what
+is meant:
+
+- **Policy numbers and references.** `GL-3310`, `gl 3310` and `GL3310` are the
+  same number. `GL-03310` is not. When two policies' numbers differ only that
+  way, the one written exactly as in the file is used, and the row stays in
+  review if neither is.
+- **Carriers.** Any name in the entry of your
+  [carrier directory](carriers-and-markets.md). Add the name a carrier uses in
+  its files as another name on its entry, then recheck the file.
+- **Lines.** Common other names: `GL` and `CGL` for General liability, `BOP` for
+  Business owners, `WC` for Workers compensation. `Auto` agrees with Personal or
+  Commercial auto, which do not agree with each other.
+- **Accounts.** Accounts that were merged count as one.
 
 New business is matched by its number alone, because a change file names no
 insured. **Matched** means one issued policy has that number, starts that
@@ -485,10 +499,10 @@ record has no premium field.
 
 The same event or paired transaction can have only one saved match. Repeated
 references on the same number and change type within a file are flagged.
-Policy and schedule searches stop after ten pages of up to 100 records each.
-An incomplete search prevents saving. An endorsement with incomplete history
-in the most recent 1,000 audit entries stays in review. If the agency changes
-during a run, refresh the records and recheck the affected file.
+The size of the book doesn't matter: each policy is looked up by its number,
+and its endorsements in its own history from the day it was entered. An
+endorsement on a policy whose own history has a gap stays in review. If the
+agency changes during a run, refresh the records and recheck the affected file.
 
 A renewal is matched to the term it follows. The check finds the one issued
 term with the expiring number that ends on the renewal's start date, on the
@@ -512,15 +526,14 @@ will be saved, including the premium before and after.
 | Endorsement | The endorsement with the file's date, reference and signed premium change. A future date is saved as a scheduled endorsement, as it is by hand |
 | Cancellation | The cancellation with the file's date and reference and the reason you enter. A premium amount in the file is shown and not saved, because a cancellation record has no premium field |
 | Reinstatement | The reinstatement of the open cancellation, with the file's date and reference and your note. The policy becomes active again and keeps the cancellation in its history. A date after the cancellation date leaves a gap in coverage in the history, and the panel says so. A premium amount is shown and not saved |
-| Renewal | A new term linked to the expiring one, with the file's number, dates and term premium, recorded as issued with the file's reference. Coverages, taxes, fees, commission rate and producer are copied from the expiring term |
+| Renewal | A new term linked to the expiring one, with the file's number, dates and term premium, recorded as issued with the file's reference. Coverages, taxes, fees, commission rate producer are copied from the expiring term. If your carrier directory has a renewal commission rate for the carrier, that rate is used |
+| New business with a matching draft | Issuance of the draft, with the file's reference. Nothing else on the draft changes |
+| New business with no policy | After you choose the insured's account: a new policy with the file's number, carrier, line, dates and term premium, recorded as issued with the file's reference. You enter the commission rate and producer, which start from your carrier directory and the account. The expected commission is recorded with it. The file carries no coverages, taxes or fees |
 
 Check the insured and the values against the carrier document, tick the
 confirmation and choose **Record on policy**. OpenAMS saves the change and
 rechecks the file, and the row becomes **Matched** with a link to what was
 recorded. The policy history shows the change under your name with your note.
-
-| New business with a matching draft | Issuance of the draft, with the file's reference. Nothing else on the draft changes |
-| New business with no policy | After you choose the insured's account: a new policy with the file's number, carrier, line, dates and term premium, recorded as issued with the file's reference. The file carries no coverages, taxes, fees, commission rate or producer, so complete them on the policy afterwards |
 
 For new business with no policy, the row shows **Add policy to an account**
 instead of a record button. OpenAMS never chooses the account. If the insured
@@ -535,10 +548,39 @@ check shows.
 - If the policy changed after the check, the row asks for a recheck first.
 - A renewal is saved in two steps. If the second step fails, the new term
   stays a draft and the row says so. Open it, check it and record issuance.
-- After recording a renewal, open the new term and correct anything that
-  changed at renewal, such as limits, taxes or fees.
+- Afterwards, complete the policy from the declarations with **Correct
+  details**: coverages, taxes and fees for new business, and anything that
+  changed at renewal.
 - Recording a renewed term as issued creates the same expected commission as
   issuing any term.
+
+### Fix a policy entered wrongly
+
+An issued policy keeps its history, so it has no Edit button. Two actions on the
+policy fix what was entered here. Both need a reason, and neither tells the
+carrier anything.
+
+- **Correct details** changes what was typed. Anyone who works on policies can
+  complete the coverages, exposures, taxes, fees, wholesaler, document and notes.
+  An administrator or manager can also correct the account, number, carrier,
+  line, dates, premium, billing, commission rate and producer. Commission still
+  expected follows the correction, and a policy that had no rate gets its
+  expected commission. Commission already received stays as posted. If the
+  carrier changed the policy, record an endorsement, a cancellation or the next
+  term instead: a correction is not matched to a carrier's change.
+- **Void · entered in error** is for a policy that should not exist. A manager
+  uses it. The policy leaves the book, reports and downloads, its number can be
+  used again and its history stays. Its expected commission and draft invoices
+  go with it. It can't be undone; add the policy again.
+
+A policy on the wrong account is moved by correcting its account, or voided and
+added again. Its expected commission and draft invoices move with it. Files and
+exposures belong to the account they are on and stay there. A policy can't be
+moved or voided while other work depends on it, and the message lists what: the
+next term, a posted invoice, received commission, a claim, a certificate, a
+scheduled endorsement, or an open service request, renewal, opportunity or task.
+Then choose **Recheck file**: the change is compared with the policy where it
+is now.
 
 [Reconcile an issuance download](#reconcile-an-issuance-download) remains
 the way to tie a download to a bound proposal and its market history.

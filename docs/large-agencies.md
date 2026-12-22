@@ -125,15 +125,21 @@ start after an upgrade takes longer for a large file. It has no index of words: 
 for common words is immediate, but one for a word few records contain reads the text and
 can take a few seconds among 100,000 notes.
 
-Firestore keeps `accountId`, `recentAt`, `status` and `words` beside each record, and
-`accounts` beside each change-log entry. A document also has the words of its file
+Policies are found by number, by the term they renew and by their scheduled endorsements,
+and a policy's own changes by the policy, so checking a carrier file takes the same time in
+a book of any size.
+
+Firestore keeps `accountId`, `recentAt`, `status`, `words` and `links` beside each record, and
+`accounts` and `records` beside each change-log entry. A document also has the words of its file
 (`textWords`), with the text itself in `document_text`. They only narrow a query. The stored record is
 still what is returned and checked. Deploy
 `apps/api/src/firebase/firestore.indexes.json` **before** the new API release.
 
 An agency created on this release is indexed from its first change. An agency from an
 earlier release keeps working by scanning: complete, but slow for a large history, and
-lists are not in date order. To index it:
+lists are not in date order. An agency indexed before `links` and `records` were added keeps
+its indexed lists, but reads every policy and change-log entry to check a carrier file. To
+index either one:
 
 1. Deploy the indexes and wait until they are built.
 2. Release the API everywhere. An older process still running would save records without

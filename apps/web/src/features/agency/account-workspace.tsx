@@ -1606,6 +1606,8 @@ function AccountActivity({
                 "policy.issue": "Policy issued",
                 "policy.issueMany": "Policy issued with other imported terms",
                 "policy.endorse": "Endorsement recorded",
+                "policy.correct": "Policy details corrected",
+                "policy.void": "Policy voided as entered in error",
                 "renewal.review": "Renewal review updated",
                 "task.complete": "Task completed",
                 "task.reopen": "Task reopened",

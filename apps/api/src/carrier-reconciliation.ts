@@ -100,6 +100,13 @@ export async function reconcileChanges(
   for (const [index, row] of rows.entries()) {
     const old = prior?.data.rows[index];
     if (old?.matchedPolicyId) row.matchedPolicyId = old.matchedPolicyId;
+    // A policy voided as entered in error no longer speaks for this change.
+    if (
+      row.matchedPolicyId &&
+      row.matchedPolicyId !== row.policyId &&
+      (await tx.get("policies", row.matchedPolicyId))?.archivedAt
+    )
+      delete row.matchedPolicyId;
     if (row.matchedPolicyId && row.matchedPolicyId !== row.policyId) {
       row.status = "exception";
       row.issues.unshift(

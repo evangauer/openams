@@ -1,151 +1,215 @@
 import {
   amsPolicyStatusAt,
+  carrierIndex,
+  carrierKey,
+  findCarrier,
+  policyNumberKey,
+  sameLine,
+  samePolicyNumber,
+  sharedNumber,
   type AmsRecord,
   type ChangeFact,
   type ChangeEvent,
   type ChangeResult,
 } from "@openams/contracts";
-import { AmsError, type AmsRepository } from "./repository.js";
+import {
+  numberLink,
+  type AmsRepository,
+  type RecordLink,
+} from "./repository.js";
 
 type Policy = AmsRecord<"policies">;
 type Scheduled = AmsRecord<"policychanges">;
 const norm = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+/** What a recorded event is reserved under. Saved reservations depend on it. */
 export const eventKey = (fact: ChangeFact) =>
   JSON.stringify([fact.number, fact.kind, norm(fact.reference)]);
+/** Two references agree however a carrier or a person spaced and punctuated them. */
+const sameReference = (a: string, b: string) =>
+  norm(a) === norm(b) || samePolicyNumber(a, b);
 
-// Keep the search bounded, but never select a term from an incomplete book.
-async function collect<K extends "policies" | "policychanges">(
-  repository: AmsRepository,
-  tenant: string,
-  kind: K,
-  keep: (r: AmsRecord<K>) => boolean,
-) {
-  const selected: AmsRecord<K>[] = [];
+/** The agency's own names for things: its carrier directory and merged accounts. */
+interface Names {
+  carrier: (name: string) => string;
+  account: (id: string) => string;
+}
+async function carrierNamesFor(repository: AmsRepository, tenant: string) {
+  const carriers: AmsRecord<"carriers">[] = [];
   let cursor: string | undefined;
-  for (let page = 0; page < 10; page++) {
-    const result = await repository.list(tenant, kind, {
-      limit: 100,
+  do {
+    const page = await repository.list(tenant, "carriers", {
+      limit: 500,
       cursor,
       includeArchived: "false",
     });
-    for (const item of result.items)
-      if (!item.archivedAt && keep(item)) selected.push(item);
-    if (!result.nextCursor) return selected;
-    cursor = result.nextCursor;
+    carriers.push(...page.items);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  const index = carrierIndex(carriers);
+  return (name: string) =>
+    findCarrier(index, name)?.id ?? `name:${carrierKey(name)}`;
+}
+/** Only terms that share a number across accounts need to know about merged ones. */
+async function mergedAccounts(
+  repository: AmsRepository,
+  tenant: string,
+  terms: Policy[],
+) {
+  const accounts = new Map<string, Set<string>>();
+  for (const { data } of terms) {
+    const key = policyNumberKey(data.number);
+    accounts.set(key, (accounts.get(key) ?? new Set()).add(data.accountId));
   }
-  throw new AmsError(
-    409,
-    "incomplete_book",
-    "The policy or schedule search is incomplete. No changes were reconciled.",
+  const ids = new Set(
+    [...accounts.values()].filter((set) => set.size > 1).flatMap((set) => [...set]),
   );
+  const targets = new Map(
+    await Promise.all(
+      [...ids].map(async (id): Promise<[string, string]> => {
+        const account = await repository.get(tenant, "accounts", id);
+        return [id, account?.data.consolidation?.targetId ?? id];
+      }),
+    ),
+  );
+  return (id: string) => targets.get(id) ?? id;
+}
+/** Policies whose own history is read at the same time. */
+const HISTORY_READS = 8;
+
+interface Endorsements {
+  events: ChangeEvent[];
+  /** The policy revision each scheduled endorsement was applied in. */
+  applied: Map<string, number>;
+  complete: boolean;
+}
+/** The endorsements recorded on one policy, from every save it ever had. */
+async function endorsementsOf(
+  repository: AmsRepository,
+  tenant: string,
+  policy: Policy,
+): Promise<Endorsements> {
+  const found: Endorsements = { events: [], applied: new Map(), complete: false };
+  for (const row of await repository.recordHistory(
+    tenant,
+    "policies",
+    policy.id,
+  )) {
+    const term = row.records.find(
+      (r) => r.kind === "policies" && r.id === policy.id,
+    );
+    if (!term) continue;
+    if (term.revision === 1) found.complete = true;
+    if (row.action === "policyChange.apply") {
+      const schedule = row.records.find((r) => r.kind === "policychanges");
+      if (schedule) found.applied.set(schedule.id, term.revision);
+    }
+    // Scheduling creates a policychanges record only. Count an immediate
+    // endorsement only when that command wrote the policy itself.
+    if (row.action !== "policy.endorse") continue;
+    const { sourceReference, effectiveDate, premiumDeltaCents } = row.details;
+    if (
+      typeof sourceReference === "string" &&
+      typeof effectiveDate === "string" &&
+      typeof premiumDeltaCents === "number"
+    )
+      found.events.push({
+        kind: "endorsement",
+        status: "applied",
+        effectiveDate,
+        reference: sourceReference,
+        delta: premiumDeltaCents,
+        revision: term.revision,
+      });
+  }
+  return found;
 }
 
+/**
+ * Compares each change with the policies, schedules and history it is about. Every
+ * lookup is complete whatever the size of the book, so a missing record is missing.
+ */
 export async function matchChanges(
   repository: AmsRepository,
   tenant: string,
   facts: ChangeFact[],
 ) {
-  const endorsements = facts.some((f) => f.kind === "endorsement");
-  const renewals = facts.some((f) => f.kind === "renewal");
-  const numbers = new Set(
-    facts.flatMap((f) => (f.priorNumber ? [f.number, f.priorNumber] : f.number)),
-  );
   // Capture the audit boundary before reading other collections. Check it
   // again under the write lock so even a newly added competing term counts.
-  let page = await repository.history(
-    tenant,
-    undefined,
-    undefined,
-    endorsements ? 100 : 1,
-  );
-  const sequence = page.items[0]?.sequence ?? 0;
-  // A renewed term may carry a new number, so keep every linked successor too.
-  const terms = await collect(
-    repository,
-    tenant,
-    "policies",
-    (p) =>
-      numbers.has(p.data.number) || (renewals && !!p.data.previousPolicyId),
-  );
-  const ids = new Set(
-    terms.filter((p) => numbers.has(p.data.number)).map((p) => p.id),
-  );
-  const schedules =
-    endorsements && ids.size
-      ? await collect(repository, tenant, "policychanges", (p) =>
-          ids.has(p.data.policyId),
+  const sequence =
+    (await repository.history(tenant, undefined, undefined, 1)).items[0]
+      ?.sequence ?? 0;
+  const inUse = async (links: RecordLink[]) =>
+    links.length
+      ? (await repository.linked(tenant, "policies", links)).filter(
+          (p) => !p.archivedAt,
         )
       : [];
-  const events = new Map<string, ChangeEvent[]>();
-  const firstSeen = new Set<string>();
-  const applied = new Map<string, number>();
-  if (endorsements && ids.size) {
-    for (let i = 0; i < 10; i++) {
-      for (const row of page.items) {
-        const term = row.records.find(
-          (r) => r.kind === "policies" && ids.has(r.id),
-        );
-        if (!term) continue;
-        if (term.revision === 1) firstSeen.add(term.id);
-        if (row.action === "policyChange.apply") {
-          const schedule = row.records.find((r) => r.kind === "policychanges");
-          if (schedule) applied.set(schedule.id, term.revision);
-        }
-        // Scheduling creates a policychanges record only. Count an immediate
-        // endorsement only when that command wrote the policy itself.
-        if (row.action !== "policy.endorse") continue;
-        const { sourceReference, effectiveDate, premiumDeltaCents } =
-          row.details;
-        if (
-          typeof sourceReference !== "string" ||
-          typeof effectiveDate !== "string" ||
-          typeof premiumDeltaCents !== "number"
+  const numbered = await inUse(
+    facts.flatMap((f) =>
+      (f.priorNumber ? [f.number, f.priorNumber] : [f.number]).map(numberLink),
+    ),
+  );
+  // A renewed term may carry a new number, so read every linked successor too.
+  const successors = facts.some((f) => f.kind === "renewal")
+    ? await inUse(numbered.map((p) => `previous:${p.id}` as const))
+    : [];
+  const terms = [
+    ...new Map([...numbered, ...successors].map((p) => [p.id, p])).values(),
+  ];
+  const names: Names = {
+    carrier: await carrierNamesFor(repository, tenant),
+    account: await mergedAccounts(repository, tenant, numbered),
+  };
+  // Endorsements are matched in the history of the terms that include their date.
+  const endorsed = numbered.filter((p) =>
+    facts.some(
+      (f) =>
+        f.kind === "endorsement" &&
+        samePolicyNumber(f.number, p.data.number) &&
+        includesDate(p, f.effectiveDate),
+    ),
+  );
+  const schedules = endorsed.length
+    ? (
+        await repository.linked(
+          tenant,
+          "policychanges",
+          endorsed.map((p) => `policy:${p.id}` as const),
         )
-          continue;
-        const list = events.get(term.id) ?? [];
-        list.push({
-          kind: "endorsement",
-          status: "applied",
-          effectiveDate,
-          reference: sourceReference,
-          delta: premiumDeltaCents,
-          revision: term.revision,
-        });
-        events.set(term.id, list);
-      }
-      if (!page.nextCursor || firstSeen.size === ids.size || i === 9) break;
-      page = await repository.history(
-        tenant,
-        undefined,
-        Number(page.nextCursor),
-        100,
-      );
-    }
-  }
+      ).filter((change) => !change.archivedAt)
+    : [];
+  const endorsements = new Map<string, Endorsements>();
+  for (let at = 0; at < endorsed.length; at += HISTORY_READS)
+    await Promise.all(
+      endorsed.slice(at, at + HISTORY_READS).map(async (policy) => {
+        endorsements.set(
+          policy.id,
+          await endorsementsOf(repository, tenant, policy),
+        );
+      }),
+    );
+  const repeatKey = (fact: ChangeFact) =>
+    JSON.stringify([
+      policyNumberKey(fact.number) || fact.number,
+      fact.kind,
+      policyNumberKey(fact.reference) || norm(fact.reference),
+    ]);
   const keys = new Set<string>(),
     duplicates = new Set<string>();
   for (const fact of facts) {
-    const key = eventKey(fact);
+    const key = repeatKey(fact);
     if (keys.has(key)) duplicates.add(key);
     keys.add(key);
   }
   const results = facts.map((fact) => {
-    const candidates = terms.filter((p) => p.data.number === fact.number);
+    const candidates = family(terms, fact.number, names);
     const result =
       fact.kind === "renewal"
-        ? compareRenewal(fact, terms)
+        ? compareRenewal(fact, terms, names)
         : fact.kind === "new_business"
-          ? compareNew(fact, candidates)
-          : compare(
-            fact,
-            candidates,
-            schedules,
-            events,
-            applied,
-            !!page.nextCursor,
-            firstSeen,
-          );
-    if (duplicates.has(eventKey(fact))) {
+          ? compareNew(fact, candidates, names)
+          : compare(fact, candidates, schedules, endorsements, names);
+    if (duplicates.has(repeatKey(fact))) {
       result.status = "duplicate";
       result.issues.unshift(
         "Repeated reference in this file. Check each occurrence.",
@@ -156,14 +220,45 @@ export async function matchChanges(
   return { sequence, results };
 }
 
+const includesDate = ({ data: p }: Policy, date: string) =>
+  p.effectiveDate <= date && date < p.expirationDate;
+/**
+ * The terms a number refers to. Numbers agree without regard to case, spaces and
+ * separators. When that brings different policies together, the ones written exactly
+ * as in the file are meant, unless they differ among themselves.
+ */
+function family(terms: Policy[], number: string, names: Names) {
+  const all = terms.filter((p) => samePolicyNumber(p.data.number, number));
+  const exact = all.filter((p) => p.data.number === number);
+  return exact.length && exact.length < all.length && shared(all, names)
+    ? exact
+    : all;
+}
+const shared = (terms: Policy[], names: Names) =>
+  sharedNumber(terms, names.carrier, names.account);
+/** Notes where the file and the policy name a different carrier or line. */
+function checkNames(
+  row: ChangeResult,
+  { data: p }: Policy,
+  fact: ChangeFact,
+  names: Names,
+) {
+  if (names.carrier(p.carrier) !== names.carrier(fact.carrier)) {
+    row.policyCarrier = p.carrier;
+    row.issues.push("Carrier differs from the policy.");
+  }
+  if (!sameLine(p.line, fact.line)) {
+    row.policyLine = p.line;
+    row.issues.push("Line differs from the policy.");
+  }
+}
+
 function compare(
   fact: ChangeFact,
   terms: Policy[],
   schedules: Scheduled[],
-  events: Map<string, ChangeEvent[]>,
-  applied: Map<string, number>,
-  truncated: boolean,
-  firstSeen: Set<string>,
+  endorsements: Map<string, Endorsements>,
+  names: Names,
 ): ChangeResult {
   const issues: string[] = [];
   const row: ChangeResult = { fact, status: "exception", issues };
@@ -171,28 +266,16 @@ function compare(
     issues.push(issue);
     return row;
   };
-  if (!terms.length) return exception("No policy with this exact number.");
-  const identities = new Set(
-    terms.map(({ data: p }) =>
-      JSON.stringify([
-        p.accountId,
-        norm(p.line),
-        norm(p.carrier),
-        p.carrierId,
-        p.carrierNaic,
-      ]),
-    ),
-  );
-  if (identities.size !== 1)
+  if (!terms.length) return exception("No policy with this number.");
+  if (shared(terms, names))
     return exception(
       "Number shared across accounts, lines or carriers. Verify the insured.",
     );
   const date = fact.effectiveDate;
   const possible = terms.filter(
-    ({ data: p }) =>
-      p.effectiveDate <= date &&
-      (date < p.expirationDate ||
-        (fact.kind === "cancellation" && date === p.expirationDate)),
+    (p) =>
+      includesDate(p, date) ||
+      (fact.kind === "cancellation" && date === p.data.expirationDate),
   );
   if (!possible.length)
     return exception("Effective date falls outside the policy terms.");
@@ -207,14 +290,7 @@ function compare(
   row.policyId = policy.id;
   row.policyVersion = policy.version;
   row.accountId = p.accountId;
-  if (norm(p.carrier) !== norm(fact.carrier)) {
-    row.policyCarrier = p.carrier;
-    issues.push("Carrier differs from the policy.");
-  }
-  if (norm(p.line) !== norm(fact.line)) {
-    row.policyLine = p.line;
-    issues.push("Line differs from the policy.");
-  }
+  checkNames(row, policy, fact, names);
   const same = !issues.length;
   let candidates: ChangeEvent[] = [];
   if (fact.kind === "cancellation") {
@@ -262,11 +338,12 @@ function compare(
   } else {
     if (amsPolicyStatusAt(p, date) === "cancelled")
       issues.push("The effective date is in a recorded cancellation interval.");
-    if (truncated && !firstSeen.has(policy.id))
+    const history = endorsements.get(policy.id);
+    if (!history?.complete)
       issues.push(
         "Endorsement history is incomplete. Check the original policy history.",
       );
-    candidates = [...(events.get(policy.id) ?? [])];
+    candidates = [...(history?.events ?? [])];
     for (const { id, data } of schedules) {
       if (data.policyId !== policy.id) continue;
       candidates.push({
@@ -276,12 +353,12 @@ function compare(
         effectiveDate: data.change.effectiveDate,
         delta: data.change.premiumDeltaCents,
         scheduleId: id,
-        revision: applied.get(id),
+        revision: history?.applied.get(id),
       });
     }
   }
-  const references = candidates.filter(
-    (c) => norm(c.reference) === norm(fact.reference),
+  const references = candidates.filter((c) =>
+    sameReference(c.reference, fact.reference),
   );
   const dated = candidates.filter((c) => c.effectiveDate === date);
   const choices = references.length ? references : dated;
@@ -359,19 +436,14 @@ function compare(
   return row;
 }
 
-const identity = ({ data: p }: Policy) =>
-  JSON.stringify([
-    p.accountId,
-    norm(p.line),
-    norm(p.carrier),
-    p.carrierId,
-    p.carrierNaic,
-  ]);
-
 // A renewal is recorded as the term that follows the expiring one. The file
 // supplies the new term's dates and premium; the expiring term supplies the
 // insured. A number or date alone never chooses between insureds.
-function compareRenewal(fact: ChangeFact, terms: Policy[]): ChangeResult {
+function compareRenewal(
+  fact: ChangeFact,
+  terms: Policy[],
+  names: Names,
+): ChangeResult {
   const issues: string[] = [];
   const row: ChangeResult = { fact, status: "exception", issues };
   const exception = (issue: string) => {
@@ -381,20 +453,18 @@ function compareRenewal(fact: ChangeFact, terms: Policy[]): ChangeResult {
   const date = fact.effectiveDate;
   if (!fact.expirationDate || fact.premium === undefined)
     return exception("The renewal has no expiration date or term premium.");
-  const family = terms.filter(
-    (p) => p.data.number === (fact.priorNumber ?? fact.number),
-  );
-  if (!family.length)
+  const known = family(terms, fact.priorNumber ?? fact.number, names);
+  if (!known.length)
     return exception(
       fact.priorNumber
         ? "No policy with the prior number."
-        : "No policy with this exact number.",
+        : "No policy with this number.",
     );
-  if (new Set(family.map(identity)).size !== 1)
+  if (shared(known, names))
     return exception(
       "Number shared across accounts, lines or carriers. Verify the insured.",
     );
-  const priors = family.filter(
+  const priors = known.filter(
     ({ data: p }) => p.expirationDate === date && p.status !== "draft",
   );
   if (priors.length !== 1)
@@ -406,14 +476,7 @@ function compareRenewal(fact: ChangeFact, terms: Policy[]): ChangeResult {
   row.policyId = prior.id;
   row.policyVersion = prior.version;
   row.accountId = p.accountId;
-  if (norm(p.carrier) !== norm(fact.carrier)) {
-    row.policyCarrier = p.carrier;
-    issues.push("Carrier differs from the policy.");
-  }
-  if (norm(p.line) !== norm(fact.line)) {
-    row.policyLine = p.line;
-    issues.push("Line differs from the policy.");
-  }
+  checkNames(row, prior, fact, names);
   if (!["active", "expired"].includes(p.status))
     issues.push(
       `The expiring term is ${p.status}. Check its history before relying on a renewal.`,
@@ -425,9 +488,9 @@ function compareRenewal(fact: ChangeFact, terms: Policy[]): ChangeResult {
     (t) =>
       t.id !== prior.id &&
       (t.data.previousPolicyId === prior.id ||
-        (t.data.number === fact.number &&
+        (samePolicyNumber(t.data.number, fact.number) &&
           t.data.effectiveDate === date &&
-          identity(t) === identity(prior))),
+          !shared([prior, t], names))),
   );
   if (next.length > 1)
     return exception(
@@ -438,7 +501,7 @@ function compareRenewal(fact: ChangeFact, terms: Policy[]): ChangeResult {
       terms.some(
         (t) =>
           t.id !== prior.id &&
-          t.data.number === fact.number &&
+          samePolicyNumber(t.data.number, fact.number) &&
           t.data.effectiveDate < fact.expirationDate! &&
           t.data.expirationDate > date,
       )
@@ -463,7 +526,8 @@ function compareRenewal(fact: ChangeFact, terms: Policy[]): ChangeResult {
   };
   if (term.previousPolicyId !== prior.id)
     issues.push("The term starting that day is not linked to the expiring term.");
-  if (term.number !== fact.number) issues.push("Policy number differs.");
+  if (!samePolicyNumber(term.number, fact.number))
+    issues.push("Policy number differs.");
   if (term.effectiveDate !== date) issues.push("Effective date differs.");
   if (term.expirationDate !== fact.expirationDate)
     issues.push("Expiration date differs.");
@@ -483,7 +547,11 @@ function compareRenewal(fact: ChangeFact, terms: Policy[]): ChangeResult {
 
 // New business is the first term under its number. The file names no insured,
 // so a policy is found by its number alone and is never created by the check.
-function compareNew(fact: ChangeFact, family: Policy[]): ChangeResult {
+function compareNew(
+  fact: ChangeFact,
+  known: Policy[],
+  names: Names,
+): ChangeResult {
   const issues: string[] = [];
   const row: ChangeResult = { fact, status: "exception", issues };
   const exception = (issue: string) => {
@@ -492,17 +560,17 @@ function compareNew(fact: ChangeFact, family: Policy[]): ChangeResult {
   };
   if (!fact.expirationDate || fact.premium === undefined)
     return exception("The new policy has no expiration date or term premium.");
-  if (!family.length) {
+  if (!known.length) {
     row.creatable = true;
     return exception(
       "No policy with this number yet. Add it to the insured's account.",
     );
   }
-  if (new Set(family.map(identity)).size !== 1)
+  if (shared(known, names))
     return exception(
       "Number shared across accounts, lines or carriers. Verify the insured.",
     );
-  const starts = family.filter(
+  const starts = known.filter(
     (p) => p.data.effectiveDate === fact.effectiveDate,
   );
   if (starts.length !== 1)
@@ -516,14 +584,7 @@ function compareNew(fact: ChangeFact, family: Policy[]): ChangeResult {
   row.policyId = policy.id;
   row.policyVersion = policy.version;
   row.accountId = p.accountId;
-  if (norm(p.carrier) !== norm(fact.carrier)) {
-    row.policyCarrier = p.carrier;
-    issues.push("Carrier differs from the policy.");
-  }
-  if (norm(p.line) !== norm(fact.line)) {
-    row.policyLine = p.line;
-    issues.push("Line differs from the policy.");
-  }
+  checkNames(row, policy, fact, names);
   const draft = p.status === "draft";
   row.recorded = {
     kind: "new_business",

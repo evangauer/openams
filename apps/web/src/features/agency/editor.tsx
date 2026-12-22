@@ -18,7 +18,13 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { AMS_DATA_SCHEMAS } from "@openams/contracts";
-import { fields, actionFields, actionLabels, type FieldSpec } from "./fields";
+import {
+  fields,
+  actionFields,
+  actionLabels,
+  correctable,
+  type FieldSpec,
+} from "./fields";
 import { carrierNameOptions } from "./carrier-model";
 import {
   AgencyRequestError,
@@ -74,12 +80,19 @@ const accountLinked = [
   "supersedesId",
   "serviceId",
 ];
+const policyNotes: Record<string, string> = {
+  "policy.correct":
+    "Fixes what was entered here. Nothing is sent to the carrier. If the carrier changed the policy, record an endorsement, a cancellation or the next term instead. Commission still expected follows the corrected policy. Commission already received stays as posted. A policy moved to another account leaves its files and exposures behind.",
+  "policy.void":
+    "Takes a policy that should not have been entered out of your book and frees its number. Its history stays. Expected commission and draft invoices go with it. This does not cancel anything with the carrier and can't be undone: add the policy again if you need it.",
+};
 /** Company-only fields, hidden while an account is a person. */
 const businessOnly = ["legalName", "dba", "industry", "naics"];
 
 function starting(intent: EditIntent): Values {
   if (intent.action && intent.action !== "update") {
     const d = intent.record?.data as Values | undefined;
+    if (intent.action === "policy.correct" && d) return { ...d };
     if (intent.action === "certificate.issue" && d?.documentId)
       return { documentId: d.documentId };
     if (intent.action === "policy.endorse" && d)
@@ -242,7 +255,9 @@ export function AgencyEditor({
               intent.kind !== "claims"
             ),
         )
-      : actionFields[action] || [];
+      : action === "policy.correct"
+        ? correctable(session.actor.role)
+        : actionFields[action] || [];
   const has = (key: string) => specs.some((spec) => spec.key === key);
   const [values, setValues] = useState(() => {
     const initial = defaults(
@@ -330,7 +345,11 @@ export function AgencyEditor({
   const folds = action === "create" && !upload;
   const visible = specs.filter(
     (spec) =>
-      !(intent.accountId && spec.key === "accountId") &&
+      !(
+        intent.accountId &&
+        spec.key === "accountId" &&
+        action !== "policy.correct"
+      ) &&
       !(
         intent.kind === "accounts" &&
         values.type === "person" &&
@@ -373,6 +392,7 @@ export function AgencyEditor({
       // The expiration follows the effective date until someone sets it.
       if (
         intent.kind === "policies" &&
+        action !== "policy.correct" &&
         key === "effectiveDate" &&
         typeof value === "string" &&
         value &&
@@ -431,8 +451,11 @@ export function AgencyEditor({
         discrepancy: changedDate ? discrepancy : "",
       };
     }
-    if (!lifecycle && !upload) {
-      const parsed = AMS_DATA_SCHEMAS[intent.kind].safeParse(data);
+    const correcting = action === "policy.correct" && current;
+    if ((!lifecycle && !upload) || correcting) {
+      const parsed = AMS_DATA_SCHEMAS[intent.kind].safeParse(
+        correcting ? { ...current.data, ...data } : data,
+      );
       if (!parsed.success) {
         setError(
           parsed.error.issues
@@ -443,6 +466,23 @@ export function AgencyEditor({
         return;
       }
       data = parsed.data;
+    }
+    if (correcting) {
+      // Send only what was corrected: the rest may not be this person's to change.
+      const before = current.data as Values;
+      data = Object.fromEntries(
+        specs
+          .map(({ key }) => [key, data[key]] as const)
+          .filter(
+            ([key, value]) =>
+              JSON.stringify(value ?? null) !==
+              JSON.stringify(before[key] ?? null),
+          ),
+      );
+      if (!Object.keys(data).length) {
+        setError("Change at least one detail first.");
+        return;
+      }
     }
     if (upload && !file) {
       setError("Choose a document to upload.");
@@ -841,6 +881,8 @@ export function AgencyEditor({
                       "policy.endorse",
                       "policy.cancel",
                       "policy.reinstate",
+                      "policy.correct",
+                      "policy.void",
                       "renewal.close",
                       "task.reopen",
                       "certificate.void",
@@ -862,12 +904,13 @@ export function AgencyEditor({
             </fieldset>
             {lifecycle && (
               <p className="agency-form-note">
-                {action.startsWith("policy.")
-                  ? "Records carrier-confirmed activity. This action does not bind coverage or instruct a carrier."
-                  : action.startsWith("payment.") ||
-                      action === "commission.receive"
-                    ? "Records a completed financial transaction. No money is moved."
-                    : "The original record and every saved revision remain in the audit history."}
+                {policyNotes[action] ??
+                  (action.startsWith("policy.")
+                    ? "Records carrier-confirmed activity. This action does not bind coverage or instruct a carrier."
+                    : action.startsWith("payment.") ||
+                        action === "commission.receive"
+                      ? "Records a completed financial transaction. No money is moved."
+                      : "The original record and every saved revision remain in the audit history.")}
               </p>
             )}
             {error && (

@@ -1,0 +1,150 @@
+import { carrierKey } from "./carriers.js";
+import type { AmsData } from "./index.js";
+
+/*
+ * How a policy number and a line of business are compared. Carriers, exports and
+ * people write the same number and the same line in different ways. These rules
+ * decide whether two of them agree; the record keeps what was entered.
+ */
+
+/** Characters people and carriers add to or leave out of a policy number. */
+export const POLICY_NUMBER_SEPARATORS =
+  " \t -‐‑–—/\\._,#";
+const separators = new Set(POLICY_NUMBER_SEPARATORS);
+/**
+ * A policy number as compared: letters in capitals, without spaces or separators.
+ * Leading zeros count. The SQLite index computes the same thing (`NUMBER_KEY`), so
+ * only ASCII letters change case.
+ */
+export const policyNumberKey = (number: string) =>
+  [...number]
+    .filter((char) => !separators.has(char))
+    .join("")
+    .replace(/[a-z]+/g, (letters) => letters.toUpperCase());
+/** False for two numbers that are nothing but separators. */
+export const samePolicyNumber = (a: string, b: string) =>
+  a === b || (policyNumberKey(a) !== "" && policyNumberKey(a) === policyNumberKey(b));
+
+/** Common lines of business, with other names carriers and agencies use for each. */
+export const POLICY_LINES: Record<string, readonly string[]> = {
+  "Personal auto": ["Personal automobile", "Private passenger auto", "PPA", "PAP"],
+  Homeowners: ["Homeowner", "Home owners", "Home", "HO", "HO3", "HO 3", "HO5", "HO 5"],
+  Condo: ["Condominium", "Condo unit owners", "HO6", "HO 6"],
+  Renters: ["Renter", "Tenants", "HO4", "HO 4"],
+  "Dwelling fire": ["Dwelling", "DP", "DP1", "DP 1", "DP3", "DP 3"],
+  "Personal umbrella": ["PUP", "Personal umbrella liability"],
+  Flood: ["NFIP", "Flood insurance"],
+  Boat: ["Watercraft", "Boatowners", "Boat owners"],
+  Motorcycle: ["Cycle"],
+  "Recreational vehicle": ["RV", "Motorhome", "Motor home"],
+  "Personal inland marine": ["Personal articles", "Personal articles floater", "PAF"],
+  "Mobile home": ["Manufactured home"],
+  "General liability": ["GL", "CGL", "Commercial general liability"],
+  "Commercial property": ["CP", "Commercial fire", "Property"],
+  "Business owners": ["BOP", "Businessowners", "Business owner"],
+  "Commercial package": ["CPP", "Commercial package policy"],
+  "Commercial auto": ["Business auto", "Commercial automobile", "BAP"],
+  "Workers compensation": ["WC", "Workers comp", "Work comp", "Workmans compensation"],
+  "Commercial umbrella": ["CUP", "Commercial umbrella liability"],
+  "Excess liability": ["Commercial excess", "Excess"],
+  "Inland marine": ["IM", "Contractors equipment", "Commercial inland marine"],
+  "Builders risk": ["Course of construction"],
+  "Professional liability": ["E&O", "Errors and omissions"],
+  "Directors & officers": ["D&O"],
+  "Employment practices": ["EPLI", "EPL", "Employment practices liability"],
+  "Management liability": [],
+  Cyber: ["Cyber liability"],
+  Crime: ["Commercial crime"],
+  "Liquor liability": ["LL"],
+  "Garage liability": ["Garage"],
+  "Surety bond": ["Surety", "Bond"],
+  "NY disability & paid family leave": ["DBL", "NY disability", "DBL PFL"],
+};
+/** Names that don't say which of several lines is meant. */
+const GENERAL: Record<string, readonly string[]> = {
+  Auto: ["Personal auto", "Commercial auto"],
+  Automobile: ["Personal auto", "Commercial auto"],
+  Umbrella: ["Personal umbrella", "Commercial umbrella"],
+  Package: ["Commercial package"],
+  "Personal fire": ["Dwelling fire", "Homeowners"],
+};
+const plain = (line: string) =>
+  line
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/&/g, " and ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/ (?:insurance|policy|coverage)$/, "");
+const lines = new Map<string, string>(
+  Object.entries(POLICY_LINES).flatMap(([name, others]) =>
+    [name, ...others].map((other): [string, string] => [plain(other), name]),
+  ),
+);
+const general = new Map(
+  Object.entries(GENERAL).map(([name, choices]) => [plain(name), choices]),
+);
+/** The line's usual name when it is a common one, otherwise the text as compared. */
+export const lineKey = (line: string) => lines.get(plain(line)) ?? plain(line);
+/** True when two names are the same line, or one is a wider name for the other. */
+export function sameLine(a: string, b: string) {
+  const [first, second] = [lineKey(a), lineKey(b)];
+  return (
+    first === second ||
+    !!general.get(first)?.includes(second) ||
+    !!general.get(second)?.includes(first)
+  );
+}
+
+/**
+ * True when terms that share a number can't all be one insured's policy with one
+ * carrier. `carrier` and `account` say when two names or accounts are the same one,
+ * for a caller that knows the agency's directory and merged accounts.
+ */
+export function sharedNumber(
+  terms: readonly { data: AmsData<"policies"> }[],
+  carrier: (name: string) => string = carrierKey,
+  account: (id: string) => string = (id) => id,
+) {
+  const first = terms[0]?.data;
+  // A blank identifier is unknown, not different.
+  const conflict = (field: "carrierId" | "carrierNaic") =>
+    new Set(terms.map(({ data }) => data[field]).filter(Boolean)).size > 1;
+  return (
+    terms.some(
+      ({ data }) =>
+        account(data.accountId) !== account(first.accountId) ||
+        carrier(data.carrier) !== carrier(first.carrier) ||
+        !sameLine(data.line, first.line),
+    ) ||
+    conflict("carrierId") ||
+    conflict("carrierNaic")
+  );
+}
+
+/** Details of an issued policy that anyone who works on policies can complete or correct. */
+export const POLICY_DETAIL_FIELDS = [
+  "mga",
+  "taxCents",
+  "feeCents",
+  "sourceDocumentId",
+  "coverages",
+  "exposureIds",
+  "notes",
+] as const satisfies readonly (keyof AmsData<"policies">)[];
+/** What identifies the term or decides money. An administrator or manager corrects these. */
+export const POLICY_MANAGED_FIELDS = [
+  "accountId",
+  "number",
+  "line",
+  "carrier",
+  "carrierId",
+  "carrierNaic",
+  "effectiveDate",
+  "expirationDate",
+  "billing",
+  "premiumCents",
+  "commissionBps",
+  "producerId",
+  "sourceReference",
+] as const satisfies readonly (keyof AmsData<"policies">)[];

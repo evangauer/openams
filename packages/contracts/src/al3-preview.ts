@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AmsDate, amsPolicyStatusAt, type AmsRecord } from "./index.js";
+import { policyNumberKey, sharedNumber } from "./policy-identity.js";
 
 import { Al3Error, type Transaction } from "./al3-reader.js";
 export { Al3Error, readTransactions } from "./al3-reader.js";
@@ -36,17 +37,7 @@ function unresolved(issue: string) {
 // The reviewer supplies the action and date, never the number or record ID.
 // Never use a date to pick between different insureds, lines or carriers.
 function compare(terms: Al3Policy[], check: Al3Check, successors: Set<string>) {
-  const first = terms[0].data;
-  if (
-    terms.some(
-      ({ data }) =>
-        data.accountId !== first.accountId ||
-        data.line !== first.line ||
-        data.carrier !== first.carrier ||
-        data.carrierId !== first.carrierId ||
-        data.carrierNaic !== first.carrierNaic,
-    )
-  )
+  if (sharedNumber(terms))
     return unresolved(
       "Number shared across accounts, lines or carriers. Verify the original.",
     );
@@ -138,12 +129,12 @@ export function createAl3Comparison(
 ) {
   const initial = indexChecks(rows, initialChecks);
   const candidates = new Map<string, Al3Policy[]>();
-  for (const row of rows) if (row.number) candidates.set(row.number, []);
+  for (const row of rows) if (row.number) candidates.set(policyNumberKey(row.number), []);
   const successors = new Set<string>();
   function addTerms(records: readonly Al3Policy[]) {
     for (const record of records) {
       if (record.archivedAt) continue;
-      candidates.get(record.data.number)?.push(record);
+      candidates.get(policyNumberKey(record.data.number))?.push(record);
       if (record.data.previousPolicyId)
         successors.add(record.data.previousPolicyId);
     }
@@ -153,7 +144,7 @@ export function createAl3Comparison(
     const byPosition = checks ? indexChecks(rows, checks) : initial;
     return {
       rows: rows.map((row) => {
-        const terms = row.number && candidates.get(row.number);
+        const terms = row.number && candidates.get(policyNumberKey(row.number));
         const check = byPosition.get(position(row));
         if (!terms || incomplete || !terms.length)
           return {

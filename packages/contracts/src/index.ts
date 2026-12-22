@@ -19,6 +19,7 @@ export * from "./carrier-changes.js";
 export * from "./al3-layout.js";
 export * from "./pipeline-report.js";
 export * from "./carriers.js";
+export * from "./policy-identity.js";
 import type { SearchSegment } from "./search.js";
 export * from "./search.js";
 import { AmsCarrierSchema } from "./carriers.js";
@@ -2102,6 +2103,8 @@ export const AmsCommandSchema = z
       "policy.endorse",
       "policy.cancel",
       "policy.reinstate",
+      "policy.correct",
+      "policy.void",
       "policy.renew",
       "policy.nonrenew",
       "policyChange.apply",
