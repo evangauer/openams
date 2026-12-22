@@ -1,5 +1,5 @@
 import { withoutRecognition } from "./document-text.js";
-import { HEIC, heicToJpeg } from "./heic.js";
+import { documentCopy } from "./document-copy.js";
 import { randomUUID } from "node:crypto";
 import { mountSubmissionRoutes } from "./submission-routes.js";
 import { mountApplicationTemplates } from "./application-templates.js";
@@ -748,25 +748,15 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           "The stored file does not match its recorded fingerprint.",
         );
       // Windows, and most carriers, can't open an iPhone photo as it was taken.
-      const asJpeg = request.query.as === "jpeg" && document.data.mediaType === HEIC;
-      const photo = asJpeg ? await heicToJpeg(bytes) : { jpeg: bytes };
-      if ("failed" in photo)
-        throw new AmsError(
-          422,
-          "photo_not_converted",
-          "This photo couldn’t be made into a JPEG. Download the original instead.",
-        );
-      const name = asJpeg
-        ? document.data.name.replace(/\.hei[cf]$/i, "") + ".jpg"
-        : document.data.name;
-      response.setHeader("Content-Type", asJpeg ? "image/jpeg" : document.data.mediaType);
-      response.setHeader("Content-Length", photo.jpeg.length);
+      const copy = await documentCopy(document.data, bytes, request.query.as);
+      response.setHeader("Content-Type", copy.mediaType);
+      response.setHeader("Content-Length", copy.bytes.length);
       response.setHeader("X-Content-Type-Options", "nosniff");
       response.setHeader(
         "Content-Disposition",
-        `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/'/g, "%27")}`,
+        `attachment; filename*=UTF-8''${encodeURIComponent(copy.name).replace(/'/g, "%27")}`,
       );
-      response.send(photo.jpeg);
+      response.send(copy.bytes);
     }),
   );
   router.get(

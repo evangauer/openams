@@ -46,7 +46,9 @@ opportunity. You can add a market in **Planned** status before you start.
 6. Confirm your review and choose **Save to account**. Download the PDF, or the
    ZIP containing the PDF and selected originals. Keep the packet under 20 MB.
    Supported originals include PDF, JPG, PNG, DOCX, XLSX, TXT and CSV. Email
-   originals stay on the account.
+   originals stay on the account. An iPhone (HEIC) photo goes in as a JPEG copy, which
+   carriers can open; the preview says so and lets you check it. The photo itself stays
+   on the account unchanged. A packet can hold up to 8 of them.
 
 The summary is for underwriting review. Confirm the required carrier forms and
 obtain signatures separately. The team handles delivery and records what actually

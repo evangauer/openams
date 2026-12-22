@@ -1,6 +1,8 @@
 "use client";
 import { useSyncExternalStore } from "react";
 
+/** A photo as iPhones save it, which Windows and many carriers can't open. */
+export const isHeicName = (name: string) => /\.hei[cf]$/i.test(name);
 /** iPhones and iPads. An iPad calls itself a Mac, but no Mac has a touch screen. */
 export const isAppleMobile = (device: { userAgent: string; maxTouchPoints: number }) =>
   /iPhone|iPad|iPod/.test(device.userAgent) ||

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { unzipSync } from "fflate";
 import { PDFDocument } from "pdf-lib";
+import { pictureSize } from "../dist/document-text.js";
 import { setup, source, application, comparison } from "./support/submission-fixture.mjs";
 
 test("a reviewed packet files exact originals once, without advancing the opportunity", async (t) => {
@@ -224,4 +226,41 @@ test("the packet fails closed for corrupt originals, incomplete requests and clo
       .length,
     1,
   );
+});
+
+test("an iPhone photo goes into a packet as a JPEG the carrier can open", async (t) => {
+  const f = await setup(t);
+  const heic = await readFile(new URL("./fixtures/photo-letter.heic", import.meta.url));
+  const photo = await f.upload("IMG 2041.HEIC", heic);
+  const deal = await f.command("opportunities", { documentIds: [f.doc.id, photo.id] }, f.deal);
+  const input = { selection: { ...application, documentIds: [f.doc.id, photo.id] }, expectedVersion: deal.version };
+  const body = await f.post(f.path + "review", input);
+  assert.equal(body.preview.attachments[0].jpegOf, undefined);
+  assert.deepEqual(body.preview.attachments[1], { name: "02-IMG 2041.jpg", bytes: heic.length, jpegOf: "IMG 2041.HEIC" });
+  const result = await f.prepare({ ...input, reviewHash: body.reviewHash, commandId: randomUUID(), reviewed: true });
+  const [file] = result.records;
+  assert.match(file.data.description, /Includes a JPEG copy of 1 iPhone photo\. Prepared only\./);
+  assert.deepEqual(file.data.submissionOutput.attachmentIds, [f.doc.id, photo.id]);
+  const entries = unzipSync(await f.download(file));
+  assert.deepEqual(Object.keys(entries), ["Application.pdf", "01-Prior coverage.pdf", "02-IMG 2041.jpg"]);
+  assert.ok(pictureSize(Buffer.from(entries["02-IMG 2041.jpg"])).height > 1000);
+  assert.ok((await f.download(photo)).equals(heic), "the filed photo is unchanged");
+});
+
+test("a photo that can't be converted stops the packet and is named", async (t) => {
+  const f = await setup(t);
+  const heic = await readFile(new URL("./fixtures/photo-letter.heic", import.meta.url));
+  const torn = await f.upload("torn.heic", heic.subarray(0, 900));
+  const more = [];
+  for (let n = 0; n < 8; n++) more.push(await f.upload(`p${n}.heic`, heic));
+  const deal = await f.command("opportunities", { documentIds: [torn, ...more].map((file) => file.id) }, f.deal);
+  const review = (documentIds, status) =>
+    f.post(f.path + "review", { selection: { ...application, documentIds }, expectedVersion: deal.version }, status);
+  assert.match((await review(deal.data.documentIds, 422)).message, /up to 8 iPhone/);
+  const { reviewHash } = await review([torn.id]);
+  const refused = await f.prepare(
+    { selection: { ...application, documentIds: [torn.id] }, expectedVersion: deal.version, reviewHash, commandId: randomUUID(), reviewed: true },
+    422,
+  );
+  assert.match(refused.message, /torn\.heic/);
 });

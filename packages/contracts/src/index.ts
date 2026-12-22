@@ -669,7 +669,8 @@ export interface AmsSubmissionPreview {
   year: number;
   market: string;
   sections: { heading: string; fields: { label: string; value: string }[] }[];
-  attachments: { name: string; bytes: number }[];
+  /** jpegOf: the packet holds a JPEG copy of this HEIC photo. `bytes` is the photo's size. */
+  attachments: { name: string; bytes: number; jpegOf?: string }[];
   options: { carrier: string; premiumCents: number; terms: string }[];
   currentPremiumCents: number | null;
   notice: string;

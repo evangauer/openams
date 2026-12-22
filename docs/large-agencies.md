@@ -73,10 +73,10 @@ reported as having no text. ZIP market packets are found by name only.
 ### iPhone photos
 
 An iPhone saves photos as HEIC, which Windows and many carriers can't open. A HEIC photo is
-filed exactly as it was taken. **Download as JPEG**, on the document's page, makes a copy at
+filed exactly as it was taken. **Download as JPEG**, on the document's page and in the client portal, makes a copy at
 up to 6,000 pixels a side, without hidden details such as where the photo was taken. Colors
-can differ slightly. Nothing is saved: to send the copy to a carrier or put it in a market
-packet, add it to the account. An iPhone or iPad uploading from its browser sends a JPEG by
+can differ slightly. The copy isn't saved. A [market packet](opportunities.md) includes one by
+itself; to attach one to an email, add it to the account first. An iPhone or iPad uploading from its browser sends a JPEG by
 itself.
 
 The photo is opened on the server by [libheif](https://github.com/strukturag/libheif)

@@ -89,10 +89,15 @@ export async function api<T>(url: string, input?: unknown): Promise<T> {
     );
   return data as T;
 }
-export async function download(id: string, team: boolean, name: string) {
+export async function download(
+  id: string,
+  team: boolean,
+  name: string,
+  asJpeg = false,
+) {
   return downloadFile(
-    `/api/${team ? "agency" : "portal"}/documents/${id}/content`,
-    name,
+    `/api/${team ? "agency" : "portal"}/documents/${id}/content${asJpeg ? "?as=jpeg" : ""}`,
+    asJpeg ? name.replace(/\.hei[cf]$/i, "") + ".jpg" : name,
   );
 }
 /** Where a file sent with a reply is filed on the account, by what the request is about. */

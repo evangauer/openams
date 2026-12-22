@@ -1,4 +1,5 @@
 import { checkReviewedSource } from "./renewal-marketing.js";
+import { HEIC, jpegName } from "./heic.js";
 import {
   activeApplication,
   formSources,
@@ -28,18 +29,16 @@ function distinct(ids: string[]) {
   if (new Set(ids).size !== ids.length) invalid("Select each item only once.");
 }
 export const MAX_PACKET_BYTES = 20 * 1024 * 1024;
+/** Each takes seconds to turn into a JPEG, and the request has a minute. */
+const MAX_PHOTOS = 8;
 function attachmentName(file: Document, index: number) {
   // Use numbered, flat, portable paths even when the source came from a form.
-  const name = file.data.name
+  const name = (file.data.mediaType === HEIC ? jpegName(file.data.name) : file.data.name)
     .normalize("NFC")
     .replace(/[^a-zA-Z0-9 ._-]/g, "_")
     .trim();
   const dot = name.lastIndexOf(".");
   const ext = dot < 1 ? "" : name.slice(dot + 1).toLowerCase();
-  if (["heic", "heif"].includes(ext))
-    invalid(
-      "Carriers often can’t open iPhone HEIC photos. Open the document, choose Download as JPEG, then add that copy to the account.",
-    );
   if (
     !["pdf", "jpg", "jpeg", "png", "docx", "xlsx", "txt", "csv"].includes(ext)
   )
@@ -222,9 +221,12 @@ export async function reviewSubmission(
       preview.attachments.push({
         name: attachmentName(file, files.length),
         bytes: file.data.bytes,
+        ...(file.data.mediaType === HEIC ? { jpegOf: file.data.name } : {}),
       });
       files.push(file);
     }
+    if (files.filter((file) => file.data.mediaType === HEIC).length > MAX_PHOTOS)
+      invalid(`Include up to ${MAX_PHOTOS} iPhone (HEIC) photos in one packet.`);
     if (files.reduce((total, f) => total + f.data.bytes, 0) >= MAX_PACKET_BYTES)
       throw new AmsError(
         413,

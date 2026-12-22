@@ -135,6 +135,8 @@ export async function recognizeWaitingScans(input: {
       continue;
     }
     const photo = data.mediaType === HEIC ? await heicToJpeg(bytes) : { jpeg: bytes };
+    // People are waiting for theirs. This one keeps its place.
+    if ("failed" in photo && photo.failed === "busy") break;
     const outcome: ScanOutcome =
       "jpeg" in photo
         ? await recognize(photo.jpeg, text.scan.pending, {

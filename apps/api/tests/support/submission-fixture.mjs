@@ -101,7 +101,7 @@ async function setup(t, { carrierInbox = false, staff = [] } = {}) {
     notes: "Private account note",
     phone: "555-0101",
   });
-  async function upload(name) {
+  async function upload(name, bytes = source) {
     const res = await fetch(
       `${url}accounts/${account.id}/documents?commandId=${randomUUID()}`,
       {
@@ -110,7 +110,7 @@ async function setup(t, { carrierInbox = false, staff = [] } = {}) {
           "Content-Type": "application/octet-stream",
           "x-file-name": encodeURIComponent(name),
         },
-        body: source,
+        body: bytes,
       },
     );
     assert.equal(res.status, 201);

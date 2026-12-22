@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import express from "express";
 import { AmsService } from "../dist/service.js";
 import { createPortalRouter } from "../dist/portal-routes.js";
@@ -393,6 +394,24 @@ test("a client's file joins their own conversation once it is checked, and nowhe
     "Uploaded by a client through the portal.",
   );
   assert.equal((await conversation(client, request.id)).version, reply.version);
+
+  // An iPhone photo comes back as it was sent, or as a JPEG, to the same people only.
+  const heic = await readFile(new URL("./fixtures/photo-letter.heic", import.meta.url));
+  const photo = await send(client, { request: request.id, name: "IMG_2041.HEIC", text: heic });
+  assert.equal(photo.status, accepted, JSON.stringify(photo.body));
+  await backend.deliver();
+  const photoId = (await conversation(client, request.id)).messages.find(
+    (message) => message.id === photo.id,
+  ).attachments[0].id;
+  const path = `/portal/documents/${photoId}/content`;
+  const taken = await call(path, client);
+  assert.equal(taken.headers.get("content-type"), "image/heic");
+  assert.ok(Buffer.from(await taken.arrayBuffer()).equals(heic));
+  const copy = await call(`${path}?as=jpeg`, client);
+  assert.equal(copy.headers.get("content-type"), "image/jpeg");
+  assert.match(copy.headers.get("content-disposition"), /IMG_2041\.jpg$/);
+  assert.equal(Buffer.from(await copy.arrayBuffer()).readUInt16BE(0), 0xffd8);
+  assert.equal((await call(`${path}?as=jpeg`, stranger)).status, 404);
 });
 
 test("a client's file message is added once, reopens the request, and respects the conversation's limits", () => {

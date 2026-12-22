@@ -25,7 +25,7 @@ import {
   type PortalRequest,
   type PortalSnapshot,
 } from "./api";
-import { DOCUMENT_TYPES, useFileTypes } from "../photo-types";
+import { DOCUMENT_TYPES, isHeicName, useFileTypes } from "../photo-types";
 import { Drawer, Empty, SearchBox, Status } from "./primitives";
 
 export function RequestsPage({
@@ -386,7 +386,23 @@ export function DocumentsPage({
                 <td>
                   <div className="cp-file-name">
                     <FileText size={22} />
-                    <strong>{d.name}</strong>
+                    <div>
+                      <strong>{d.name}</strong>
+                      {isHeicName(d.name) && (
+                        <button
+                          className="cp-text-button cp-jpeg"
+                          disabled={Boolean(busy)}
+                          aria-label={`Download ${d.name} as JPEG`}
+                          onClick={() =>
+                            void run(d.id, () =>
+                              download(d.id, team, d.name, true),
+                            )
+                          }
+                        >
+                          Download as JPEG
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </td>
                 {team && (

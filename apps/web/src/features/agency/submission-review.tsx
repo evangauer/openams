@@ -1,5 +1,6 @@
 "use client";
 
+import { isHeicName } from "../photo-types";
 import {
   outstandingRequirements,
   applicationTitle,
@@ -176,7 +177,7 @@ export function PacketSelection({
             {file.data.name}
             <small>
               {dateLabel(file.createdAt)} · {Math.ceil(file.data.bytes / 1024)}{" "}
-              KB
+              KB{isHeicName(file.data.name) && " · Added as a JPEG copy"}
             </small>
           </span>
         </label>
@@ -360,14 +361,17 @@ export function SubmissionReview({
             <p key={item.name}>
               <a
                 className="sp-original"
-                href={`/api/agency/documents/${documentIds[index]}/content`}
+                href={`/api/agency/documents/${documentIds[index]}/content${item.jpegOf ? "?as=jpeg" : ""}`}
                 download
-                aria-label={`Download original ${item.name}`}
+                aria-label={`Download ${item.jpegOf ? "" : "original "}${item.name}`}
               >
                 <Download size={14} />
                 {item.name}
               </a>{" "}
-              · {Math.ceil(item.bytes / 1024)} KB
+              ·{" "}
+              {item.jpegOf
+                ? `JPEG copy of ${item.jpegOf}`
+                : `${Math.ceil(item.bytes / 1024)} KB`}
             </p>
           ))}
         </section>

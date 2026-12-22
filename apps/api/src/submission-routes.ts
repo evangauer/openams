@@ -11,6 +11,7 @@ import { AmsError, digest } from "./repository.js";
 import type { AmsRouterDependencies } from "./routes.js";
 import { parseAms, type AmsService } from "./service.js";
 import { fileHash } from "./files.js";
+import { documentCopy } from "./document-copy.js";
 import {
   MAX_PACKET_BYTES,
   reviewSubmission,
@@ -127,6 +128,7 @@ export function mountSubmissionRoutes(
         const pdf =
           form?.pdf ?? (await renderSubmission(preview, deal.revision));
         const entries: Record<string, Uint8Array> = { "Application.pdf": pdf };
+        let packed = pdf.length;
         for (const [index, file] of files.entries()) {
           const bytes = await deps.files.get(file.data.storageKey);
           if (
@@ -138,16 +140,23 @@ export function mountSubmissionRoutes(
               "document_integrity_failure",
               "An attachment does not match the saved file. Review it before preparing this packet.",
             );
-          entries[preview.attachments[index].name] = bytes;
+          // A carrier often can't open an iPhone photo, so the packet holds a JPEG of it.
+          const copy = await documentCopy(file.data, bytes, "jpeg");
+          packed += copy.bytes.length;
+          if (packed > MAX_PACKET_BYTES) break;
+          entries[preview.attachments[index].name] = copy.bytes;
         }
+        const photos = preview.attachments.filter((item) => item.jpegOf).length;
         const bytes = files.length
           ? Buffer.from(zipSync(entries, { level: 0 }))
           : pdf;
-        if (bytes.length > MAX_PACKET_BYTES)
+        if (packed > MAX_PACKET_BYTES || bytes.length > MAX_PACKET_BYTES)
           throw new AmsError(
             413,
             "packet_size",
-            "Keep the complete packet under 20 MB.",
+            photos
+              ? "Keep the complete packet under 20 MB. The JPEG copies of iPhone photos can be larger than the photos themselves."
+              : "Keep the complete packet under 20 MB.",
           );
         const mediaType = files.length ? "application/zip" : "application/pdf";
         const sha256 = fileHash(bytes);
@@ -193,7 +202,7 @@ export function mountSubmissionRoutes(
               storageKey,
               category:
                 selection.type === "comparison" ? "other" : "application",
-              description: `${label} for ${deal.data.title}, opportunity revision ${deal.revision}. Prepared only.`,
+              description: `${label} for ${deal.data.title}, opportunity revision ${deal.revision}. ${photos ? `Includes ${photos === 1 ? "a JPEG copy of 1 iPhone photo" : `JPEG copies of ${photos} iPhone photos`}. ` : ""}Prepared only.`,
               submissionOutput: {
                 opportunityId: id,
                 sourceRevision: deal.revision,
