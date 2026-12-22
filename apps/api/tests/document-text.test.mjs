@@ -245,6 +245,14 @@ test("scanned pages are recognized on this computer, the right way up", async ()
   assert.deepEqual(pages.get(5), { text: null, blank: false }, "a photo gives no made-up words");
 });
 
+test("the formats office scanners write are recognized, up to 600 dpi", async () => {
+  for (const name of ["scan-fax-600dpi.pdf", "scan-jbig2.pdf"]) {
+    const bytes = await readFile(new URL(`./fixtures/${name}`, import.meta.url));
+    const { pages } = await recognizePages(bytes, (await readPdfText(bytes)).scan.pending);
+    assert.match(pages.get(1).text ?? "", /Zeppelin Hangar Rentals/, name);
+  }
+});
+
 test("scans are searched once recognized, resume where they stopped, and never block the queue", async () => {
   const folder = await mkdtemp(join(tmpdir(), "openams-scan-"));
   const repository = openRepository(":memory:");

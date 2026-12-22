@@ -62,17 +62,20 @@ nothing is downloaded while it runs.
 
 - **Which pages.** Pages without text, and pages that are mostly a picture with only a
   line or two of text, such as a signing service's stamp. Sideways and upside-down pages
-  are turned. Blank pages count as read.
+  are turned. Blank pages count as read. The usual scanner formats work (JPEG, JPEG 2000,
+  fax-style CCITT and JBIG2), up to legal size at 600 dpi. Larger pictures are reported as
+  unreadable.
 - **How good it is.** Clear scans read well. Faint, small or fax-quality ones can have
   wrong letters or numbers. A result found this way says so: check the page before relying
   on a number. A page the engine isn't confident about is reported as unreadable, not
   guessed at.
 - **Turning it on.** Local evaluation has it on; `AMS_SCAN_TEXT=0` turns it off. A Firebase
   deployment has it off until `AMS_SCAN_TEXT=1`. It uses up to about 600 MB of memory while
-  it runs, so give the service 2 GiB. Hosted previews and the public demo never use it.
+  it runs. The release image peaked at 840 MB with nobody using it, so give the service
+  2 GiB. Hosted previews and the public demo never use it.
   While it is off, scans are counted as files that can't be searched fully.
-- **How fast.** About two seconds a page on a current laptop, and slower on a small cloud
-  instance. The scheduled run spends what is left of its 150 seconds on it, one file at a
+- **How fast.** About two seconds a page on a current laptop. In a Linux container limited
+  to one CPU, dense pages took 3 to 13 seconds. The scheduled run spends what is left of its 150 seconds on it, one file at a
   time per agency, and a long scan continues in the next run. For a large backlog, run
   `scripts/read-documents.mjs` with `--scans` from another computer.
 - **Safety.** Each file is recognized in its own low-priority process that gets none of the

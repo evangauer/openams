@@ -16,6 +16,11 @@ export type ScanMessage =
 
 /** Enough for small print; more costs time and memory without finding more words. */
 const DPI = 200;
+/**
+ * Most pixels held at once while drawing a page, four bytes each. A legal page scanned at
+ * 600 dpi needs 48 million. A small hostile file could otherwise ask for gigabytes.
+ */
+const MAX_PIXELS = 50_000_000;
 /** Readable pages score 80 and up, a sideways page or a photo under 40. */
 const CONFIDENT = 60;
 
@@ -96,6 +101,7 @@ async function recognize({ bytes, pages }: ScanRequest) {
         await renderPageAsImage(pdf, number, {
           canvasImport: () => import("@napi-rs/canvas"),
           scale: DPI / 72,
+          maxCanvasPixels: MAX_PIXELS,
           format: "jpeg",
           quality: 0.9,
         }),
