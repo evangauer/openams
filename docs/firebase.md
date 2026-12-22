@@ -29,7 +29,7 @@ browser ──► App Hosting (Cloud Run) ─┬─ Next.js on $PORT ──► /
                                               ├─ Firebase Auth   (session cookies, revocation)
                                               ├─ Cloud Firestore (tenants/{agency}/…, identity_*)
                                               └─ Cloud Storage   (ams-documents/{agency}/…)
-Cloud Scheduler ──OIDC──► /api/internal/reminders ──► API verifies token ──► due reminders
+Cloud Scheduler ──OIDC──► /api/internal/reminders ──► API verifies token ──► due reminders, waiting downloads
 Status monitor ──OIDC──► /api/internal/status ──► health, version, counts (off by default)
 ```
 

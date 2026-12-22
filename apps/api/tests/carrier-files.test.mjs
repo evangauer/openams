@@ -920,11 +920,12 @@ test("folder and direct deliveries are read on arrival for the agency that turne
       first.reading.changes,
       first.reading.unread,
       first.reading.files.length,
-      first.reading.checked,
+      first.unread,
     ],
     [3, 1, 1, 1],
   );
   const written = await store.get(tenantId, first.reading.files[0]);
+  assert.equal(written.pending, "done");
   assert.deepEqual(
     [written.source, written.origin, written.receivedBy],
     ["reader", first.sha256, first.receivedBy],

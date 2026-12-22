@@ -101,6 +101,11 @@ function expectations(
 ) {
   const expected = table(text, expectedHeader, 250);
   const { rows } = comparison.preview();
+  // An independent list can only confirm a file that reads to its end.
+  check(
+    !rows.some((row) => row.lost),
+    "Part of this file can't be read, so it can't be checked against a list. Compare it without the expected transactions to see where.",
+  );
   check(
     rows.length === expected.length,
     "Transaction count differs from the expected list.",

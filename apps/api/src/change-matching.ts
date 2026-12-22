@@ -33,7 +33,8 @@ interface Names {
   carrier: (name: string) => string;
   account: (id: string) => string;
 }
-async function carrierNamesFor(repository: AmsRepository, tenant: string) {
+/** The agency's whole carrier directory. */
+export async function carriersOf(repository: AmsRepository, tenant: string) {
   const carriers: AmsRecord<"carriers">[] = [];
   let cursor: string | undefined;
   do {
@@ -45,7 +46,10 @@ async function carrierNamesFor(repository: AmsRepository, tenant: string) {
     carriers.push(...page.items);
     cursor = page.nextCursor ?? undefined;
   } while (cursor);
-  const index = carrierIndex(carriers);
+  return carriers;
+}
+async function carrierNamesFor(repository: AmsRepository, tenant: string) {
+  const index = carrierIndex(await carriersOf(repository, tenant));
   return (name: string) =>
     findCarrier(index, name)?.id ?? `name:${carrierKey(name)}`;
 }

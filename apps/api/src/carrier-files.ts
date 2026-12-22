@@ -1,5 +1,10 @@
+import type { AmsService } from "./service.js";
 import { parseAms } from "./service.js";
 import { previewAl3, previewInput, readTransactions } from "./al3-preview.js";
+import { carrierArrivals } from "./carrier-arrivals.js";
+import { fileDocuments, readFacts } from "./carrier-documents.js";
+import { recordChanges } from "./carrier-recording.js";
+import { changesId, type ChangeFile } from "./carrier-reconciliation.js";
 import { Al3Error } from "@openams/contracts/al3-preview";
 import { z } from "zod";
 import { deliveryCursor, type FeedGrant } from "./carrier-deliveries.js";
@@ -14,27 +19,37 @@ import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions } from "./firebase/rate-limit.js";
 import {
   al3Layout,
-  changeFiles,
-  parseChanges,
+  AmsId,
+  changeFileBytes,
+  changeLimit,
+  filedCategories,
+  isPdf,
+  readChangeFile,
   readChanges,
   type AmsActor,
   type AmsMember,
   type CarrierDelivery,
   type CarrierKeyPause,
   type AmsDownloadReviewInput,
-  type ChangeFact,
+  type ChangeFileRow,
 } from "@openams/contracts";
 import { fileHash } from "./files.js";
-import { AmsError, digest } from "./repository.js";
+import { AmsError } from "./repository.js";
 import type { AmsRouterDependencies } from "./routes.js";
 import {
   cursorFor,
-  type ArrivalReading,
-  type CarrierStore,
+  type CarrierFile,
 } from "./carrier-store.js";
 
+/** What reading, checking and recording downloads needs, with or without a request. */
+export type DownloadDependencies = Pick<
+  AmsRouterDependencies,
+  "repository" | "files" | "members" | "timeZone" | "carrierFiles" | "demo"
+>;
+export const isChangeFile = (name: string) => /\.changes\.csv$/i.test(name);
+export const isDownload = (name: string) => /\.(al3|dat|[0-9]{3})$/i.test(name);
 const manager = (role: string) => role === "admin" || role === "manager";
-export function canManageFiles(deps: AmsRouterDependencies, actor: AmsActor) {
+export function canManageFiles(deps: DownloadDependencies, actor: AmsActor) {
   return Boolean(
     deps.carrierFiles &&
     manager(actor.role) &&
@@ -78,31 +93,55 @@ export async function pausedCarrierKeys(
   );
   return states.filter(Boolean).length;
 }
-/**
- * Change files among the latest 50 receipts that no one has checked against
- * the policies yet. The same window the Policy changes page lists.
- */
+/** Change files nobody has checked against the policies yet, oldest first. */
 export async function waitingChangeFiles(
-  deps: AmsRouterDependencies,
+  deps: DownloadDependencies,
   tenant: string,
+  opened?: CarrierFile[],
 ) {
   const store = deps.carrierFiles?.store;
-  if (!store) return 0;
-  const files = (await store.list(tenant, "~"))
-    .slice(0, 50)
-    .filter((file) => /\.changes\.csv$/i.test(file.name));
+  if (!store) return [];
+  const open = (opened ?? (await store.open(tenant))).filter(
+    ({ pending }) => pending === "manager" || pending === "check",
+  );
+  // Files received before OpenAMS kept track are looked for among the latest 50.
+  const earlier = (await store.list(tenant, "~")).filter(
+    (file) => !file.pending && isChangeFile(file.name),
+  );
   const repository = deps.repository();
+  const files = [...earlier.reverse(), ...open];
   const checks = await Promise.all(
-    files.map((file) =>
-      repository.get(tenant, "carrierchanges", "changes_" + digest(file.sha256)),
+    files.map(({ sha256 }) =>
+      repository.get(tenant, "carrierchanges", changesId(sha256)),
     ),
   );
-  return checks.filter((check) => !check).length;
+  await Promise.all(
+    files.flatMap(({ sha256, pending }, index) =>
+      checks[index] && pending !== "check"
+        ? [store.mark(tenant, sha256, { pending: "done" })]
+        : [],
+    ),
+  );
+  return files.filter((_, index) => !checks[index]);
+}
+/** Received files that wait for a manager, for the home alert. */
+export async function waitingFiles(deps: DownloadDependencies, actor: AmsActor) {
+  const waiting = { carrierChangesWaiting: 0, carrierDocumentsWaiting: 0 };
+  if (!canManageFiles(deps, actor)) return waiting;
+  const open = await deps.carrierFiles!.store.open(actor.tenantId);
+  // OpenAMS checks some change files itself.
+  waiting.carrierChangesWaiting = (
+    await waitingChangeFiles(deps, actor.tenantId, open)
+  ).filter(({ pending }) => pending !== "check").length;
+  waiting.carrierDocumentsWaiting = open.filter(
+    ({ pending }) => pending === "file",
+  ).length;
+  return waiting;
 }
 const keyHash = (key: string) => fileHash(Buffer.from(key));
-const pathFor = (tenant: string, hash: string) =>
+export const pathFor = (tenant: string, hash: string) =>
   `ams-documents/${tenant}/carrier-files/${hash}`;
-const media = "application/octet-stream";
+export const media = "application/octet-stream";
 const feedId = z
   .string()
   .regex(
@@ -123,7 +162,7 @@ function directDelivery(
 ): CarrierDelivery {
   const id = parseAms(deliveryId, req.get("x-delivery-id"));
   const total = req.get("x-transaction-count");
-  const al3 = /\.(al3|dat|[0-9]{3})$/i.test(name);
+  const al3 = isDownload(name);
   if (total !== undefined && (!al3 || !/^[1-9][0-9]{0,6}$/.test(total)))
     throw new AmsError(
       400,
@@ -133,7 +172,9 @@ function directDelivery(
   let observedCount = null;
   if (al3) {
     try {
-      observedCount = readTransactions(body).length;
+      const rows = readTransactions(body);
+      // Where part of the file is lost, so is the count.
+      if (!rows.some((row) => row.lost)) observedCount = rows.length;
     } catch (error) {
       if (!(error instanceof Al3Error)) throw error;
     }
@@ -156,93 +197,8 @@ function directDelivery(
   };
 }
 
-/** Runs the ordinary change check for one stored change file. */
-export type ArrivalCheck = (actor: AmsActor, sha256: string) => Promise<void>;
-/**
- * Reads a download that has just arrived, when the agency has turned that on
- * for its layout. What reads cleanly is saved as change files and checked
- * against the policies, as the manager the upload acts for. A check saves a
- * review and routes any differences. No policy changes, and the receipt
- * stands whatever happens here.
- */
-async function readArrival(
-  deps: AmsRouterDependencies,
-  store: CarrierStore,
-  actor: AmsActor,
-  file: { sha256: string; name: string },
-  bytes: Buffer,
-  check?: ArrivalCheck,
-) {
-  const tenant = actor.tenantId,
-    by = actor.userId;
-  try {
-    if (!/\.(al3|dat|[0-9]{3})$/i.test(file.name)) return;
-    const saved = await store.layout(tenant);
-    if (!saved?.onArrival) return;
-    // A resend of a file that was already read adds nothing.
-    if ((await store.get(tenant, file.sha256))?.reading) return;
-    const at = new Date().toISOString();
-    let reading: ArrivalReading;
-    try {
-      const rows = readChanges(bytes, saved.layout, file.sha256);
-      const files: string[] = [];
-      let changes = 0;
-      for (const part of changeFiles(file.sha256, rows)) {
-        const body = Buffer.from(part.csv);
-        const sha256 = fileHash(body);
-        await deps.files.put(pathFor(tenant, sha256), body, media);
-        await store.put(tenant, {
-          sha256,
-          name: part.name,
-          bytes: body.length,
-          source: "reader",
-          origin: file.sha256,
-          receivedAt: at,
-          receivedBy: by,
-          reviewedAt: null,
-          reviewedBy: null,
-        });
-        files.push(sha256);
-        changes += part.changes;
-      }
-      // Files run in order and stop at the first that cannot be checked, as
-      // they do by hand. What is left stays listed as waiting for a manager.
-      let checked = 0;
-      if (check)
-        try {
-          for (const sha256 of files) {
-            await check(actor, sha256);
-            checked++;
-          }
-        } catch {}
-      reading = {
-        at,
-        layout: saved.layout.name,
-        changes,
-        unread: rows.length - changes,
-        files,
-        checked,
-      };
-    } catch (error) {
-      if (!(error instanceof Al3Error)) throw error;
-      reading = {
-        at,
-        layout: saved.layout.name,
-        changes: 0,
-        unread: 0,
-        files: [],
-        problem: error.message,
-      };
-    }
-    await store.annotate(tenant, file.sha256, reading);
-  } catch {
-    // The original is stored and receipted. A manager can still open it and
-    // read it by hand, so a failed reading must not fail the delivery.
-  }
-}
-
-async function verifiedOriginal(
-  deps: AmsRouterDependencies,
+export async function verifiedOriginal(
+  deps: DownloadDependencies,
   tenantId: string,
   id: unknown,
 ) {
@@ -263,7 +219,7 @@ async function verifiedOriginal(
 }
 
 export async function downloadNumber(
-  deps: AmsRouterDependencies,
+  deps: DownloadDependencies,
   actor: AmsActor,
   input: AmsDownloadReviewInput,
 ) {
@@ -278,7 +234,7 @@ export async function downloadNumber(
     actor.tenantId,
     input.sha256,
   );
-  if (!/\.(al3|dat|[0-9]{3})$/i.test(file.name))
+  if (!isDownload(file.name))
     throw new AmsError(
       422,
       "unsupported_al3",
@@ -303,83 +259,121 @@ export async function downloadNumber(
   }
 }
 
+/**
+ * The changes of one stored file, each verified against its download when it names one.
+ * Rows that can't be read are listed with the reason and don't hold up the others.
+ */
 export async function changeFile(
-  deps: AmsRouterDependencies,
+  deps: DownloadDependencies,
   actor: AmsActor,
   sha256: string,
-) {
+): Promise<ChangeFile> {
   if (!canManageFiles(deps, actor))
     throw new AmsError(
       403,
       "permission_denied",
       "A manager must review the carrier file.",
     );
+  const invalid = (message: string): never => {
+    throw new AmsError(422, "invalid_changes", message);
+  };
   const { file, bytes } = await verifiedOriginal(deps, actor.tenantId, sha256);
-  if (!/\.changes\.csv$/i.test(file.name) || bytes.length > 200_000)
-    throw new AmsError(
-      422,
-      "invalid_changes",
-      "Choose a .changes.csv file up to 200 KB.",
-    );
-  let facts: ChangeFact[];
+  if (!isChangeFile(file.name)) invalid("Choose a .changes.csv file.");
+  let rows: ChangeFileRow[] = [];
   try {
-    facts = parseChanges(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-    );
+    // An odd character spoils its own row, not the file.
+    rows = readChangeFile(new TextDecoder("utf-8").decode(bytes));
   } catch (error) {
-    throw new AmsError(
-      422,
-      "invalid_changes",
+    invalid(
       error instanceof Error ? error.message : "Check the change file format.",
     );
   }
-  const source = facts[0]?.source;
+  if (rows.length > changeLimit)
+    invalid(
+      file.reading?.files.length
+        ? `This file was split into ${file.reading.files.length} files of up to ${changeLimit} changes. Check those.`
+        : `This file has ${rows.length} changes. Upload it again and it is split into files of ${changeLimit}.`,
+    );
+  const source = rows.find((row) => row.fact)?.fact?.source;
   if (source) {
     const original = await verifiedOriginal(
       deps,
       actor.tenantId,
       source.sha256,
     );
-    if (!/\.(al3|dat|[0-9]{3})$/i.test(original.file.name))
+    if (!isDownload(original.file.name))
       throw new AmsError(
         422,
         "invalid_source",
         "Select an AL3 original for the change file.",
       );
     try {
-      const transactions = readTransactions(original.bytes);
-      for (const row of facts) {
-        const match = transactions.find(
-          (e) =>
-            e.message === row.source?.message &&
-            e.transaction === row.source?.transaction,
-        );
-        if (!match?.number || match.issue || row.number !== match.number)
-          throw new AmsError(
-            422,
-            "invalid_source",
-            "The original transaction and policy number must match each paired change.",
-          );
-      }
+      const numbers = new Map(
+        readTransactions(original.bytes).flatMap((row) =>
+          row.number && !row.issue
+            ? [[row.message + "/" + row.transaction, row.number]]
+            : [],
+        ),
+      );
+      rows = rows.map((row) =>
+        !row.fact ||
+        numbers.get(
+          row.fact.source?.message + "/" + row.fact.source?.transaction,
+        ) === row.fact.number
+          ? row
+          : {
+              line: row.line,
+              number: row.fact.number,
+              problem:
+                "The original has no transaction with this position and policy number.",
+            },
+      );
     } catch (error) {
       if (error instanceof Al3Error)
         throw new AmsError(error.status, error.code, error.message);
       throw error;
     }
   }
-  return { name: file.name, sha256, facts };
+  const read = rows.flatMap((row) => (row.fact ? [row] : []));
+  const unread = rows.flatMap((row) => (row.fact ? [] : [row]));
+  if (!read.length)
+    invalid(`Change ${unread[0].line} · ${unread[0].problem}`);
+  return {
+    name: file.name,
+    sha256,
+    facts: read.map(({ fact }) => fact),
+    lines: read.map(({ line }) => line),
+    unread,
+  };
 }
 
+/** What reading a download produced, with how many of its files are checked by now. */
+function readingNow(file: CarrierFile, open: CarrierFile[]): CarrierFile {
+  if (!file.reading?.files.length) return file;
+  const unchecked = new Set(
+    open.flatMap(({ sha256, pending }) =>
+      pending === "manager" || pending === "check" ? [sha256] : [],
+    ),
+  );
+  return {
+    ...file,
+    reading: {
+      ...file.reading,
+      checked: file.reading.files.filter((id) => !unchecked.has(id)).length,
+    },
+  };
+}
 export function mountCarrierFiles(
   router: Router,
   deps: AmsRouterDependencies,
   handle: (
     action: (req: Request, res: Response, actor: AmsActor) => Promise<void>,
   ) => RequestHandler,
-  check?: ArrivalCheck,
+  service: () => AmsService,
 ) {
   if (!deps.carrierFiles) return;
   const { store, guard, issuer } = deps.carrierFiles;
+  const arrivals = carrierArrivals(deps, service);
   const base = "/ams/carrier-files";
   const issuedBy = async (tenant: string, id: string) =>
     issuer
@@ -403,10 +397,11 @@ export function mountCarrierFiles(
         (before !== "~" && !/^[0-9T:.Z-]{24}_[0-9a-f]{64}$/.test(before))
       )
         throw new AmsError(400, "invalid_cursor", "Invalid page.");
-      const [grant, files, feeds] = await Promise.all([
+      const [grant, files, feeds, open] = await Promise.all([
         store.grant(tenantId),
         store.list(tenantId, before),
         store.direct.feeds(tenantId),
+        store.open(tenantId),
       ]);
       const pause = keyChecker(deps, tenantId);
       // A non-secret identifier lets the setup command reject another
@@ -441,8 +436,112 @@ export function mountCarrierFiles(
         connector,
         directPaused: (await Promise.all(feeds.map(pause))).filter(Boolean)
           .length,
-        files: files.slice(0, 50),
+        files: files.slice(0, 50).map((file) => readingNow(file, open)),
         next: files.length > 50 ? cursorFor(files[49]!) : null,
+      });
+    }),
+  );
+  // Everything that still needs somebody, however long ago it arrived.
+  router.get(
+    base + "/open",
+    handle(async (_req, res, { tenantId }) => {
+      const open = await store.open(tenantId);
+      res.json({
+        waiting: await waitingChangeFiles(deps, tenantId, open),
+        unread: open.filter((file) => file.unread),
+        documents: open.filter(({ pending }) => pending === "file"),
+      });
+    }),
+  );
+  // Records reviewed rows on their policies. Each is its own ordinary policy save.
+  router.post(
+    base + "/:id/record",
+    handle(async (req, res, actor) => {
+      const { version, rows } = parseAms(
+        z
+          .object({
+            version: z.string().regex(/^[a-f0-9]{64}$/),
+            rows: z
+              .array(
+                z
+                  .object({
+                    index: z.number().int().min(0).max(changeLimit - 1),
+                    note: z.string().trim().min(1).max(500),
+                  })
+                  .strict(),
+              )
+              .min(1)
+              .max(changeLimit),
+          })
+          .strict(),
+        req.body,
+      );
+      const notes = new Map(rows.map(({ index, note }) => [index, note]));
+      if (notes.size !== rows.length)
+        throw new AmsError(400, "invalid_selection", "Choose each row once.");
+      const { file } = await original(actor.tenantId, req.params.id);
+      const repository = deps.repository();
+      const checked = await repository.get(
+        actor.tenantId,
+        "carrierchanges",
+        changesId(file.sha256),
+      );
+      if (checked && rows.some(({ index }) => !checked.data.rows[index]))
+        throw new AmsError(400, "invalid_selection", "Choose rows of this file.");
+      res.json(
+        await recordChanges({
+          service: service(),
+          repository,
+          actor,
+          sha256: file.sha256,
+          version,
+          choose: (_row, index) => notes.get(index) ?? null,
+          // The screen asks for the rest.
+          deadline: Date.now() + 20_000,
+        }),
+      );
+    }),
+  );
+  // Files documents on the policies a person chose for them.
+  router.post(
+    base + "/file",
+    handle(async (req, res, actor) => {
+      const { files } = parseAms(
+        z
+          .object({
+            files: z
+              .array(
+                z
+                  .object({
+                    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+                    policyId: AmsId,
+                    category: z.enum(filedCategories),
+                  })
+                  .strict(),
+              )
+              .min(1)
+              .max(100),
+          })
+          .strict(),
+        req.body,
+      );
+      if (new Set(files.map(({ sha256 }) => sha256)).size !== files.length)
+        throw new AmsError(400, "invalid_selection", "Choose each document once.");
+      res.json(
+        await fileDocuments(deps, service(), actor, files, Date.now() + 20_000),
+      );
+    }),
+  );
+  // What a document says about where it belongs. Read when it arrives, or here.
+  router.get(
+    base + "/:id/found",
+    handle(async (req, res, { tenantId }) => {
+      const { file, bytes } = await original(tenantId, req.params.id);
+      if (!isPdf(file.name))
+        throw new AmsError(422, "not_a_document", "Choose a PDF.");
+      res.json({
+        ...file,
+        found: file.found ?? (await readFacts(store, tenantId, file, bytes)),
       });
     }),
   );
@@ -657,7 +756,7 @@ export function mountCarrierFiles(
     base + "/:id/read",
     handle(async (req, res, { tenantId }) => {
       const { file, bytes } = await original(tenantId, req.params.id);
-      if (!/\.(al3|dat|[0-9]{3})$/i.test(file.name))
+      if (!isDownload(file.name))
         throw new AmsError(
           422,
           "unsupported_al3",
@@ -674,7 +773,8 @@ export function mountCarrierFiles(
         res.json({
           name: file.name,
           layout: { name: saved.layout.name, savedAt: saved.savedAt },
-          arrival: file.reading ?? null,
+          arrival:
+            readingNow(file, await store.open(tenantId)).reading ?? null,
           rows: readChanges(bytes, saved.layout, file.sha256),
         });
       } catch (error) {
@@ -716,7 +816,7 @@ export function mountCarrierFiles(
         .attachment(
           "carrier-" +
             file.sha256.slice(0, 16) +
-            (/\.changes\.csv$/i.test(file.name)
+            (isChangeFile(file.name)
               ? ".changes.csv"
               : "." + file.name.split(".").at(-1)),
         )
@@ -730,6 +830,9 @@ export function mountCarrierFiles(
     handle(async (req, res, actor) => {
       const file = await lookup(actor.tenantId, req.params.id);
       await store.review(actor.tenantId, file.sha256, actor.userId);
+      // Somebody decided this document isn't filed to a policy.
+      if (file.pending === "file")
+        await store.mark(actor.tenantId, file.sha256, { pending: "done" });
       res.json(await lookup(actor.tenantId, file.sha256));
     }),
   );
@@ -764,7 +867,7 @@ export function mountCarrierFiles(
           "invalid_file",
           "Choose an AL3, DAT, PDF, XML, .changes.csv or numbered file with a simple filename.",
         );
-      if (/\.changes\.csv$/i.test(name) && bytes > 200_000)
+      if (isChangeFile(name) && bytes > changeFileBytes)
         throw new AmsError(
           413,
           "changes_too_large",
@@ -832,7 +935,7 @@ export function mountCarrierFiles(
             "Delivery unconfirmed.",
           );
         if (!result.replayed)
-          await readArrival(deps, store, actor, { sha256, name }, body, check);
+          await arrivals.receive(actor, { sha256, name, source: "direct" }, body);
         res
           .status(result.replayed ? 200 : 201)
           .json({
@@ -855,7 +958,7 @@ export function mountCarrierFiles(
         reviewedAt: null,
         reviewedBy: null,
       });
-      await readArrival(deps, store, actor, { sha256, name }, body, check);
+      await arrivals.receive(actor, { sha256, name, source }, body);
       res.json({ sha256, bytes });
     });
   router.post(base, raw, receive("manual"));

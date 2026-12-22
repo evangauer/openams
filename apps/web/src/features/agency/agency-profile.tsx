@@ -57,6 +57,8 @@ export function AgencyProfileForm({
   const canManage = session.writableKinds.includes("workspace");
   const change = (key: keyof typeof values, value: string | null) =>
     setValues((v) => ({ ...v, [key]: value }));
+  // The download rules have their own screen. Leaving them out keeps them as they are.
+  const { downloadRules: _rules, ...details } = values;
   const submit = () =>
     mutation.run(() => ({
       id: crypto.randomUUID(),
@@ -64,7 +66,7 @@ export function AgencyProfileForm({
       action: "workspace.configure",
       ...(setup ? { recordId: setup.id, expectedVersion: setup.version } : {}),
       data: {
-        ...values,
+        ...details,
         renewalIncreaseBps: Math.round(Number(threshold) * 100),
         renewalLeadDays: Number(lead),
         calendarAcknowledged: true,

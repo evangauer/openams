@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   parseChanges,
   pairedTermHeader,
+  recordingCommand,
   type AmsRecord,
   type ChangeResult,
 } from "@openams/contracts";
@@ -9,14 +10,16 @@ import {
   amount,
   attention,
   changeRows,
+  defaultNote,
   entryCsv,
-  issueCommand,
+  outdated,
   pairedTemplate,
   prioritize,
   directoryRate,
-  recordCommand,
+  readyCount,
+  readyGroups,
+  recordingRequests,
   recordPlan,
-  renewalDraft,
   summary,
   type Batch,
   type SourceRow,
@@ -162,8 +165,15 @@ const revised = batch(
 );
 assert.deepEqual(
   changeRows(book, [revised]).map((r) => r.state),
-  ["stale", "stale"],
+  // What was found on the policy stays found, whatever happens to the policy later.
+  ["matched", "stale"],
 );
+for (const policies of [
+  [],
+  [{ id: "term", version, archivedAt: "2026-05-01T00:00:00.000Z" } as AmsRecord<"policies">],
+])
+  // A policy that was taken off the book no longer speaks for it.
+  assert.equal(changeRows({ ...book, policies }, [revised])[0].state, "stale");
 assert.deepEqual(
   changeRows(book, [revised], true).map((r) => r.state),
   ["matched", "scheduled"],
@@ -201,12 +211,10 @@ assert.deepEqual(
 );
 // A future date is saved as scheduled, as it would be by hand.
 assert.equal(recordPlan(endorsement, "2026-01-01")!.scheduled, true);
-assert.deepEqual(recordCommand(plan, fact, "Carrier file, row 1", "c1"), {
-  id: "c1",
+assert.deepEqual(recordingCommand(plan, fact), {
   kind: "policies",
   recordId: "term",
   expectedVersion: version,
-  reason: "Carrier file, row 1",
   action: "policy.endorse",
   data: {
     effectiveDate: "2026-02-01",
@@ -217,9 +225,8 @@ assert.deepEqual(recordCommand(plan, fact, "Carrier file, row 1", "c1"), {
 const cancelling = entryFor(offered({ fact: cancel }));
 const cancelPlan = recordPlan(cancelling, "2026-06-01")!;
 assert.deepEqual([cancelPlan.from, cancelPlan.to], [100000, 100000]);
-const cancelCommand = recordCommand(cancelPlan, cancel, "Nonpayment", "c2");
+const cancelCommand = recordingCommand(cancelPlan, cancel);
 assert.equal(cancelCommand.action, "policy.cancel");
-assert.equal(cancelCommand.reason, "Nonpayment");
 assert.deepEqual(cancelCommand.data, {
   effectiveDate: "2026-02-01",
   sourceReference: "E-12",
@@ -228,7 +235,7 @@ const reinstate = { ...cancel, kind: "reinstatement" as const };
 const reinstating = entryFor(offered({ fact: reinstate }));
 const reinstatePlan = recordPlan(reinstating, "2026-06-01")!;
 assert.deepEqual([reinstatePlan.from, reinstatePlan.to], [100000, 100000]);
-const reinstateCommand = recordCommand(reinstatePlan, reinstate, "Paid", "c4");
+const reinstateCommand = recordingCommand(reinstatePlan, reinstate);
 assert.equal(reinstateCommand.action, "policy.reinstate");
 assert.deepEqual(reinstateCommand.data, {
   effectiveDate: "2026-02-01",
@@ -242,13 +249,15 @@ assert.ok(
 const renewing = entryFor(offered({ fact: renewed }));
 const renewPlan = recordPlan(renewing, "2026-06-01")!;
 assert.deepEqual([renewPlan.from, renewPlan.to], [100000, 110050]);
-const renewCommand = recordCommand(renewPlan, renewed, "Carrier file", "c3");
+const renewCommand = recordingCommand(renewPlan, renewed);
 assert.equal(renewCommand.action, "policy.renew");
 assert.deepEqual(renewCommand.data, {
   number: "0002",
   effectiveDate: "2027-01-01",
   expirationDate: "2028-01-01",
   premiumCents: 110050,
+  // The new term is saved as issued in the same step.
+  issued: { sourceReference: "E-12" },
 });
 // The directory's renewal rate replaces the expiring term's. The agency's own way of
 // writing a number stays when the carrier only spaced it differently.
@@ -259,7 +268,7 @@ const rates = {
 } as unknown as Book;
 assert.equal(directoryRate(rates, "evg ins", "renewalCommissionBps"), 1000);
 assert.equal(directoryRate(rates, "Another Fixture", "renewalCommissionBps"), null);
-const rated = recordCommand(renewPlan, { ...renewed, number: "00-02" }, "Carrier file", "c3", 1000);
+const rated = recordingCommand(renewPlan, { ...renewed, number: "00-02" }, 1000);
 assert.deepEqual([rated.data!.number, rated.data!.commissionBps], ["0002", 1000]);
 const draftTerm = {
   id: "next",
@@ -267,17 +276,6 @@ const draftTerm = {
   version: "e".repeat(64),
   data: { number: "0002", previousPolicyId: "term", status: "draft" },
 } as AmsRecord<"policies">;
-assert.equal(renewalDraft([issuedTerm, draftTerm], renewPlan), draftTerm);
-assert.equal(renewalDraft([issuedTerm], renewPlan), undefined);
-assert.deepEqual(issueCommand(draftTerm, renewed, "Carrier file", "c4"), {
-  id: "c4",
-  kind: "policies",
-  action: "policy.issue",
-  recordId: "next",
-  expectedVersion: "e".repeat(64),
-  data: { sourceReference: "E-12" },
-  reason: "Carrier file",
-});
 // No offer once the policy moved, a renewal term appeared, the row is held or
 // closed, the check did not offer it, or the view is historical.
 const moved = { ...issuedTerm, version: "f".repeat(64) };
@@ -319,6 +317,58 @@ assert.equal(
   true,
 );
 console.log("Carrier change queue, renewal entry and record-on-policy checks passed.");
+
+// A night's changes are reviewed together: what stands out first, coverage that ends
+// only when someone ticks it, and anything with a remark by itself.
+const night = (name: string, createdAt: string, ...rows: ChangeResult[]) =>
+  ({ ...batch(...rows), id: name, createdAt, data: { name, sha256, rows } }) as Batch;
+const change = (delta: number, reference: string) =>
+  offered({ fact: { ...fact, delta, reference } });
+const files = [
+  night("Read-b-10.changes.csv", "2026-06-02T00:00:00.000Z", change(500, "LATE")),
+  night(
+    "Read-a-10.changes.csv",
+    "2026-06-01T00:00:00.000Z",
+    offered({ fact: cancel }),
+    change(15_000, "STEEP"),
+    change(14_999, "SMALL"),
+    { ...offered({ fact: { ...cancel, delta: -500 } }), issues: ["Check the premium.", "Nothing recorded"] },
+    match,
+  ),
+  night("Read-a-2.changes.csv", "2026-06-01T00:00:00.000Z", offered({ fact: renewed })),
+];
+const all = changeRows(live, files);
+const ready = readyGroups(all, "2026-06-01", 1500);
+assert.deepEqual(
+  ready.map(({ kind, rows }) => [kind, rows.map(({ entry, steep }) => [entry.row.fact.reference, steep])]),
+  [
+    ["cancellation", [["E-12", false]]],
+    ["renewal", [["E-12", false]]],
+    ["endorsement", [["STEEP", true], ["LATE", false], ["SMALL", false]]],
+  ],
+);
+assert.equal(readyCount(all, "2026-06-01"), 5);
+// Sent by file, oldest first, each with where it came from.
+assert.deepEqual(
+  recordingRequests(ready.flatMap(({ rows }) => rows.map(({ entry }) => entry))).map(
+    ({ batch, rows }) => [batch.id, rows.map(({ index }) => index)],
+  ),
+  [
+    ["Read-a-2.changes.csv", [0]],
+    ["Read-a-10.changes.csv", [0, 1, 2]],
+    ["Read-b-10.changes.csv", [0]],
+  ],
+);
+assert.equal(defaultNote(all[2]), "Carrier file Read-a-10.changes.csv, row 2");
+assert.equal(
+  defaultNote(all[1]),
+  "Carrier file Read-a-10.changes.csv, row 1. The file gives no reason.",
+);
+// Once the policy moves on, the rest is checked again before it is offered.
+const later = changeRows({ ...live, policies: [{ ...issuedTerm, version: "f".repeat(64) }] }, files);
+assert.equal(readyCount(later, "2026-06-01"), 0);
+assert.deepEqual(outdated(later).map(({ id }) => id).sort(), files.map(({ id }) => id).sort());
+console.log("A night of changes is grouped, flagged and sent file by file.");
 
 // A layout reading is saved as change files of at most 50 rows, in file order,
 // and only transactions that read completely are included.
@@ -386,6 +436,10 @@ assert.equal(
   "60 changes read on arrival and waiting to be checked",
 );
 assert.equal(
+  arrivalSummary({ ...arrived, split: true, files: ["f", "g"], changes: 60, unread: 0, checked: 2 }),
+  "60 changes split into 2 files and checked against the policies",
+);
+assert.equal(
   arrivalSummary({ ...arrived, files: [], changes: 0, unread: 2 }),
   "Read on arrival · 2 transactions not read. Check them on the original",
 );
@@ -405,8 +459,8 @@ assert.doesNotMatch(
 console.log("Arrival readings are summarised without claiming a policy change.");
 
 import {
+  addCommand,
   canCreate,
-  createCommand,
 } from "../src/features/agency/carrier-change-model";
 const added = {
   ...renewed,
@@ -429,11 +483,12 @@ const unknown = entryFor(
 );
 assert.equal(canCreate(unknown), true);
 assert.equal(recordPlan(unknown, "2026-06-01"), null);
-assert.deepEqual(createCommand(added, "account-9", "c7"), {
+const creation = addCommand(added, "account-9", "c7", "Carrier file");
+assert.deepEqual(creation, {
   id: "c7",
   kind: "policies",
-  action: "create",
-  reason: "",
+  action: "policy.add",
+  reason: "Carrier file",
   data: {
     accountId: "account-9",
     number: "NB-1",
@@ -442,11 +497,12 @@ assert.deepEqual(createCommand(added, "account-9", "c7"), {
     effectiveDate: "2026-03-01",
     expirationDate: "2027-03-01",
     premiumCents: added.premium,
+    sourceReference: "E-12",
   },
 });
 assert.deepEqual(
-  createCommand(added, "account-9", "c7", { commissionBps: 1500, producerId: "p" }).data,
-  { ...createCommand(added, "account-9", "c7").data, commissionBps: 1500, producerId: "p" },
+  addCommand(added, "account-9", "c7", "", { commissionBps: 1500, producerId: "p" }).data,
+  { ...creation.data, commissionBps: 1500, producerId: "p" },
 );
 // Someone added a policy under that number since the check: recheck first.
 const appeared = entryFor(
@@ -464,7 +520,7 @@ assert.equal(canCreate(appeared), false);
 // A draft that agrees with the file is recorded as issued in one command.
 const drafted = entryFor(offered({ fact: { ...added, number: "0002" } }));
 const draftPlan = recordPlan(drafted, "2026-06-01")!;
-const draftCommand = recordCommand(draftPlan, added, "Carrier file", "c8");
+const draftCommand = recordingCommand(draftPlan, added);
 assert.equal(draftCommand.action, "policy.issue");
 assert.deepEqual(draftCommand.data, { sourceReference: added.reference });
 assert.equal(readingLabel(added), "New policy to 2027-03-01");

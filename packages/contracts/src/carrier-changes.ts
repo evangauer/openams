@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { readCsvRows } from "./csv.js";
+import { transactionLimit } from "./al3-reader.js";
+import { readCsvRows, utf8ByteLength } from "./csv.js";
 
 // The normalized columns are independent of the optional AL3 number hint.
 // An accompanying AL3 file can only corroborate its own position and number.
@@ -12,9 +13,11 @@ export const pairedHeader = changeHeader + sourceColumns;
 export const termHeader =
   changeHeader + ",expiration_date,term_premium,prior_policy_number";
 export const pairedTermHeader = termHeader + sourceColumns;
+/** Changes checked and saved together. A longer file is split when it is received. */
 export const changeLimit = 50;
+export const changeFileBytes = 200_000;
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
-const position = z.number().int().min(1).max(250);
+const position = z.number().int().min(1).max(transactionLimit);
 const currency = z.number().int().min(-100_000_000_000).max(100_000_000_000);
 const label = z
   .string()
@@ -33,6 +36,19 @@ export const changeKinds = [
 export const isTerm = (kind: string) =>
   kind === "renewal" || kind === "new_business";
 const kind = z.enum(changeKinds);
+export type ChangeKind = z.infer<typeof kind>;
+/** By type of change: "record" saves one that agrees with its policy without asking. */
+const rule = z.enum(["review", "record"]).optional();
+export const downloadRules = z
+  .object({
+    endorsement: rule,
+    cancellation: rule,
+    renewal: rule,
+    reinstatement: rule,
+    new_business: rule,
+  })
+  .strict();
+export type DownloadRules = z.infer<typeof downloadRules>;
 const premium = z.number().int().min(0).max(100_000_000_000);
 const fact = z
   .object({
@@ -101,6 +117,17 @@ export type ChangeInput = z.infer<typeof reconcileChangesInput>;
 const result = z
   .object({
     fact,
+    /** Its row in the file, when rows before it could not be read. */
+    line: z.number().int().positive().optional(),
+    /** Set when OpenAMS recorded the change from this row, for a person or by a rule. */
+    recording: z
+      .object({
+        by: z.string(),
+        at: z.iso.datetime(),
+        rule: z.literal(true).optional(),
+      })
+      .strict()
+      .optional(),
     duplicate: z.literal(true).optional(),
     matchedPolicyId: z.string().optional(),
     policyId: z.string().optional(),
@@ -130,34 +157,72 @@ const result = z
   })
   .strict();
 export type ChangeResult = z.infer<typeof result>;
+const unreadRow = z
+  .object({
+    line: z.number().int().positive(),
+    /** What the row gives as its policy number. */
+    number: z.string().max(150),
+    problem: z.string().max(300),
+  })
+  .strict();
+export type UnreadChange = z.infer<typeof unreadRow>;
 export const carrierBatch = z
   .object({
     sha256: hash,
     name: z.string().min(1).max(255),
     rows: z.array(result).min(1).max(changeLimit),
+    /** Rows left out of the check because they could not be read. */
+    unread: z.array(unreadRow).max(changeLimit).optional(),
   })
   .strict();
 export type CarrierBatch = z.infer<typeof carrierBatch>;
 
 const headers = [changeHeader, pairedHeader, termHeader, pairedTermHeader];
-export function parseChanges(text: string): ChangeFact[] {
-  const [header, ...rows] = readCsvRows(text);
-  const layout = headers.find((h) => h === header?.join(","));
+export type ChangeFileRow =
+  | { line: number; fact: ChangeFact; problem?: undefined }
+  | (UnreadChange & { fact?: undefined });
+/** No value holds a line break, so one badly quoted row can't swallow the next. */
+const linesOf = (text: string) =>
+  text
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .filter((line) => /[^,"\s]/.test(line));
+
+/** A spreadsheet may put quotes around the column names. */
+const columnsOf = (header: string) => {
+  try {
+    return readCsvRows(header)[0] ?? [];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Reads a change file row by row. A row with a problem is returned with it, and the
+ * others are read as usual. Only a file that isn't a change file is refused.
+ */
+export function readChangeFile(text: string): ChangeFileRow[] {
+  if (utf8ByteLength(text) > changeFileBytes)
+    throw new Error("Use a change file up to 200 KB.");
+  const [header = "", ...lines] = linesOf(text);
+  const layout = headers.find((h) => h === columnsOf(header).join(","));
   if (!layout)
     throw new Error(
       "Use the change file template with the exact column order.",
     );
+  if (!lines.length) throw new Error("The change file has no rows.");
   const fields = layout.split(",");
   const paired = layout.endsWith(sourceColumns);
   const terms = layout.startsWith(termHeader);
-  if (!rows.length || rows.length > changeLimit)
-    throw new Error(`Use 1 to ${changeLimit} changes per file.`);
   const seen = new Set<string>();
   let original: string | undefined;
-  return rows.map((row, index) => {
+  const read = (text: string): ChangeFact => {
     const problem = (message: string): never => {
-      throw new Error(`Change ${index + 1} · ${message}`);
+      throw new Error(message);
     };
+    if (text.includes("\uFFFD"))
+      problem("A character can't be read. Save the file as UTF-8.");
+    const [row = []] = readCsvRows(text);
     if (row.length !== fields.length) problem("Check the number of columns.");
     const [number, carrier, line, kind, effectiveDate, reference, money] = row;
     const [end = "", full = "", prior = ""] = terms ? row.slice(7, 10) : [];
@@ -190,16 +255,6 @@ export function parseChanges(text: string): ChangeFact[] {
         "Leave the expiration date, term premium and prior number blank unless the change is a renewal or new business.",
       );
     }
-    if (paired) {
-      if (original && original !== sha256)
-        problem("Use one AL3 original per file.");
-      original = sha256;
-      if (!/^[1-9]\d{0,2}$/.test(m) || !/^[1-9]\d{0,2}$/.test(t))
-        problem("Enter a message and transaction starting at one.");
-      const key = m + "/" + t;
-      if (seen.has(key)) problem("Use each original transaction only once.");
-      seen.add(key);
-    }
     const parsed = fact.safeParse({
       number,
       carrier,
@@ -221,8 +276,59 @@ export function parseChanges(text: string): ChangeFact[] {
       return problem(
         `Check ${parsed.error.issues[0]?.path.join(" ") || "the row"} against the template.`,
       );
+    if (paired) {
+      if (!/^[1-9]\d{0,4}$/.test(m) || !/^[1-9]\d{0,4}$/.test(t))
+        problem("Enter a message and transaction starting at one.");
+      if (original && original !== sha256)
+        problem("Use one AL3 original per file.");
+      const key = m + "/" + t;
+      if (seen.has(key)) problem("Use each original transaction only once.");
+      seen.add(key);
+      original = sha256;
+    }
     return parsed.data;
+  };
+  return lines.map((text, index) => {
+    const line = index + 1;
+    try {
+      return { line, fact: read(text) };
+    } catch (error) {
+      return {
+        line,
+        number: text
+          .split(",")[0]
+          .replace(/["\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufffd]/gu, "")
+          .trim()
+          .slice(0, 150),
+        problem: error instanceof Error ? error.message.slice(0, 300) : "Check this row.",
+      };
+    }
   });
+}
+/** Reads a change file of one batch in which every row must be right. */
+export function parseChanges(text: string): ChangeFact[] {
+  const rows = readChangeFile(text);
+  if (rows.length > changeLimit)
+    throw new Error(`Use 1 to ${changeLimit} changes per file.`);
+  return rows.map((row) => {
+    if (!row.fact) throw new Error(`Change ${row.line} · ${row.problem}`);
+    return row.fact;
+  });
+}
+/** A change file too long for one check, as files that each fit. Its rows stay as written. */
+export function splitChangeFile(text: string) {
+  const [header, ...lines] = linesOf(text);
+  const parts: { first: number; last: number; csv: string }[] = [];
+  if (lines.length > changeLimit)
+    for (let at = 0; at < lines.length; at += changeLimit) {
+      const part = lines.slice(at, at + changeLimit);
+      parts.push({
+        first: at + 1,
+        last: at + part.length,
+        csv: [header, ...part].join("\r\n") + "\r\n",
+      });
+    }
+  return parts;
 }
 
 const quote = (value: string) =>

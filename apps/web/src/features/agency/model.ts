@@ -22,6 +22,8 @@ export interface AgencySession {
   carrierKeysPaused?: number;
   /** Change files among the latest receipts that no one has checked yet. */
   carrierChangesWaiting?: number;
+  /** Documents from carriers that nobody has filed to a policy yet. */
+  carrierDocumentsWaiting?: number;
   /** This person can create and revoke access keys (docs/access-keys.md). */
   accessKeysEnabled?: boolean;
   mailboxReviewEnabled?: boolean;

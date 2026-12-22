@@ -1,6 +1,7 @@
 import type { RequestHandler } from "express";
 import { OAuth2Client } from "google-auth-library";
 import { FieldPath, type Firestore } from "firebase-admin/firestore";
+import type { downloadRun } from "../carrier-arrivals.js";
 import { readWaitingDocuments } from "../document-text.js";
 import { recognizeWaitingScans } from "../scan-reader.js";
 import type { AmsFiles } from "../files.js";
@@ -121,6 +122,31 @@ export async function runRemindersForAllAgencies(input: {
     },
   });
   return { agencies, processed, conflicts, incomplete };
+}
+
+/** Goes on with downloads each agency asked OpenAMS to check or record by itself. */
+export async function runDownloadsForAllAgencies(input: {
+  db: Firestore;
+  proceed: NonNullable<ReturnType<typeof downloadRun>>;
+  deadline: number;
+}) {
+  const total = { checked: 0, recorded: 0 };
+  await visitAgencies({
+    db: input.db,
+    cursor: "downloads_cursor",
+    deadline: input.deadline,
+    visit: async (tenantId) => {
+      try {
+        const { checked, recorded } = await input.proceed(tenantId, input.deadline);
+        total.checked += checked;
+        total.recorded += recorded;
+      } catch {
+        // One agency's files never hold up the others. The next run tries again.
+        console.error("One agency's downloads were interrupted.");
+      }
+    },
+  });
+  return total;
 }
 
 /**

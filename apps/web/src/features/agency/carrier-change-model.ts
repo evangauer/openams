@@ -8,9 +8,12 @@ import {
   pairedTermHeader,
   parseChanges,
   policyNumberKey,
-  samePolicyNumber,
+  readyToRecord,
+  recordingPlan,
+  recordingSource,
   type AmsRecord,
   type ChangeFact,
+  type ChangeKind,
   type ChangeResult,
 } from "@openams/contracts";
 import type { Al3Preview } from "@openams/contracts/al3-preview";
@@ -81,9 +84,11 @@ export function changeRows(book: Book, batches: Batch[], historical = false) {
             !!primary.archivedAt ||
             !term ||
             !!term.archivedAt ||
-            term.version !== row.policyVersion ||
-            renewed(row) ||
-            (!!id && schedule?.data.status !== row.recorded?.status)
+            // A change found on its policy stays found, whatever happens to it later.
+            (row.status !== "matched" &&
+              (term.version !== row.policyVersion ||
+                renewed(row) ||
+                (!!id && schedule?.data.status !== row.recorded?.status)))
           : !!row.creatable && numbers.has(policyNumberKey(row.fact.number)));
       const state =
         stale && row.status !== "held" && row.status !== "dismissed"
@@ -145,25 +150,97 @@ export const amount = (fact: ChangeFact) =>
  * not changed since.
  */
 export function recordPlan(entry: Entry, day: string) {
-  const { row, term, stale } = entry;
-  const { fact } = row;
-  if (!row.recordable || row.status !== "exception" || stale || !term)
-    return null;
-  const from = term.data.premiumCents;
-  return isTerm(fact.kind)
-    ? { kind: fact.kind, term, from, to: fact.premium ?? from, scheduled: false }
-    : fact.kind === "endorsement"
-      ? {
-          kind: fact.kind,
-          term,
-          from,
-          to: from + (fact.delta ?? 0),
-          // A future endorsement is saved as scheduled, as it is by hand.
-          scheduled: fact.effectiveDate > day,
-        }
-      : { kind: fact.kind, term, from, to: from, scheduled: false };
+  const plan = entry.stale ? null : recordingPlan(entry.row, entry.term);
+  return (
+    plan && {
+      ...plan,
+      // A future endorsement is saved as scheduled, as it is by hand.
+      scheduled:
+        plan.kind === "endorsement" && entry.row.fact.effectiveDate > day,
+    }
+  );
 }
 export type RecordPlan = NonNullable<ReturnType<typeof recordPlan>>;
+/** The note saved with a change unless the reviewer writes another. */
+export const defaultNote = ({ batch, row, index }: Entry) =>
+  recordingSource(batch.data.name, row, index) +
+  // The history of a cancelled policy says why. The file doesn't.
+  (row.fact.kind === "cancellation" ? ". The file gives no reason." : "");
+
+export const kindOrder: ChangeKind[] = [
+  "cancellation",
+  "reinstatement",
+  "renewal",
+  "new_business",
+  "endorsement",
+];
+export const kindNames: Record<ChangeKind, string> = {
+  cancellation: "Cancellations",
+  reinstatement: "Reinstatements",
+  renewal: "Renewals",
+  new_business: "New business",
+  endorsement: "Endorsements",
+};
+export type Ready = { entry: Entry; plan: RecordPlan; steep: boolean };
+/**
+ * Changes that only wait to be recorded, by type. One with a remark, such as a
+ * return premium its record has no place for, is left out and reviewed by itself.
+ * Large premium increases come first in their type.
+ */
+export function readyGroups(entries: Entry[], day: string, thresholdBps: number) {
+  const groups = new Map<ChangeKind, Ready[]>();
+  for (const entry of entries) {
+    if (!readyToRecord(entry.row)) continue;
+    const plan = recordPlan(entry, day);
+    if (!plan) continue;
+    const steep =
+      plan.to > plan.from &&
+      (plan.to - plan.from) * 10_000 >= plan.from * thresholdBps;
+    groups.set(plan.kind, [...(groups.get(plan.kind) ?? []), { entry, plan, steep }]);
+  }
+  return kindOrder.flatMap((kind) => {
+    const rows = groups.get(kind);
+    return rows
+      ? [
+          {
+            kind,
+            rows: rows.sort(
+              (a, b) =>
+                Number(b.steep) - Number(a.steep) ||
+                (b.steep ? b.plan.to - b.plan.from - (a.plan.to - a.plan.from) : 0) ||
+                a.entry.row.fact.number.localeCompare(b.entry.row.fact.number),
+            ),
+          },
+        ]
+      : [];
+  });
+}
+/** How many changes only wait to be recorded. */
+export const readyCount = (entries: Entry[], day: string) =>
+  readyGroups(entries, day, Infinity).reduce((sum, { rows }) => sum + rows.length, 0);
+/** The chosen rows by file, oldest file first, as they are sent. */
+export function recordingRequests(chosen: Entry[]) {
+  const files = new Map<string, { batch: Batch; rows: { index: number; note: string }[] }>();
+  for (const entry of chosen) {
+    const file = files.get(entry.batch.id) ?? { batch: entry.batch, rows: [] };
+    file.rows.push({ index: entry.index, note: defaultNote(entry) });
+    files.set(entry.batch.id, file);
+  }
+  return [...files.values()].sort(
+    (a, b) =>
+      a.batch.createdAt.localeCompare(b.batch.createdAt) ||
+      a.batch.data.name.localeCompare(b.batch.data.name, "en", { numeric: true }),
+  );
+}
+/** Files with a change whose policy moved on since the check. Oldest first. */
+export const outdated = (entries: Entry[]) =>
+  [
+    ...new Map(
+      entries
+        .filter((entry) => entry.state === "stale")
+        .map(({ batch }) => [batch.id, batch]),
+    ).values(),
+  ].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
 /** The agency's own commission rate with a carrier, or null when none is set. */
 export function directoryRate(
@@ -177,94 +254,25 @@ export function directoryRate(
   );
   return entry?.data[kind] ?? null;
 }
-/** A number the carrier only wrote differently stays as the agency has it. */
-export const renewalNumber = (plan: RecordPlan, fact: ChangeFact) =>
-  samePolicyNumber(plan.term.data.number, fact.number)
-    ? plan.term.data.number
-    : fact.number;
-
-/** The ordinary policy command a person would otherwise enter by hand. */
-export function recordCommand(
-  plan: RecordPlan,
-  fact: ChangeFact,
-  note: string,
-  id: string,
-  /** For a renewal: the agency's renewal rate, when its directory has one. */
-  commissionBps: number | null = null,
-): AmsCommand {
-  const { term } = plan;
-  const base = {
-    id,
-    kind: "policies" as const,
-    recordId: term.id,
-    expectedVersion: term.version,
-    reason: note,
-  };
-  if (fact.kind === "renewal")
-    return {
-      ...base,
-      action: "policy.renew",
-      data: {
-        number: renewalNumber(plan, fact),
-        effectiveDate: fact.effectiveDate,
-        expirationDate: fact.expirationDate,
-        premiumCents: fact.premium,
-        ...(commissionBps !== null && { commissionBps }),
-      },
-    };
-  // The draft already holds the term. Recording issuance is the whole change.
-  if (fact.kind === "new_business")
-    return {
-      ...base,
-      action: "policy.issue",
-      data: { sourceReference: fact.reference },
-    };
-  if (fact.kind === "reinstatement")
-    return {
-      ...base,
-      action: "policy.reinstate",
-      data: {
-        effectiveDate: fact.effectiveDate,
-        sourceReference: fact.reference,
-      },
-    };
-  if (fact.kind === "cancellation")
-    return {
-      ...base,
-      action: "policy.cancel",
-      data: {
-        effectiveDate: fact.effectiveDate,
-        sourceReference: fact.reference,
-      },
-    };
-  return {
-    ...base,
-    action: "policy.endorse",
-    data: {
-      effectiveDate: fact.effectiveDate,
-      sourceReference: fact.reference,
-      premiumDeltaCents: fact.delta,
-    },
-  };
-}
 /**
  * True when the check found no policy under a new-business number and none has
  * appeared since, so a reviewer may add it to an account they choose.
  */
 export const canCreate = (entry: Entry) =>
   !!entry.row.creatable && entry.row.status === "exception" && !entry.stale;
-/** The draft a person would otherwise type from the declarations page. */
-export function createCommand(
+/** The policy a person would otherwise type from the declarations page. */
+export function addCommand(
   fact: ChangeFact,
   accountId: string,
   id: string,
+  note: string,
   /** What the file doesn't carry, as the reviewer entered it. */
   terms: { commissionBps?: number; producerId?: string | null } = {},
 ): AmsCommand {
   return {
     id,
     kind: "policies",
-    action: "create",
+    action: "policy.add",
     data: {
       accountId,
       number: fact.number,
@@ -273,32 +281,9 @@ export function createCommand(
       effectiveDate: fact.effectiveDate,
       expirationDate: fact.expirationDate,
       premiumCents: fact.premium,
+      sourceReference: fact.reference,
       ...terms,
     },
-    reason: "",
-  };
-}
-/** The renewal term saved by {@link recordCommand}, to be recorded as issued. */
-export const renewalDraft = (records: AmsRecord[], plan: RecordPlan) =>
-  records.find(
-    (r): r is AmsRecord<"policies"> =>
-      r.kind === "policies" &&
-      r.id !== plan.term.id &&
-      (r as AmsRecord<"policies">).data.previousPolicyId === plan.term.id,
-  );
-export function issueCommand(
-  draft: AmsRecord<"policies">,
-  fact: ChangeFact,
-  note: string,
-  id: string,
-): AmsCommand {
-  return {
-    id,
-    kind: "policies",
-    action: "policy.issue",
-    recordId: draft.id,
-    expectedVersion: draft.version,
-    data: { sourceReference: fact.reference },
     reason: note,
   };
 }
@@ -372,8 +357,10 @@ export type Arrival = {
   changes: number;
   unread: number;
   files: string[];
-  /** How many of those files were checked against the policies on arrival. */
+  /** How many of those files are checked against the policies by now. */
   checked?: number;
+  /** A change file too long for one check, saved as shorter ones. */
+  split?: boolean;
   problem?: string;
 };
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
@@ -385,9 +372,14 @@ export function arrivalSummary(reading: Arrival) {
   const unread = reading.unread
     ? `${count(reading.unread, "transaction")} not read. Check ${reading.unread === 1 ? "it" : "them"} on the original`
     : "";
-  // Checked means compared with the policies. Recording stays a person's step.
+  // Checked means compared with the policies, not recorded on them.
   const checked =
     !!reading.files.length && reading.checked === reading.files.length;
+  if (reading.split)
+    return (
+      `${count(reading.changes, "change")} split into ${count(reading.files.length, "file")} and ` +
+      (checked ? "checked against the policies" : "waiting to be checked")
+    );
   return reading.changes
     ? `${count(reading.changes, "change")} read on arrival and ` +
         (checked ? "checked against the policies" : "waiting to be checked") +

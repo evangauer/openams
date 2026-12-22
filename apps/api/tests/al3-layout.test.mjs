@@ -417,7 +417,8 @@ test("with reading on arrival turned on, an uploaded download is saved as a chan
   assert.deepEqual(reading.body.arrival, download.reading);
 
   // The file was checked on arrival under the uploading manager, so nothing
-  // is left waiting and each difference has a case with a due date.
+  // is left waiting. The change with something in doubt has a case with a due date,
+  // and the two that agree with their policy only wait to be recorded.
   const waiting = async (headers = manager) =>
     (await call("session", "GET", undefined, headers)).body.carrierChangesWaiting;
   assert.equal(await waiting(), 0);
@@ -430,7 +431,7 @@ test("with reading on arrival turned on, an uploaded download is saved as a chan
     .items;
   assert.deepEqual(
     cases.map((c) => [c.data.sourceId, c.data.status]),
-    Array(3).fill([batch.id, "open"]),
+    [[batch.id, "open"]],
   );
 
   // A resend adds nothing and keeps the first reading.

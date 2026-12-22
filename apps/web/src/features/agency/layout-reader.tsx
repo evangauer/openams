@@ -10,6 +10,7 @@ import {
   type Arrival,
 } from "./carrier-change-model";
 import { dateLabel, money, request } from "./model";
+import { useRowWindow } from "./row-window";
 
 type Saved = {
   layout: Al3Layout;
@@ -125,6 +126,11 @@ export function LayoutReader({
       : null;
   const files = reading ? readingFiles(hash, reading.rows) : [];
   const total = files.reduce((sum, file) => sum + file.changes, 0);
+  const missed = reading?.rows.filter((row) => !row.fact) ?? [];
+  const [onlyMissed, showMissed] = useState(false);
+  const { shown, more } = useRowWindow(
+    onlyMissed && missed.length ? missed : (reading?.rows ?? []),
+  );
   const save = () =>
     act(async () => {
       let first = "";
@@ -216,9 +222,10 @@ export function LayoutReader({
             <small>
               New AL3, DAT and numbered files are read with this layout and
               checked against the policies. Differences go to their owners
-              under Download exceptions. A manager still reviews and records
-              each change. No policy changes on arrival, and nothing is
-              acknowledged to the sender.
+              under Download exceptions. A manager reviews and records the
+              changes, unless your agency turned on Automatic recording for
+              their type on the Policy changes page. Nothing is acknowledged to
+              the sender.
             </small>
           </span>
         </label>
@@ -234,7 +241,17 @@ export function LayoutReader({
             completely. Check them against the original before saving. Saving
             adds a change file to the inbox for review. It changes no policy.
           </p>
-          {reading.rows.map((row) => (
+          {!!missed.length && missed.length < reading.rows.length && (
+            <label className="dr-check">
+              <input
+                type="checkbox"
+                checked={onlyMissed}
+                onChange={(e) => showMissed(e.target.checked)}
+              />
+              Show only the {missed.length} not read
+            </label>
+          )}
+          {shown.map((row) => (
             <div
               className="cc-preview"
               key={row.message + "/" + row.transaction}
@@ -273,6 +290,7 @@ export function LayoutReader({
               )}
             </div>
           ))}
+          {more}
           {arrival && (
             <div>
               <p>{arrivalSummary(arrival)}.</p>

@@ -53,23 +53,69 @@ test("unsupported fields and duplicate policy groups require manual review", () 
   }
 });
 
-test("bad lengths, nesting, binary payloads and oversized batches fail as a whole", () => {
+test("a file with nothing in it to rely on is refused", () => {
   for (const input of [
     "",
     head,
     head + end,
     tx + end,
     head + tx + head + end,
-    head + tx + end + "x",
     head + tx + "5BPI000" + end,
     head + tx + "5BPI285" + end,
-    head + policy("TEST") + tx + end,
-    head + tx + "5RMK010  \0" + end,
-    head + tx.repeat(251) + end,
+    "Not a download at all. 1MHG and 2TRG are only words here.",
   ])
     assert.throws(() => readTransactions(bytes(input)), {
       code: "unsupported_al3",
     });
+  assert.throws(() => readTransactions(bytes(head + tx.repeat(10_001) + end)), {
+    code: "too_many_transactions",
+  });
+});
+
+const seen = (input) =>
+  readTransactions(Buffer.isBuffer(input) ? input : bytes(input)).map((row) => [
+    row.message, row.transaction, row.number, Boolean(row.lost),
+  ]);
+test("damage stays in the transaction it is in, and the others are read", () => {
+  const whole = (number) => tx + policy(number);
+  // A wrong length: reading goes on at the next transaction that counts out exactly.
+  assert.deepEqual(
+    seen(head + whole("ONE") + tx + policy("TWO") + "5RMK099 too short" + whole("THREE") + end),
+    [[1, 1, "ONE", false], [1, 2, "TWO", true], [1, 3, "THREE", false]],
+  );
+  // The names alone are not enough to start again, because free text can hold them.
+  assert.deepEqual(
+    seen(head + whole("ONE") + "5RMK999   2TRG212   1MHG176   nothing follows" + head + whole("TWO") + end),
+    [[1, 1, "ONE", true], [2, 1, "TWO", false]],
+  );
+  // Cut short, or followed by something that isn't a download.
+  assert.deepEqual(seen(bytes(head, whole("ONE"), whole("TWO")).subarray(0, -9)), [
+    [1, 1, "ONE", false], [1, 2, null, true],
+  ]);
+  assert.deepEqual(seen(head + whole("ONE") + end + "End of transmission"), [
+    [1, 1, "ONE", false], [2, 1, null, true],
+  ]);
+  // Lines before the first message, as some mailbox programs add.
+  assert.deepEqual(seen("Received 02:14\r\n" + head + whole("ONE") + end), [
+    [1, 1, null, true], [2, 1, "ONE", false],
+  ]);
+  // An odd character with the right length harms nothing it isn't in.
+  const accent = Buffer.concat([
+    bytes(head, tx, "5RMK012  "), Buffer.from([0xe9, 0]), bytes(" ", policy("ONE"), whole("TWO").replace("TWO", "T@O"), end),
+  ]);
+  assert.deepEqual(seen(accent).map((row) => row[2]), ["ONE", null]);
+  const inside = policy("ONE").replace("??", "\u00e9?");
+  const [row] = readTransactions(Buffer.from(head + tx + inside + end, "latin1"));
+  assert.deepEqual([row.number, row.lost], [null, undefined]);
+  assert.match(row.issue, /character that can't be read/);
+});
+test("a night far larger than one screen is read once, and hostile input stays quick", () => {
+  const many = readTransactions(bytes(head + (tx + policy("BOOK-1")).repeat(5_000) + end));
+  assert.equal(many.length, 5_000);
+  const started = performance.now();
+  // Every start leads into the same long path that never ends a message.
+  assert.throws(() => readTransactions(bytes(head + "x" + "2TRG010   ".repeat(400_000))), { code: "unsupported_al3" });
+  assert.ok(performance.now() - started < 15_000);
 });
 
 test("comparison reads one agency's terms by number and handles ambiguity and missing numbers", async () => {

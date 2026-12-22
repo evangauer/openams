@@ -12,7 +12,7 @@ import {
 } from "../../dist/carrier-store.js";
 import {
   backend,
-  firebaseServices,
+  isolatedFirestore,
   openRepository,
   openFiles,
 } from "./backend.mjs";
@@ -28,28 +28,25 @@ async function setup(t, { carrierInbox = false, staff = [] } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "ams-packets-"));
   const repository = openRepository(join(dir, "agency.sqlite"));
   const files = openFiles(join(dir, "files"));
+  const carrierStore = !carrierInbox
+    ? undefined
+    : backend === "sqlite"
+      ? new SqliteCarrierStore(repository)
+      : new FirestoreCarrierStore(isolatedFirestore(dir));
   const app = express();
   app.use(express.json({ limit: "300kb" }));
   app.use(
     createAmsRouter({
       authenticate: (_req, _res, next) => next(),
-      actor: (req) => ({
-        tenantId: req.header("tenant") || "fixture",
-        role: req.header("role") || "member",
-        name: "Fixture Producer",
-        userId: req.header("fixture-user") || "member-1",
-      }),
+      actor: (req) =>
+        req.res.locals.amsActor ?? {
+          tenantId: req.header("tenant") || "fixture",
+          role: req.header("role") || "member",
+          name: "Fixture Producer",
+          userId: req.header("fixture-user") || "member-1",
+        },
       enabled: async () => true,
-      carrierFiles: carrierInbox
-        ? {
-            store:
-              backend === "sqlite"
-                ? new SqliteCarrierStore(repository)
-                : new FirestoreCarrierStore(
-                    (await firebaseServices()).firestore,
-                  ),
-          }
-        : undefined,
+      carrierFiles: carrierStore && { store: carrierStore },
       repository: () => repository,
       files,
       members: async () => [
@@ -186,6 +183,7 @@ async function setup(t, { carrierInbox = false, staff = [] } = {}) {
   return {
     url,
     files,
+    carrierStore,
     account,
     repository,
     doc,

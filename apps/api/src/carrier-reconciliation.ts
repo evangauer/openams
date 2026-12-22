@@ -5,6 +5,7 @@ import {
   type ChangeInput,
   type ChangeResult,
   type ChangeFact,
+  type UnreadChange,
 } from "@openams/contracts";
 import { eventKey, matchChanges } from "./change-matching.js";
 import {
@@ -14,12 +15,23 @@ import {
   type AmsTransaction,
 } from "./repository.js";
 
-export type ChangeFile = { sha256: string; name: string; facts: ChangeFact[] };
+export type ChangeFile = {
+  sha256: string;
+  name: string;
+  facts: ChangeFact[];
+  /** The row each fact is on, where some rows could not be read. */
+  lines?: number[];
+  unread?: UnreadChange[];
+};
+/** Rows whose change has just been recorded on its policy. */
+export type RecordedRows = { indexes: ReadonlySet<number>; rule: boolean };
+export const changesId = (sha256: string) => "changes_" + digest(sha256);
 export async function prepareChanges(
   repository: AmsRepository,
   actor: AmsActor,
   input: ChangeInput,
   file: ChangeFile,
+  recorded?: RecordedRows,
 ) {
   if (file.sha256 !== input.sha256)
     throw new AmsError(
@@ -32,7 +44,10 @@ export async function prepareChanges(
     actor.tenantId,
     file.facts,
   );
-  return { input, sequence, results, name: file.name };
+  file.lines?.forEach((line, index) => {
+    if (line !== index + 1) results[index].line = line;
+  });
+  return { input, sequence, results, file, recorded };
 }
 function invalid(message: string): never {
   throw new AmsError(422, "change_decision", message);
@@ -75,9 +90,10 @@ export async function reconcileChanges(
 ): Promise<CarrierBatch> {
   const {
     input: { sha256, decision },
-    name,
+    file: { name, unread },
     sequence,
     results,
+    recorded,
   } = prepared;
   if ((await tx.nextSequence()) !== sequence + 1)
     throw new AmsError(
@@ -99,6 +115,22 @@ export async function reconcileChanges(
   const rows = structuredClone(results);
   for (const [index, row] of rows.entries()) {
     const old = prior?.data.rows[index];
+    if (recorded?.indexes.has(index))
+      row.recording = { by, at, ...(recorded.rule && { rule: true as const }) };
+    else if (old?.recording) row.recording = old.recording;
+    // What was recorded from this row stays recorded, whatever happens to the policy
+    // later. A cancelled policy that is reinstated is no new question about this file.
+    if (
+      old?.recording &&
+      old.status === "matched" &&
+      row.status === "exception" &&
+      row.recorded &&
+      row.policyId === old.policyId
+    ) {
+      row.status = "matched";
+      row.issues = [];
+      row.recorded = old.recorded;
+    }
     if (old?.matchedPolicyId) row.matchedPolicyId = old.matchedPolicyId;
     // A policy voided as entered in error no longer speaks for this change.
     if (
@@ -165,5 +197,5 @@ export async function reconcileChanges(
         "Reconcile the difference against an exact recorded event before releasing this hold.",
       );
   }
-  return { sha256, name, rows };
+  return { sha256, name, rows, ...(unread?.length && { unread }) };
 }

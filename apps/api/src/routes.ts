@@ -3,7 +3,8 @@ import { documentCopy } from "./document-copy.js";
 import { randomUUID } from "node:crypto";
 import { mountSubmissionRoutes } from "./submission-routes.js";
 import { mountApplicationTemplates } from "./application-templates.js";
-import { mountCarrierFiles, canManageFiles, downloadNumber, changeFile, pausedCarrierKeys, waitingChangeFiles } from "./carrier-files.js";
+import { downloadRun } from "./carrier-arrivals.js";
+import { mountCarrierFiles, canManageFiles, downloadNumber, changeFile, pausedCarrierKeys, waitingFiles } from "./carrier-files.js";
 import { myCarrierWork } from "./carrier-work.js";
 import type { CarrierStore } from "./carrier-store.js";
 import type { AccessKeyStore } from "./access-key-store.js";
@@ -184,14 +185,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
     });
   // A download read on arrival is checked with the ordinary command, as the
   // manager the upload acts for.
-  mountCarrierFiles(router, deps, handle, async (actor, sha256) => {
-    await service().execute(actor, {
-      id: randomUUID(),
-      kind: "carrierchanges",
-      action: "carrier.reconcile",
-      data: { sha256 },
-    });
-  });
+  mountCarrierFiles(router, deps, handle, service);
   mountAccessKeys(router, deps, handle);
   if (deps.mailboxes) {
     const outgoing = new OutgoingMail({
@@ -250,8 +244,20 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         }
         const { processed, conflicts, more } =
           await service().processDueReminders(tenantId);
+        const downloads = await downloadRun(deps)?.(
+          tenantId,
+          Date.now() + 30_000,
+        );
         response.setHeader("Cache-Control", "no-store");
-        response.json({ processed, conflicts, more });
+        response.json({
+          processed,
+          conflicts,
+          more: more || Boolean(downloads?.more),
+          ...(downloads && {
+            downloadsChecked: downloads.checked,
+            changesRecorded: downloads.recorded,
+          }),
+        });
       } catch (error) {
         next(error);
       }
@@ -297,9 +303,8 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         carrierKeysPaused: canManageFiles(deps, actor)
           ? await pausedCarrierKeys(deps, actor.tenantId)
           : 0,
-        carrierChangesWaiting: canManageFiles(deps, actor)
-          ? await waitingChangeFiles(deps, actor.tenantId)
-          : 0,
+        // Only those that wait for a person. OpenAMS checks the others itself.
+        ...(await waitingFiles(deps, actor)),
         accessKeysEnabled: canManageKeys(deps, actor),
         mailboxReviewEnabled: Boolean(deps.mailboxes),
         outgoingMailEnabled:

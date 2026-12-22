@@ -20,8 +20,10 @@ import {
   reviewDownload,
 } from "./download-reconciliation.js";
 import {
+  changesId,
   prepareChanges,
   reconcileChanges,
+  type RecordedRows,
   type ChangeFile,
 } from "./carrier-reconciliation.js";
 import { assignCarrierWork, respondCarrierWork, syncCarrierWork } from "./carrier-work.js";
@@ -483,6 +485,26 @@ export class AmsService {
       );
     return this.run(actor, command, false, false, false, true);
   }
+  /** Only the recorder (carrier-recording.ts) says which rows it has just recorded. */
+  async recheckRecorded(
+    actor: AmsActor,
+    command: AmsCommand,
+    recorded: RecordedRows,
+  ) {
+    if (command.action !== "carrier.reconcile")
+      throw new AmsError(400, "invalid_recording", "Invalid recheck.");
+    return this.run(
+      actor,
+      command,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      recorded,
+    );
+  }
   private async run(
     actor: AmsActor,
     input: unknown,
@@ -492,6 +514,7 @@ export class AmsService {
     verifiedCorrespondence = false,
     verifiedCertificate = false,
     verifiedForm = false,
+    recorded?: RecordedRows,
   ): Promise<AmsCommandResult> {
     const command = parseAms(AmsCommandSchema, input);
     let changes: Awaited<ReturnType<typeof prepareChanges>> | undefined;
@@ -514,6 +537,7 @@ export class AmsService {
         actor,
         input,
         await this.deps.changeFile(actor, input.sha256),
+        recorded,
       );
     } else if (
       !amsCanWrite(
@@ -1495,7 +1519,7 @@ export class AmsService {
           : respondCarrierWork(work, record, parseAms(carrierResponse, command.data), now);
         await save("carrierwork", data, record);
       } else if (changes) {
-        const id = "changes_" + digest(changes.input.sha256);
+        const id = changesId(changes.input.sha256);
         const prior = await tx.get("carrierchanges", id);
         if (prior?.id !== command.recordId || prior?.version !== command.expectedVersion)
           throw new AmsError(409, "stale_record", "Refresh the change review before saving.");
@@ -1537,9 +1561,14 @@ export class AmsService {
             "invalid_owner",
             "Choose an active teammate with task access as the default owner.",
           );
-        await save("workspace", profile, workspace ?? undefined, {
-          id: "agency",
-        });
+        // A screen that doesn't show the download rules leaves them as they are.
+        const downloadRules = profile.downloadRules ?? workspace?.data.downloadRules;
+        await save(
+          "workspace",
+          { ...profile, ...(downloadRules && { downloadRules }) },
+          workspace ?? undefined,
+          { id: "agency" },
+        );
       } else if (
         command.action === "correspondence.file" &&
         original?.kind === "accounts"
@@ -2593,11 +2622,13 @@ export class AmsService {
               "Select the active or expired term being renewed.",
             );
           const contents = await currentContents(tx, policy.data);
+          // The carrier may already have issued the next term.
+          const { issued: evidence, ...terms } = command.data;
           const next = parseAms(AMS_DATA_SCHEMAS.policies, {
             ...contents,
             // What the carrier charged for each coverage belongs to the old term.
             coverages: unpricedCoverages(contents.coverages),
-            ...command.data,
+            ...terms,
             accountId: policy.data.accountId,
             previousPolicyId: policy.id,
             nonrenewal: null,
@@ -2614,7 +2645,20 @@ export class AmsService {
               "overlapping_terms",
               "The next term cannot start before the current term expires.",
             );
-          await save("policies", next);
+          if (evidence === undefined) await save("policies", next);
+          else {
+            const { sourceReference } = parseAms(
+              z.object({ sourceReference: text }).strict(),
+              evidence,
+            );
+            await issued(
+              await save("policies", {
+                ...next,
+                status: "active",
+                sourceReference,
+              }),
+            );
+          }
         }
       } else if (
         command.action.startsWith("policyChange.") &&

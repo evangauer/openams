@@ -104,18 +104,20 @@ applied endorsement history. An agency audit sequence check rejects competing
 writes during the scan. The transaction reserves exact events and any paired
 AL3 positions, then saves a manager-only `carrierchanges` revision. The
 ordinary audit entry excludes the file digest, change details and review notes.
-Upload keys cannot run a reconciliation, apart from the arrival check
-described below. The source, policy and file-level
+Upload keys cannot run a reconciliation, apart from the arrival check and
+the agency's download rules described below. The source, policy and file-level
 review status are independent of the reconciliation.
 
 A reconciliation never writes a policy. When a row's policy is found and
 nothing is recorded for the change, the server marks the row `recordable`.
-The web app then lets a manager send the ordinary `policy.endorse`,
-`policy.cancel`, `policy.reinstate` or `policy.renew` and `policy.issue`
-commands with the row's
-values, followed by another `carrier.reconcile` that links the row to the
-recorded event. Those commands keep their own validation, audit entries and
-expected commission. A client of the API can do the same.
+`POST /ams/carrier-files/{sha256}/record` with `{ version, rows: [{ index, note }] }`
+records chosen rows of one checked file. The server runs one ordinary `policy.endorse`,
+`policy.cancel`, `policy.reinstate`, `policy.renew` or `policy.issue` command per row with
+the row's values, then one `carrier.reconcile` that links the rows to the recorded events.
+Those commands keep their own validation, audit entries and expected commission, and
+one that is refused doesn't stop the others. Command IDs are derived from the file, row and
+values, so a repeated request finds what was saved. The answer lists what was recorded and
+what was not, and `more` when time ran out.
 
 A [download layout](carrier-files.md#read-changes-from-a-download) is agency
 data, stored with the carrier inbox and readable only by managers and
@@ -132,16 +134,31 @@ download after its receipt is stored, or after a direct delivery is
 confirmed. It writes the same change files with source `reader` and the
 download's digest as `origin`, then runs the ordinary `carrier.reconcile`
 command for each as the manager the upload acts for, and records the counts
-once on the download's receipt. A failed reading or check never fails the
+on the download's receipt. What is still to be checked is marked on each receipt before the
+work starts, so the scheduled run goes on with whatever a restart or a full night cut off. A failed reading or check never fails the
 receipt. An upload key still cannot run a reconciliation of its own: only a
 file the server wrote from a manager-approved layout is checked, and only
 while the setting is on. Neither step writes a policy. Replacing or removing
 the layout clears the setting.
 
+`downloadRules` in the workspace profile lists the change types a manager lets the server
+record by itself. After an arrival check, the server records the rows those types allow
+through the same path as the endpoint above, under the actor `ams_downloads`, and only rows
+with nothing in doubt. A changed profile that leaves `downloadRules` out keeps them.
+
+A PDF is marked for filing when it arrives. The server reads its text in the same limited
+worker that reads account documents and keeps possible policy numbers, dates and a category
+on the receipt, never the text. The web app matches them with the policies it has loaded.
+`POST /ams/carrier-files/file` with `{ files: [{ sha256, policyId, category }] }` files up to
+100 documents a person chose. Each is one ordinary document `create` command that points to
+the stored original, with an ID derived from the file and the policy, so repeating it files
+nothing twice. `GET /ams/carrier-files/{sha256}/found` reads one document that has not been
+read.
+
 New business in a change file is matched by number only. The server never
 creates a policy from a file. When no policy has the number, it marks the row
 `creatable`, and the web app lets a manager choose an account and send the
-ordinary `policies` create and `policy.issue` commands.
+ordinary `policy.add` command.
 
 [Download exceptions](carrier-files.md#manage-download-exceptions) use a
 restricted `carrierwork` record keyed by source kind, review ID and row.

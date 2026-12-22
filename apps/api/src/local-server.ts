@@ -1,3 +1,4 @@
+import { downloadRun } from "./carrier-arrivals.js";
 import { SqliteCarrierStore } from "./carrier-store.js";
 import { SqliteAccessKeyStore } from "./access-key-store.js";
 import express from "express";
@@ -198,10 +199,13 @@ const mailboxOptions = sandboxes
       ...mailboxRuntime(),
       scheduled: !hostedPreview && process.env.AMS_MAILBOX_AUTO_SYNC === "1",
     };
+const carrierFiles = hostedPreview
+  ? undefined
+  : { store: new SqliteCarrierStore(repository) };
 app.use(
   createAmsRouter({
     portal,
-    ...(!hostedPreview ? { carrierFiles: { store: new SqliteCarrierStore(repository) } } : {}),
+    carrierFiles,
     // No access keys where anyone can walk in: the preview and the public demo.
     ...(!hostedPreview ? { accessKeys: { store: new SqliteAccessKeyStore(repository) } } : {}),
     authenticate: (request, response, next) => {
@@ -366,8 +370,29 @@ const runReminders = () => {
 };
 const reminderTimer = setInterval(runReminders, 10_000);
 reminderTimer.unref();
-// The text inside filed PDFs is read for search, one file at a time.
 let stopping = false;
+// Downloads the agency asked OpenAMS to check or record by itself.
+const proceed = downloadRun({
+  repository: () => repository,
+  files,
+  members: async () => members,
+  timeZone: async () => process.env.AMS_LOCAL_TIME_ZONE || "America/Chicago",
+  carrierFiles,
+});
+let downloading: Promise<unknown> | null = null;
+const runDownloads = () => {
+  if (downloading || stopping || !proceed) return;
+  downloading = proceed("local_agency", Date.now() + 30_000)
+    .catch(() =>
+      console.error("Carrier downloads were interrupted; they will be retried."),
+    )
+    .finally(() => {
+      downloading = null;
+    });
+};
+const downloadTimer = setInterval(runDownloads, 10_000);
+downloadTimer.unref();
+// The text inside filed PDFs is read for search, one file at a time.
 let documentRun: Promise<unknown> | null = null;
 let scanRun: Promise<unknown> | null = null;
 const readDocuments = () => {
@@ -438,8 +463,10 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.on(signal, () => {
     stopping = true;
     clearInterval(reminderTimer);
+    clearInterval(downloadTimer);
     server.close(async () => {
       await reminderRun;
+      await downloading;
       await documentRun;
       await scanRun;
       repository.close();

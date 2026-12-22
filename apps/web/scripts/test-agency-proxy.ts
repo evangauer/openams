@@ -51,6 +51,8 @@ for (const expected of [
   "POST carrier-files/layout/arrival",
   "POST carrier-files/layout/remove",
   `GET carrier-files/${"a".repeat(64)}/read`,
+  "GET carrier-files/open",
+  `POST carrier-files/${"a".repeat(64)}/record`,
 ])
   assert.ok(
     routes.some((r) => r.method + " " + r.path === expected),
@@ -109,6 +111,8 @@ for (const [method, path] of [
   ["GET", "carrier-files/layout/remove"],
   ["GET", "carrier-files/direct/replace"],
   ["POST", `carrier-files/${"a".repeat(64)}/read`],
+  ["GET", `carrier-files/${"a".repeat(64)}/record`],
+  ["POST", "carrier-files/open"],
   ["POST", `carrier-files/${"a".repeat(64)}/content`],
   ["GET", "carrier-files/layout/anything"],
   ["POST", "carrier-files/direct/anything"],

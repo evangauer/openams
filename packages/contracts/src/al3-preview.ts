@@ -2,20 +2,24 @@ import { z } from "zod";
 import { AmsDate, amsPolicyStatusAt, type AmsRecord } from "./index.js";
 import { policyNumberKey, sharedNumber } from "./policy-identity.js";
 
-import { Al3Error, type Transaction } from "./al3-reader.js";
+import {
+  Al3Error,
+  transactionLimit,
+  type Transaction,
+} from "./al3-reader.js";
 export { Al3Error, readTransactions } from "./al3-reader.js";
 
 const checkSchema = z
   .object({
-    message: z.number().int().min(1).max(250),
-    transaction: z.number().int().min(1).max(250),
+    message: z.number().int().min(1).max(transactionLimit),
+    transaction: z.number().int().min(1).max(transactionLimit),
     kind: z.enum(["renewal", "endorsement", "cancellation"]),
     effectiveDate: AmsDate,
   })
   .strict();
 export const previewInput = z
   .object({
-    checks: z.array(checkSchema).min(1).max(250),
+    checks: z.array(checkSchema).min(1).max(transactionLimit),
   })
   .strict();
 export type Al3Check = z.infer<typeof checkSchema>;

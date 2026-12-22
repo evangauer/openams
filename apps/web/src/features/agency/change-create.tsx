@@ -1,34 +1,27 @@
 "use client";
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useState } from "react";
+import { recordingSource } from "@openams/contracts";
 import type { OpportunityProps } from "./opportunities";
+import { useAccountCommand } from "./account-command";
 import {
-  AgencyRequestError,
-  command,
   dateLabel,
   money,
-  type AmsCommand,
   type AmsMember,
   type AmsRecord,
   type Book,
 } from "./model";
 import {
-  createCommand,
+  addCommand,
   directoryRate,
-  issueCommand,
   type Entry,
 } from "./carrier-change-model";
 import { parseRate } from "./carrier-model";
 import { Picker } from "./picker";
 
-const failed = (e: unknown) =>
-  e instanceof Error ? e.message : "The save failed.";
-const unconfirmed = (e: unknown) =>
-  !(e instanceof AgencyRequestError) || e.status >= 500 || e.status === 408;
-
 /**
- * Adds a new policy from a file row to an account the reviewer chooses, with
- * the same two commands a person would enter by hand: create the draft, then
- * record issuance. The file names no insured, so nothing here picks one.
+ * Adds a new policy from a file row to an account the reviewer chooses, as
+ * a person would add an issued policy by hand. The file names no insured, so nothing
+ * here picks one.
  */
 export function ChangeCreate({
   entry,
@@ -60,16 +53,8 @@ export function ChangeCreate({
   const producerId =
     producer ??
     (producers.some((m) => m.id === accountProducer) ? accountProducer! : "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(false);
-  // Keep each command whole across a lost response so a retry replays it.
-  const progress = useRef<{
-    step: number;
-    note: string;
-    pending: AmsCommand | null;
-    draft?: AmsRecord<"policies">;
-  }>({ step: 0, note: "", pending: null });
+  const [problem, setProblem] = useState("");
+  const { run, retry, busy, error, uncertain } = useAccountCommand(saved);
   const accounts = useMemo(
     () =>
       ((book.accounts || []) as AmsRecord<"accounts">[])
@@ -78,74 +63,21 @@ export function ChangeCreate({
         .sort((a, b) => a.label.localeCompare(b.label)),
     [book.accounts],
   );
-  const source = `${entry.batch.data.name}, row ${entry.index + 1}`;
-
-  async function send(make: () => AmsCommand) {
-    const state = progress.current;
-    state.pending ||= make();
-    try {
-      const result = await command(state.pending);
-      state.pending = null;
-      saved(result.records);
-      return result.records;
-    } catch (e) {
-      if (!unconfirmed(e)) state.pending = null;
-      throw e;
-    }
-  }
-  async function proceed(note?: string) {
-    const state = progress.current;
-    if (busy) return;
+  async function add(note: string) {
     const commissionBps = parseRate(rate);
     if (Number.isNaN(commissionBps)) {
-      setError("Enter the commission rate as a percent from 0 to 100.");
+      setProblem("Enter the commission rate as a percent from 0 to 100.");
       return;
     }
-    if (note !== undefined && !state.pending && state.step === 0)
-      state.note = note;
-    setBusy(true);
-    setError("");
-    setRetry(false);
-    try {
-      if (state.step === 0) {
-        const records = await send(() =>
-          createCommand(fact, account, crypto.randomUUID(), {
-            commissionBps: commissionBps ?? 0,
-            producerId: producerId || null,
-          }),
-        );
-        state.draft = records.find(
-          (r): r is AmsRecord<"policies"> => r.kind === "policies",
-        );
-        state.step = 1;
-      }
-      if (state.step === 1) {
-        const draft = state.draft;
-        if (!draft)
-          throw new Error("The saved policy was not returned. Refresh.");
-        await send(() =>
-          issueCommand(draft, fact, state.note, crypto.randomUUID()),
-        );
-        state.step = 2;
-      }
-      // The check links this row to the policy that was just added.
-      recheck();
-    } catch (e) {
-      if (unconfirmed(e)) {
-        setRetry(true);
-        setError(
-          "The save could not be confirmed. Retry to check the same save safely.",
-        );
-      } else if (state.step === 1) {
-        // The draft exists. Show it on the row instead of offering a second one.
-        setError(
-          `The policy was saved as a draft, but issuance was not recorded: ${failed(e)}`,
-        );
-        recheck();
-      } else setError(failed(e));
-    } finally {
-      setBusy(false);
-    }
+    setProblem("");
+    const added = await run(() =>
+      addCommand(fact, account, crypto.randomUUID(), note, {
+        commissionBps: commissionBps ?? 0,
+        producerId: producerId || null,
+      }),
+    );
+    // The check links this row to the policy that was just added.
+    if (added) recheck();
   }
 
   if (!open)
@@ -174,7 +106,7 @@ export function ChangeCreate({
       aria-label="Add policy to an account"
       onSubmit={(e) => {
         e.preventDefault();
-        void proceed(
+        void add(
           String(new FormData(e.currentTarget).get("note") || "").trim(),
         );
       }}
@@ -193,7 +125,7 @@ export function ChangeCreate({
         too. Add what it covers, taxes and fees afterwards with Correct details
         on the policy.
       </p>
-      <fieldset disabled={busy || retry || locked || progress.current.step > 0}>
+      <fieldset disabled={busy || uncertain || locked}>
         <div className="agency-field">
           <span id={label}>Insured&apos;s account</span>
           <Picker
@@ -243,7 +175,11 @@ export function ChangeCreate({
             rows={2}
             required
             maxLength={500}
-            defaultValue={`Carrier file ${source}`}
+            defaultValue={recordingSource(
+              entry.batch.data.name,
+              entry.row,
+              entry.index,
+            )}
           />
         </label>
         <label className="dr-check">
@@ -255,38 +191,39 @@ export function ChangeCreate({
         This saves to OpenAMS only. Nothing is sent to the carrier or the
         client. If the insured has no account yet, add the account first.
       </small>
-      {error && <p role="alert">{error}</p>}
+      {(problem || error) && <p role="alert">{problem || error}</p>}
       {busy && <p role="status">Saving the policy…</p>}
       <div className="dr-actions">
-        {retry ? (
+        {uncertain ? (
           <button
             type="button"
             className="agency-button primary"
             disabled={busy}
-            onClick={() => void proceed()}
+            onClick={() =>
+              void retry().then((added) => {
+                if (added) recheck();
+              })
+            }
           >
             Retry same save
           </button>
         ) : (
-          <button
-            className="agency-button primary"
-            disabled={busy || locked || progress.current.step > 0}
-          >
-            Add policy
-          </button>
-        )}
-        {!retry && progress.current.step === 0 && (
-          <button
-            type="button"
-            className="agency-button"
-            disabled={busy}
-            onClick={() => {
-              setOpen(false);
-              setError("");
-            }}
-          >
-            Not now
-          </button>
+          <>
+            <button className="agency-button primary" disabled={busy || locked}>
+              Add policy
+            </button>
+            <button
+              type="button"
+              className="agency-button"
+              disabled={busy}
+              onClick={() => {
+                setOpen(false);
+                setProblem("");
+              }}
+            >
+              Not now
+            </button>
+          </>
         )}
       </div>
     </form>

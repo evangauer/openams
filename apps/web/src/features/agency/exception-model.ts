@@ -1,5 +1,6 @@
 import {
   canHandleCarrierWork,
+  readyToRecord,
   type AmsMember,
   type AmsRecord,
   type CarrierWork,
@@ -52,6 +53,8 @@ type Source = {
   held: boolean;
   due?: string;
   open: boolean;
+  /** Only waits to be recorded with the others, so it is nobody's exception. */
+  ready?: boolean;
   download?: {
     opportunityId: string;
     proposal: number;
@@ -129,6 +132,7 @@ export function exceptionRows(
     const work = cases.get(source.key);
     cases.delete(source.key);
     if (!work && !source.open) return;
+    if (source.ready && (!work || work.data.status === "closed")) return;
     result.push(caseRow(source, work, members, day));
   }
   for (const entry of changeRows(
@@ -154,6 +158,7 @@ export function exceptionRows(
       held: row.status === "held",
       due: entry.due || undefined,
       open,
+      ready: readyToRecord(row),
     });
   }
   for (const row of downloadIndex(book).rows) {

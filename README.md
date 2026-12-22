@@ -148,14 +148,17 @@ come from the supported AL3 layout. Staff verify terms against the original.
 [Policy changes from carrier files](docs/carrier-files.md#check-and-record-policy-changes)
 checks new business, renewals, endorsements, cancellations and
 reinstatements in a change file against the policies. Managers can review premium differences, scheduled
-changes and duplicates in one queue. A change that is not on its
-policy yet can be recorded from its row after review. Nothing updates a
-policy without that step. With an agency-supplied
+changes and duplicates in one queue. Changes that agree with their policy
+and are not on it yet are reviewed and recorded together, each as its own
+policy save. A manager can let OpenAMS record chosen types by itself. Every rule
+is off until then, and anything in doubt waits for a person. With an agency-supplied
 [download layout](docs/carrier-files.md#read-changes-from-a-download), OpenAMS
 reads those changes from a stored download instead of staff typing them. If
 a manager turns it on, each file is read and checked as it arrives, so
 differences reach their owners without anyone starting a run. No layout is
-included.
+included. [Declarations and notices](docs/carrier-files.md#file-documents-to-their-policies)
+that arrive as PDF files are matched to their policies by number and term dates, and a
+manager files them together.
 
 [Download exceptions](docs/carrier-files.md#manage-download-exceptions)
 brings unresolved changes and issuance holds into one daily queue. OpenAMS

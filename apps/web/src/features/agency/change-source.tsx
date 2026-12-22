@@ -2,7 +2,11 @@
 
 import { useEffect, useState } from "react";
 import type { Al3Preview } from "@openams/contracts/al3-preview";
-import { changeLimit, type ChangeFact } from "@openams/contracts";
+import {
+  changeLimit,
+  type ChangeFact,
+  type UnreadChange,
+} from "@openams/contracts";
 import { Download, FileCheck2 } from "lucide-react";
 import { downloadOriginal, saveCarrierFile } from "./carrier-files";
 import { changePath, entryCsv, pairedTemplate } from "./carrier-change-model";
@@ -33,7 +37,10 @@ export function Original({ name, sha256 }: { name: string; sha256: string }) {
   );
 }
 
-type Source = ({ facts: ChangeFact[] } | Al3Preview) & { name: string };
+type Source = (
+  | { facts: ChangeFact[]; lines?: number[]; unread?: UnreadChange[] }
+  | Al3Preview
+) & { name: string };
 function PairedEntry({
   data,
   hash,
@@ -300,14 +307,27 @@ export function ChangeSource({
               className="agency-button primary"
               onClick={run}
             >
-              Run reconciliation
+              Check against the policies
             </button>
           </div>
           <p>
             OpenAMS will save matches and flag exceptions against the policies.
             The check changes nothing. A change that is not on its policy yet
-            can be recorded from its row after you review it.
+            can be recorded after you review it.
           </p>
+          {!!data.unread?.length && (
+            <div className="dr-alert">
+              <strong>
+                {data.unread.length} not read. The others can be checked without{" "}
+                {data.unread.length === 1 ? "it" : "them"}.
+              </strong>
+              {data.unread.map(({ line, number, problem }) => (
+                <div key={line}>
+                  Row {line} · {number && <bdi>{number}</bdi>} {problem}
+                </div>
+              ))}
+            </div>
+          )}
           {data.facts[0].source && (
             <p className="dr-alert">
               Paired with AL3 · {data.facts[0].source.sha256.slice(0, 12)}. The

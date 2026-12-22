@@ -18,6 +18,12 @@ import {
 } from "./exception-model";
 import { useAccountCommand } from "./account-command";
 import { useAgencyDay } from "./exception-day";
+import {
+  changePath,
+  changeRows,
+  readyCount,
+  type Batch,
+} from "./carrier-change-model";
 import "./download-reconciliation.css";
 import "./download-exceptions.css";
 
@@ -34,7 +40,34 @@ function ManagerSummary({ book, session, navigate }: Props) {
       ),
     [book, session, day],
   );
-  if (!groups.open.length) return null;
+  const ready = useMemo(
+    () =>
+      readyCount(changeRows(book, (book.carrierchanges || []) as Batch[]), day),
+    [book, day],
+  );
+  return (
+    <>
+      {ready > 0 && (
+        <div className="agency-alert" role="status">
+          {ready === 1
+            ? "1 carrier change agrees with its policy and is"
+            : `${ready} carrier changes agree with their policies and are`}{" "}
+          ready to record.
+          <button onClick={() => navigate(changePath())}>
+            Review and record
+          </button>
+        </div>
+      )}
+      {groups.open.length > 0 && (
+        <ExceptionCounts groups={groups} navigate={navigate} />
+      )}
+    </>
+  );
+}
+function ExceptionCounts({
+  groups,
+  navigate,
+}: Pick<Props, "navigate"> & { groups: ReturnType<typeof exceptionGroups> }) {
   return (
     <section className="agency-panel ex-home" aria-label="Download exceptions">
       <div className="agency-section-heading">

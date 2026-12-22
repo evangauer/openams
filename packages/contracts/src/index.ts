@@ -16,6 +16,8 @@ export * from "./csv.js";
 export * from "./carrier-work.js";
 import { carrierWork } from "./carrier-work.js";
 export * from "./carrier-changes.js";
+export * from "./carrier-recording.js";
+export * from "./carrier-documents.js";
 export * from "./al3-layout.js";
 export * from "./pipeline-report.js";
 export * from "./carriers.js";
@@ -31,7 +33,8 @@ export * from "./form-sources.js";
 import type { SearchSegment } from "./search.js";
 export * from "./search.js";
 import { AmsCarrierSchema } from "./carriers.js";
-import { carrierBatch } from "./carrier-changes.js";
+import { transactionLimit } from "./al3-reader.js";
+import { carrierBatch, downloadRules } from "./carrier-changes.js";
 
 export const AMS_SCHEMA_VERSION = 1;
 export const AmsTimeZone = z
@@ -941,8 +944,8 @@ export const AmsDownloadFactsSchema = z
 export type AmsDownloadFacts = z.infer<typeof AmsDownloadFactsSchema>;
 const downloadSource = {
   sha256: submissionVersion,
-  message: z.number().int().min(1).max(250),
-  transaction: z.number().int().min(1).max(250),
+  message: z.number().int().min(1).max(transactionLimit),
+  transaction: z.number().int().min(1).max(transactionLimit),
 };
 const downloadDecision = {
   policyId: AmsId,
@@ -2020,6 +2023,8 @@ export const AmsWorkspaceProfileSchema = z
     renewalIncreaseBps: z.number().int().min(0).max(100_000).optional(),
     /** 0: the agency opens each renewal itself. */
     renewalLeadDays: z.number().int().min(0).max(365).optional(),
+    /** What OpenAMS records by itself from a download. Nothing unless a manager says so. */
+    downloadRules: downloadRules.optional(),
     email: z.union([z.literal(""), z.string().email().max(254)]).default(""),
     phone: optionalText,
     billingMode: z.enum(["direct", "mixed", "agency"]).default("direct"),

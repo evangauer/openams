@@ -1,35 +1,20 @@
 "use client";
 import { useRef, useState } from "react";
+import { recordingSource, renewalNumber } from "@openams/contracts";
 import type { OpportunityProps } from "./opportunities";
-import {
-  AgencyRequestError,
-  command,
-  dateLabel,
-  money,
-  type AmsCommand,
-  type AmsRecord,
-  type Book,
-} from "./model";
+import { dateLabel, money, type Book } from "./model";
 import {
   directoryRate,
-  issueCommand,
-  recordCommand,
-  renewalDraft,
-  renewalNumber,
   type Entry,
   type RecordPlan,
 } from "./carrier-change-model";
 import { rateLabel } from "./carrier-model";
+import { recordProblem, recordRows, unconfirmed } from "./record-rows";
 import { premiumChange } from "./renewal-model";
 
-const failed = (e: unknown) =>
-  e instanceof Error ? e.message : "The save failed.";
-const unconfirmed = (e: unknown) =>
-  !(e instanceof AgencyRequestError) || e.status >= 500 || e.status === 408;
-
 /**
- * Records a reviewed file change on its policy with the same commands a person
- * would enter by hand, then rechecks the file so the row links to the result.
+ * Records one reviewed file change on its policy, as a person would enter it by hand.
+ * The file is checked again with the same save, so the row links to the result.
  * Nothing is sent to the carrier.
  */
 export function ChangeRecord({
@@ -37,14 +22,12 @@ export function ChangeRecord({
   plan,
   book,
   saved,
-  recheck,
   locked,
 }: {
   entry: Entry;
   plan: RecordPlan;
   book: Book;
   saved: OpportunityProps["saved"];
-  recheck: () => void;
   locked: boolean;
 }) {
   const { fact } = entry.row;
@@ -52,80 +35,31 @@ export function ChangeRecord({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(false);
-  // Keep each command whole across a lost response so a retry replays it.
-  const progress = useRef<{
-    step: number;
-    note: string;
-    pending: AmsCommand | null;
-    draft?: AmsRecord<"policies">;
-  }>({ step: 0, note: "", pending: null });
+  const note = useRef("");
   const { term } = plan;
   const number = term.data.number;
   const rate =
     fact.kind === "renewal"
       ? directoryRate(book, term.data.carrier, "renewalCommissionBps")
       : null;
-  const source = `${entry.batch.data.name}, row ${entry.index + 1}`;
+  const source = recordingSource(entry.batch.data.name, entry.row, entry.index);
 
-  async function send(make: () => AmsCommand) {
-    const state = progress.current;
-    state.pending ||= make();
-    try {
-      const result = await command(state.pending);
-      state.pending = null;
-      saved(result.records);
-      return result.records;
-    } catch (e) {
-      if (!unconfirmed(e)) state.pending = null;
-      throw e;
-    }
-  }
-  async function proceed(note?: string) {
-    const state = progress.current;
+  async function proceed(text?: string) {
     if (busy) return;
-    if (note !== undefined && !state.pending && state.step === 0)
-      state.note = note;
+    if (text !== undefined) note.current = text;
     setBusy(true);
     setError("");
     setRetry(false);
     try {
-      if (state.step === 0) {
-        const records = await send(() =>
-          recordCommand(plan, fact, state.note, crypto.randomUUID(), rate),
-        );
-        state.draft = renewalDraft(records, plan);
-        state.step = fact.kind === "renewal" ? 1 : 2;
-      }
-      if (state.step === 1) {
-        const draft = state.draft;
-        if (!draft)
-          throw new Error("The saved renewal term was not returned. Refresh.");
-        await send(() =>
-          issueCommand(draft, fact, state.note, crypto.randomUUID()),
-        );
-        state.step = 2;
-      }
-      // The check links this row to what was just recorded.
-      recheck();
+      const { failed } = await recordRows(
+        entry.batch,
+        [{ index: entry.index, note: note.current }],
+        saved,
+      );
+      if (failed.length) setError(failed[0].message);
     } catch (e) {
-      if (unconfirmed(e)) {
-        setRetry(true);
-        setError(
-          "The save could not be confirmed. Retry to check the same save safely.",
-        );
-      } else if (state.step === 1) {
-        // The draft exists. Show it on the row instead of offering a second one.
-        setError(
-          `The renewal term was saved as a draft, but issuance was not recorded: ${failed(e)}`,
-        );
-        recheck();
-      } else {
-        setError(
-          e instanceof AgencyRequestError && e.code === "stale_record"
-            ? "The policy changed. Recheck the file, review the row and try again."
-            : failed(e),
-        );
-      }
+      setRetry(unconfirmed(e));
+      setError(recordProblem(e));
     } finally {
       setBusy(false);
     }
@@ -287,7 +221,7 @@ export function ChangeRecord({
             required
             maxLength={500}
             defaultValue={
-              fact.kind === "cancellation" ? "" : `Carrier file ${source}`
+              fact.kind === "cancellation" ? "" : source
             }
             placeholder={
               fact.kind === "cancellation"
@@ -315,14 +249,14 @@ export function ChangeRecord({
             disabled={busy}
             onClick={() => void proceed()}
           >
-            Retry same save
+            Try again
           </button>
         ) : (
           <button className="agency-button primary" disabled={busy || locked}>
             Record on policy
           </button>
         )}
-        {!retry && progress.current.step === 0 && (
+        {!retry && (
           <button
             type="button"
             className="agency-button"

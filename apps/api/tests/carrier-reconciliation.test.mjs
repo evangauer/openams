@@ -570,7 +570,12 @@ async function assignedFixture(t) {
     { serviceOwnerId: "desk", producerId: "member-1" },
     f.account,
   );
-  const policy = await f.issue("FX-702", { producerId: "other" });
+  // Another change on the same day leaves this one in doubt, so somebody looks into it.
+  const policy = await f.endorse(
+    await f.issue("FX-702", { producerId: "other" }),
+    day,
+    "END-16",
+  );
   const hash = await f.upload(
     csv(item(), item("UNKNOWN-7", "cancellation", day, "CAN-1", "")),
   );
@@ -947,11 +952,9 @@ test("unrecorded changes are offered for recording, and the ordinary policy comm
       .filter((w) => w.data.sourceId === batch.id)
       .map((w) => [w.data.row, w.data.category, w.data.status])
       .sort();
-  assert.deepEqual(await open(), [
-    [0, "endorsement", "open"],
-    [1, "cancellation", "open"],
-    [2, "renewal", "open"],
-  ]);
+  // Nothing is in doubt, so recording them is all that is left. Only the change in
+  // coverage goes to the client's own people straight away.
+  assert.deepEqual(await open(), [[1, "cancellation", "open"]]);
 
   const endorsed = await f.endorse(first);
   await f.cancel(second);
@@ -993,7 +996,6 @@ test("unrecorded changes are offered for recording, and the ordinary policy comm
   });
   assert.equal(checked.data.rows[2].policyId, first.id);
   assert.deepEqual(await open(), [
-    [0, "endorsement", "closed"],
     [1, "cancellation", "closed"],
     [2, "renewal", "closed"],
   ]);
@@ -1337,7 +1339,8 @@ test("new business never picks an insured: an unknown number waits for an accoun
   const work = (
     await f.repository.list("fixture", "carrierwork", { limit: 20 })
   ).items.filter((w) => w.data.sourceId === batch.id);
-  assert.equal(work.length, 6);
+  // The draft that agrees only waits to be recorded, so it is nobody's exception.
+  assert.equal(work.length, 5);
   for (const w of work) assert.equal(w.data.category, "new_business");
   // No policy, so only a manager can take the unknown number.
   assert.equal(work.find((w) => w.data.row === 0).data.task, "check_identity");

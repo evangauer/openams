@@ -74,9 +74,11 @@ import {
   chargeAgencyWrite,
   firestoreCounters,
 } from "./firebase/agency-limits.js";
+import { downloadRun } from "./carrier-arrivals.js";
 import {
   createSchedulerAuthorization,
   readDocumentsForAllAgencies,
+  runDownloadsForAllAgencies,
   runRemindersForAllAgencies,
 } from "./firebase/scheduler.js";
 
@@ -147,6 +149,14 @@ const files = new CloudStorageAmsFiles(bucket, {
 const members = firestoreMembers(db);
 const timeZone = firestoreTimeZone(db);
 const service = () => new AmsService({ repository, members, timeZone });
+const carrierStore = new FirestoreCarrierStore(db);
+const proceed = downloadRun({
+  repository: () => repository,
+  files,
+  members,
+  timeZone,
+  carrierFiles: { store: carrierStore },
+})!;
 
 const app = express();
 app.disable("x-powered-by");
@@ -172,8 +182,17 @@ app.post(
       response.setHeader("Cache-Control", "no-store");
       const started = Date.now();
       const reminders = await runRemindersForAllAgencies({ db, service });
-      // Reading files uses what is left of the first 150 seconds: Cloud Scheduler waits
-      // three minutes by default. Its failure must not look like a failed reminder run.
+      // Downloads and then reading files use what is left of the first 150 seconds:
+      // Cloud Scheduler waits three minutes by default. Their failure must not look like a
+      // failed reminder run.
+      const downloads = await runDownloadsForAllAgencies({
+        db,
+        proceed,
+        deadline: started + 120_000,
+      }).catch(() => {
+        console.error("Carrier downloads were interrupted; the next run goes on.");
+        return { checked: 0, recorded: 0 };
+      });
       const documents = await readDocumentsForAllAgencies({
         db,
         repository,
@@ -184,7 +203,13 @@ app.post(
         console.error("Reading filed PDFs for search failed; the next run retries.");
         return { read: 0, pages: 0 };
       });
-      response.json({ ...reminders, documentsRead: documents.read, pagesRecognized: documents.pages });
+      response.json({
+        ...reminders,
+        downloadsChecked: downloads.checked,
+        changesRecorded: downloads.recorded,
+        documentsRead: documents.read,
+        pagesRecognized: documents.pages,
+      });
     } catch (error) {
       next(error);
     }
@@ -587,7 +612,7 @@ app.use(
   createAmsRouter({
     scanText,
     carrierFiles: {
-      store: new FirestoreCarrierStore(db),
+      store: carrierStore,
       issuer: firestoreMember(db),
       guard: inSequence(agencyRequests, accessControl.gate, agencyWrites),
     },

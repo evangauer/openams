@@ -155,7 +155,9 @@ export function ChangeDetail({
       : event?.premium != null && fact.premium != null
         ? fact.premium - event.premium
         : null;
-  const manager = props.session.members.find((m) => m.id === review?.by)?.name;
+  const name = (id?: string) =>
+    props.session.members.find((m) => m.id === id)?.name;
+  const manager = name(review?.by);
   const day = today(props.session.timeZone);
   const plan = run && !historical ? recordPlan(entry, day) : null;
   const renewed =
@@ -301,9 +303,18 @@ export function ChangeDetail({
         </div>
       )}
       <p>
-        <bdi>{batch.data.name}</bdi> · Row {index + 1} · Checked{" "}
+        <bdi>{batch.data.name}</bdi> · Row {row.line ?? index + 1} · Checked{" "}
         {dateLabel(batch.updatedAt)}
       </p>
+      {row.recording && (
+        <p>
+          Recorded on the policy from this file{" "}
+          {row.recording.rule
+            ? "by your agency's rule, without a person's review"
+            : `by ${name(row.recording.by) || "a former team member"}`}{" "}
+          on {dateLabel(row.recording.at)}.
+        </p>
+      )}
       {fact.source && (
         <div className="dr-actions">
           <small>
@@ -334,11 +345,10 @@ export function ChangeDetail({
       {plan && run && (
         <ChangeRecord
           book={props.book}
-          key={"record-" + batch.version}
+          key={"record-" + entry.key}
           entry={entry}
           plan={plan}
           saved={props.saved}
-          recheck={() => run()}
           locked={locked}
         />
       )}

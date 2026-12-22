@@ -101,6 +101,11 @@ export function outcomeLabel(value: string) {
       : "Lost";
 }
 
+/** The book without a renewal's expiring policies, which can't replace themselves. */
+export const withoutExpiring = (book: Book, { data }: Renewal): Book => ({
+  ...book,
+  policies: book.policies?.filter((p) => !data.policyIds.includes(p.id)),
+});
 /** How a renewal ended, as far as the issued next terms on file say. */
 export function renewalResult(book: Book, { data }: Renewal) {
   const next = ((book.policies || []) as Policy[]).filter(

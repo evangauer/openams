@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ChevronDown,
@@ -17,37 +17,47 @@ import {
   attention,
   changeRows,
   changePath,
+  outdated,
   prioritize,
+  readyGroups,
   states,
   summary,
   type Batch,
   type Entry,
 } from "./carrier-change-model";
-import { NewFiles } from "./change-inbox";
+import { OpenFiles } from "./change-inbox";
+import { FileOneDocument } from "./file-documents";
+import { ReadyChanges } from "./change-ready";
+import { DownloadRulesButton } from "./download-rules";
+import { increaseThreshold } from "./premium-comparison";
+import { useRowWindow } from "./row-window";
 import { ChangeSource, message, Original } from "./change-source";
 import { ChangeDetail, type Run } from "./change-detail";
 import "./download-reconciliation.css";
 import "./carrier-changes.css";
 
-type Props = OpportunityProps & { target?: string; file?: string };
+type Props = OpportunityProps & {
+  target?: string;
+  file?: string;
+  refresh: () => Promise<void>;
+  /** Called when the person leaves the page. */
+  left: () => void;
+};
 
 function Rows({
   props,
-  batches,
+  rows: unsorted,
   run,
   locked,
   historical = false,
 }: {
   props: Props;
-  batches: Batch[];
+  rows: Entry[];
   run?: Run;
   locked: boolean;
   historical?: boolean;
 }) {
-  const rows = useMemo(
-    () => changeRows(props.book, batches, historical).sort(prioritize),
-    [props.book, batches, historical],
-  );
+  const rows = useMemo(() => [...unsorted].sort(prioritize), [unsorted]);
   const [filter, changeFilter] = useState(run ? "all" : "attention");
   const [search, setSearch] = useState("");
   const [kind, changeKind] = useState("");
@@ -57,6 +67,17 @@ function Rows({
       : undefined,
   );
   const day = today(props.session.timeZone);
+  const ready = useMemo(
+    () =>
+      new Set(
+        historical
+          ? []
+          : readyGroups(rows, day, increaseThreshold(props.book)).flatMap(
+              (group) => group.rows.map(({ entry }) => entry.key),
+            ),
+      ),
+    [rows, day, props.book, historical],
+  );
   const found = rows.filter(
     ({ row, batch, account }) =>
       (!kind || row.fact.kind === kind) &&
@@ -69,17 +90,26 @@ function Rows({
       ].some((v) => v?.toLowerCase().includes(search.toLowerCase().trim())),
   );
   const groups: [string, string, Entry[]][] = [
-    ["attention", "Needs attention", found.filter(attention)],
+    [
+      "attention",
+      "Needs attention",
+      found.filter((r) => attention(r) && !ready.has(r.key)),
+    ],
+    ["ready", "Ready to record", found.filter((r) => ready.has(r.key))],
     ["held", "On hold", found.filter((r) => r.state === "held")],
     ["matched", "Matched", found.filter((r) => r.state === "matched")],
+    ["rule", "Recorded by rule", found.filter((r) => r.row.recording?.rule)],
     ["closed", "Closed", found.filter((r) => r.state === "dismissed")],
     ["all", "All", found],
   ];
   const entries = groups.find(([key]) => key === filter)![2];
+  const { shown, more } = useRowWindow(entries);
   return (
     <section className="dr-panel">
       <div className="dr-actions dr-filters">
-        {groups.map(([key, label, items]) => (
+        {groups
+          .filter(([key, , items]) => key !== "rule" || items.length || filter === key)
+          .map(([key, label, items]) => (
           <button
             key={key}
             onClick={() => changeFilter(key)}
@@ -114,7 +144,7 @@ function Rows({
         </select>
       </div>
       <div className="cc-items">
-        {entries.map((entry) => {
+        {shown.map((entry) => {
           const { key, row, account, state, due } = entry;
           const { fact } = row;
           const active = key === open;
@@ -156,6 +186,13 @@ function Rows({
                   >
                     {states[state]}
                   </span>
+                  {row.recording && !due && (
+                    <small>
+                      {row.recording.rule
+                        ? "Recorded by rule"
+                        : "Recorded from this file"}
+                    </small>
+                  )}
                   {due && (
                     <small data-late={day > due}>
                       {due === day ? "Due today" : "Due " + dateLabel(due)}
@@ -177,6 +214,7 @@ function Rows({
           );
         })}
       </div>
+      {more}
       {!entries.length && (
         <div className="dr-empty">
           <FileCheck2 size={26} />
@@ -187,7 +225,9 @@ function Rows({
           </strong>
           <p>
             {rows.length
-              ? "Choose All or adjust the filters."
+              ? filter === "attention"
+                ? "Nothing is in doubt. Choose All to see every change."
+                : "Choose All or adjust the filters."
               : "Choose a .changes.csv in Carrier files, or enter a change from a stored AL3 transaction."}
           </p>
         </div>
@@ -201,16 +241,22 @@ function BatchRecord({
   batch,
   run,
   locked,
+  recording,
 }: {
   props: Props;
   batch: Batch;
   run: Run;
   locked: boolean;
+  recording: (on: boolean) => void;
 }) {
   const [history, setHistory] = useState<Batch>();
   const [loading, wait] = useState(false);
   const [error, setError] = useState("");
   const shown = history || batch;
+  const rows = useMemo(
+    () => changeRows(props.book, [shown], !!history),
+    [props.book, shown, history],
+  );
   async function read(n: number) {
     setError("");
     if (n === batch.revision) {
@@ -283,11 +329,40 @@ function BatchRecord({
             action.
           </p>
         )}
+        {!!shown.data.unread?.length && (
+          <div className="dr-alert">
+            <strong>
+              {shown.data.unread.length}{" "}
+              {shown.data.unread.length === 1 ? "row was" : "rows were"} not
+              read and not checked
+            </strong>
+            {shown.data.unread.map(({ line, number, problem }) => (
+              <div key={line}>
+                Row {line}
+                {number && (
+                  <>
+                    {" "}
+                    · <bdi>{number}</bdi>
+                  </>
+                )}{" "}
+                · {problem}
+              </div>
+            ))}
+          </div>
+        )}
         {error && <p role="alert">{error}</p>}
       </section>
+      {!history && rows.length > 1 && (
+        <ReadyChanges
+          {...props}
+          entries={rows}
+          locked={locked || loading}
+          busy={recording}
+        />
+      )}
       <Rows
         props={props}
-        batches={[shown]}
+        rows={rows}
         locked={locked || loading}
         run={run}
         historical={!!history}
@@ -297,27 +372,65 @@ function BatchRecord({
 }
 
 export function CarrierChanges(props: Props) {
-  const { target, file, navigate, session, book } = props;
+  const { target, file, navigate, session, book, left } = props;
+  useEffect(() => left, [left]);
   const al3 = target === "al3";
-  const hash = al3 ? file : target;
+  const document = target === "document";
+  const hash = al3 || document ? file : target;
   const batches = (book.carrierchanges || []) as Batch[];
   const batch = batches.find((b) => b.data.sha256 === hash);
   const mutation = useAccountCommand(props.saved);
-  const locked = mutation.busy || mutation.uncertain;
+  const [recording, setRecording] = useState(false);
+  const locked = mutation.busy || mutation.uncertain || recording;
   const [inbox, refresh] = useState(0);
-  const check = (sha256: string, decision?: Parameters<Run>[0]) =>
+  const [loading, load] = useState(false);
+  const [status, report] = useState("");
+  const rows = useMemo(
+    () => (target ? [] : changeRows(book, batches)),
+    [target, book, batches],
+  );
+  const old = useMemo(() => outdated(rows), [rows]);
+  const check = (
+    sha256: string,
+    decision?: Parameters<Run>[0],
+    prior: Batch | undefined = batch,
+  ) =>
     mutation.run(() => ({
       id: crypto.randomUUID(),
       kind: "carrierchanges",
       action: "carrier.reconcile",
-      recordId: batch?.id,
-      expectedVersion: batch?.version,
+      recordId: prior?.id,
+      expectedVersion: prior?.version,
       data: { sha256, decision },
       reason: "",
     }));
   const run: Run = (decision) => {
     if (hash && !al3 && !locked) void check(hash, decision);
   };
+  // New downloads are read, checked and recorded without this page.
+  async function reload() {
+    load(true);
+    report("");
+    await props.refresh().finally(() => load(false));
+    refresh((n) => n + 1);
+  }
+  async function recheck() {
+    setRecording(true);
+    try {
+      for (const [i, file] of old.entries()) {
+        report(`Checking ${i + 1} of ${old.length} · ${file.data.name}`);
+        if (!(await check(file.data.sha256, undefined, file))) {
+          report(`Stopped at ${file.data.name}. Earlier checks are saved.`);
+          return;
+        }
+      }
+      report(
+        `Checked ${old.length} ${old.length === 1 ? "file" : "files"} against the latest policies.`,
+      );
+    } finally {
+      setRecording(false);
+    }
+  }
   const picker = (
     <CarrierFiles
       session={session}
@@ -341,10 +454,10 @@ export function CarrierChanges(props: Props) {
         <div>
           <h1>Policy changes from carrier files</h1>
           <p>
-            Check new business, renewals, endorsements, cancellations and
-            reinstatements against the policies.
-            A policy changes only when you review a row and choose to record it.
-            Nothing is sent to the carrier and no money moves.
+            New business, renewals, endorsements, cancellations and
+            reinstatements are checked against the policies. A policy changes
+            when a person records the change here, or by a rule your agency
+            turned on. Nothing is sent to the carrier and no money moves.
           </p>
         </div>
         {!locked && (
@@ -365,10 +478,18 @@ export function CarrierChanges(props: Props) {
             {!target && (
               <button
                 className="agency-button"
-                onClick={() => refresh((n) => n + 1)}
+                disabled={loading}
+                onClick={() => void reload()}
               >
-                <RefreshCw size={15} /> Refresh files
+                <RefreshCw size={15} /> {loading ? "Refreshing…" : "Refresh"}
               </button>
+            )}
+            {!target && (
+              <DownloadRulesButton
+                book={book}
+                saved={props.saved}
+                disabled={loading}
+              />
             )}
             <button
               className="agency-button"
@@ -397,19 +518,56 @@ export function CarrierChanges(props: Props) {
           )}
         </div>
       )}
+      {status && <p role="status">{status}</p>}
       {!target ? (
         <>
-          <NewFiles
+          <OpenFiles
             key={inbox}
+            book={book}
+            saved={props.saved}
             batches={batches}
             navigate={navigate}
             check={check}
             locked={locked}
           />
-          <Rows props={props} batches={batches} locked={locked} />
+          {!!old.length && !recording && (
+            <section className="dr-panel" aria-label="Policies changed">
+              <div className="dr-between">
+                <p>
+                  {old.length === 1
+                    ? "1 file was checked before one of its policies changed."
+                    : `${old.length} files were checked before some of their policies changed.`}{" "}
+                  Check again to see what is left to record.
+                </p>
+                <button
+                  type="button"
+                  className="agency-button"
+                  disabled={locked}
+                  onClick={() => void recheck()}
+                >
+                  <RefreshCw size={15} /> Check again
+                </button>
+              </div>
+            </section>
+          )}
+          <ReadyChanges
+            {...props}
+            entries={rows}
+            locked={locked}
+            busy={setRecording}
+          />
+          <Rows props={props} rows={rows} locked={locked} />
         </>
       ) : !hash || !/^[a-f0-9]{64}$/.test(hash) ? (
         <p role="alert">Select a valid carrier file.</p>
+      ) : document ? (
+        <FileOneDocument
+          key={hash}
+          hash={hash}
+          book={book}
+          saved={props.saved}
+          open={props.open}
+        />
       ) : batch && !al3 ? (
         <BatchRecord
           props={props}
@@ -417,6 +575,7 @@ export function CarrierChanges(props: Props) {
           batch={batch}
           locked={locked}
           run={run}
+          recording={setRecording}
         />
       ) : (
         <ChangeSource

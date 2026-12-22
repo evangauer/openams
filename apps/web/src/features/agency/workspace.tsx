@@ -718,6 +718,22 @@ export function AgencyWorkspace({
           : `New ${singular[activeKind]}`}
     </button>
   );
+  /** Brings the counts of waiting carrier files up to date without loading the book. */
+  const recount = useCallback(() => {
+    request<AgencySession>("session")
+      .then((next) =>
+        setSession((previous) =>
+          previous?.actor.tenantId === next.actor.tenantId
+            ? {
+                ...previous,
+                carrierChangesWaiting: next.carrierChangesWaiting,
+                carrierDocumentsWaiting: next.carrierDocumentsWaiting,
+              }
+            : previous,
+        ),
+      )
+      .catch(() => {});
+  }, []);
   function navigate(next: string) {
     setQuery("");
     setStatus("all");
@@ -1321,11 +1337,13 @@ export function AgencyWorkspace({
               session.carrierFilesEnabled ? (
               <CarrierChanges
                 key={routePath}
+                left={recount}
                 book={book}
                 session={session}
                 saved={saved}
                 navigate={navigate}
                 open={openRecord}
+                refresh={refresh}
                 target={accountTab}
                 file={termId}
               />
@@ -2116,9 +2134,18 @@ function HomeView({
           {session.carrierChangesWaiting === 1
             ? "1 carrier change file is waiting to be checked against the policies."
             : `${session.carrierChangesWaiting} carrier change files are waiting to be checked against the policies.`}{" "}
-          No policy has changed.
           <button onClick={() => navigate("documents/changes")}>
             Open Policy changes
+          </button>
+        </div>
+      )}
+      {!!session.carrierDocumentsWaiting && (
+        <div className="agency-alert" role="status">
+          {session.carrierDocumentsWaiting === 1
+            ? "1 document from a carrier is waiting to be filed to its policy."
+            : `${session.carrierDocumentsWaiting} documents from carriers are waiting to be filed to their policies.`}{" "}
+          <button onClick={() => navigate("documents/changes")}>
+            File documents
           </button>
         </div>
       )}

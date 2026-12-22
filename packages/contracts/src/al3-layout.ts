@@ -141,6 +141,10 @@ function take(row: Al3Detail, spec: Field, label: string) {
   if (!found.length) return { problem: `No ${spec.group} group for the ${label}.` };
   if (found.length > 1)
     return { problem: `More than one ${spec.group} group for the ${label}.` };
+  if (found[0].damaged)
+    return {
+      problem: `The ${spec.group} group has a character that can't be read, so the ${label} is not used.`,
+    };
   const piece = found[0].text.slice(spec.start - 1, spec.start - 1 + spec.length);
   if (piece.length < spec.length)
     return { problem: `The ${spec.group} group is too short for the ${label}.` };
@@ -175,8 +179,8 @@ export function readChanges(
       fact: null,
       problems,
     };
-    if (!row.number) {
-      problems.push(row.issue ?? "No supported policy number.");
+    if (row.lost || !row.number) {
+      problems.push(row.lost ?? row.issue ?? "No supported policy number.");
       return reading;
     }
     const kind = take(row, fields.kind, "transaction type");

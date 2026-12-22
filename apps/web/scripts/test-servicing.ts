@@ -12,7 +12,7 @@ import {
   type AmsRecord,
 } from "@openams/contracts";
 import type { Book } from "../src/features/agency/model";
-import { renewalResult } from "../src/features/agency/renewal-model";
+import { renewalResult, withoutExpiring } from "../src/features/agency/renewal-model";
 import {
   deliveryHolds,
   eligibleCopies,
@@ -298,6 +298,12 @@ const after = (...ids: string[]) =>
 assert.deepEqual(renewalResult(after(), shared), { replacementPolicyIds: [] });
 assert.deepEqual(renewalResult(after(policy.id), shared), { stage: "partial", replacementPolicyIds: [`next-${policy.id}`] });
 assert.equal(renewalResult(after(policy.id, "same-day", "unrelated"), shared).stage, "renewed");
+// An expiring policy is never offered as its own replacement.
+assert.deepEqual(
+  withoutExpiring(after(policy.id), shared).policies?.filter((p) => shared.data.policyIds.includes(p.id)),
+  [],
+);
+assert.ok(withoutExpiring(after(policy.id), shared).policies?.some((p) => p.id === `next-${policy.id}`));
 
 const file = {
   id: "policyCopy",

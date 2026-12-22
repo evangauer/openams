@@ -38,6 +38,8 @@ type Original = {
   reviewedBy: string | null;
   source: "manual" | "connector" | "direct" | "reader";
   feed?: string;
+  /** For a document: the policies it was filed to. */
+  filed?: { policyId: string }[];
   /** For a change file OpenAMS wrote from a reading: its download. */
   origin?: string;
   reading?: Arrival;
@@ -62,17 +64,31 @@ export function saveCarrierFile(blob: Blob, name: string) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
-export async function downloadOriginal(
-  file: Pick<Original, "name" | "sha256">,
-) {
+async function originalBytes(sha256: string) {
   const response = await fetch(
-    "/api/agency/" + path + "/" + file.sha256 + "/content",
+    "/api/agency/" + path + "/" + sha256 + "/content",
     { headers: workspaceHeaders(), cache: "no-store", redirect: "error" },
   );
   if (!response.ok)
     throw new Error("Could not retrieve this original. Refresh and try again.");
+  return response.blob();
+}
+/** Shows a PDF in a new tab, or saves it where the browser opens none. */
+export async function openDocument(file: Pick<Original, "name" | "sha256">) {
+  const blob = new Blob([await originalBytes(file.sha256)], {
+    type: "application/pdf",
+  });
+  const url = URL.createObjectURL(blob);
+  const tab = window.open(url, "_blank");
+  if (tab) tab.opener = null;
+  else saveCarrierFile(blob, file.name);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+export async function downloadOriginal(
+  file: Pick<Original, "name" | "sha256">,
+) {
   saveCarrierFile(
-    await response.blob(),
+    await originalBytes(file.sha256),
     "carrier-" +
       file.sha256.slice(0, 16) +
       (/\.changes\.csv$/i.test(file.name)
@@ -96,7 +112,7 @@ export function CarrierFiles({
   policies?: AmsRecord[];
 }) {
   const [local, setLocal] = useState(false);
-  const [pending, setPending] = useState<File>();
+  const [pending, setPending] = useState<File[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const [page, setPage] = useState<Page>();
   const [open, setOpen] = useState(false);
@@ -165,12 +181,12 @@ export function CarrierFiles({
     setMessage("Key revoked. Previously received files are still available.");
     await load();
   }
-  async function upload(file: File) {
+  async function receive(file: File) {
     if (!file.size || file.size > 20 * 1024 * 1024)
       throw new Error("Choose a nonempty file up to 20 MB.");
     if (/\.changes\.csv$/i.test(file.name) && file.size > 200_000)
       throw new Error("Choose a change file up to 200 KB.");
-    const result = await request<{ sha256: string }>(path, {
+    return request<{ sha256: string }>(path, {
       method: "POST",
       headers: {
         "content-type": "application/octet-stream",
@@ -178,13 +194,29 @@ export function CarrierFiles({
       },
       body: file,
     });
+  }
+  async function upload(files: File[]) {
+    let last = "";
+    const refused: string[] = [];
+    for (const [index, file] of files.entries()) {
+      if (files.length > 1) setMessage(`Saving ${index + 1} of ${files.length}…`);
+      try {
+        last = (await receive(file)).sha256;
+      } catch (e) {
+        if (files.length === 1) throw e;
+        refused.push(`${file.name}: ${e instanceof Error ? e.message : "Try again."}`);
+      }
+    }
+    const count = files.length - refused.length;
     setMessage(
-      "Received · " +
-        result.sha256.slice(0, 12) +
-        " · Identical files appear once.",
+      files.length === 1
+        ? "Received · " + last.slice(0, 12) + " · Identical files appear once."
+        : `${count} of ${files.length} files received. Identical files appear once.`,
     );
-    received?.();
+    if (count) received?.();
     await load();
+    if (refused.length)
+      throw new Error(`Not received. ${refused.join(" ")}`);
   }
   async function review(file: Original) {
     const updated = await request<Original>(
@@ -200,6 +232,7 @@ export function CarrierFiles({
           ),
         },
     );
+    received?.();
     setMessage("Marked as reviewed. No policy records changed.");
   }
 
@@ -211,7 +244,7 @@ export function CarrierFiles({
         setOpen(value);
         setDirect(undefined);
         setLocal(false);
-        setPending(undefined);
+        setPending([]);
         setPreview(undefined);
         setSetup(false);
         if (value) {
@@ -319,29 +352,38 @@ export function CarrierFiles({
               policies={policies}
               back={() => setLocal(false)}
             />
-          ) : pending ? (
+          ) : pending.length ? (
             <section className="carrier-preview" aria-label="Confirm upload">
-              <strong>Save an original in {session.workspaceName}?</strong>
+              <strong>
+                {pending.length === 1
+                  ? `Save an original in ${session.workspaceName}?`
+                  : `Save ${pending.length} originals in ${session.workspaceName}?`}
+              </strong>
+              {pending.slice(0, 5).map((file, index) => (
+                <p key={index}>
+                  <bdi>{file.name}</bdi> · {file.size.toLocaleString()} bytes
+                </p>
+              ))}
+              {pending.length > 5 && <p>And {pending.length - 5} more.</p>}
               <p>
-                <bdi>{pending.name}</bdi> · {pending.size.toLocaleString()}{" "}
-                bytes
-              </p>
-              <p>
-                The agency will keep this file and its name. There is no
-                automatic expiry or delete button. Only save files approved for
-                this agency.
+                The agency will keep{" "}
+                {pending.length === 1
+                  ? "this file and its name"
+                  : "these files and their names"}
+                . There is no automatic expiry or delete button. Only save files
+                approved for this agency.
               </p>
               <div className="carrier-row">
                 <button
                   className="agency-button"
-                  onClick={() => setPending(undefined)}
+                  onClick={() => setPending([])}
                 >
                   Cancel
                 </button>
                 <button
                   className="agency-button primary"
                   onClick={() => {
-                    setPending(undefined);
+                    setPending([]);
                     void run(() => upload(pending));
                   }}
                 >
@@ -392,7 +434,7 @@ export function CarrierFiles({
                   onClick={() => input.current?.click()}
                 >
                   <Upload size={14} />
-                  Upload export
+                  Upload files
                 </button>
                 <button
                   className="agency-button"
@@ -420,16 +462,17 @@ export function CarrierFiles({
                   ref={input}
                   type="file"
                   hidden
-                  aria-label="Carrier export"
+                  multiple
+                  aria-label="Carrier files to upload"
                   onChange={(e) => {
-                    const file = e.target.files?.[0];
+                    const files = [...(e.target.files ?? [])];
                     e.target.value = "";
-                    if (file) {
+                    if (files.length) {
                       setPreview(undefined);
                       setSetup(false);
                       setMessage("");
                       setError("");
-                      setPending(file);
+                      setPending(files);
                     }
                   }}
                 />
@@ -471,6 +514,21 @@ export function CarrierFiles({
                         </small>
                         {file.reading && (
                           <small>{arrivalSummary(file.reading)}</small>
+                        )}
+                        {!!file.filed?.length && (
+                          <small>
+                            Filed on{" "}
+                            {file.filed
+                              .map(
+                                ({ policyId }) =>
+                                  (
+                                    policies?.find(({ id }) => id === policyId) as
+                                      | AmsRecord<"policies">
+                                      | undefined
+                                  )?.data.number ?? "a policy",
+                              )
+                              .join(", ")}
+                          </small>
                         )}
                         {file.reviewedAt && (
                           <small>
@@ -534,6 +592,20 @@ export function CarrierFiles({
                               : "Read policy changes"}
                           </button>
                         )}
+                      {changes && /\.pdf$/i.test(file.name) && (
+                        <button
+                          className="agency-button"
+                          disabled={busy}
+                          onClick={() => {
+                            setOpen(false);
+                            changes("documents/changes/document/" + file.sha256);
+                          }}
+                        >
+                          {file.filed?.length
+                            ? "File to another policy"
+                            : "File to a policy"}
+                        </button>
+                      )}
                       {!file.reviewedAt && (
                         <button
                           className="agency-button"

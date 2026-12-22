@@ -63,7 +63,7 @@ import {
   startContents,
   type SavedContents,
 } from "./contents-model";
-import { renewalResult } from "./renewal-model";
+import { renewalResult, withoutExpiring } from "./renewal-model";
 import { ExposureFacts } from "./exposure-facts";
 import { ContentsEditor } from "./policy-contents";
 import {
@@ -709,7 +709,9 @@ export function AgencyEditor({
                 ...book,
                 documents: originalsForTerm(book, current.id, "endorsement"),
               }
-            : book
+            : spec.key === "replacementPolicyIds" && current
+              ? withoutExpiring(book, current as AmsRecord<"renewals">)
+              : book
         }
         session={session}
         accountId={accountId || undefined}

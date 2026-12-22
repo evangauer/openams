@@ -15,6 +15,7 @@ import {
   AmsError,
   digest,
   importKey,
+  repeatableId,
   type AmsRepository,
 } from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
@@ -398,10 +399,6 @@ export async function planImport(
       .reduce((sum, r) => sum + Number(r.data?.premiumCents || 0), 0),
   };
 }
-function rowCommandId(fingerprint: string, index: number) {
-  const hex = digest({ fingerprint, index });
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
 export async function applyImport(
   actor: AmsActor,
   input: unknown,
@@ -441,7 +438,7 @@ export async function applyImport(
     }
     try {
       const command = {
-        id: rowCommandId(plan.fingerprint, row.line),
+        id: repeatableId({ fingerprint: plan.fingerprint, index: row.line }),
         kind: plan.kind,
         action: "create" as const,
         data: row.data!,
