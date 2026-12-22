@@ -1,3 +1,4 @@
+import { requestReference } from "./request-reference.js";
 import { zipSync } from "fflate";
 import type { Request, Response, RequestHandler, Router } from "express";
 import {
@@ -42,6 +43,7 @@ export function mountSubmissionRoutes(
 
   router.post(
     "/ams/opportunities/:id/review",
+    requestReference("submission_review"),
     handle(async (req, res, actor) => {
       requireProducer(actor);
       const id = parseAms(AmsId, req.params.id);
@@ -66,6 +68,7 @@ export function mountSubmissionRoutes(
 
   router.post(
     "/ams/opportunities/:id/prepare",
+    requestReference("submission_prepare"),
     handle(async (req, res, actor) => {
       requireProducer(actor);
       const tenant = actor.tenantId;

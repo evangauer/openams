@@ -1,3 +1,4 @@
+import { validationField } from "./request-reference.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -197,6 +198,7 @@ export function parseAms<T>(schema: z.ZodType<T, unknown>, value: unknown): T {
     400,
     "invalid_request",
     `${issue?.path.join(".") || "Request"}: ${issue?.message || "invalid value"}`,
+    validationField(issue?.path),
   );
 }
 export class AmsService {

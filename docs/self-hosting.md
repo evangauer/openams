@@ -421,3 +421,25 @@ until you confirm. Sample files with fictional data are in
 | Saves fail with "did not originate from this workspace" | `openams-public-url` doesn't match the address in the browser. Update the secret and redeploy. |
 | After signing in: "Waiting for an invitation" instead of **Set up your agency** | The address doesn't exactly match `openams-admin-email` (check spelling and `+tags`), or the agency is already set up. Fix the secret and redeploy, or ask an administrator for an invitation. |
 | Rollout fails: secret `openams-admin-email` or `openams-signup-mode` not found | Upgrading from a release without it. Run the `openams-signup-mode` and `openams-admin-email` commands in Phase 5 (and `grantaccess`), then deploy again. |
+
+### Troubleshooting rejected changes
+
+When reporting a failed save, give the person running your installation the request
+reference shown with the error and the approximate time. Keep client details out of
+support messages. The reference is the first 13 characters of the server-generated
+`X-Request-Id` header. Each attempt gets a new reference even if you retry the same change.
+
+The records API writes a `request_failed` warning to standard error for failed
+commands, import checks, imports, exports, submission reviews, packet or certificate
+preparation and team invitations that reach the corresponding handler. Match the
+prefix against `requestId` and check the time, HTTP status, operation, duration in
+milliseconds and, when available, the record type, action, reason code and field
+name. Only recognized labels can appear. The warning excludes
+request bodies, values, URLs, record identifiers, names of people and agencies, and
+credentials. Import warnings may include row counts when the response reports
+invalid or unfinished rows even with HTTP 200. An invitation can be created while
+email submission fails. In that case look for `invitation_mail_failed` even with
+HTTP 201. Invitation creation and resend responses distinguish `mailStatus` of
+`submitted`, `manual` and `failed`. Submission does not confirm delivery or
+acceptance. Successful attempts produce no such warning. Local form validation,
+connection failures and refusals before the handler have no API reference.

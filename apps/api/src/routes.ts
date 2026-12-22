@@ -1,3 +1,4 @@
+import { failureReason, importFailure, requestReference } from "./request-reference.js";
 import { mountSubmissionRoutes } from "./submission-routes.js";
 import { mountApplicationTemplates } from "./application-templates.js";
 import { mountCarrierFiles, canManageFiles, downloadNumber, changeFile } from "./carrier-files.js";
@@ -139,9 +140,10 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         await action(request, response, deps.actor(request));
       } catch (error) {
         if (error instanceof AmsError) {
+          failureReason(response, error.code, error.field);
           response
             .status(error.status)
-            .json({ error: error.code, message: error.message });
+            .json({ error: error.code, message: error.message, field: response.hasHeader("x-request-id") ? error.field : undefined });
           return;
         }
         next(error);
@@ -466,6 +468,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
   );
   router.post(
     "/ams/commands",
+    requestReference("command"),
     handle(async (request, response, actor) => {
       response.json(await service().execute(actor, request.body));
     }),
@@ -515,16 +518,18 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
   mountMcp(router, deps, { service, guardedImport });
   router.post(
     "/ams/import/validate",
+    requestReference("validate"),
     handle(async (request, response, actor) => {
-      response.json(
-        await guardedImport(actor, () =>
-          planImport(actor, request.body, deps.repository()),
-        ),
+      const plan = await guardedImport(actor, () =>
+        planImport(actor, request.body, deps.repository()),
       );
+      importFailure(response, plan);
+      response.json(plan);
     }),
   );
   router.post(
     "/ams/import/apply",
+    requestReference("import"),
     handle(async (request, response, actor) => {
       const body = parseAms(
         z
@@ -535,17 +540,11 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           .strict(),
         request.body,
       );
-      response.json(
-        await guardedImport(actor, () =>
-          applyImport(
-            actor,
-            body.input,
-            deps.repository(),
-            service(),
-            body.fingerprint,
-          ),
-        ),
+      const result = await guardedImport(actor, () =>
+        applyImport(actor, body.input, deps.repository(), service(), body.fingerprint),
       );
+      importFailure(response, result);
+      response.json(result);
     }),
   );
   router.post(
@@ -691,6 +690,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
   );
   router.get(
     "/ams/export",
+    requestReference("export"),
     handle(async (_request, response, actor) => {
       if (!["admin", "manager"].includes(actor.role))
         throw new AmsError(

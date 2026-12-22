@@ -181,6 +181,7 @@ async function proxy(
       "content-disposition",
       "etag",
       "retry-after",
+      "x-request-id",
     ]) {
       const value = upstream.headers.get(key);
       if (value) output.set(key, value);

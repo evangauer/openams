@@ -21,6 +21,7 @@
 // - Nobody can grant a role above their own; the last active admin cannot be removed.
 // - In "admin" mode only an install-time administrator email can create the agency, once.
 // - Errors never echo tokens, emails or verification details.
+import { failureReason, requestReference, validationField } from "../request-reference.js";
 import { rateLimit } from "express-rate-limit";
 import { requestLimitOptions, TokenBuckets } from "./rate-limit.js";
 import express, {
@@ -1448,7 +1449,8 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
    * an active agency sends mail, so an agency that was never approved can't use this
    * deployment to write to strangers. With open sign-up and no access control, nobody
    * vets an agency, so only its first few invitations each day are emailed. Returns
-   * whether an email went out.
+   * the submission outcome. A mail service accepting the request does not
+   * establish that the message reached an inbox.
    */
   async function sendInvitation(
     tenantId: string,
@@ -1456,13 +1458,13 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
     token: string,
     data: InvitationDoc,
     invitedToday: number,
-  ): Promise<boolean> {
-    if (!deps.invitationMail) return false;
+  ): Promise<"submitted" | "manual" | "failed"> {
+    if (!deps.invitationMail) return "manual";
     const mayEmail = deps.access
       ? (await deps.access.view(tenantId))?.state === "active"
       : signup !== "open" ||
         invitedToday <= limits.openSignupInvitationEmailsPerAgencyPerDay;
-    if (!mayEmail) return false;
+    if (!mayEmail) return "manual";
     try {
       const agency = await r.agency(tenantId).get();
       await deps.invitationMail({
@@ -1474,12 +1476,11 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         invitationId,
         token,
       });
-      return true;
+      return "submitted";
     } catch {
       // The invitation stands; the inviter is told no email went out. No address or
       // link is logged.
-      console.error("invitation_mail_failed");
-      return false;
+      return "failed";
     }
   }
 
@@ -1487,6 +1488,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
     "/identity/invitations",
     sessionThen,
     requireMember(MANAGERS),
+    requestReference("invite"),
     route(async (request, response) => {
       const input = InvitationBody.parse(request.body);
       const { uid, email: ownEmail } = response.locals.identity;
@@ -1569,9 +1571,12 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         });
       });
       // The response says what actually happened (see sendInvitation).
-      const emailed = await sendInvitation(tenantId, id, token, data, invitedToday);
+      const mailStatus = await sendInvitation(tenantId, id, token, data, invitedToday);
+      if (mailStatus === "failed") failureReason(response, "invitation_mail_failed");
+      const emailed = mailStatus === "submitted";
       response.status(201).json({
         invitation: invitationView(id, data, current, ttlHours),
+        mailStatus,
         emailed,
         // Only when no email went out, so the inviter can pass the link on themselves.
         ...(emailed ? {} : { token }),
@@ -1585,6 +1590,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
     "/identity/invitations/:id/resend",
     sessionThen,
     requireMember(MANAGERS),
+    requestReference("resend"),
     route(async (request, response) => {
       const id = InvitationId.parse(request.params.id);
       EmptyBody.parse(request.body);
@@ -1647,9 +1653,12 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         });
         return next;
       });
-      const emailed = await sendInvitation(tenantId, id, token, data, invitedToday);
+      const mailStatus = await sendInvitation(tenantId, id, token, data, invitedToday);
+      if (mailStatus === "failed") failureReason(response, "invitation_mail_failed");
+      const emailed = mailStatus === "submitted";
       response.json({
         invitation: invitationView(id, data, current, ttlHours),
+        mailStatus,
         emailed,
         ...(emailed ? {} : { token }),
       });
@@ -1819,6 +1828,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
     linkAdmission,
     sessionThen,
     linkLimited,
+    requestReference("accept"),
     route(async (request, response) => {
       const input = AcceptBody.parse(request.body);
       const { uid, email } = response.locals.identity;
@@ -2117,13 +2127,17 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       _next: NextFunction,
     ) => {
       if (error instanceof IdentityError) {
+        failureReason(response, error.code);
         response
           .status(error.status)
           .json({ error: error.code, message: error.message });
         return;
       }
       if (error instanceof z.ZodError) {
+        const field = response.hasHeader("x-request-id") ? validationField(error.issues[0]?.path) : undefined;
+        failureReason(response, "invalid_request", field);
         response.status(400).json({
+          field,
           error: "invalid_request",
           message: "Check the details and try again.",
         });
