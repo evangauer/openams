@@ -96,6 +96,7 @@ export interface RenewalContext {
 /** Changes that renewals follow, or that take a policy over from one. */
 const FOLLOWED: ReadonlySet<AmsCommand["action"]> = new Set([
   "policy.issue",
+  "policy.renew",
   "policy.correct",
   "policy.void",
   "policy.cancel",

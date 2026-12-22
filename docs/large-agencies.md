@@ -15,6 +15,10 @@ agency works. OpenAMS calls these an agency's **history**. No screen loads all o
 A count or total is never shown from part of a set. A paged list says "Newest 50" while
 there are more, and **Export all matching** reads every match before it writes the file.
 
+Accounts, contacts and carriers open from A to Z. Tasks, renewals, service work and
+policies open with the next date first and finished ones last. Everything else opens
+newest first. **Export view** keeps the order on screen.
+
 ## Search
 
 Agency-wide search matches the beginnings of words: `roof` finds "Roofing", and every

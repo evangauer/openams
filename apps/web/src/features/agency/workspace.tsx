@@ -29,6 +29,7 @@ import { TOOL_PREVIEWS, type PreviewTool } from "./tool-previews";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -111,6 +112,7 @@ import { matchingAccountIds } from "./account-model";
 import { AccountHistory, HistoryProvider, useAccountHistory } from "./history";
 import { HistoryList, useMentions } from "./history-list";
 import { HistoryResults } from "./history-results";
+import { inListOrder, listDate } from "./list-order";
 import { useRowWindow } from "./row-window";
 import { AccountDraftProvider } from "./account-drafts";
 import { AgencyProfileForm, workspaceRecord } from "./agency-profile";
@@ -734,13 +736,19 @@ export function AgencyWorkspace({
       : null;
   for (const id of mentions?.ids || [])
     matchingAccounts?.add(canonicalAccountId(book, id)!);
-  const records = (
-    activeKind
-      ? status === "archived"
-        ? archived.filter((row) => row.kind === activeKind)
-        : book[activeKind] || []
-      : []
-  ).filter(
+  const listed = useMemo(
+    () =>
+      activeKind
+        ? inListOrder(
+            status === "archived"
+              ? archived.filter((row) => row.kind === activeKind)
+              : book[activeKind] || [],
+            (record) => statusOf(record, session?.timeZone),
+          )
+        : [],
+    [activeKind, status, archived, book, session?.timeZone],
+  );
+  const records = listed.filter(
     (record) =>
       (!accountId || sameAccount(book, recordAccount(record), accountId)) &&
       !(
@@ -2613,22 +2621,7 @@ function RecordsTable({
                           <small>to {dateLabel(d.expirationDate)}</small>
                         </>
                       ) : (
-                        dateLabel(
-                          d.dueDate ||
-                            d.expirationDate ||
-                            d.dateOfLoss ||
-                            d.requestedDate ||
-                            d.transactionDate ||
-                            d.statementDate ||
-                            d.date ||
-                            (kind === "notes"
-                              ? d.occurredAt
-                              : kind === "correspondence"
-                                ? d.messageAt || record.createdAt
-                                : kind === "documents"
-                                  ? record.createdAt
-                                  : record.updatedAt),
-                        )
+                        dateLabel(listDate(record))
                       )}
                     </td>
                     <td>

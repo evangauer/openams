@@ -236,6 +236,28 @@ test("a plain renewal finishes itself and a premium increase waits for a person"
   assert.match(moved.renewal.data.nextAction, /carrier or line changed/);
 });
 
+test("a term the carrier already renewed settles its renewal in the same save", async (t) => {
+  const f = await office(t);
+  // What recording a carrier download does, and adding the issued next term by hand.
+  const renewed = (policy, premiumCents) =>
+    f.run("policies", "policy.renew", {
+      effectiveDate: "2026-07-01", expirationDate: "2027-07-01", premiumCents, issued: { sourceReference: "Download R-1" },
+    }, policy);
+  const term = (client, number) => f.add(client.id, { number, effectiveDate: "2025-07-01", expirationDate: "2026-07-01" });
+  const about = async (policy) => (await f.list("renewals")).find((r) => r.data.policyIds.includes(policy.id));
+
+  const alone = await term(await f.account({ status: "active" }), "HO-1");
+  await renewed(alone, 189_000);
+  assert.deepEqual([(await about(alone)).data.stage, (await about(alone)).data.outcomeReason], ["renewed", "HO-1 renewed with Evergreen Fixture at $1,890.00, up 5%. Coverages were not compared."]);
+
+  const pair = await f.account({ name: "Fictional Neighbor", status: "active" });
+  const [first, second] = [await term(pair, "HO-7"), await term(pair, "HO-8")];
+  await renewed(first, 180_000);
+  assert.deepEqual([(await about(first)).data.stage, (await about(first)).data.findings.length], ["review", 1]);
+  await renewed(second, 216_000);
+  assert.deepEqual([(await about(second)).data.stage, (await about(second)).data.nextAction], ["review", "HO-8: premium up 20% to $2,160.00. Review it with the client."]);
+});
+
 test("policies of one client that expire the same day share one renewal, settled policy by policy", async (t) => {
   const f = await office(t);
   await f.lead(0);
