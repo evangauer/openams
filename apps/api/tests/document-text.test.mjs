@@ -1,4 +1,4 @@
-// Searching the text inside filed PDFs. Runs on both storage adapters.
+// Searching the text inside filed documents. Runs on both storage adapters.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -16,6 +16,7 @@ import {
 import { recognizePages, recognizeWaitingScans } from "../dist/scan-reader.js";
 import { fileHash } from "../dist/files.js";
 import { versioned } from "../dist/repository.js";
+import { EXCEL, workbook } from "./support/office.mjs";
 import { openFiles, openRepository } from "./support/backend.mjs";
 
 const tenant = "fictional-reading-agency";
@@ -416,6 +417,34 @@ test("a photo of a letter is found by its words, and one without words is told a
     assert.deepEqual(page.unsearched, { waiting: 0, scans: 0, pictures: 1, incomplete: 1 });
     assert.equal((await search(repository, "roof")).texts.roof.state, "no_words");
     assert.equal((await search(repository, "torn")).texts.torn.state, "failed");
+  } finally {
+    repository.close?.();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("Excel sheets and emails are searched beside PDFs", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "openams-office-"));
+  const repository = openRepository(":memory:");
+  const files = openFiles(folder);
+  try {
+    const contents = {
+      fleet: workbook({ Drivers: "<row><c t='inlineStr'><is><t>Juniper Vale</t></is></c></row>", "Loss runs": "<row><c t='inlineStr'><is><t>Hail on the garage</t></is></c></row>" }),
+      mail: Buffer.from("Subject: Hail claim\r\nFrom: a@example.test\r\n\r\nThe garage roof was hit.\r\n"),
+    };
+    const rows = [
+      doc("fleet", 1, contents.fleet, { name: "fleet.xlsx", mediaType: EXCEL }),
+      doc("mail", 2, contents.mail, { name: "message.eml", mediaType: "message/rfc822" }),
+    ];
+    for (const row of rows) await files.put(row.data.storageKey, contents[row.id], row.data.mediaType);
+    await save(repository, ...rows);
+    assert.equal(await readWaitingDocuments({ repository, files, tenantId: tenant, deadline: Date.now() + 60_000 }), 2);
+    const page = await search(repository, "hail garage");
+    assert.deepEqual(ids(page), ["mail", "fleet"]);
+    assert.equal(page.texts.fleet.passage.sheet, "Loss runs");
+    assert.equal(page.texts.mail.passage.sheet, undefined);
+    assert.deepEqual(page.unsearched, { waiting: 0, scans: 0, pictures: 0, incomplete: 0 });
+    assert.equal((await search(repository, "juniper")).texts.fleet.passage.sheet, "Drivers");
   } finally {
     repository.close?.();
     await rm(folder, { recursive: true, force: true });

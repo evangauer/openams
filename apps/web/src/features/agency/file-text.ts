@@ -9,7 +9,16 @@ const isPhoto = (mediaType: unknown) => String(mediaType).startsWith("image/");
 export const passagePlace = (passage: AmsSearchPassage, mediaType: unknown) =>
   isPhoto(mediaType)
     ? "In the photo"
-    : `Page ${passage.page}${passage.recognized ? " (scan)" : ""}`;
+    : isPaged(mediaType)
+      ? pageOf(passage)
+      : passage.sheet
+        ? `Sheet “${passage.sheet}”`
+        : mediaType === "message/rfc822"
+          ? "In the email"
+          : "In the file";
+const isPaged = (mediaType: unknown) => !mediaType || mediaType === "application/pdf";
+const pageOf = (passage: AmsSearchPassage) =>
+  `Page ${passage.page}${passage.recognized ? " (scan)" : ""}`;
 
 /** Why a file's own text may not have been searched, or only in part. */
 export function fileTextNote(info: AmsDocumentTextInfo | undefined, mediaType?: unknown) {
@@ -21,6 +30,8 @@ export function fileTextNote(info: AmsDocumentTextInfo | undefined, mediaType?: 
     case "waiting":
       return "Not read yet. Only its name and description were searched.";
     case "no_text":
+      if (!isPhoto(mediaType) && !isPaged(mediaType))
+        return "No text in this file. Pictures inside it aren’t read.";
       return "No readable text, usually because it is a scan or a photo.";
     case "no_words":
       return "A photo. No words could be made out in it.";
@@ -29,6 +40,7 @@ export function fileTextNote(info: AmsDocumentTextInfo | undefined, mediaType?: 
     case "failed":
       return "This file couldn’t be read.";
     case "partial":
+      if (!isPaged(mediaType)) return "Only part of this file’s text can be searched.";
       return `${info.readPages} of ${info.pages} pages have searchable text.`;
     default:
       return info.recognizedPages && !info.passage?.recognized
@@ -46,7 +58,7 @@ export function searchedInside(page: {
   // Without recognition there is no count of scans, and photos aren't looked into.
   const photos = page.unsearched?.scans !== undefined;
   return [
-    `Searches names, descriptions and the text inside PDFs${photos ? " and photos" : ""}.`,
+    `Searches names, descriptions and the text inside files${photos ? " and photos" : ""}.`,
     page.unordered && "Text inside your older files isn’t searched until they are indexed.",
     waiting && `${files(waiting)} still to be read.`,
     scans &&

@@ -1,4 +1,4 @@
-// Reads the text inside one agency's filed PDFs and pictures for search (docs/large-agencies.md).
+// Reads the text inside one agency's filed files for search (docs/large-agencies.md).
 // The scheduled run does this by itself; use this after index-records.mjs to finish a
 // large backlog sooner. Safe to stop and run again. Add --scans to recognize the text in
 // scanned pages and photos too: about two seconds and 600 MB of memory a page, on this computer.

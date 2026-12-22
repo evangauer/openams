@@ -10,11 +10,12 @@ import {
   type AmsSearchPassage,
 } from "@openams/contracts";
 import { fileHash, type AmsFiles } from "./files.js";
+import type { FileTextMessage } from "./file-text.js";
 import type { PdfTextMessage } from "./pdf-text.js";
 import { wordTokens, type AmsRepository } from "./repository.js";
 
 /*
- * The words inside an agency's PDFs and pictures, for search. They are read from the stored file after
+ * The words inside an agency's filed files, for search. They are read from the stored file after
  * it is filed and kept beside the document's record, never in it: the record, its
  * revisions, its version and exports are the same whether or not a file has been read,
  * and the text can always be read again.
@@ -29,7 +30,10 @@ const PASSAGE = 240;
 
 export interface DocumentText {
   state: Exclude<AmsDocumentTextState, "waiting">;
-  /** Pages in the file, and how many of them the text covers. */
+  /**
+   * Pages in the file, and how many of them the text covers. Only a PDF has real pages:
+   * the text of other files is kept in parts of a few thousand letters.
+   */
   pages: number;
   readPages: number;
   text: string;
@@ -37,6 +41,8 @@ export interface DocumentText {
   keptPages: number;
   /** The file is itself a picture, such as a photo of a letter. It counts as one page. */
   picture?: true;
+  /** An Excel file's sheets, and the part each starts at. */
+  sheets?: { name: string; page: number }[];
   /** Page numbers whose words are in a picture (scan-reader.ts). */
   scan: { pending: number[]; recognized: number[]; unreadable: number[] };
 }
@@ -51,7 +57,14 @@ export interface DocumentToRead {
 }
 const PICTURES = ["image/jpeg", "image/png"];
 /** The files that are read. Others are found by name and description. */
-export const READABLE = ["application/pdf", ...PICTURES];
+const OTHERS = [
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/plain",
+  "text/csv",
+  "message/rfc822",
+];
+export const READABLE = ["application/pdf", ...PICTURES, ...OTHERS];
 export const isReadable = (document: AmsRecord) =>
   document.kind === "documents" &&
   READABLE.includes((document as AmsRecord<"documents">).data.mediaType);
@@ -151,6 +164,8 @@ export function documentTextInfo(
 ): AmsDocumentTextInfo {
   if (!found) return { state: "waiting", pages: 0, readPages: 0 };
   const passage = searchPassage(found.text, search);
+  const sheet = passage && found.sheets?.filter(({ page }) => page <= passage.page).at(-1);
+  if (passage && sheet) passage.sheet = sheet.name;
   return {
     state: found.state,
     pages: found.pages,
@@ -228,43 +243,96 @@ export function readPicture(bytes: Buffer): DocumentText {
   return documentText([""], 1, { picture: true, scan: { pending: [1] } });
 }
 
+type ReadOptions = { timeoutMs?: number; lastTry?: boolean };
+type ReadEnd = "done" | "locked" | "invalid" | "interrupted";
+/** Reads a file in its own worker until `take` returns how it ended. */
+function inWorker<Message>(
+  script: string,
+  workerData: object,
+  timeoutMs: number,
+  take: (message: Message) => ReadEnd | void,
+) {
+  return new Promise<ReadEnd>((resolve) => {
+    const worker = new Worker(new URL(script, import.meta.url), {
+      workerData,
+      resourceLimits: { maxOldGenerationSizeMb: 256 },
+      // The file is untrusted: its reader gets none of this process's settings.
+      env: {},
+      stdout: true,
+      stderr: true,
+    });
+    const finish = (result: ReadEnd) => {
+      clearTimeout(timer);
+      void worker.terminate();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish("interrupted"), timeoutMs);
+    worker.on("message", (message: Message) => {
+      const end = take(message);
+      if (end) finish(end);
+    });
+    worker.once("error", () => finish("interrupted"));
+    worker.once("exit", () => finish("interrupted"));
+  });
+}
+
+/** null: the reader was interrupted and it is worth trying again. */
+export async function readFileText(
+  bytes: Buffer,
+  mediaType: string,
+  { timeoutMs = 30_000, lastTry = false }: ReadOptions = {},
+): Promise<DocumentText | null> {
+  const parts: string[] = [];
+  const sheets: { name: string; page: number }[] = [];
+  let pictures = false;
+  let cut = false;
+  const outcome = await inWorker<FileTextMessage>(
+    "./file-text.js",
+    { bytes, mediaType },
+    timeoutMs,
+    (message) => {
+      if ("part" in message) parts.push(message.part);
+      else if ("sheet" in message) sheets.push({ name: message.sheet, page: parts.length + 1 });
+      else if ("error" in message) return message.error;
+      else {
+        ({ pictures, cut } = message);
+        return "done";
+      }
+    },
+  );
+  if (outcome === "invalid") return unread("failed");
+  if (outcome === "interrupted") {
+    if (!lastTry) return null;
+    if (!parts.length) return unread("failed");
+  }
+  const text = documentText(parts, parts.length, { complete: outcome === "done" && !cut });
+  // A Word file is sometimes only a wrapper around a picture of the page.
+  if (!parts.length && pictures) text.state = "no_text";
+  return sheets.length ? { ...text, sheets } : text;
+}
+
 /** null: the reader was interrupted and it is worth trying again. */
 export async function readPdfText(
   bytes: Buffer,
-  { timeoutMs = 30_000, lastTry = false } = {},
+  { timeoutMs = 30_000, lastTry = false }: ReadOptions = {},
 ): Promise<DocumentText | null> {
   const pages: string[] = [];
   const pictures: number[] = [];
   let total = 0;
   let size = 0;
-  const outcome = await new Promise<"done" | "locked" | "invalid" | "interrupted">(
-    (resolve) => {
-      const worker = new Worker(new URL("./pdf-text.js", import.meta.url), {
-        workerData: { bytes, maxPages: TEXT_LIMITS.pages },
-        resourceLimits: { maxOldGenerationSizeMb: 256 },
-        // The file is untrusted: its reader gets none of this process's settings.
-        env: {},
-        stdout: true,
-        stderr: true,
-      });
-      const finish = (result: Parameters<typeof resolve>[0]) => {
-        clearTimeout(timer);
-        void worker.terminate();
-        resolve(result);
-      };
-      const timer = setTimeout(() => finish("interrupted"), timeoutMs);
-      worker.on("message", (message: PdfTextMessage) => {
-        if ("pages" in message) total = message.pages;
-        else if ("page" in message) {
-          pages.push(message.page);
-          if (message.picture) pictures.push(pages.length);
-          size += message.page.length;
-          // Past the limit nothing more would be kept.
-          if (size > TEXT_LIMITS.bytes * 2) finish("done");
-        } else finish("error" in message ? message.error : "done");
-      });
-      worker.once("error", () => finish("interrupted"));
-      worker.once("exit", () => finish("interrupted"));
+  const outcome = await inWorker<PdfTextMessage>(
+    "./pdf-text.js",
+    { bytes, maxPages: TEXT_LIMITS.pages },
+    timeoutMs,
+    (message) => {
+      if ("pages" in message) total = message.pages;
+      else if ("page" in message) {
+        pages.push(message.page);
+        if (message.picture) pictures.push(pages.length);
+        size += message.page.length;
+        // Past the limit nothing more would be kept.
+        if (size > TEXT_LIMITS.bytes * 2) return "done";
+      } else return "error" in message ? message.error : "done";
     },
   );
   if (outcome === "locked" || outcome === "invalid")
@@ -311,7 +379,9 @@ export async function readWaitingDocuments(input: {
         bytes && fileHash(bytes) === data.sha256
           ? isPicture(document)
             ? readPicture(bytes)
-            : await readPdfText(bytes, { lastTry })
+            : data.mediaType === "application/pdf"
+              ? await readPdfText(bytes, { lastTry })
+              : await readFileText(bytes, data.mediaType, { lastTry })
           : unread("failed");
     } catch {
       // The store didn't answer. Later, unless it never does.

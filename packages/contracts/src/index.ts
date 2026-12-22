@@ -2047,7 +2047,10 @@ export type AmsDocumentTextState =
   | "locked"
   | "failed";
 export interface AmsSearchPassage {
+  /** A PDF's page. Other files have none: this is then only a position. */
   page: number;
+  /** The Excel sheet it is on. */
+  sheet?: string;
   parts: SearchSegment[];
   /** Recognized from a picture of the page, so it can have mistakes. */
   recognized?: true;

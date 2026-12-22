@@ -20,7 +20,7 @@ there are more, and **Export all matching** reads every match before it writes t
 Agency-wide search matches the beginnings of words: `roof` finds "Roofing", and every
 word typed must match. Words of one or two letters match whole words only. It covers a
 note's text, an email's subject, people and body, a document's name and description, and
-the text inside PDFs and, where recognition is on, photos.
+the text inside files and, where recognition is on, scans and photos.
 The account directory uses it too, so searching for something said in a note finds the
 account. When there are more than 200 matches of a type it uses the newest and says so.
 
@@ -34,9 +34,24 @@ Search inside one account still matches any part of a word.
 
 ## Text inside files
 
-Every PDF, JPEG and PNG filed on an account is read for search, however it arrived: uploaded, attached to
-an email, sent through the portal, or produced by OpenAMS. That includes what was typed
-into a fillable form. A result shows the page and passage that matched.
+Every file filed on an account is read for search, however it arrived: uploaded, attached
+to an email, sent through the portal, or produced by OpenAMS. A result shows the passage
+that matched and where it is: the page of a PDF, or the sheet of an Excel file.
+
+- **PDF.** The text of each page, and what was typed into a fillable form.
+- **Word** (DOCX). The text, tables, text boxes, headers, footers, footnotes and comments.
+  Deleted text in tracked changes is left out.
+- **Excel** (XLSX). Every sheet, hidden ones included, with notes on cells. Dates and
+  amounts are searched the way the sheet usually shows them: `3/1/2026`, `$4,815.20`. A formula
+  is searched by its last saved result.
+- **Text and CSV.** In UTF-8, UTF-16 or the older Windows encoding.
+- **Email** (EML). Subject, people, message and the names of attachments. Filing an email
+  also files its supported attachments as documents, which are read themselves. Those
+  inside an email that was only uploaded as a document are not.
+- **JPEG and PNG.** Recognized like a [scan](#scans).
+
+Pictures inside Word and Excel files are not read. A file holding nothing else is
+reported as having no text. ZIP market packets are found by name only.
 
 - **When.** Locally, within seconds. On Firebase, in the scheduled reminder run, so a new
   file is searchable after the next one (every 15 minutes in the documented setup).
@@ -52,7 +67,8 @@ into a fillable form. A result shows the page and passage that matched.
   service.
 - **Safety.** Files are untrusted. Each is read in its own worker with a memory limit and
   30 seconds, checked against its recorded fingerprint first. A file that fails for a
-  passing reason is tried four times.
+  passing reason is tried four times. What an Office file unpacks to is counted while it
+  is unpacked, so a small file can't fill the server's memory.
 
 ### Scans
 
@@ -111,7 +127,7 @@ lists are not in date order. To index it:
 3. From the built distribution, under a maintenance identity, run
    `node scripts/index-records.mjs PROJECT DATABASE AGENCY`.
 
-4. PDFs and pictures filed earlier are now waiting to be read. The scheduled run works through them. To
+4. Files filed earlier are now waiting to be read. The scheduled run works through them. To
    finish a large backlog sooner, run
    `node scripts/read-documents.mjs PROJECT DATABASE BUCKET AGENCY [--scans]`.
 
@@ -132,7 +148,7 @@ that looks complete. The web server allows ten minutes for it.
   of each. Earlier notes, tasks, contacts and exposures are found by their import key.
 - Working records are held in the browser. Opening time grows with them, not with history.
 - Notes, filed email and documents are searched separately, one tab each.
-- Only PDFs, JPEGs and PNGs are read. Word, Excel, text and email files are found by name and
-  description.
+- A text of more than about 500,000 bytes or 15,000 different words is searched only up to
+  there. A long Excel list can reach that, and its result says so.
 - Scans are recognized in English only. Handwriting is not recognized.
 - Access keys' `query` filter matches any text by scanning, 1,000 records per call.
