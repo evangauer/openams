@@ -297,6 +297,16 @@
   font-weight: 700;
   text-align: left;
 }
+.agency-contents {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.agency-contents-note {
+  margin: 0;
+  color: var(--portal-muted, #5b6170);
+  font-size: 13.5px;
+}
 .agency-more-toggle svg {
   flex: none;
   transition: transform 150ms ease;

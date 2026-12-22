@@ -483,17 +483,17 @@
   align-items: center;
   gap: 8px 18px;
 }
-.issued-more summary {
+.issued-more > summary {
   cursor: pointer;
   font-size: 13px;
   font-weight: 600;
 }
-.issued-more summary small {
+.issued-more > summary small {
   margin-left: 6px;
   font-weight: 400;
   color: var(--color-ink-muted);
 }
-.issued-more[open] > .op-grid {
+.issued-more[open] > :is(.op-grid, .pc) {
   margin-top: 14px;
 }
 .op-confirm {

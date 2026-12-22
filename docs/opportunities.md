@@ -23,10 +23,12 @@ policy to enter the pipeline.
 Save the opportunity and reopen it. Choose **Prepare submission** on the open
 opportunity. You can add a market in **Planned** status before you start.
 
-1. Under **Application**, enter the requested effective date, coverage and
-   limits. Describe operations if relevant. The summary uses the current account
-   name, mailing address, trade name and industry when available. Review those
-   details on the account.
+1. Under **Application**, enter the requested effective date. Open **What to cover** to
+   list the [coverages, vehicles, drivers, property and
+   interests](policy-contents.md), or start from a policy on the account. Describe
+   operations and any other coverage request in words. The summary lists all of it
+   and uses the current account name, mailing address, trade name and industry when
+   available. Review those details on the account.
 2. Expand **Filed intake** to select individual answers to reuse across markets.
    For a multi-line intake, leave unrelated answers unchecked. **Supporting
    documents** links originals from the account for later selection. Linking a
@@ -144,7 +146,9 @@ One save does what used to take several screens.
    [carrier and market directory](carriers-and-markets.md). Check them against the
    carrier's policy and change what differs. **6 months** and **1 year** set the
    expiration date.
-3. Confirm that you checked, and choose **Save sale**.
+3. Open **What it covers**. It starts with what the application asked for. Make it match
+   the carrier's policy, and add what is missing.
+4. Confirm that you checked, and choose **Save sale**.
 
 Saving adds the issued policy, records its expected commission and marks the opportunity
 won against that policy. A prospect or inactive account becomes an active client. The
@@ -325,8 +329,9 @@ A withdrawal or carrier decline needs an explanation and evidence.
 
 Compare the written response against the instructions before choosing **Record
 carrier endorsement**. Enter the carrier reference, effective date and premium
-change. Explain any date difference. Leave **Update recorded coverages** unchecked
-for a premium-only change. If selected, supply the entire replacement list.
+change. Explain any date difference. For a premium-only change, leave **This changes what
+the policy covers** closed. Otherwise open it and make the policy
+[read as it does after the change](policy-contents.md#change-it).
 
 The policy action records an effective change and calculates any expected
 commission. A future change stays scheduled until staff apply it on or after

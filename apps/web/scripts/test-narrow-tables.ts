@@ -50,7 +50,7 @@ for (const path of screens) {
 for (const path of Object.keys(own)) assert.ok(screens.includes(path), `${path} is listed but no longer exists`);
 const folded = (layout: string) => marked.filter((table) => new RegExp(`data-narrow=[^>]*"${layout}"`).test(table));
 assert.equal(folded("columns").length, 6, "figures tables: ledger, producer shares, pipeline (2), migration (2)");
-assert.equal(folded("stack").length, 9, "record tables: agency bill, coverage and the staff portal's seven");
+assert.equal(folded("stack").length, 10, "record tables: agency bill, an account's policies, a policy's coverages and the staff portal's seven");
 assert.equal(folded("columns").length + folded("stack").length, marked.length, "data-narrow is columns or stack");
 
 // 2. A stacked cell is labelled with a heading of its own table, so the two cannot drift apart.

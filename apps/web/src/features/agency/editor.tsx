@@ -18,6 +18,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import {
+  amsPolicyStatusAt,
   AMS_DATA_SCHEMAS,
   AmsId,
   AmsIssuedPolicySchema,
@@ -50,7 +51,20 @@ import {
   type Book,
 } from "./model";
 
+import { AddressFields } from "./address-fields";
+import {
+  accountItems,
+  changedContents,
+  CONTENT_FIELDS,
+  contentsSummary,
+  draftItems,
+  finishContents,
+  forAccount,
+  startContents,
+  type SavedContents,
+} from "./contents-model";
 import { ExposureFacts } from "./exposure-facts";
+import { ContentsEditor } from "./policy-contents";
 import {
   accountDuplicateCandidates,
   sameAccount,
@@ -82,13 +96,14 @@ const accountLinked = [
   "documentId",
   "documentIds",
   "sourceDocumentId",
-  "exposureIds",
   "supersedesId",
   "serviceId",
 ];
 const policyNotes: Record<string, string> = {
   "policy.correct":
-    "Fixes what was entered here. Nothing is sent to the carrier. If the carrier changed the policy, record an endorsement, a cancellation or the next term instead. Commission still expected follows the corrected policy. Commission already received stays as posted. A policy moved to another account leaves its files and exposures behind.",
+    "Fixes what was entered here. Nothing is sent to the carrier. If the carrier changed the policy, record an endorsement, a cancellation or the next term instead. Commission still expected follows the corrected policy. Commission already received stays as posted. A policy moved to another account leaves its files behind and takes a copy of its vehicles, drivers and property.",
+  "policy.renew":
+    "Adds the next term as a draft that covers what this term does. Premiums for single coverages are left for you to enter. Edit the draft if the renewal reads differently, then record it as issued. Nothing is bound or sent to the carrier.",
   "policy.void":
     "Takes a policy that should not have been entered out of your book and frees its number. Its history stays. Expected commission and draft invoices go with it. This does not cancel anything with the carrier and can't be undone: add the policy again if you need it.",
 };
@@ -103,8 +118,10 @@ function starting(intent: EditIntent): Values {
       return { documentId: d.documentId };
     if (intent.action === "policy.endorse" && d)
       return {
-        coverages: d.coverages || [],
-        effectiveDate: intent.servicing?.data.postBind?.request?.effectiveDate,
+        effectiveDate:
+          intent.servicing?.data.postBind?.request?.effectiveDate ??
+          // Never before the term itself begins.
+          (String(d.effectiveDate) > today() ? d.effectiveDate : undefined),
       };
     return intent.action === "policy.renew" && d
       ? {
@@ -157,8 +174,6 @@ function defaults(specs: FieldSpec[], initial: Values, timeZone?: string) {
                 : [
                       "policies",
                       "documents",
-                      "exposures",
-                      "coverages",
                       "lines",
                       "tags",
                     ].includes(spec.type || "")
@@ -351,7 +366,19 @@ export function AgencyEditor({
   const linkedRequest = intent.servicing?.data.postBind?.request;
   const changedDate =
     linkedRequest && linkedRequest.effectiveDate !== values.effectiveDate;
-  const [replaceCoverages, setReplaceCoverages] = useState(false);
+  // What a policy covers is typed as one part, whatever the action does with it.
+  const holdsContents =
+    intent.kind === "policies" &&
+    ["create", "update", "policy.correct", "policy.endorse"].includes(action);
+  const [contents, setContents] = useState(() =>
+    startContents({
+      ...(intent.record?.data as SavedContents),
+      ...(intent.initial as SavedContents),
+    }),
+  );
+  const [showContents, setShowContents] = useState(
+    action === "update" || Boolean(intent.initial?.coverages),
+  );
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -366,6 +393,12 @@ export function AgencyEditor({
           ? current.data.accountId
           : null);
   const lifecycle = action !== "create" && action !== "update";
+  const items = useMemo(() => accountItems(book, accountId), [book, accountId]);
+  // A corrected account takes copies of what the policy covers as it is.
+  const moving =
+    action === "policy.correct" &&
+    current?.kind === "policies" &&
+    !sameAccount(book, String((current.data as Values).accountId), accountId);
   const title = upload
     ? "Upload document"
     : lifecycle
@@ -414,6 +447,10 @@ export function AgencyEditor({
       if (key === "effectiveDate") setDiscrepancy("");
     }
     touched.current.add(key);
+    if (key === "accountId" && adding)
+      setContents((draft) =>
+        forAccount(draft, accountItems(book, value as string | null)),
+      );
     setValues((previous) => {
       const next: Values = { ...previous, [key]: value };
       if (key === "accountId")
@@ -477,8 +514,27 @@ export function AgencyEditor({
     let data = { ...values };
     // Coverage changes are explicit. A premium-only endorsement must not carry
     // a snapshot that could replace coverage details when applied later.
-    if (action === "policy.endorse" && !replaceCoverages)
-      delete data.coverages;
+    let covered: AmsCommand["items"];
+    if (
+      holdsContents &&
+      !moving &&
+      (action !== "policy.endorse" || showContents)
+    ) {
+      const finished = finishContents(contents, items);
+      if ("problem" in finished) {
+        setShowContents(true);
+        setError(finished.problem);
+        return;
+      }
+      data = {
+        ...data,
+        ...changedContents(
+          finished.contents,
+          (current?.data || {}) as SavedContents,
+        ),
+      };
+      if (finished.items.length) covered = finished.items;
+    }
     if (action === "policy.endorse" && intent.servicing) {
       data.serviceRequest = {
         id: intent.servicing.id,
@@ -512,15 +568,15 @@ export function AgencyEditor({
       // Send only what was corrected: the rest may not be this person's to change.
       const before = current.data as Values;
       data = Object.fromEntries(
-        specs
-          .map(({ key }) => [key, data[key]] as const)
+        [...specs.map(({ key }) => key), ...CONTENT_FIELDS]
+          .map((key) => [key, data[key]] as const)
           .filter(
             ([key, value]) =>
               JSON.stringify(value ?? null) !==
               JSON.stringify(before[key] ?? null),
           ),
       );
-      if (!Object.keys(data).length) {
+      if (!Object.keys(data).length && !covered) {
         setError("Change at least one detail first.");
         return;
       }
@@ -532,6 +588,7 @@ export function AgencyEditor({
     const fingerprint = JSON.stringify({
       action: recording ? "policy.add" : action,
       data,
+      covered,
       reason,
       file: file ? [file.name, file.size, file.lastModified] : null,
     });
@@ -569,6 +626,7 @@ export function AgencyEditor({
             ? { recordId: current.id, expectedVersion: current.version }
             : {}),
           data,
+          ...(covered && { items: covered }),
           reason,
         });
         records = result.records;
@@ -612,7 +670,8 @@ export function AgencyEditor({
         ),
       );
       pending.current = null;
-      setReplaceCoverages(false);
+      setContents(startContents(result.record.data as SavedContents));
+      setShowContents(action === "update");
       setStale(false);
       setError("");
     } catch (failure) {
@@ -629,7 +688,7 @@ export function AgencyEditor({
         value={values.values}
         set={(value) => setField("values", value)}
       />;
-    const field = (
+    return (
       <Field
         key={spec.key}
         spec={
@@ -660,30 +719,69 @@ export function AgencyEditor({
         }
       />
     );
-    if (action === "policy.endorse" && spec.key === "coverages")
-      return (
-        <div key={spec.key} className="agency-field agency-span">
-          <label>
-            <input
-              type="checkbox"
-              checked={replaceCoverages}
-              onChange={(event) => {
-                setReviewedRequest(false);
-                setReplaceCoverages(event.target.checked);
-              }}
-            />{" "}
-            Update recorded coverages
-          </label>
-          <small>
-            {replaceCoverages
-              ? "This replaces the recorded coverage list. Include every coverage that remains, using the carrier's endorsement. Removing all rows records an empty list."
-              : "Leave this off for a premium-only endorsement. Existing coverage details stay unchanged."}
-          </small>
-          {replaceCoverages && field}
-        </div>
-      );
-    return field;
   };
+  const later =
+    action === "policy.endorse" &&
+    String(values.effectiveDate || "") > today(session.timeZone);
+  const contentsPart = holdsContents && (
+    <div className="agency-span agency-contents">
+      <button
+        type="button"
+        className="agency-more-toggle"
+        aria-expanded={showContents && !moving}
+        disabled={moving}
+        onClick={() => {
+          setReviewedRequest(false);
+          setShowContents((open) => !open);
+        }}
+      >
+        <ChevronDown size={16} aria-hidden="true" />
+        {action === "policy.endorse"
+          ? "This changes what the policy covers"
+          : "What it covers"}
+        <small>
+          {moving
+            ? "Copied to the other account as it is now"
+            : showContents
+              ? ""
+              : action === "policy.endorse"
+                ? "Coverages, vehicles, drivers, property, lienholders"
+                : contentsSummary(contents, draftItems(contents, items)) ||
+                  "Coverages, vehicles, drivers, property, lienholders"}
+        </small>
+      </button>
+      {showContents && !moving && (
+        <>
+          {action === "policy.endorse" && (
+            <p className="agency-contents-note">
+              Make the policy read as it does after the endorsement. Close this
+              again to leave it unchanged.
+            </p>
+          )}
+          <ContentsEditor
+            line={String(values.line || (current?.data as Values)?.line || "")}
+            draft={contents}
+            set={(next) => {
+              setReviewedRequest(false);
+              setContents(next);
+            }}
+            saved={items}
+            book={book}
+            premiumCents={
+              action === "policy.endorse"
+                ? undefined
+                : (values.premiumCents as number | undefined)
+            }
+            lockSaved={
+              later
+                ? "Its details can be changed on the day the endorsement takes effect. You can add or take off vehicles, drivers and property now."
+                : ""
+            }
+          />
+        </>
+      )}
+    </div>
+  );
   return (
     <Dialog
       open
@@ -860,6 +958,7 @@ export function AgencyEditor({
                 </div>
               )}
               {essentials.map(renderField)}
+              {contentsPart}
               {extras.length > 0 && (
                 <button
                   type="button"
@@ -1250,12 +1349,10 @@ function Field({
       "account",
       "long",
       "address",
-      "coverages",
       "lines",
       "facts",
       "policies",
       "documents",
-      "exposures",
       "tags",
     ].includes(type);
   const linked = [
@@ -1264,7 +1361,6 @@ function Field({
     "document",
     "policies",
     "documents",
-    "exposures",
   ].includes(type);
   const options: PickerOption[] =
     type === "member"
@@ -1291,9 +1387,7 @@ function Field({
                   ? "accounts"
                   : type.startsWith("polic")
                     ? "policies"
-                    : type.startsWith("doc")
-                      ? "documents"
-                      : "exposures"
+                    : "documents"
               ] || []
             )
               .filter((record) =>
@@ -1311,11 +1405,7 @@ function Field({
   // Records that belong to an account wait for one to be chosen.
   const needsAccount = linked && type !== "account" && !accountId;
   const noun =
-    type === "policy" || type === "policies"
-      ? "policy terms"
-      : type === "document" || type === "documents"
-        ? "documents"
-        : "exposures";
+    type === "policy" || type === "policies" ? "policy terms" : "documents";
   const day = today(session.timeZone);
   const quick =
     quickDates &&
@@ -1406,7 +1496,7 @@ function Field({
                 : "Nothing to choose yet."
           }
         />
-      ) : ["policies", "documents", "exposures"].includes(type) ? (
+      ) : ["policies", "documents"].includes(type) ? (
         <div
           id={id}
           role="group"
@@ -1452,29 +1542,13 @@ function Field({
           onChange={(e) => set(e.target.checked)}
         />
       ) : type === "address" ? (
-        <div id={id} className="agency-address">
-          {["line1", "line2", "city", "state", "postalCode"].map((key) => (
-            <input
-              key={key}
-              aria-label={`${spec.label} ${human(key)}`}
-              placeholder={
-                { line1: "Street", line2: "Suite or unit", postalCode: "ZIP" }[
-                  key
-                ] || human(key)
-              }
-              maxLength={key === "state" ? 2 : 200}
-              value={String((value as Values)?.[key] || "")}
-              onChange={(e) =>
-                set({
-                  ...((value || {}) as Values),
-                  [key]: e.target.value,
-                  country: "US",
-                })
-              }
-            />
-          ))}
-        </div>
-      ) : ["coverages", "lines", "facts"].includes(type) ? (
+        <AddressFields
+          id={id}
+          label={spec.label}
+          value={value as Values}
+          set={set}
+        />
+      ) : ["lines", "facts"].includes(type) ? (
         <Rows spec={spec} value={value} set={set} />
       ) : type === "tags" ? (
         <input
@@ -1579,9 +1653,7 @@ function Rows({
       : [];
   const keys = facts
     ? ["name", "detail"]
-    : spec.type === "lines"
-      ? ["description", "type", "amountCents"]
-      : ["name", "limit", "deductible"];
+    : ["description", "type", "amountCents"];
   const save = (next: Values[]) =>
     set(
       facts
@@ -1589,7 +1661,7 @@ function Rows({
         : next,
     );
   return (
-    <div className={`agency-row-editor${spec.type === "coverages" ? " agency-coverage-editor" : ""}`}>
+    <div className="agency-row-editor">
       {rows.map((row, index) => (
         <div className="agency-edit-row" key={index}>
           {keys.map((key) => {
@@ -1616,7 +1688,7 @@ function Rows({
                 />
               </div>
             );
-            const input = (
+            return (
               <input
                 key={key}
                 aria-label={`${human(key)} ${index + 1}`}
@@ -1647,12 +1719,6 @@ function Rows({
                 }
               />
             );
-            return spec.type === "coverages" ? (
-              <label key={key} className="agency-coverage-field">
-                <span>{human(key)}</span>
-                {input}
-              </label>
-            ) : input;
           })}
           <button
             type="button"
@@ -1669,17 +1735,14 @@ function Rows({
         onClick={() =>
           save([
             ...rows,
-            spec.type === "lines"
-              ? { description: "", type: "premium", amountCents: 0 }
-              : facts
-                ? { name: `Fact ${rows.length + 1}`, detail: "" }
-                : { name: "", limit: "", deductible: "", notes: "" },
+            facts
+              ? { name: `Fact ${rows.length + 1}`, detail: "" }
+              : { description: "", type: "premium", amountCents: 0 },
           ])
         }
       >
         <Plus size={14} />
-        Add{" "}
-        {spec.type === "coverages" ? "coverage" : facts ? "fact" : "line item"}
+        Add {facts ? "fact" : "line item"}
       </button>
     </div>
   );

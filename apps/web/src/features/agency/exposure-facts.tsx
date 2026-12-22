@@ -1,69 +1,84 @@
 "use client";
 import { Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
+import {
+  ITEM_FACTS,
+  type AmsItemKind,
+  type ItemFactField,
+} from "@openams/contracts";
 import { Choice } from "./picker";
-type Fact = string | number | boolean;
-type Spec = {
-  key: string;
-  label: string;
-  type?: "number" | "date" | "boolean";
-};
-export const exposureFields: Record<string, Spec[]> = {
-  location: [
-    { key: "occupancy", label: "Occupancy / operations" },
-    { key: "squareFeet", label: "Occupied square feet", type: "number" },
-    { key: "employees", label: "Employees at location", type: "number" },
-    { key: "annualRevenue", label: "Annual revenue ($)", type: "number" },
-  ],
-  building: [
-    { key: "construction", label: "Construction" },
-    { key: "yearBuilt", label: "Year built", type: "number" },
-    { key: "squareFeet", label: "Building square feet", type: "number" },
-    { key: "buildingValue", label: "Building value ($)", type: "number" },
-    { key: "roofYear", label: "Roof update year", type: "number" },
-    { key: "sprinklered", label: "Sprinklered", type: "boolean" },
-  ],
-  vehicle: [
-    { key: "vin", label: "VIN" },
-    { key: "year", label: "Model year", type: "number" },
-    { key: "make", label: "Make" },
-    { key: "model", label: "Model" },
-    { key: "use", label: "Vehicle use" },
-    { key: "radiusMiles", label: "Operating radius (miles)", type: "number" },
-    { key: "vehicleValue", label: "Vehicle value ($)", type: "number" },
-  ],
-  driver: [
-    { key: "dateOfBirth", label: "Date of birth", type: "date" },
-    { key: "licenseState", label: "License state" },
-    { key: "licenseNumber", label: "License number" },
-    { key: "hireDate", label: "Hire date", type: "date" },
-    { key: "yearsExperience", label: "Years of experience", type: "number" },
-  ],
-  payroll: [
-    { key: "state", label: "State" },
-    { key: "classCode", label: "Class code" },
-    { key: "classification", label: "Classification description" },
-    { key: "annualPayroll", label: "Annual payroll ($)", type: "number" },
-    { key: "employees", label: "Employees", type: "number" },
-  ],
-  equipment: [
-    { key: "serialNumber", label: "Serial number" },
-    { key: "year", label: "Year", type: "number" },
-    { key: "make", label: "Make" },
-    { key: "model", label: "Model" },
-    { key: "equipmentValue", label: "Equipment value ($)", type: "number" },
-  ],
-  operations: [
-    { key: "operations", label: "Business operations" },
-    { key: "annualRevenue", label: "Annual revenue ($)", type: "number" },
-    { key: "employees", label: "Employees", type: "number" },
-    {
-      key: "subcontractorCost",
-      label: "Annual subcontractor cost ($)",
-      type: "number",
-    },
-  ],
-};
+export type Fact = string | number | boolean;
+export type Facts = Record<string, Fact>;
+function withFact(facts: Facts, key: string, value?: Fact): Facts {
+  const { [key]: _before, ...rest } = facts;
+  return value === undefined || value === "" ? rest : { ...facts, [key]: value };
+}
+
+/** The facts asked for about one kind of item. */
+export function FactFields({
+  specs,
+  facts,
+  set,
+  children,
+}: {
+  specs: readonly ItemFactField[];
+  facts: Facts;
+  set: (value: Facts) => void;
+  children?: React.ReactNode;
+}) {
+  const id = useId();
+  const write = (key: string, value?: Fact) => set(withFact(facts, key, value));
+  return (
+    <div className="account-exposure-fields">
+      {specs.map((spec) =>
+        spec.type === "boolean" ? (
+          <div className="account-exposure-choice" key={spec.key}>
+            <span id={`${id}-${spec.key}`}>{spec.label}</span>
+            <Choice
+              labelledBy={`${id}-${spec.key}`}
+              value={
+                facts[spec.key] === undefined ? "" : String(facts[spec.key])
+              }
+              options={[
+                { id: "", label: "Not recorded" },
+                { id: "true", label: "Yes" },
+                { id: "false", label: "No" },
+              ]}
+              onChange={(next) =>
+                write(spec.key, next === "" ? undefined : next === "true")
+              }
+            />
+          </div>
+        ) : (
+          <label key={spec.key}>
+            {spec.label}
+            {
+              <input
+                type={spec.type || "text"}
+                step={spec.type === "number" ? "any" : undefined}
+                min={spec.type === "number" ? 0 : undefined}
+                value={String(facts[spec.key] ?? "")}
+                maxLength={1000}
+                onChange={(e) =>
+                  write(
+                    spec.key,
+                    e.target.value === ""
+                      ? undefined
+                      : spec.type === "number"
+                        ? Number(e.target.value)
+                        : e.target.value,
+                  )
+                }
+              />
+            }
+          </label>
+        ),
+      )}
+      {children}
+    </div>
+  );
+}
+
 export function ExposureFacts({
   kind,
   value,
@@ -71,70 +86,19 @@ export function ExposureFacts({
 }: {
   kind: string;
   value: unknown;
-  set: (value: Record<string, Fact>) => void;
+  set: (value: Facts) => void;
 }) {
-  const facts = (value || {}) as Record<string, Fact>;
-  const specs = exposureFields[kind] || [];
+  const facts = (value || {}) as Facts;
+  const specs = ITEM_FACTS[kind as AmsItemKind] || [];
   const [label, setLabel] = useState("");
   const [error, setError] = useState("");
-  const write = (key: string, item?: Fact) => {
-    const next = { ...facts };
-    if (item === undefined || item === "") delete next[key];
-    else next[key] = item;
-    set(next);
-  };
   const custom = Object.keys(facts).filter(
     (key) => !specs.some((spec) => spec.key === key),
   );
   return (
     <div className="agency-field agency-span">
       <span>Exposure schedule</span>
-      <div className="account-exposure-fields">
-        {specs.map((spec) =>
-          spec.type === "boolean" ? (
-            <div className="account-exposure-choice" key={spec.key}>
-              <span id={`exposure-fact-${spec.key}`}>{spec.label}</span>
-              <Choice
-                labelledBy={`exposure-fact-${spec.key}`}
-                value={
-                  facts[spec.key] === undefined ? "" : String(facts[spec.key])
-                }
-                options={[
-                  { id: "", label: "Not recorded" },
-                  { id: "true", label: "Yes" },
-                  { id: "false", label: "No" },
-                ]}
-                onChange={(next) =>
-                  write(spec.key, next === "" ? undefined : next === "true")
-                }
-              />
-            </div>
-          ) : (
-            <label key={spec.key}>
-              {spec.label}
-              {
-                <input
-                  type={spec.type || "text"}
-                  step={spec.type === "number" ? "any" : undefined}
-                  min={spec.type === "number" ? 0 : undefined}
-                  value={String(facts[spec.key] ?? "")}
-                  maxLength={1000}
-                  onChange={(e) =>
-                    write(
-                      spec.key,
-                      e.target.value === ""
-                        ? undefined
-                        : spec.type === "number"
-                          ? Number(e.target.value)
-                          : e.target.value,
-                    )
-                  }
-                />
-              }
-            </label>
-          ),
-        )}
-      </div>
+      <FactFields specs={specs} facts={facts} set={set} />
       {custom.map((key) => (
         <div className="account-exposure-custom" key={key}>
           <label>
@@ -149,7 +113,7 @@ export function ExposureFacts({
             type="button"
             className="agency-icon-button"
             aria-label={`Remove fact ${key}`}
-            onClick={() => write(key, undefined)}
+            onClick={() => set(withFact(facts, key))}
           >
             <Trash2 size={14} />
           </button>

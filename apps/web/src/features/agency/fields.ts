@@ -18,10 +18,8 @@ export interface FieldSpec {
     | "policies"
     | "document"
     | "documents"
-    | "exposures"
     | "check"
     | "address"
-    | "coverages"
     | "lines"
     | "facts"
     | "tags";
@@ -121,8 +119,6 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
     more(f("mga", "MGA / wholesaler")),
     more(f("taxCents", "Taxes", "money")),
     more(f("feeCents", "Fees", "money")),
-    more(f("coverages", "Coverages", "coverages")),
-    more(f("exposureIds", "Covered exposures", "exposures")),
     moreNotes,
   ],
   carrierwork: [], // Created and closed by carrier reconciliation.
@@ -333,7 +329,6 @@ export const actionFields: Record<string, FieldSpec[]> = {
     f("premiumDeltaCents", "Additional / return premium", "signedMoney", true),
     f("sourceReference", "Carrier endorsement reference", "text", true),
     f("sourceDocumentId", "Endorsement document", "document"),
-    f("coverages", "Complete updated coverages", "coverages"),
   ],
   "policy.correct": [
     ...fields.policies,
@@ -452,6 +447,7 @@ export const actionLabels: Record<string, string> = {
   "policy.void": "Void · entered in error",
   "policy.renew": "Create next term",
   "template.approve": "Approved application template",
+  "template.map": "Mapped certificate fields",
   "opportunity.download": "Review carrier download",
   "opportunity.binding": "Record proposal or binding review",
   "opportunity.market": "Record market activity",

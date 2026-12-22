@@ -101,7 +101,15 @@ export function replacementEvidence(
       p.line,
       [...p.exposureIds].sort(),
       p.coverages
-        .map((c) => JSON.stringify([c.name, c.limit, c.deductible, c.notes]))
+        .map((c) =>
+          JSON.stringify([
+            c.name,
+            c.limit,
+            c.deductible,
+            c.notes,
+            ...(c.exposureIds ? [[...c.exposureIds].sort()] : []),
+          ]),
+        )
         .sort(),
     ]);
   return {

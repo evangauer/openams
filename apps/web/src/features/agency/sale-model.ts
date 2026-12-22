@@ -5,10 +5,19 @@ import {
   findCarrier,
   POLICY_LINES,
   renewalOpensOn,
+  requestedContents,
   type AmsBinding,
   type AmsIssuedPolicy,
+  type AmsPolicyItem,
 } from "@openams/contracts";
 import { parseRate } from "./carrier-model";
+import {
+  changedContents,
+  finishContents,
+  startContents,
+  type ContentsDraft,
+  type Exposure,
+} from "./contents-model";
 import { dateLabel, human, type AmsRecord, type Book } from "./model";
 import {
   dollarsToCents,
@@ -53,6 +62,7 @@ export type IssuedFields = {
   notes: string;
   sourceReference: string;
   sourceDocumentId: string;
+  contents: ContentsDraft;
 };
 const dollars = (cents: number | null | undefined) =>
   cents == null ? "" : String(cents / 100);
@@ -74,6 +84,15 @@ const billing = (book: Book) =>
     .billingMode === "agency"
     ? ("agency" as const)
     : ("direct" as const);
+
+/** What the opportunity asked the carrier to cover, or the policy it renews. */
+export const requestedOn = (book: Book, deal: Opportunity["data"]) =>
+  requestedContents(
+    deal,
+    (book.policies as AmsRecord<"policies">[] | undefined)?.find(
+      (policy) => policy.id === deal.renewal?.policyId,
+    )?.data,
+  );
 
 /** Everything the opportunity and its quote already say about the policy. */
 export function saleFields(
@@ -102,6 +121,7 @@ export function saleFields(
     notes: market?.terms ? `Quote terms: ${market.terms}` : "",
     sourceReference: "",
     sourceDocumentId: "",
+    contents: startContents(requestedOn(book, deal)),
   };
 }
 /** The same from a choice tracked in Proposal to bind. */
@@ -152,18 +172,30 @@ export function changeIssued(
   return next;
 }
 
-/** The policy to save, or the first thing to fix. */
+/** The policy to save with its new or changed items, or the first thing to fix. */
 export function issuedPolicy(
   fields: IssuedFields,
-): { policy: AmsIssuedPolicy } | { problem: string } {
-  const { premium, tax, fee, rate, producerId, sourceDocumentId, ...rest } =
-    fields;
+  saved: Exposure[],
+): { policy: AmsIssuedPolicy; items?: AmsPolicyItem[] } | { problem: string } {
+  const {
+    premium,
+    tax,
+    fee,
+    rate,
+    producerId,
+    sourceDocumentId,
+    contents,
+    ...rest
+  } = fields;
   if (!premium.trim()) return { problem: "Enter the term premium." };
   const commissionBps = parseRate(rate);
   if (Number.isNaN(commissionBps))
     return { problem: "Enter the commission rate as a percent from 0 to 100." };
+  const covered = finishContents(contents, saved);
+  if ("problem" in covered) return covered;
   const parsed = AmsIssuedPolicySchema.safeParse({
     ...rest,
+    ...changedContents(covered.contents, {}),
     premiumCents: dollarsToCents(premium),
     taxCents: dollarsToCents(tax) ?? 0,
     feeCents: dollarsToCents(fee) ?? 0,
@@ -173,7 +205,10 @@ export function issuedPolicy(
   });
   if (parsed.success) {
     return rest.expirationDate > rest.effectiveDate
-      ? { policy: parsed.data }
+      ? {
+          policy: parsed.data,
+          ...(covered.items.length && { items: covered.items }),
+        }
       : { problem: "The expiration date must follow the effective date." };
   }
   const [issue] = parsed.error.issues;

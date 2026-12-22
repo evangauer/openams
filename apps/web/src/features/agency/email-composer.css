@@ -134,6 +134,13 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.email-unfinished .account-text-button {
+  text-align: left;
+  white-space: normal;
+}
+.email-unfinished .account-text-button svg {
+  flex: none;
+}
 .email-unfinished p {
   margin: 0;
   font-size: 13px;

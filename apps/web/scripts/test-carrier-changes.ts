@@ -475,5 +475,5 @@ import { actionFields, correctable } from "../src/features/agency/fields";
 // Staff complete a policy's details. A manager also corrects what identifies it.
 const keys = (role: string) => correctable(role).map((spec) => spec.key);
 assert.deepEqual(keys("manager"), actionFields["policy.correct"].map((spec) => spec.key));
-assert.deepEqual(keys("member").sort(), ["coverages", "exposureIds", "feeCents", "mga", "notes", "sourceDocumentId", "taxCents"]);
+assert.deepEqual(keys("member").sort(), ["feeCents", "mga", "notes", "sourceDocumentId", "taxCents"]);
 console.log("Policy corrections follow the role.");

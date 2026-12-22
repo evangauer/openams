@@ -193,8 +193,8 @@ export function ChangeRecord({
           </p>
           <p>
             {rate === null
-              ? "Coverages, taxes, fees, commission rate and producer are copied from the expiring term."
-              : `Coverages, taxes, fees and producer are copied from the expiring term. The commission rate is ${rateLabel(rate)}, the renewal rate in your carrier directory.`}{" "}
+              ? "What it covers, taxes, fees, commission rate and producer are copied from the expiring term."
+              : `What it covers, taxes, fees and producer are copied from the expiring term. The commission rate is ${rateLabel(rate)}, the renewal rate in your carrier directory.`}{" "}
             Check them against the declarations. If something changed, use
             Correct details on the new term.
           </p>

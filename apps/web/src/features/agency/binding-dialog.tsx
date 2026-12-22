@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { useAccountCommand } from "./account-command";
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
+import { accountItems } from "./contents-model";
 import { dateLabel, findAccount, money, today, type AmsRecord } from "./model";
 import type { OpportunityProps } from "./opportunities";
 import type { Opportunity } from "./opportunity-model";
@@ -166,7 +167,9 @@ export function BindingDialog({
     waiting.length > 0 && (mode === "request" || mode === "reconcile");
   function submit(form: FormData) {
     if (locked || !editable || mode === "history" || blocked) return;
-    const issued = adding ? issuedPolicy(adding) : undefined;
+    const issued = adding
+      ? issuedPolicy(adding, accountItems(book, d.accountId))
+      : undefined;
     setProblem(issued && "problem" in issued ? issued.problem : "");
     if (issued && "problem" in issued) return;
     void mutation.run(() => ({
@@ -176,6 +179,7 @@ export function BindingDialog({
       recordId: record.id,
       expectedVersion: record.version,
       data: bindingCommand(mode, form, conditions, policies, issued?.policy),
+      ...(issued?.items && { items: issued.items }),
       reason: "",
     }));
   }
@@ -397,6 +401,7 @@ export function BindingDialog({
               )}
               {mode === "reconcile" && b && (
                 <Reconcile
+                  book={book}
                   binding={b}
                   policies={policies}
                   id={picked}
@@ -405,7 +410,10 @@ export function BindingDialog({
                     enterable && issuedFields
                       ? {
                           fields: issuedFields,
-                          set: setFields,
+                          set: (next) => {
+                            setDirty(true);
+                            setFields(next);
+                          },
                           book,
                           session,
                           accountId: d.accountId,

@@ -123,6 +123,11 @@ terms in one place, and shows them wherever that market is named.
 In the fictional demo, open **Tools → Opportunities → Taproom expansion →
 Prepare submission** to try it. Nothing is sent automatically.
 
+[What a policy covers](docs/policy-contents.md) is entered once: coverages with limits
+and deductibles, vehicles, drivers, property, lienholders and form numbers. The same
+entry carries from the application to the policy and its next term, and fills the
+certificates and applications an agency has mapped.
+
 [Renewals open by themselves](docs/opportunities.md#renewals-that-open-by-themselves)
 90 days before a policy expires, or on the schedule an agency sets.
 [Renewal marketing](docs/opportunities.md#market-a-renewal) starts in **Renewals**
@@ -158,9 +163,10 @@ assigns policy checks to eligible staff. Managers see overdue work and staff
 replies, then resolve each item in its original review.
 
 [Application form preparation](docs/application-forms.md) fills compatible,
-agency-supplied PDFs using mappings approved for each edition. Producers can
-save answers, review the filled PDF and include it in a market packet. OpenAMS
-distributes no licensed ACORD forms.
+agency-supplied PDFs using mappings approved for each edition, including limits,
+vehicles, drivers, property and lienholders. Producers can save answers, review
+the filled PDF and include it in a market packet. OpenAMS distributes no
+licensed ACORD forms.
 
 Optional [Incoming mail](docs/mailboxes.md) supports read-only Gmail and Microsoft
 365 connections with a shared review and filing queue. Managers can enable

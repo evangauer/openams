@@ -561,7 +561,8 @@ policy fix what was entered here. Both need a reason, and neither tells the
 carrier anything.
 
 - **Correct details** changes what was typed. Anyone who works on policies can
-  complete the coverages, exposures, taxes, fees, wholesaler, document and notes.
+  complete [what the policy covers](policy-contents.md), taxes, fees, wholesaler,
+  document and notes.
   An administrator or manager can also correct the account, number, carrier,
   line, dates, premium, billing, commission rate and producer. Commission still
   expected follows the correction, and a policy that had no rate gets its
@@ -574,9 +575,10 @@ carrier anything.
   go with it. It can't be undone; add the policy again.
 
 A policy on the wrong account is moved by correcting its account, or voided and
-added again. Its expected commission and draft invoices move with it. Files and
-exposures belong to the account they are on and stay there. A policy can't be
-moved or voided while other work depends on it, and the message lists what: the
+added again. Its expected commission and draft invoices move with it. Files stay on
+the account they are on. The policy takes a copy of its vehicles, drivers and property
+along; the originals stay, so archive them there if they are not that client's. A policy
+can't be moved or voided while other work depends on it, and the message lists what: the
 next term, a posted invoice, received commission, a claim, a certificate, a
 scheduled endorsement, or an open service request, renewal, opportunity or task.
 Then choose **Recheck file**: the change is compared with the policy where it

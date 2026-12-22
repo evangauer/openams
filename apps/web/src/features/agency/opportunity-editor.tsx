@@ -161,6 +161,7 @@ export function OpportunityEditor(props: Props) {
         recordId: record.id,
         expectedVersion: record.version,
         data: result.sale,
+        ...(result.items && { items: result.items }),
         reason: "",
       }));
       return;

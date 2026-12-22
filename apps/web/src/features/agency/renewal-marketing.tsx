@@ -12,11 +12,13 @@ import {
 import {
   bindingBlockers,
   isRenewalItem,
+  itemLine,
   outstandingRequirements,
   type AmsRenewalMarketing,
 } from "@openams/contracts";
 import { dateLabel, human, money, type AmsRecord } from "./model";
 import { bindingTask, currentBinding } from "./binding-model";
+import { coverageText } from "./contents-model";
 import { quotedMarkets } from "./opportunity-model";
 import type { OpportunityProps } from "./opportunities";
 import type { EditIntent } from "./editor";
@@ -349,29 +351,21 @@ function TermFacts({
         <details>
           <summary>Coverage details ({d.coverages.length})</summary>
           {d.coverages.map((c, i) => (
-            <p key={i}>
-              {[
-                c.name,
-                c.limit && "Limit " + c.limit,
-                c.deductible && "Deductible " + c.deductible,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
+            <p key={i}>{coverageText(c, book)}</p>
           ))}
           {!d.coverages.length && (
             <p>Check the issued copy for coverage details.</p>
           )}
         </details>
         <details>
-          <summary>Linked exposures ({exposures.length})</summary>
+          <summary>Vehicles, people and property ({exposures.length})</summary>
           {exposures.map((e) => (
             <button key={e.id} className="op-link" onClick={() => open(e)}>
-              {e.data.name} · {human(e.data.kind)}
+              {itemLine(e)}
             </button>
           ))}
           {!exposures.length && (
-            <p>Verify current exposures with the client.</p>
+            <p>None listed. Verify them with the client.</p>
           )}
         </details>
         <details>

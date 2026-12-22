@@ -3,6 +3,8 @@ import {
   isRenewalClosed,
   POLICY_DETAIL_FIELDS,
   POLICY_MANAGED_FIELDS,
+  withItems,
+  withoutItems,
   type AmsActor,
   type AmsData,
   type AmsKind,
@@ -251,9 +253,30 @@ export async function correctPolicy(
           "This term follows another one on its account. Void it here and add it to the right account.",
         );
       free(dependents, "The policy can't move to another account yet.");
-      // Files and exposures belong to the account they are on.
+      // A file belongs to the account it is on. So does an item, but the policy is
+      // about it: it takes a copy along, and the coverages and interests follow.
       if (!("sourceDocumentId" in patch)) next.sourceDocumentId = null;
-      if (!("exposureIds" in patch)) next.exposureIds = [];
+      const copies = new Map<string, string>();
+      const gone = new Set<string>();
+      for (const id of next.exposureIds) {
+        const item = before.exposureIds.includes(id)
+          ? await ctx.tx.get("exposures", id)
+          : null;
+        if (!item) continue;
+        if (item.archivedAt) gone.add(id);
+        else
+          copies.set(
+            id,
+            (
+              await save("exposures", {
+                ...item.data,
+                accountId: target.id,
+                importOrigin: null,
+              })
+            ).id,
+          );
+      }
+      Object.assign(next, withItems(withoutItems(next, gone), copies));
     }
   }
   const { effectiveDate, expirationDate, cancellationDate } = next;

@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
-import type { AmsSale } from "@openams/contracts";
+import type { AmsPolicyItem, AmsSale } from "@openams/contracts";
 import { Check } from "./binding-choice";
+import { accountItems } from "./contents-model";
 import { IssuedPolicyFields } from "./issued-policy";
 import { findAccount, money, type AgencySession, type Book } from "./model";
 import { quotedMarkets, type Opportunity } from "./opportunity-model";
@@ -43,10 +44,13 @@ export function useSale(book: Book, record: Opportunity | undefined, day: string
     /** What to save, or the first thing to fix. */
     result(
       confirmed: boolean,
-    ): { sale: AmsSale } | { problem: string } {
+    ): { sale: AmsSale; items?: AmsPolicyItem[] } | { problem: string } {
       const current = fields || (quote ? start(quote) : null);
       if (!current) return { problem: "Choose the quote the client took." };
-      const issued = issuedPolicy(current);
+      const issued = issuedPolicy(
+        current,
+        accountItems(book, record?.data.accountId),
+      );
       if ("problem" in issued) return issued;
       if (!confirmed)
         return { problem: "Check the details against the carrier’s policy." };
@@ -56,6 +60,7 @@ export function useSale(book: Book, record: Opportunity | undefined, day: string
           policy: issued.policy,
           confirmed: true,
         },
+        items: issued.items,
       };
     },
   };

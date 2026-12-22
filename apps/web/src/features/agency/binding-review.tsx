@@ -13,6 +13,7 @@ import {
   human,
   type AgencySession,
   type AmsRecord,
+  type Book,
 } from "./model";
 import { Check } from "./binding-choice";
 import {
@@ -20,6 +21,7 @@ import {
   submissionAddress,
   type SentEmail,
 } from "./email-model";
+import { accountItems, coverageText } from "./contents-model";
 import { IssuedPolicyFields } from "./issued-policy";
 import { EmailDraft, type EmailHost } from "./write-email";
 import { daysAfter, issuedPolicy, type IssuedFields } from "./sale-model";
@@ -92,7 +94,9 @@ export function Reconcile({
   id,
   pick,
   issued,
+  book,
 }: {
+  book: Book;
   binding: AmsBinding;
   policies: Policy[];
   id: string;
@@ -103,7 +107,9 @@ export function Reconcile({
   };
 }) {
   const adding = id === NEW_POLICY && issued;
-  const entered = adding ? issuedPolicy(adding.fields) : undefined;
+  const entered = adding
+    ? issuedPolicy(adding.fields, accountItems(adding.book, adding.accountId))
+    : undefined;
   const policy = policies.find((p) => p.id === id);
   const p = entered && "policy" in entered ? entered.policy : policy?.data;
   const changed = p && needsBindingResolution(b, p);
@@ -159,16 +165,7 @@ export function Reconcile({
             )}
             {!policy ? null : p.coverages.length ? (
               p.coverages.map((c, i) => (
-                <p key={i}>
-                  {[
-                    c.name,
-                    c.limit && `Limit ${c.limit}`,
-                    c.deductible && `Deductible ${c.deductible}`,
-                    c.notes,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
+                <p key={i}>{coverageText(c, book)}</p>
               ))
             ) : (
               <p>

@@ -8,8 +8,16 @@ import {
 import { fileHash, type AmsFiles } from "./files.js";
 import {
   amsSubmissionAnswers,
+  AMS_INTEREST_TYPES,
   applicationTitle,
+  formDate,
+  interestLine,
+  itemDetails,
+  itemName,
   outstandingRequirements,
+  requestedContents,
+  withoutItems,
+  type AmsItemKind,
   type AmsRecord,
   type AmsSubmissionPreview,
   type AmsSubmissionReview,
@@ -33,7 +41,9 @@ export const MAX_PACKET_BYTES = 20 * 1024 * 1024;
 const MAX_PHOTOS = 8;
 function attachmentName(file: Document, index: number) {
   // Use numbered, flat, portable paths even when the source came from a form.
-  const name = (file.data.mediaType === HEIC ? jpegName(file.data.name) : file.data.name)
+  const name = (
+    file.data.mediaType === HEIC ? jpegName(file.data.name) : file.data.name
+  )
     .normalize("NFC")
     .replace(/[^a-zA-Z0-9 ._-]/g, "_")
     .trim();
@@ -46,6 +56,60 @@ function attachmentName(file: Document, index: number) {
       "Select PDF, image, text, CSV or Office documents. Email originals stay in the account.",
     );
   return `${String(index + 1).padStart(2, "0")}-${name.slice(0, dot).slice(0, 120)}.${ext}`;
+}
+
+const ITEM_HEADINGS: Record<AmsItemKind, string> = {
+  vehicle: "Vehicles",
+  driver: "Drivers",
+  building: "Buildings",
+  location: "Locations",
+  equipment: "Equipment",
+  payroll: "Payroll",
+  operations: "Operations",
+};
+/** What the request lists: every coverage, item and interest, one field each. */
+function contentSections(
+  contents: ReturnType<typeof requestedContents>,
+  items: AmsRecord<"exposures">[],
+) {
+  const sections = [
+    {
+      heading: "Coverages",
+      fields: contents.coverages.map((coverage) => ({
+        label: coverage.name,
+        value:
+          [
+            coverage.limit,
+            coverage.deductible && `Deductible ${coverage.deductible}`,
+            coverage.exposureIds &&
+              `For ${items
+                .filter((item) => coverage.exposureIds!.includes(item.id))
+                .map(itemName)
+                .join("; ")}`,
+            coverage.notes,
+          ]
+            .filter(Boolean)
+            .join("\n") || "Requested",
+      })),
+    },
+    ...Object.entries(ITEM_HEADINGS).map(([kind, heading]) => ({
+      heading,
+      fields: items
+        .filter((item) => item.data.kind === kind)
+        .map((item) => ({
+          label: itemName(item),
+          value: itemDetails(item) || "No further details recorded",
+        })),
+    })),
+    {
+      heading: "Others with an interest",
+      fields: contents.interests.map((interest) => ({
+        label: AMS_INTEREST_TYPES[interest.type],
+        value: interestLine(interest, items),
+      })),
+    },
+  ];
+  return sections.filter(({ fields }) => fields.length);
 }
 
 /** The review and renderer use the same explicit fields. No raw account,
@@ -74,8 +138,17 @@ export async function reviewSubmission(
       "Open the current opportunity before preparing documents.",
     );
   const d = deal.data;
-  if (d.renewal && selection.type !== "form")
-    checkReviewedSource(d, await get("policies", d.renewal.policyId));
+  const expiring = d.renewal ? await get("policies", d.renewal.policyId) : null;
+  if (d.renewal && selection.type !== "form") checkReviewedSource(d, expiring);
+  const requested = requestedContents(d, expiring?.data);
+  const items = (
+    await Promise.all(requested.exposureIds.map((id) => get("exposures", id)))
+  ).flatMap((item) => (item && !item.archivedAt ? [item] : []));
+  const kept = new Set(items.map((item) => item.id));
+  const contents = withoutItems(
+    requested,
+    new Set(requested.exposureIds.filter((id) => !kept.has(id))),
+  );
   const scope = await accountScope(repository, tenant, d.accountId);
   const account = await get("accounts", scope[0]);
   if (!account || account.archivedAt || account.data.consolidation)
@@ -106,7 +179,10 @@ export async function reviewSubmission(
   };
   const files: Document[] = [];
   const prep = d.preparation;
-  const sources = formSources(deal, account, workspace, preview.agency);
+  const sources = formSources(deal, account, workspace, preview.agency, {
+    contents,
+    items,
+  });
   let form: Awaited<ReturnType<typeof renderApplication>> | undefined;
   if (selection.type === "form") {
     const template = await get("applicationtemplates", selection.templateId);
@@ -115,13 +191,16 @@ export async function reviewSubmission(
       storage,
       tenant,
       template,
-      sources(selection),
+      sources(selection, template),
     );
     preview.formTitle = form.title;
     preview.notice =
       "Check the actual PDF against the printed form. This copy is unsigned and has not been sent.";
   } else if (selection.type === "application") {
-    if (!d.requestedCoverage || !prep?.effectiveDate)
+    if (
+      !(d.requestedCoverage || contents.coverages.length) ||
+      !prep?.effectiveDate
+    )
       invalid("Enter the requested coverage and effective date.");
     if (
       d.missingInfo ||
@@ -154,10 +233,14 @@ export async function reviewSubmission(
     preview.sections.push({
       heading: "Coverage request",
       fields: [
-        { label: "Requested effective date", value: prep.effectiveDate },
+        {
+          label: "Requested effective date",
+          value: formDate(prep.effectiveDate),
+        },
         { label: "Coverage and limits", value: d.requestedCoverage },
-      ],
+      ].filter((f) => f.value),
     });
+    preview.sections.push(...contentSections(contents, items));
     if (prep.answerKeys.length) {
       const intake = d.formSubmissionId
         ? await get("formsubmissions", d.formSubmissionId)
@@ -210,7 +293,9 @@ export async function reviewSubmission(
         if (editions.has(edition))
           invalid("Choose one reviewed copy per form edition.");
         editions.add(edition);
-        if (output.form.sourceHash !== sources(output.form).sourceHash)
+        if (
+          output.form.sourceHash !== sources(output.form, template).sourceHash
+        )
           throw new AmsError(
             409,
             "stale_form",
@@ -225,8 +310,12 @@ export async function reviewSubmission(
       });
       files.push(file);
     }
-    if (files.filter((file) => file.data.mediaType === HEIC).length > MAX_PHOTOS)
-      invalid(`Include up to ${MAX_PHOTOS} iPhone (HEIC) photos in one packet.`);
+    if (
+      files.filter((file) => file.data.mediaType === HEIC).length > MAX_PHOTOS
+    )
+      invalid(
+        `Include up to ${MAX_PHOTOS} iPhone (HEIC) photos in one packet.`,
+      );
     if (files.reduce((total, f) => total + f.data.bytes, 0) >= MAX_PACKET_BYTES)
       throw new AmsError(
         413,

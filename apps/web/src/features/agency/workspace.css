@@ -875,32 +875,6 @@
 .agency-edit-row select {
   width: 100px;
 }
-.agency-coverage-editor .agency-edit-row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 28px;
-  align-items: end;
-  margin-bottom: 14px;
-}
-.agency-coverage-field {
-  display: grid;
-  min-width: 0;
-  gap: 5px;
-}
-.agency-coverage-field > span {
-  font-size: 12px;
-}
-.agency-coverage-field input {
-  width: 100%;
-  min-width: 0;
-}
-@media (max-width: 600px) {
-  .agency-coverage-editor .agency-edit-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px;
-  }
-  .agency-coverage-field:first-child {
-    grid-column: 1 / -1;
-  }
-}
 .agency-form-note {
   font-size: 11px;
   color: #6e7967;
@@ -1586,6 +1560,14 @@
 .agency-certificate-dialog {
   max-width: 900px;
 }
+.agency-certificate-dialog .agency-editor-scroll > :is(ul, a, p:not([class])),
+.agency-certificate-fields > :is(.agency-field, p:not([class])) {
+  margin: 0 28px 16px;
+}
+.agency-certificate-dialog .agency-editor-scroll > ul {
+  padding: 0;
+  list-style: none;
+}
 
 .agency-certificate-fields h3 {
   padding: 0 20px;
@@ -1594,11 +1576,12 @@
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  padding: 16px 20px;
-  font-size: 12px;
+  padding: 0 28px 20px;
+  font-size: 14px;
   line-height: 1.6;
 }
 .agency-certificate-dialog .agency-checkbox input {
+  flex: none;
   margin-top: 4px;
 }
 

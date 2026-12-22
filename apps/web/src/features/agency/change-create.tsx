@@ -190,7 +190,7 @@ export function ChangeCreate({
       <p>
         The file carries no coverages, taxes, fees, commission rate or
         producer. With a commission rate, the expected commission is recorded
-        too. Add the coverages, taxes and fees afterwards with Correct details
+        too. Add what it covers, taxes and fees afterwards with Correct details
         on the policy.
       </p>
       <fieldset disabled={busy || retry || locked || progress.current.step > 0}>

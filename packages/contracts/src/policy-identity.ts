@@ -64,6 +64,7 @@ export const POLICY_LINES: Record<string, readonly string[]> = {
 const GENERAL: Record<string, readonly string[]> = {
   Auto: ["Personal auto", "Commercial auto"],
   Automobile: ["Personal auto", "Commercial auto"],
+  "Auto liability": ["Personal auto", "Commercial auto"],
   Umbrella: ["Personal umbrella", "Commercial umbrella"],
   Package: ["Commercial package"],
   "Personal fire": ["Dwelling fire", "Homeowners"],
@@ -130,6 +131,8 @@ export const POLICY_DETAIL_FIELDS = [
   "sourceDocumentId",
   "coverages",
   "exposureIds",
+  "interests",
+  "forms",
   "notes",
 ] as const satisfies readonly (keyof AmsData<"policies">)[];
 /** What identifies the term or decides money. An administrator or manager corrects these. */

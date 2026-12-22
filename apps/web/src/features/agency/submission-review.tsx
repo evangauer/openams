@@ -10,6 +10,7 @@ import {
 import { Download, FileText } from "lucide-react";
 import { dateLabel, money, type AmsRecord, type Book } from "./model";
 import { quotedMarkets, type Opportunity } from "./opportunity-model";
+import { requestedOn } from "./sale-model";
 import { toggle } from "./submission-application";
 
 export type ApplicationChoice = Extract<
@@ -22,13 +23,19 @@ export type ComparisonChoice = Extract<
 >;
 type Document = AmsRecord<"documents">;
 
-export function packetBlockers(record: Opportunity, marketId: string | null) {
+export function packetBlockers(
+  book: Book,
+  record: Opportunity,
+  marketId: string | null,
+) {
   const d = record.data;
   return [
     ...(!d.preparation?.effectiveDate
       ? ["Enter the requested effective date."]
       : []),
-    ...(!d.requestedCoverage ? ["Enter the requested coverage."] : []),
+    ...(!d.requestedCoverage && !requestedOn(book, d).coverages.length
+      ? ["Enter the requested coverage."]
+      : []),
     ...(d.missingInfo ? [d.missingInfo] : []),
     ...outstandingRequirements(d.preparation, marketId).map((item) =>
       [
@@ -56,7 +63,7 @@ export function PacketSelection({
   edit: () => void;
 }) {
   const d = record.data;
-  const blockers = packetBlockers(record, selection.marketId);
+  const blockers = packetBlockers(book, record, selection.marketId);
   const documents = (book.documents || []) as Document[];
   const editions = new Map(
     ((book.applicationtemplates || []) as AmsRecord<"applicationtemplates">[])

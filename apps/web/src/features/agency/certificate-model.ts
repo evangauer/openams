@@ -1,106 +1,106 @@
-import type { AmsRecord } from "@openams/contracts";
-import { amsCalendarDate } from "@openams/contracts";
-export interface CertificateField {
-  pdfKey: string;
-  type: "text" | "checkbox";
-  label: string;
-  section: string;
-}
-const date = (value: string) =>
-  value
-    ? `${value.slice(5, 7)}/${value.slice(8, 10)}/${value.slice(0, 4)}`
-    : "";
-const address = (value: Record<string, string>) =>
-  [
-    value.line1,
-    value.line2,
-    [value.city, value.state, value.postalCode].filter(Boolean).join(", "),
-  ]
-    .filter(Boolean)
-    .join("\n");
+import {
+  certificateValues,
+  fieldText,
+  formDate,
+  unlistedItems,
+  type AmsItem,
+  type AmsRecord,
+} from "@openams/contracts";
+
 const wc =
   "ANY PROPRIETORPARTNEREXECUTIVE OFFICERMEMBER EXCLUDED WORKERS COMPENSATION AND EMPLOYERS LIABILITY If yes describe under SPECIAL PROVISIONS below";
-export function certificateDefaults(
-  certificate: AmsRecord<"certificates">,
-  account: AmsRecord<"accounts">,
-  policies: AmsRecord<"policies">[],
-  agency: string,
-  timeZone = "UTC",
-) {
-  const values: Record<string, string | boolean> = {
-    "Date Top": date(amsCalendarDate(new Date(), timeZone)),
-    PRODUCER: agency,
-    INSURED: [
-      account.data.legalName || account.data.name,
-      address(account.data.address),
-    ]
-      .filter(Boolean)
-      .join("\n"),
-    "Certificat Holder": [
-      certificate.data.holderName,
-      address(certificate.data.holderAddress),
-    ]
-      .filter(Boolean)
-      .join("\n"),
-    "DESCRIPTION OF OPERATIONS  LOCATIONS  VEHICLES  EXCLUSIONS ADDED BY ENDORSEMENT  SPECIAL PROVISIONS":
-      certificate.data.description,
-  };
-  const carriers = [...new Set(policies.map((p) => p.data.carrier))].slice(
-    0,
-    5,
+/**
+ * Field names some certificate PDFs use, and what fills them. A template an agency has
+ * mapped uses its own mapping instead.
+ */
+const KNOWN: Record<string, string> = {
+  "Date Top": "cert.date",
+  PRODUCER: "agency",
+  INSURED: "insured",
+  "Certificat Holder": "cert.holder",
+  "DESCRIPTION OF OPERATIONS  LOCATIONS  VEHICLES  EXCLUSIONS ADDED BY ENDORSEMENT  SPECIAL PROVISIONS":
+    "cert.description",
+  "Insurer A Coverage": "insurer.A.name",
+  "Insurer B Coverage": "insurer.B.name",
+  "Insurer C Coverage": "insurer.C.name",
+  "Insurer D Coverage": "insurer.D.name",
+  "Insurer E Coverage": "insurer.E.name",
+  "POLICY NUMBERRow1": "gl.number",
+  "EACH OCCURRENCE Effective Date": "gl.effective",
+  "Each Occurrence Expiration Date": "gl.expires",
+  "INSR LTRRow1": "gl.letter",
+  "POLICY NUMBERRow2": "auto.number",
+  "COMBINED SINGLE LIMIT Effective Date": "auto.effective",
+  "COMBINED SINGLE LIMIT Expiration Date": "auto.expires",
+  "INSR LTRRow2": "auto.letter",
+  "POLICY NUMBERRow4": "umbrella.number",
+  "INSR LTRRow4": "umbrella.letter",
+  [`POLICY NUMBER${wc}`]: "wc.number",
+  [`POLICY EFFECTIVE DATE MMDDYY${wc}`]: "wc.effective",
+  [`POLICY EXPIRATION DATE MMDDYY${wc}`]: "wc.expires",
+  "INSR LTRRow5": "wc.letter",
+  // Plain names, for a form an agency makes itself.
+  insured: "insured.name",
+  agency: "agency",
+  holder: "cert.holderName",
+  holder_email: "cert.holderEmail",
+  description: "cert.description",
+  date: "cert.date",
+};
+type Template = AmsRecord<"certificatetemplates">["data"];
+/** What fills each field: the agency's own mapping, or the names we recognize. */
+export const templateMapping = ({ fields, mapping }: Template) =>
+  mapping ??
+  fields.map(({ pdfKey, type }) =>
+    type === "text" && Object.hasOwn(KNOWN, pdfKey) ? KNOWN[pdfKey] : "manual",
   );
-  carriers.forEach((carrier, index) => {
-    values[`Insurer ${String.fromCharCode(65 + index)} Coverage`] = carrier;
+
+/**
+ * What the records say for each of a template's fields. Checkboxes, additional-insured
+ * wording, cancellation promises and signatures are always left to a person.
+ */
+export function certificateFields({
+  template,
+  certificate,
+  policies,
+  ...source
+}: {
+  template: Template;
+  certificate: AmsRecord<"certificates">["data"];
+  account: AmsRecord<"accounts">["data"];
+  workspace?: AmsRecord<"workspace">["data"];
+  agency: string;
+  policies: AmsRecord<"policies">["data"][];
+  items: AmsItem[];
+  date: string;
+}) {
+  const { values, on } = certificateValues({ certificate, policies, ...source });
+  const mapping = templateMapping(template);
+  const fields: Record<string, string> = {};
+  template.fields.forEach(({ pdfKey, multiline }, index) => {
+    const value =
+      values[mapping[index]] ??
+      (template.mapping ? "" : named(pdfKey, values, policies));
+    if (value) fields[pdfKey] = fieldText(value, multiline);
   });
-  // Only unambiguous lines with a single selected term are prefilled. Limits,
-  // additional-insured assertions, cancellation promises and signatures are reviewed manually.
-  const categories = [
-    {
-      match: /^(general liability|commercial general liability|gl|cgl)$/i,
-      number: "POLICY NUMBERRow1",
-      effective: "EACH OCCURRENCE Effective Date",
-      expiration: "Each Occurrence Expiration Date",
-      letter: "INSR LTRRow1",
-    },
-    {
-      match: /^(commercial auto|auto liability|business auto)$/i,
-      number: "POLICY NUMBERRow2",
-      effective: "COMBINED SINGLE LIMIT Effective Date",
-      expiration: "COMBINED SINGLE LIMIT Expiration Date",
-      letter: "INSR LTRRow2",
-    },
-    {
-      match: /^(umbrella|excess|excess liability|commercial umbrella)$/i,
-      number: "POLICY NUMBERRow4",
-      effective: "EACH OCCURRENCE_2",
-      expiration: "",
-      letter: "INSR LTRRow4",
-    },
-    {
-      match: /^(workers compensation|workers' compensation|workers comp|wc)$/i,
-      number: `POLICY NUMBER${wc}`,
-      effective: `POLICY EFFECTIVE DATE MMDDYY${wc}`,
-      expiration: `POLICY EXPIRATION DATE MMDDYY${wc}`,
-      letter: "INSR LTRRow5",
-    },
-  ];
-  for (const category of categories) {
-    const matches = policies.filter((p) =>
-      category.match.test(p.data.line.trim()),
-    );
-    if (matches.length !== 1) continue;
-    const policy = matches[0].data;
-    values[category.number] = policy.number;
-    values[category.effective] = category.expiration
-      ? date(policy.effectiveDate)
-      : `${date(policy.effectiveDate)}  ${date(policy.expirationDate)}`;
-    if (category.expiration)
-      values[category.expiration] = date(policy.expirationDate);
-    const insurer = carriers.indexOf(policy.carrier);
-    if (insurer >= 0)
-      values[category.letter] = String.fromCharCode(65 + insurer);
-  }
-  return values;
+  return { fields, unlisted: unlistedItems(mapping, on) };
+}
+/** Two recognized fields that hold more than one fact. */
+function named(
+  pdfKey: string,
+  values: Record<string, string>,
+  policies: AmsRecord<"policies">["data"][],
+) {
+  if (pdfKey === "EACH OCCURRENCE_2" && values["umbrella.effective"])
+    return `${values["umbrella.effective"]}  ${values["umbrella.expires"]}`;
+  if (pdfKey === "policies")
+    return policies
+      .map(
+        (policy) =>
+          `${policy.number} | ${policy.carrier} | ${formDate(policy.effectiveDate)} to ${formDate(policy.expirationDate)}`,
+      )
+      .join("\n");
+  return "";
 }
 
 /** Goes to whoever asked for the certificate, so it says only what the PDF shows. */

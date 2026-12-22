@@ -57,6 +57,7 @@ import {
   AmsServiceUpdateSchema,
   AmsCertificatePreparationSchema,
   AmsCertificateDeliverySchema,
+  AmsCertificateMappingSchema,
   AmsFormFilingSchema,
   AmsFormLinkId,
   AmsFormSubmissionSchema,
@@ -65,6 +66,7 @@ import {
   applicationApproval,
   checkMapping,
   DEFAULT_RENEWAL_LEAD_DAYS,
+  unpricedCoverages,
   amsCanRead,
   amsCanWrite,
   type AmsActor,
@@ -106,6 +108,14 @@ import {
   policyDependents,
   voidPolicy,
 } from "./policy-correction.js";
+import {
+  currentContents,
+  endorsedContents,
+  policiesListing,
+  refuseListed,
+  savePolicyItems,
+  savesItems,
+} from "./policy-items.js";
 import {
   finishWindow,
   followRenewal,
@@ -568,6 +578,15 @@ export class AmsService {
         number: await this.deps.downloadNumber(actor, input),
       };
     }
+    if (
+      command.items &&
+      (!savesItems(command) || !amsCanWrite(actor.role, "exposures"))
+    )
+      throw new AmsError(
+        403,
+        "permission_denied",
+        "Vehicles, people and property can't be saved with this change.",
+      );
     const approvedTemplates = command.action.startsWith("certificate.")
       ? ((await this.deps.certificateTemplates?.(actor.tenantId)) ?? [])
       : [];
@@ -623,6 +642,16 @@ export class AmsService {
             command.recordId,
           )
         : undefined;
+    const listing =
+      command.action === "archive" &&
+      command.kind === "exposures" &&
+      command.recordId
+        ? await policiesListing(
+            this.deps.repository,
+            actor.tenantId,
+            command.recordId,
+          )
+        : [];
     return this.deps.repository.transact(actor.tenantId, async (tx) => {
       const receipt = await tx.receipt(command.id);
       if (receipt) {
@@ -702,6 +731,7 @@ export class AmsService {
         kind: K,
         data: AmsData<K>,
         id: string,
+        previous?: AmsRecord<K>,
       ) => {
         const values = data as Record<string, unknown>;
         const accountId =
@@ -745,9 +775,14 @@ export class AmsService {
         const checkReference = async <R extends AmsKind>(
           relatedKind: R,
           relatedId: unknown,
+          includeArchived = false,
         ) => {
           if (typeof relatedId !== "string" || !relatedId) return;
-          const related = await requireRecord(relatedKind, relatedId);
+          const related = await requireRecord(
+            relatedKind,
+            relatedId,
+            includeArchived,
+          );
           if (
             accountId &&
             accountOf(related) !== accountId &&
@@ -845,7 +880,6 @@ export class AmsService {
           ["policyIds", "policies"],
           ["replacementPolicyIds", "policies"],
           ["documentIds", "documents"],
-          ["exposureIds", "exposures"],
         ] as const) {
           const ids = values[field];
           if (Array.isArray(ids)) {
@@ -859,6 +893,23 @@ export class AmsService {
               await checkReference(relatedKind, relatedId);
           }
         }
+        const itemsOf = (record: unknown): string[] =>
+          kind === "opportunities"
+            ? ((record as AmsData<"opportunities"> | undefined)?.preparation
+                ?.contents?.exposureIds ?? [])
+            : ((record as { exposureIds?: string[] } | undefined)
+                ?.exposureIds ?? []);
+        const items = itemsOf(data);
+        if (new Set(items).size !== items.length)
+          throw new AmsError(
+            422,
+            "duplicate_reference",
+            "List each vehicle, person or property once.",
+          );
+        // An item archived after it was listed stays part of that record's history.
+        const listed = new Set(itemsOf(previous?.data));
+        for (const item of items)
+          await checkReference("exposures", item, listed.has(item));
         if (kind === "accounts") {
           const account = data as AmsData<"accounts">;
           for (const collection of [
@@ -1128,7 +1179,7 @@ export class AmsService {
               "Choose an active agency manager for escalation.",
             );
         }
-        await validate(kind, data, id);
+        await validate(kind, data, id, previous);
         // A corrected or voided term gives back what it was first entered as.
         if (kind === "policies" && previous) {
           const held = termKey(previous.data as AmsData<"policies">);
@@ -1402,6 +1453,20 @@ export class AmsService {
         members,
         sameAccount,
       };
+      if (command.items) {
+        const moved =
+          command.action === "policy.correct" ? command.data.accountId : null;
+        const accountId = String(
+          moved ||
+            (original ? accountOf(original) : command.data.accountId) ||
+            "",
+        );
+        await savePolicyItems(
+          { tx, save, sameAccount },
+          (await canonicalAccount(accountId)).id,
+          command.items,
+        );
+      }
       const reason = () => {
         if (!command.reason.trim())
           throw new AmsError(
@@ -1946,6 +2011,8 @@ export class AmsService {
             "Archive the primary account, or review separation before archiving a retained identity.",
           );
         reason();
+        if (command.action === "archive" && original.kind === "exposures")
+          refuseListed(listing, businessDate);
         if (command.action === "restore" && !original.archivedAt)
           throw new AmsError(
             409,
@@ -2108,10 +2175,12 @@ export class AmsService {
         };
         if (command.action === "policy.correct") {
           reason();
-          await followRenewal(
-            renewals,
-            await correctPolicy(correction, policy, command.data),
-          );
+          // Correcting only a vehicle, person or property leaves the policy as it is.
+          if (!records.length || Object.keys(command.data).length)
+            await followRenewal(
+              renewals,
+              await correctPolicy(correction, policy, command.data),
+            );
         } else if (command.action === "policy.void") {
           parseAms(z.object({}).strict(), command.data);
           reason();
@@ -2218,8 +2287,22 @@ export class AmsService {
               "change_during_cancellation",
               "The endorsement date falls within a recorded cancellation. Review the carrier evidence first.",
             );
+          const endorsement = { ...policy.data, ...endorsedContents(change) };
           if (change.effectiveDate > businessDate) {
             reason();
+            if (command.items?.some((item) => item.expectedVersion))
+              throw new AmsError(
+                422,
+                "change_not_due",
+                "Changes to a vehicle, person or property already on the account apply today. Save them when the endorsement takes effect.",
+              );
+            // Applying it later must not be the first time its contents are checked.
+            await validate(
+              "policies",
+              parseAms(AMS_DATA_SCHEMAS.policies, endorsement),
+              policy.id,
+              policy,
+            );
             if (change.sourceDocumentId) {
               const document = await requireRecord(
                 "documents",
@@ -2261,10 +2344,9 @@ export class AmsService {
             const endorsed = await save(
               "policies",
               {
-                ...policy.data,
+                ...endorsement,
                 premiumCents:
                   policy.data.premiumCents + change.premiumDeltaCents,
-                coverages: change.coverages ?? policy.data.coverages,
                 sourceReference: change.sourceReference,
                 sourceDocumentId:
                   change.sourceDocumentId ?? policy.data.sourceDocumentId,
@@ -2468,8 +2550,11 @@ export class AmsService {
               "invalid_policy_state",
               "Select the active or expired term being renewed.",
             );
+          const contents = await currentContents(tx, policy.data);
           const next = parseAms(AMS_DATA_SCHEMAS.policies, {
-            ...policy.data,
+            ...contents,
+            // What the carrier charged for each coverage belongs to the old term.
+            coverages: unpricedCoverages(contents.coverages),
             ...command.data,
             accountId: policy.data.accountId,
             previousPolicyId: policy.id,
@@ -2578,9 +2663,9 @@ export class AmsService {
               "policies",
               {
                 ...policy.data,
+                ...endorsedContents(change),
                 premiumCents:
                   policy.data.premiumCents + change.premiumDeltaCents,
-                coverages: change.coverages ?? policy.data.coverages,
                 sourceReference: change.sourceReference,
                 sourceDocumentId:
                   change.sourceDocumentId ?? policy.data.sourceDocumentId,
@@ -3291,6 +3376,44 @@ export class AmsService {
             template,
           );
         }
+      } else if (
+        command.action === "template.map" &&
+        original?.kind === "certificatetemplates"
+      ) {
+        const template = original as AmsRecord<"certificatetemplates">;
+        const { mapping } = parseAms(
+          z.object({ mapping: AmsCertificateMappingSchema }).strict(),
+          command.data,
+        );
+        const { fields, revokedAt } = template.data;
+        if (revokedAt)
+          throw new AmsError(
+            409,
+            "template_revoked",
+            "This template has already been revoked.",
+          );
+        if (mapping.length !== fields.length)
+          throw new AmsError(
+            422,
+            "invalid_mapping",
+            "Review every field in this edition.",
+          );
+        if (
+          fields.some(
+            ({ type }, index) =>
+              type === "checkbox" && mapping[index] !== "manual",
+          )
+        )
+          throw new AmsError(
+            422,
+            "invalid_mapping",
+            "Checkboxes are always marked by a person.",
+          );
+        await save(
+          "certificatetemplates",
+          { ...template.data, mapping },
+          template,
+        );
       } else if (
         command.action === "template.revoke" &&
         original?.kind === "certificatetemplates"
@@ -4495,6 +4618,12 @@ export class AmsService {
 
       if (!records.length)
         throw new AmsError(400, "no_changes", "No changes were made.");
+      // The policy or opportunity leads; the items saved with it follow.
+      if (["policies", "opportunities"].includes(command.kind))
+        records.sort(
+          (a, b) =>
+            Number(a.kind === "exposures") - Number(b.kind === "exposures"),
+        );
       const accountIds = new Set(
         records.map(accountOf).filter((id): id is string => Boolean(id)),
       );

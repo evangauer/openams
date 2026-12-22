@@ -27,6 +27,8 @@ import {
   DEMO_CARRIERS,
   DEMO_DIRECTORY,
   DEMO_COVERAGES,
+  demoContents,
+  demoLender,
   DEMO_WORK,
   demoPolicyNumber,
   type DemoOwner,
@@ -198,6 +200,7 @@ export class LocalAmsDemo {
       return draft;
     };
     const accounts = new Map<string, string>();
+    const accountItems = new Map<string, { id: string; kind: string }[]>();
     const policies = new Map<string, string>();
     const policyMeta = new Map<string, DemoPolicyMeta>();
     for (const entry of DEMO_BOOK) {
@@ -237,19 +240,27 @@ export class LocalAmsDemo {
           phone: index === 0 ? entry.phone : "",
           primary: index === 0,
         });
-      for (const [index, exposure] of (entry.exposures ?? []).entries())
-        await create(`book:${entry.key}:exposure:${index}`, "exposures", {
-          accountId: account.id,
-          kind: exposure.kind,
-          name: exposure.name,
-          values: exposure.values,
-        });
+      const items: { id: string; kind: string }[] = [];
+      for (const [index, exposure] of (entry.exposures ?? []).entries()) {
+        const { id } = await create(
+          `book:${entry.key}:exposure:${index}`,
+          "exposures",
+          { accountId: account.id, ...exposure },
+        );
+        items.push({ id, kind: exposure.kind });
+      }
+      accountItems.set(entry.key, items);
       accounts.set(entry.key, account.id);
       const renewals = new Map<number, string[]>();
       for (const [index, policy] of entry.policies.entries()) {
         const key = `book:${entry.key}:policy:${index}`;
         const expirationDate = calendarDays(date, policy.expires);
         const effectiveDate = calendarDays(expirationDate, -365);
+        const contents = demoContents(
+          policy.line,
+          items,
+          entry.type === "person",
+        );
         const common = {
           accountId: account.id,
           line: policy.line,
@@ -257,7 +268,7 @@ export class LocalAmsDemo {
           commissionBps: Math.round(policy.commission * 100),
           producerId: memberId(entry.producer),
           sourceReference: "Fictional declarations page",
-          coverages: DEMO_COVERAGES[policy.line] ?? [],
+          ...contents,
         };
         let previousPolicyId: string | null = null;
         if (policy.priorPremium) {
@@ -403,6 +414,7 @@ export class LocalAmsDemo {
         ],
       },
     });
+    const vans = accountItems.get("kessler-electric")!;
     const fleet = await create("work:contractor-auto", "opportunities", {
       ...on("kessler-electric"),
       title: "Service fleet",
@@ -411,6 +423,23 @@ export class LocalAmsDemo {
       source: "Referral",
       targetYear: Number(calendarDays(date, 42).slice(0, 4)),
       expirationDate: calendarDays(date, 42),
+      preparation: {
+        effectiveDate: calendarDays(date, 42),
+        operations: "Residential and light commercial electrical service.",
+        contents: {
+          ...demoContents("Commercial auto", vans, false),
+          interests: [
+            {
+              ...demoLender(
+                "lienholder",
+                "Example Equipment Finance",
+                "EX-51207",
+              ),
+              exposureIds: [vans[1].id],
+            },
+          ],
+        },
+      },
       stage: "submitted",
       markets: [
         {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { AmsOpportunitySchema, type AmsBinding } from "@openams/contracts";
 import type { Book } from "../src/features/agency/model";
+import { startContents } from "../src/features/agency/contents-model";
 import {
   addMonths,
   boundFields,
@@ -78,6 +79,7 @@ assert.deepEqual(fields, {
   notes: "Quote terms: $1,000 deductible",
   sourceReference: "",
   sourceDocumentId: "",
+  contents: startContents(),
 });
 const two = deal().markets.map((m) => ({ ...m, status: "quoted" as const, premiumCents: 100 }));
 assert.equal(onlyQuote(two), undefined, "With two quotes a person says which was taken");
@@ -115,10 +117,10 @@ assert.deepEqual(
 // What gets saved, and what is still missing.
 const done = { ...fields, number: "HO-1", sourceReference: "Declarations page" };
 const problem = (patch: Partial<typeof done>) => {
-  const result = issuedPolicy({ ...done, ...patch });
+  const result = issuedPolicy({ ...done, ...patch }, []);
   return "problem" in result ? result.problem : "";
 };
-const saved = issuedPolicy({ ...done, tax: "12.10" });
+const saved = issuedPolicy({ ...done, tax: "12.10" }, []);
 assert.ok("policy" in saved);
 assert.deepEqual(
   [saved.policy.premiumCents, saved.policy.taxCents, saved.policy.feeCents, saved.policy.commissionBps, saved.policy.producerId, saved.policy.sourceDocumentId],
@@ -130,6 +132,33 @@ assert.match(problem({ rate: "150" }), /0 to 100/);
 assert.match(problem({ expirationDate: "2027-01-15" }), /must follow/);
 assert.match(problem({ number: "" }), /^Number/);
 assert.match(problem({ sourceReference: "" }), /^Source Reference/i);
+
+// What the opportunity asked for becomes what the policy covers, with nothing retyped.
+const asked = {
+  coverages: [{ name: "Dwelling", limit: "$400,000", deductible: "$1,000", notes: "" }],
+  exposureIds: [],
+  interests: [],
+};
+const listed = deal({ preparation: { effectiveDate: "2027-01-15", contents: asked } });
+assert.deepEqual(saleFields(book, listed, undefined, day).contents.coverages, asked.coverages);
+const covered = issuedPolicy({ ...done, contents: startContents(asked) }, []);
+assert.ok("policy" in covered);
+assert.deepEqual(covered.policy.coverages, asked.coverages);
+assert.equal("items" in covered, false);
+// A renewal that never listed its own starts from the expiring policy, without its itemized premiums.
+const expiring = {
+  ...book,
+  policies: [{ id: "p", data: { ...asked, coverages: [{ ...asked.coverages[0], premiumCents: 90000 }] } }],
+} as unknown as Book;
+assert.deepEqual(
+  saleFields(
+    expiring,
+    deal({ renewal: { caseId: "r", policyId: "p", policyVersion: "a".repeat(64), policyRevision: 1, by: "producer-1", at: "2026-12-01T00:00:00.000Z" } }),
+    undefined,
+    day,
+  ).contents.coverages,
+  asked.coverages,
+);
 
 // When its renewal opens.
 const lead = (renewalLeadDays: number) => ({ workspace: [{ data: { renewalLeadDays } }] }) as unknown as Book;

@@ -7,6 +7,7 @@ import {
   type AmsMember,
   type AmsPostBind,
 } from "@openams/contracts";
+import { coverageText } from "./contents-model";
 import { dateLabel, money, type AmsRecord, type Book } from "./model";
 
 export type Term = AmsRecord<"policies">;
@@ -229,22 +230,14 @@ export function renewalBrief(book: Book, term: ServiceTerm) {
   );
   const lines = [
     `${p.line} · ${p.number} · ${p.carrier} · expires ${p.expirationDate}`,
-    `Premium ${money(p.premiumCents)} · ${p.exposureIds.length} linked exposures · ${p.coverages.length} coverage entries`,
+    `Premium ${money(p.premiumCents)} · ${p.exposureIds.length} vehicles, people or property · ${p.coverages.length} coverage entries`,
     `Claims on file ${claims.length} (${claims.filter((c) => c.data.status !== "closed").length} not closed) · Open service items ${open.length} · Scheduled changes ${changes.length}`,
     ...(p.nonrenewal
       ? [`Nonrenewal notice dated ${p.nonrenewal.noticeDate}`]
       : []),
     ...p.coverages
       .slice(0, 5)
-      .map((c) =>
-        [
-          c.name,
-          c.limit && `limit ${c.limit}`,
-          c.deductible && `deductible ${c.deductible}`,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      ),
+      .map((c) => coverageText({ ...c, notes: "" }, book)),
     ...(p.coverages.length > 5
       ? [
           `Review ${p.coverages.length - 5} more coverage entries on the policy.`,

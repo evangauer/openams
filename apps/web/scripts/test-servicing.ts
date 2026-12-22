@@ -211,12 +211,12 @@ assert.deepEqual(
   ["Policy delivery", "Combined renewal"],
 );
 const brief = renewalBrief(book, term);
-assert.match(brief, /Premium \$1,205\.00 · 1 linked exposures/);
+assert.match(brief, /Premium \$1,205\.00 · 1 vehicles, people or property/);
 assert.match(
   brief,
   /Claims on file 2 \(1 not closed\) · Open service items 1 · Scheduled changes 1/,
 );
-assert.match(brief, /Tools · limit \$25,000 · deductible \$500/);
+assert.match(brief, /Tools · Limit \$25,000 · Deductible \$500/);
 assert.doesNotMatch(brief, /Private/);
 const more = {
   ...delivery,

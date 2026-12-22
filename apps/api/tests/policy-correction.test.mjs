@@ -59,7 +59,10 @@ test("a policy on the wrong account moves with its expected commission and the n
   const moved = await f.correct(policy, { accountId: right.id });
   assert.equal(moved.id, policy.id);
   assert.equal(moved.data.accountId, right.id);
-  assert.deepEqual(moved.data.exposureIds, []);
+  // The shop stays where it was entered; the policy takes a copy of it along.
+  const [shop] = moved.data.exposureIds;
+  assert.notEqual(shop, document.id);
+  assert.equal((await f.repository.get(tenant, "exposures", shop)).data.accountId, right.id);
   const [commission] = await f.list("commissions");
   assert.deepEqual([commission.data.accountId, commission.data.expectedCents], [right.id, 15_000]);
   const [row] = await f.read(cancel);
@@ -133,10 +136,10 @@ test("a policy in use is not moved or voided, and the message says by what", asy
   const [invoice] = await f.run("invoices", "create", { accountId: id, policyId: policy.id, number: "INV-9", issueDate: "2026-01-01", dueDate: "2026-02-01", lines: [{ description: "Premium", type: "premium", amountCents: 100 }] });
   const [task] = await f.run("tasks", "create", { accountId: id, policyId: policy.id, title: "Call", ownerId: "member-1", dueDate: "2026-07-01" });
   for (const attempt of [
-    f.run("policies", "policy.void", {}, policy),
-    f.correct(policy, { accountId: other.id }),
+    () => f.run("policies", "policy.void", {}, policy),
+    () => f.correct(policy, { accountId: other.id }),
   ])
-    await assert.rejects(attempt, (error) => {
+    await assert.rejects(attempt(), (error) => {
       assert.equal(error.code, "policy_in_use");
       for (const text of ["the next term, USE-2", "1 claim", "1 open task"]) assert.ok(error.message.includes(text), error.message);
       return true;

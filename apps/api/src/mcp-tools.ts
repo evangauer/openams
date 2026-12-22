@@ -434,7 +434,7 @@ export function mcpTools(
       name: "create_record",
       title: "Create a record",
       description:
-        "Creates one account, contact, exposure, policy, opportunity, task or note. Call describe_kind first for the fields. Record only what the person or their documents state; leave out what is unknown. Policies are created as drafts. Other record types are created in the workspace.",
+        "Creates one account, contact, exposure, policy, opportunity, task or note. Call describe_kind first for the fields. Record only what the person or their documents state; leave out what is unknown. Policies are created as drafts. A policy lists what it covers by id: create each vehicle, driver or property as an exposure on the same account first, then name those ids in the policy's exposureIds, and in the coverages and interests that are only for them. Other record types are created in the workspace.",
       write: true,
       input: z
         .object({ kind: writableKind, data: fields, reason, commandId })

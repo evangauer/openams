@@ -1,14 +1,17 @@
 "use client";
 import { amsCanWrite } from "@openams/contracts";
-import { useId } from "react";
+import { useId, useMemo } from "react";
 import { sameAccount } from "./account-identity-model";
 import { carrierNameOptions } from "./carrier-model";
+import { accountItems, contentsSummary, draftItems } from "./contents-model";
 import {
   dateLabel,
   type AgencySession,
   type AmsRecord,
   type Book,
 } from "./model";
+import { dollarsToCents } from "./opportunity-model";
+import { ContentsEditor } from "./policy-contents";
 import {
   addMonths,
   changeIssued,
@@ -49,7 +52,7 @@ export function IssuedPolicyFields({
   const change = (patch: Partial<IssuedFields>) =>
     set(changeIssued(book, fields, patch, renewed));
   const text = (
-    key: keyof IssuedFields,
+    key: Exclude<keyof IssuedFields, "contents">,
     props?: React.InputHTMLAttributes<HTMLInputElement>,
   ) => (
     <input
@@ -61,6 +64,7 @@ export function IssuedPolicyFields({
   );
   const amount = (key: "premium" | "tax" | "fee", required = false) =>
     text(key, { type: "number", min: 0, step: "0.01", required });
+  const items = useMemo(() => accountItems(book, accountId), [book, accountId]);
   const listed = listedRate(book, fields.carrier, renewed);
   const documents = ((book.documents || []) as AmsRecord<"documents">[])
     .filter(
@@ -189,6 +193,25 @@ export function IssuedPolicyFields({
           placeholder: "Declarations page, binder or email, and where it is",
         })}
       </label>
+      <details className="agency-span issued-more">
+        <summary>
+          What it covers{" "}
+          <small>
+            {contentsSummary(
+              fields.contents,
+              draftItems(fields.contents, items),
+            ) || "Coverages, vehicles, drivers, property, lienholders"}
+          </small>
+        </summary>
+        <ContentsEditor
+          line={fields.line}
+          draft={fields.contents}
+          set={(contents) => change({ contents })}
+          saved={items}
+          book={book}
+          premiumCents={dollarsToCents(fields.premium)}
+        />
+      </details>
       <details className="agency-span issued-more">
         <summary>
           Billing, taxes, fees and notes{" "}

@@ -20,6 +20,14 @@ export * from "./al3-layout.js";
 export * from "./pipeline-report.js";
 export * from "./carriers.js";
 export * from "./policy-identity.js";
+import {
+  AMS_INTEREST_TYPES,
+  contentsProblem,
+  type AmsInterestType,
+} from "./policy-contents.js";
+export * from "./policy-contents.js";
+import { isCertificateSource } from "./form-sources.js";
+export * from "./form-sources.js";
 import type { SearchSegment } from "./search.js";
 export * from "./search.js";
 import { AmsCarrierSchema } from "./carriers.js";
@@ -270,14 +278,64 @@ export const AmsExposureSchema = z
     (value) => Object.keys(value.values).length <= 50,
     "At most 50 exposure facts.",
   );
+/** The policy's items a coverage or interest is for. Missing: the whole policy. */
+const appliesTo = z.array(AmsId).min(1).max(200).optional();
 export const AmsCoverageSchema = z
   .object({
     name: AmsText,
     limit: optionalText,
     deductible: optionalText,
     notes: z.string().max(2000).default(""),
+    /** Its part of the term premium, where the carrier itemizes it. */
+    premiumCents: AmsCents.optional(),
+    exposureIds: appliesTo,
   })
   .strict();
+/** Someone besides the insured with an interest in the policy or something on it. */
+export const AmsPolicyInterestSchema = z
+  .object({
+    id: AmsId,
+    type: z.enum(
+      Object.keys(AMS_INTEREST_TYPES) as [
+        AmsInterestType,
+        ...AmsInterestType[],
+      ],
+    ),
+    name: AmsText,
+    address: AmsAddressSchema.prefault({}),
+    email: z
+      .union([z.string().trim().email().max(254), z.literal("")])
+      .default(""),
+    /** Their loan, lease or contract number. */
+    reference: optionalText,
+    exposureIds: appliesTo,
+  })
+  .strict();
+/** A form or endorsement the carrier lists as part of the policy. */
+export const AmsPolicyFormSchema = z
+  .object({
+    number: AmsText,
+    edition: z.string().trim().max(40).default(""),
+    title: optionalText,
+  })
+  .strict();
+/** One thing or person saved together with the policy that lists it. */
+export const AmsPolicyItemSchema = z
+  .object({
+    id: AmsId,
+    /** The version being changed. Missing: the item is new. */
+    expectedVersion: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    kind: AmsExposureSchema.shape.kind,
+    name: AmsExposureSchema.shape.name,
+    address: AmsExposureSchema.shape.address,
+    description: AmsExposureSchema.shape.description,
+    values: AmsExposureSchema.shape.values,
+  })
+  .strict();
+export type AmsPolicyItem = z.infer<typeof AmsPolicyItemSchema>;
 /** Carrier-confirmed reinstatement; retains the preceding cancellation evidence. */
 export const AmsReinstatementSchema = z
   .object({
@@ -292,6 +350,13 @@ export const AmsReinstatementSchema = z
     recordedBy: AmsId,
   })
   .strict();
+const checkContents = (
+  value: Parameters<typeof contentsProblem>[0],
+  ctx: z.RefinementCtx,
+) => {
+  const message = contentsProblem(value);
+  if (message) ctx.addIssue({ code: "custom", message });
+};
 export const AmsPolicySchema = z
   .object({
     accountId: AmsId,
@@ -317,6 +382,8 @@ export const AmsPolicySchema = z
     sourceReference: optionalText,
     coverages: z.array(AmsCoverageSchema).max(100).default([]),
     exposureIds: z.array(AmsId).max(200).default([]),
+    interests: z.array(AmsPolicyInterestSchema).max(100).optional(),
+    forms: z.array(AmsPolicyFormSchema).max(200).optional(),
     cancellationDate: AmsDate.nullable().default(null),
     cancellationReason: optionalText,
     reinstatements: z.array(AmsReinstatementSchema).max(100).default([]),
@@ -336,6 +403,7 @@ export const AmsPolicySchema = z
     (value) => value.expirationDate > value.effectiveDate,
     "Expiration must follow the effective date.",
   )
+  .superRefine(checkContents)
   .refine(
     (value) =>
       value.reinstatements.every(
@@ -373,6 +441,8 @@ export const AmsIssuedPolicySchema = z
     producerId: issuedPolicy.producerId,
     coverages: issuedPolicy.coverages,
     exposureIds: issuedPolicy.exposureIds,
+    interests: issuedPolicy.interests,
+    forms: issuedPolicy.forms,
     notes: issuedPolicy.notes,
     sourceDocumentId: issuedPolicy.sourceDocumentId,
     /** Where the carrier's confirmation is: declarations, a binder or an email. */
@@ -407,7 +477,11 @@ export const AmsEndorsementChangeSchema = z
   .object({
     effectiveDate: AmsDate,
     premiumDeltaCents: AmsSignedCents,
+    // Each list replaces the policy's own. Missing: that one stays as it is.
     coverages: z.array(AmsCoverageSchema).max(100).optional(),
+    exposureIds: z.array(AmsId).max(200).optional(),
+    interests: issuedPolicy.interests,
+    forms: issuedPolicy.forms,
     sourceReference: AmsText,
     sourceDocumentId: AmsId.nullable().optional(),
     notes: z.string().max(10000).optional(),
@@ -628,6 +702,16 @@ export const AmsSubmissionPreparationSchema = z
     operations: note,
     answerKeys: z.array(AmsId).max(60).default([]),
     requirements: z.array(AmsSubmissionRequirementSchema).max(40).default([]),
+    /** What to cover. A renewal without it asks for what the expiring policy covers. */
+    contents: z
+      .object({
+        coverages: issuedPolicy.coverages,
+        exposureIds: issuedPolicy.exposureIds,
+        interests: z.array(AmsPolicyInterestSchema).max(100).default([]),
+      })
+      .strict()
+      .superRefine(checkContents)
+      .optional(),
   })
   .strict();
 export type AmsSubmissionPreparation = z.infer<
@@ -1660,6 +1744,13 @@ export const AmsCertificateHolderSchema = z
     notes: note,
   })
   .strict();
+/** What fills each field of a certificate form, in the order of its fields. */
+export const AmsCertificateMappingSchema = z
+  .array(
+    z.string().max(80).refine(isCertificateSource, "Choose a listed source."),
+  )
+  .min(1)
+  .max(150);
 export const AmsCertificateTemplateSchema = z
   .object({
     name: AmsText,
@@ -1690,6 +1781,8 @@ export const AmsCertificateTemplateSchema = z
       )
       .min(1)
       .max(150),
+    /** Missing: only the field names OpenAMS knows are filled. */
+    mapping: AmsCertificateMappingSchema.optional(),
     revokedAt: z.string().datetime().nullable().default(null),
     revocationReason: optionalText,
   })
@@ -2203,6 +2296,7 @@ export const AmsCommandSchema = z
       "certificate.reissue",
       "template.revoke",
       "template.approve",
+      "template.map",
       "invoice.post",
       "invoice.void",
       "payment.record",
@@ -2229,6 +2323,8 @@ export const AmsCommandSchema = z
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
     data: z.record(z.string(), z.unknown()).default({}),
+    /** Vehicles, people and property saved with the policy or opportunity listing them. */
+    items: z.array(AmsPolicyItemSchema).min(1).max(100).optional(),
     reason: z.string().trim().max(2000).default(""),
   })
   .strict();

@@ -3,7 +3,7 @@
 import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
 import dynamic from "next/dynamic";
-import { amsCanRead, isRenewalClosed } from "@openams/contracts";
+import { amsCanRead, isRenewalClosed, listedItems } from "@openams/contracts";
 import { exportRows } from "./csv-export";
 import { canViewRenewalReport } from "./renewal-report-model";
 import { marketingPath } from "./renewal-model";
@@ -11,7 +11,7 @@ import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
 import { MyBindingReviews, Opportunities } from "./opportunities";
 import { MyMarketFollowUps } from "./market-queue";
-import { DetailValue, RecordRevisions } from "./record-revisions";
+import { DetailValue, detailLabel, RecordRevisions } from "./record-revisions";
 import { AgencyAvatar } from "./agency-switcher";
 import { ConnectedAppPage } from "./connected-app-page";
 import { AppPreview, FeaturePreview, OpenAmsPreview, ToolPreview } from "./feature-preview";
@@ -85,6 +85,8 @@ import {
   CertificateTemplates,
 } from "./certificates";
 import { PolicyHistory, PolicyRenewal } from "./policy-history";
+import { interestRequest } from "./contents-model";
+import { ContentsView } from "./policy-contents";
 import { StatementImport, StatementReview } from "./statements";
 import { CarrierFiles } from "./carrier-files";
 import { AccessKeys } from "./access-keys";
@@ -2684,6 +2686,14 @@ function RecordDetail({
             )),
       )
     : [];
+  const policy =
+    record.kind === "policies" ? (record as AmsRecord<"policies">) : undefined;
+  const covered = policy
+    ? listedItems(
+        policy.data.exposureIds,
+        (book.exposures || []) as AmsRecord<"exposures">[],
+      )
+    : [];
   const shown = Object.entries(d).filter(
     ([key, value]) =>
       record.kind !== "correspondence" &&
@@ -2713,6 +2723,10 @@ function RecordDetail({
         "serviceId",
         "previousCertificateId",
         "reissueReason",
+        // Shown as what the policy covers.
+        ...(record.kind === "policies"
+          ? ["coverages", "exposureIds", "interests", "forms"]
+          : []),
       ].includes(key) &&
       value !== null &&
       value !== "" &&
@@ -3077,17 +3091,35 @@ function RecordDetail({
               }
             />
           )}
+          {policy && (
+            <ContentsView
+              contents={policy.data}
+              items={covered}
+              open={(item) => open(item as AmsRecord)}
+              certificate={
+                session.writableKinds.includes("certificates") &&
+                !archivedAccount &&
+                !record.archivedAt &&
+                d.status !== "draft"
+                  ? (interest) =>
+                      edit({
+                        kind: "certificates",
+                        accountId:
+                          canonicalAccountId(book, policy.data.accountId) ||
+                          undefined,
+                        initial: {
+                          ...interestRequest(policy, interest, covered),
+                          requestedDate: today(session.timeZone),
+                        },
+                      })
+                  : undefined
+              }
+            />
+          )}
           <dl>
             {shown.map(([key, value]) => (
               <div key={key}>
-                <dt>
-                  {human(
-                    key
-                      .replace(/Cents$/, "")
-                      .replace(/Bps$/, " rate")
-                      .replace(/Ids?$/, ""),
-                  )}
-                </dt>
+                <dt>{detailLabel(key)}</dt>
                 <dd>
                   <DetailValue
                     field={key}

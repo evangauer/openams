@@ -26,7 +26,9 @@ does not grant or verify a license.
    not belong in the template library. File uploads are off in the public demo.
 4. Download the blank and compare every field with its printed question.
    Search by field name or page. Assign **Fill from** to the correct agency,
-   applicant or opportunity value. Keep questions specific to the risk on
+   applicant or request value, a limit by line, or one of the
+   [vehicles, drivers, properties and
+   interests](policy-contents.md#fill-certificates-and-applications). Keep questions specific to the risk on
    **Manual entry**. Use **Leave blank** for signatures, attestations and
    fields that should never be populated. Give cryptic PDF keys clear labels.
    Mark the answers the producer must review.
@@ -44,8 +46,10 @@ packet inclusion. Previously filed copies remain in the account history.
 
 ## Prepare the application
 
-1. In **Application**, save the effective date, operations, requested coverage
-   and limits. Select any filed intake answers that should be included in the
+1. In **Application**, save the effective date and operations. Under **What to
+   cover**, list the coverages, vehicles, drivers, property and interests, or
+   start from a policy on the account. A renewal starts from the expiring
+   policy. Add anything else in words. Select any filed intake answers that should be included in the
    shared application summary. These answers also become available to copy
    into manual text fields. Review the scope before selecting them.
 2. In **ACORD forms**, choose the edition. Check the suggested values against
@@ -63,9 +67,10 @@ packet inclusion. Previously filed copies remain in the account history.
 5. Repeat for additional forms. In **Market packet** choose the destination
    and select each reviewed form and original to include. Resolve the
    [packet requirements](opportunities.md#prepare-a-submission) and review
-   the full selection. A changed applicant, application request, or saved
-   answer can require preparing a fresh form. Changing markets clears the
-   selection. A packet includes the summary and the selected files in a ZIP.
+   the full selection. A changed applicant, vehicle, limit or other value the
+   form prints, or a changed answer, can require preparing a fresh form.
+   Changing markets clears the selection. A packet includes the summary and the
+   selected files in a ZIP.
 
 A filed application is an unsigned, read-only PDF. Obtain any required
 signatures and handle delivery separately. Preparation never issues a

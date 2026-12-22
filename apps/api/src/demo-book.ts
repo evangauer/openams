@@ -7,6 +7,8 @@
  * always spans the next few months.
  */
 
+import { usualContents, type AmsPolicyInterest } from "@openams/contracts";
+
 let householdIndex = 0;
 
 /** Teammates by role, resolved to member ids when the demo is seeded. */
@@ -99,7 +101,59 @@ export const DEMO_DIRECTORY: {
   },
 ];
 
-type Coverage = { name: string; limit?: string; deductible?: string };
+type Coverage = {
+  name: string;
+  limit?: string;
+  deductible?: string;
+  exposureIds?: string[];
+};
+export const demoLender = (
+  type: AmsPolicyInterest["type"],
+  name: string,
+  reference: string,
+) => ({
+  id: "lender",
+  type,
+  name,
+  reference,
+  address: {
+    line1: "100 Example Plaza",
+    city: "Albany",
+    state: "NY",
+    postalCode: "12207",
+  },
+});
+/**
+ * What a policy lists of the account's own items: every vehicle on an auto policy with
+ * its own deductibles, the home on a home policy, and whoever financed them.
+ */
+export function demoContents(
+  line: string,
+  items: { id: string; kind: string }[],
+  household: boolean,
+) {
+  const kinds: readonly string[] = usualContents(line).items;
+  const on = items.filter(({ kind }) => kinds.includes(kind));
+  const vehicles = on.filter(({ kind }) => kind === "vehicle");
+  const coverages = (DEMO_COVERAGES[line] ?? []).flatMap((row) =>
+    vehicles.length && ["Collision", "Comprehensive"].includes(row.name)
+      ? vehicles.map(({ id }): Coverage => ({ ...row, exposureIds: [id] }))
+      : [row],
+  );
+  const interest =
+    household && line === "Personal auto" && vehicles.length > 1
+      ? demoLender("lienholder", "Example Auto Finance", "EX-20418")
+      : household && line === "Homeowners"
+        ? demoLender("mortgagee", "Example Savings Bank", "EX-77310")
+        : undefined;
+  return {
+    coverages,
+    exposureIds: on.map(({ id }) => id),
+    ...(interest && {
+      interests: [{ ...interest, exposureIds: [on[0].id] }],
+    }),
+  };
+}
 
 /** Typical coverage lines per line of business, so each policy has believable terms. */
 export const DEMO_COVERAGES: Record<string, Coverage[]> = {
@@ -299,6 +353,7 @@ export interface DemoAccount {
       | "equipment"
       | "operations";
     name: string;
+    address?: { line1: string; city: string; state: string; postalCode: string };
     values: Record<string, string | number | boolean>;
   }[];
   policies: DemoPolicy[];
@@ -997,6 +1052,42 @@ export const DEMO_BOOK: DemoAccount[] = [
     source: "Referral (Harbor & Pine)",
     tags: ["Contractor", "New business"],
     contacts: [{ name: "Brian Kessler", title: "Owner" }],
+    exposures: [
+      {
+        kind: "vehicle",
+        name: "2022 Ford Transit 250",
+        values: {
+          year: 2022,
+          make: "Ford",
+          model: "Transit 250",
+          vin: "DEMO1FTBR1C80NK00011",
+          use: "Service",
+          radiusMiles: 50,
+        },
+      },
+      {
+        kind: "vehicle",
+        name: "2024 Chevrolet Express 2500",
+        values: {
+          year: 2024,
+          make: "Chevrolet",
+          model: "Express 2500",
+          vin: "DEMO1GCWGAFP7R100012",
+          use: "Service",
+          radiusMiles: 50,
+        },
+      },
+      {
+        kind: "driver",
+        name: "Brian Kessler",
+        values: { licenseState: "NY", yearsExperience: 21 },
+      },
+      {
+        kind: "driver",
+        name: "Tess Moreau",
+        values: { licenseState: "NY", yearsExperience: 6 },
+      },
+    ],
     policies: [],
   },
   {
@@ -1789,17 +1880,22 @@ function household(
       )
         ? [
             {
-              kind: "location" as const,
+              kind: "building" as const,
               name: "Residence",
-              values: { address: `${street}, ${city}, NY` },
+              address: { line1: street, city, state: "NY", postalCode },
+              values: {},
             },
           ]
         : []),
-      ...vehicles.map((vehicle) => ({
-        kind: "vehicle" as const,
-        name: vehicle,
-        values: { use: "Pleasure / commute" },
-      })),
+      ...vehicles.map((vehicle) => {
+        const [, year, make, model] =
+          /^(\d{4}) (\S+) ([^(]+?)(?: \(.*\))?$/.exec(vehicle)!;
+        return {
+          kind: "vehicle" as const,
+          name: vehicle,
+          values: { year: Number(year), make, model, use: "Pleasure / commute" },
+        };
+      }),
     ],
     policies,
     ...rest,
