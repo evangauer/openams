@@ -202,6 +202,7 @@ test("rules record only the types a manager chose, only where nothing is in doub
   const [plain, renewing, refund, doubtful, twice] = [
     await f.add("AUTO-1"), await f.add("AUTO-2"), await f.add("AUTO-3"), await f.add("AUTO-4", { line: "General liability" }), await f.add("AUTO-5"),
   ];
+  const excessive = await f.add("AUTO-7");
   const ended = (await f.save("policies", "policy.cancel", { effectiveDate: "2026-05-01", sourceReference: "C" }, await f.add("AUTO-6")))[0];
   await f.upload(download([
     { type: "END", number: "AUTO-1", date: "2026-06-01", delta: 5_000, reference: "E-1" },
@@ -213,19 +214,22 @@ test("rules record only the types a manager chose, only where nothing is in doub
     // Two changes of one policy in one night.
     { type: "END", number: "AUTO-5", date: "2026-06-01", delta: 5_000, reference: "E-5" },
     { type: "CAN", number: "AUTO-5", date: "2026-06-20", reference: "C-5" },
+    { type: "CAN", number: "AUTO-7", date: "2026-06-20", delta: -9_000_000, reference: "C-7" },
   ]), "Night-2.al3");
   const [batch] = await f.batches();
   assert.deepEqual(batch.data.rows.map(({ fact, status, recording }) => [fact.reference, status, recording?.rule ?? false]), [
     ["E-1", "matched", true], ["R-2", "matched", true], ["E-2", "scheduled", true],
-    // The return premium has no place on a cancellation, so a person records it.
-    ["C-3", "exception", false], ["E-4", "exception", false],
+    ["C-3", "matched", true], ["E-4", "exception", false],
     ["E-5", "matched", true], ["C-5", "matched", true],
+    // More than the term premium can't come back, so a person looks at it.
+    ["C-7", "exception", false],
   ]);
   const now = (record) => f.repository.get("fixture", "policies", record.id);
   assert.equal((await now(plain)).data.premiumCents, 105_000);
   assert.deepEqual([(await now(twice)).data.premiumCents, (await now(twice)).data.status], [105_000, "cancelled"]);
   assert.match((await now(twice)).data.cancellationReason, /row 7\. Recorded by the agency's rule for cancellations\.$/);
-  for (const untouched of [refund, doubtful, ended]) assert.equal((await now(untouched)).version, untouched.version);
+  assert.deepEqual([(await now(refund)).data.status, (await now(refund)).data.returnPremiumCents], ["cancelled", 20_000]);
+  for (const untouched of [excessive, doubtful, ended]) assert.equal((await now(untouched)).version, untouched.version);
   const entry = await f.history(plain);
   assert.deepEqual([entry.actorId, entry.actorName], ["ams_downloads", "Download rules"]);
   // A steep renewal is recorded and still waits for a conversation with the client.

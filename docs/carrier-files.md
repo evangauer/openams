@@ -499,9 +499,9 @@ date is eligible only for a cancellation. Ambiguous terms and numbers shared
 across accounts, lines or carriers stay unresolved. A recorded
 endorsement must match the reference, date and signed change to the cent.
 A scheduled change stays pending until applied. Withdrawals, changes during
-a cancellation interval, later reinstatements and nonzero cancellation
-adjustments require review. A cancellation record has no premium adjustment
-to compare.
+a cancellation interval and later reinstatements require review. A return
+premium in the file is compared with the one on the cancellation, and an amount
+that is not a return within the term premium is shown for a separate check.
 
 Carriers rarely write things the way an agency does, so the check compares what
 is meant:
@@ -610,7 +610,7 @@ will be saved, including the premium before and after.
 | Change | What recording saves |
 | --- | --- |
 | Endorsement | The endorsement with the file's date, reference and signed premium change. A future date is saved as a scheduled endorsement, as it is by hand |
-| Cancellation | The cancellation with the file's date and reference and the reason you enter. A premium amount in the file is shown and not saved, because a cancellation record has no premium field |
+| Cancellation | The cancellation with the file's date and reference and the reason you enter. A return premium in the file is saved with it, with the commission to give back on a direct-billed policy. Any other amount is shown and not saved |
 | Reinstatement | The reinstatement of the open cancellation, with the file's date and reference and your note. The policy becomes active again and keeps the cancellation in its history. A date after the cancellation date leaves a gap in coverage in the history, and the panel says so. A premium amount is shown and not saved |
 | Renewal | A new term linked to the expiring one, with the file's number, dates and term premium, recorded as issued with the file's reference. Coverages, taxes, fees, commission rate and producer are copied from the expiring term. If your carrier directory has a renewal commission rate for the carrier, that rate is used |
 | New business with a matching draft | Issuance of the draft, with the file's reference. Nothing else on the draft changes |

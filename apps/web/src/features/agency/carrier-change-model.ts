@@ -184,7 +184,7 @@ export const kindNames: Record<ChangeKind, string> = {
 export type Ready = { entry: Entry; plan: RecordPlan; steep: boolean };
 /**
  * Changes that only wait to be recorded, by type. One with a remark, such as a
- * return premium its record has no place for, is left out and reviewed by itself.
+ * reinstatement premium its record has no place for, is left out and reviewed by itself.
  * Large premium increases come first in their type.
  */
 export function readyGroups(entries: Entry[], day: string, thresholdBps: number) {

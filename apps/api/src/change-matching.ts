@@ -24,6 +24,9 @@ const norm = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
 /** What a recorded event is reserved under. Saved reservations depend on it. */
 export const eventKey = (fact: ChangeFact) =>
   JSON.stringify([fact.number, fact.kind, norm(fact.reference)]);
+/** Premium given back, as a change. null: none was recorded. */
+const returned = (cents: number | undefined) =>
+  cents === undefined ? null : -cents;
 /** Two references agree however a carrier or a person spaced and punctuated them. */
 const sameReference = (a: string, b: string) =>
   norm(a) === norm(b) || samePolicyNumber(a, b);
@@ -304,7 +307,7 @@ function compare(
         status: "cancelled",
         reference: p.sourceReference,
         effectiveDate: p.cancellationDate,
-        delta: null,
+        delta: returned(p.returnPremiumCents),
       });
     for (const r of p.reinstatements)
       candidates.push({
@@ -312,12 +315,12 @@ function compare(
         status: "reinstated",
         reference: r.cancellationReference,
         effectiveDate: r.cancellationDate,
-        delta: null,
+        delta: returned(r.returnPremiumCents),
         reinstatedOn: r.effectiveDate,
       });
-    if (fact.delta !== null && fact.delta !== 0)
+    if (fact.delta !== null && (fact.delta > 0 || -fact.delta > p.premiumCents))
       issues.push(
-        "Check the cancellation premium separately. The cancellation record has no premium adjustment.",
+        "Check the cancellation premium separately. It is not a return within the term premium.",
       );
     if (!candidates.length) {
       // The amount note above is advice. It does not block recording.
@@ -408,6 +411,17 @@ function compare(
   row.recorded = event;
   if (!references.length) issues.push("Carrier reference differs.");
   if (event.effectiveDate !== date) issues.push("Effective date differs.");
+  if (
+    fact.kind === "cancellation" &&
+    fact.delta &&
+    -fact.delta <= p.premiumCents &&
+    fact.delta !== event.delta
+  )
+    issues.push(
+      event.delta === null
+        ? "The return premium is not on the recorded cancellation yet."
+        : "Return premium differs.",
+    );
   if (fact.kind === "cancellation" && event.status === "reinstated")
     issues.push(
       "Coverage was recorded as reinstated. Check the timeline before acting.",

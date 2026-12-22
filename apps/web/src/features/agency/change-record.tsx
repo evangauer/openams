@@ -1,6 +1,10 @@
 "use client";
 import { useRef, useState } from "react";
-import { recordingSource, renewalNumber } from "@openams/contracts";
+import {
+  recordingSource,
+  renewalNumber,
+  returnedPremium,
+} from "@openams/contracts";
 import type { OpportunityProps } from "./opportunities";
 import { dateLabel, money, type Book } from "./model";
 import {
@@ -174,9 +178,13 @@ export function ChangeRecord({
           </p>
           {!!fact.delta && (
             <p>
-              The file shows a premium change of {money(fact.delta)}. A
-              cancellation record has no premium field, so handle any return
-              premium separately.
+              {!returnedPremium(plan, fact)
+                ? `The file shows a premium change of ${money(fact.delta)}, which can't be a return on this term. It is not saved. Check it with the carrier.`
+                : `Return premium ${money(-fact.delta)}. ${
+                    term.data.billing === "agency"
+                      ? "Accounting still has to post the return to the client."
+                      : "The commission to give back on it is recorded as expected."
+                  }`}
             </p>
           )}
         </>

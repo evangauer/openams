@@ -130,7 +130,10 @@ assert.equal(
   agencyBill(book, "manager", invoice.data.dueDate)?.rows[0].overdue,
   false,
 );
-assert.equal(billCsv(rows, day)[1][9], 6700);
+const [heads, line] = billCsv(rows, day);
+assert.equal(line[heads.indexOf("Client balance (cents)")], 6700);
+assert.equal(line[heads.indexOf("Tax payable (cents)")], 500);
+assert.equal(line[heads.indexOf("Commission and fees in trust (cents)")], 1100);
 assert.deepEqual(
   report({ journals: [post, cash, cash, remittance] }).rows[0].issues,
   ["Check payment journal"],
@@ -241,6 +244,112 @@ assert.equal(
     journals: [],
   }).rows.length,
   0,
+);
+// One bank movement pays an invoice net of a return, with one journal.
+const back = {
+  ...invoice,
+  id: "return",
+  data: AmsInvoiceSchema.parse({
+    ...refs,
+    type: "return",
+    number: "DEMO-2",
+    issueDate: "2026-12-10",
+    dueDate: "2026-12-10",
+    status: "posted",
+    commissionCents: 100,
+    carrierPaidCents: 900,
+    lines: [{ type: "premium", description: "Return", amountCents: 1000 }],
+  }),
+} as AmsRecord<"invoices">;
+const part = (
+  id: string,
+  invoiceId: string,
+  kind: string,
+  amountCents: number,
+  number: number,
+) => {
+  const made = payment(id, kind, amountCents);
+  return {
+    ...made,
+    data: {
+      ...made.data,
+      invoiceId,
+      movement: { id: "move", part: number, parts: 2, netCents: -5200 },
+    },
+  };
+};
+const netted: Book = {
+  invoices: [
+    { ...invoice, data: { ...invoice.data, carrierPaidCents: 6100 } },
+    back,
+  ],
+  payments: [
+    receipt,
+    part("move-1", "invoice", "carrier_payment", 6100, 1),
+    part("move-2", "return", "carrier_return", 900, 2),
+  ],
+  journals: [
+    post,
+    cash,
+    journal("move-1", { trust_cash: -5200, carrier_payable: 5200 }),
+    journal(
+      "return",
+      {
+        accounts_receivable: -1000,
+        carrier_payable: 900,
+        commission_income: 100,
+      },
+      null,
+      "invoices",
+    ),
+  ],
+};
+const both = report(netted).rows;
+assert.deepEqual(
+  both.map((r) => [r.invoice.id, r.issues, r.client, r.carrier, r.operating]),
+  [
+    ["return", [], -1000, 0, -100],
+    ["invoice", [], 6700, 2000, 1100],
+  ],
+);
+assert.equal(report(netted).unmatched.length, 0);
+// A missing part, or a journal for only one of them, shows on what is left.
+assert.deepEqual(
+  report({ ...netted, payments: netted.payments!.slice(0, 2) }).rows.map(
+    (r) => r.issues,
+  ),
+  [["Check carrier payments"], ["Check payment journal"]],
+);
+assert.ok(
+  report({
+    ...netted,
+    journals: netted.journals!.map((j) =>
+      j.id === "j-move-1"
+        ? journal("move-1", { trust_cash: -6100, carrier_payable: 6100 })
+        : j,
+    ),
+  }).rows.every((r) => r.issues.includes("Check payment journal")),
+);
+// A merged account's records keep their own account and still agree.
+assert.deepEqual(
+  report({
+    accounts: [
+      { id: "main", data: { name: "Fictional Group" } },
+    ] as AmsRecord<"accounts">[],
+    archivedAccounts: [
+      {
+        id: "client",
+        data: { name: "Fictional Studio", consolidation: { targetId: "main" } },
+      },
+    ] as unknown as AmsRecord<"accounts">[],
+    policies: [
+      {
+        ...book.policies![0],
+        data: { ...book.policies![0].data, accountId: "main" },
+      },
+    ] as Book["policies"],
+  }).rows[0].issues,
+  [],
 );
 console.log(
   "Agency-bill report passed for roles, balances, due dates, journals, voids, reversals, source gaps and export.",

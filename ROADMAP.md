@@ -35,8 +35,15 @@ _Last reviewed: November 17, 2026._
   reviewed PDFs, issuance snapshots, external-delivery records and linked reissue
   requests. OpenAMS distributes no licensed forms and does not send the certificate
   ([scope and limitations](docs/certificates.md))
-- Direct-bill commission statements: expected vs received, matching and exceptions
-  that need review
+- [Agency-bill accounting](docs/accounting.md): invoices, returns, client, carrier and tax
+  payments, and what each policy holds in the trust account
+- [Direct-bill commission statements](docs/accounting.md#direct-billed-policies):
+  expected vs received, matching and exceptions that need review
+- [Producer pay](docs/accounting.md#producer-pay): new and renewal rates, statements and
+  what a cancellation takes back
+- [Month close and a journal file for QuickBooks](docs/accounting.md#the-books) Online or
+  Desktop. The file follows Intuit's published format and hasn't been imported into a
+  QuickBooks company yet
 - Email filing to accounts: optional read-only Gmail and Microsoft 365 connections
   with a shared review queue, manual sync and opt-in scheduled recovery.
   Provider setup and a pilot with authorized test mailboxes are still required
@@ -63,7 +70,7 @@ None of these exist yet.
 
 These aren't supported yet.
 
-- Agency-bill accounting (invoices, receipts, payables, reconciliation)
+- Bank feeds, installment plans and commission split between producers
 - Automated pickup and acknowledgement through authorized carrier and IVANS connections
 - Coverages, limits and insured details from downloads
 - A bundled ACORD catalog, subject to licensing

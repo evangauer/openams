@@ -1,5 +1,18 @@
 import { findAccount, type AmsRecord, type Book } from "./model";
 
+/** Names many accounts at once, each under the account it was joined into. */
+export function accountNamer(book: Book) {
+  const accounts = new Map(
+    [...(book.archivedAccounts || []), ...(book.accounts || [])].map(
+      (record) => [record.id, record.data as AmsRecord<"accounts">["data"]],
+    ),
+  );
+  return (id: string | null | undefined) => {
+    const account = id ? accounts.get(id) : undefined;
+    return (accounts.get(account?.consolidation?.targetId ?? "") ?? account)
+      ?.name;
+  };
+}
 export function canonicalAccountId(
   book: Book,
   id: string | null | undefined,

@@ -1124,7 +1124,7 @@ test("an endorsement or cancellation is offered only when the policy is active a
         // Inside a recorded cancellation.
         item("FX-704"),
         item("FX-704", "cancellation", "2026-03-01", "CAN-2", ""),
-        item("FX-702", "cancellation", "2026-05-15", "CAN-24", "-40.00"),
+        item("FX-702", "cancellation", "2026-05-15", "CAN-24", "40.00"),
         item("FX-702", "endorsement", day, "END-18", "0").replace(
           line,
           "General liability",

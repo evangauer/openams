@@ -20,6 +20,7 @@ const columns = [
   "Account / policy",
   "Client balance",
   "Carrier payable",
+  "Taxes / for operating",
   "Source checks",
   "Payments",
 ];
@@ -44,9 +45,9 @@ export function AgencyBillReport({
   const [limit, show] = useState(25);
   if (!report) return null;
   const { rows, unmatched } = report;
-  const clients = rows.filter((r) => r.client > 0);
+  const clients = rows.filter((r) => r.client);
   const overdue = rows.filter((r) => r.overdue);
-  const carriers = rows.filter((r) => r.carrier > 0);
+  const carriers = rows.filter((r) => r.carrier);
   const issues = rows.filter((r) => r.issues.length);
   const totals = (list: BillRow[], key: "client" | "carrier") =>
     money(list.reduce((sum, r) => sum + r[key], 0));
@@ -102,7 +103,7 @@ export function AgencyBillReport({
             <strong className="agency-money-metric">{o.value}</strong>
             <small>
               {o.id === "all"
-                ? "Includes voids"
+                ? "With returns and voids"
                 : o.id === "issues"
                   ? "Review source records"
                   : o.list.length + " open"}
@@ -111,10 +112,11 @@ export function AgencyBillReport({
         ))}
       </div>
       <p>
-        Balances use posted invoices, including any flagged for review. Carrier
-        payables use premium less commission and recorded carrier payments. Due
-        dates apply to client balances only. These checks compare internal
-        records. Verify bank activity and carrier statements separately.
+        Balances use posted invoices and returns, including any flagged for
+        review. A return runs the other way, so its balances are below zero:
+        owed to the client, or due back from the carrier. Due dates apply to
+        client balances only. These checks compare internal records. Verify bank
+        activity and carrier statements separately.
       </p>
       {!!unmatched.length && (
         <details className="rr-box rr-gaps">
@@ -176,6 +178,7 @@ export function AgencyBillReport({
                       {r.invoice.data.number}
                     </button>
                     <small>
+                      {r.invoice.data.type === "return" && "Return · "}
                       {r.invoice.data.status === "posted"
                         ? dateLabel(r.invoice.data.dueDate)
                         : r.invoice.data.status}
@@ -193,11 +196,15 @@ export function AgencyBillReport({
                   </td>
                   <td data-label={columns[3]}>{money(r.carrier)}</td>
                   <td data-label={columns[4]}>
+                    {money(r.tax)}
+                    <small>{money(r.operating)}</small>
+                  </td>
+                  <td data-label={columns[5]}>
                     {r.issues.length
                       ? r.issues.map((issue) => <div key={issue}>{issue}</div>)
                       : "Matched"}
                   </td>
-                  <td data-label={columns[5]}>
+                  <td data-label={columns[6]}>
                     {r.items.length ? (
                       <details>
                         <summary>{r.items.length} recorded</summary>
@@ -236,10 +243,11 @@ export function AgencyBillReport({
       <details>
         <summary>What does matched mean?</summary>
         <p>
-          Each invoice posting and void has the expected journal amounts,
-          including taxes, fees and commission. Receipts and carrier payments
-          agree with the invoice after reversals. Each payment has a
-          corresponding journal and any reversal links back to the original.
+          Each invoice or return and any void has the expected journal amounts,
+          including taxes, fees and commission. Receipts, refunds, carrier and
+          tax payments and transfers to operating agree with it after reversals.
+          Each bank movement has one journal for everything it settled, and any
+          reversal links back to the original.
           Refresh to include recent saves. Ordinary drafts and direct-bill
           commissions are excluded.
         </p>

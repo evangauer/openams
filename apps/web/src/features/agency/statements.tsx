@@ -1,13 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
-import { Check, FileSpreadsheet, Upload } from "lucide-react";
-import {
-  AmsStatementSchema,
-  carrierIndex,
-  carrierKey,
-  findCarrier,
-  samePolicyNumber,
-} from "@openams/contracts";
+import { Upload } from "lucide-react";
+import { AmsStatementSchema } from "@openams/contracts";
 import {
   Dialog,
   DialogContent,
@@ -15,20 +9,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  dateLabel,
-  human,
-  money,
-  today,
-  type AmsRecord,
-  type Book,
-} from "./model";
+import { dateLabel, human, money, today, type AmsRecord } from "./model";
+import { rowsTotal } from "./statement-model";
+import { useRowWindow } from "./row-window";
 import {
   parseStatementCsv,
   statementTemplate,
   inspectStatementCsv,
   statementColumns,
   columnLabels,
+  splitStatement,
+  STATEMENT_FILE_BYTES,
   type StatementMapping,
   type StatementDateFormat,
 } from "./statement-csv";
@@ -47,7 +38,9 @@ export function StatementImport({
   const [reference, setReference] = useState("");
   const [date, setDate] = useState(today(timeZone));
   const [file, setFile] = useState<File | null>(null);
-  const [preview, setPreview] = useState<Statement["data"] | null>(null);
+  // A long file is saved as several statements.
+  const [preview, setPreview] = useState<Statement["data"][] | null>(null);
+  const [done, setDone] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const mutation = useAccountCommand(saved);
@@ -55,6 +48,8 @@ export function StatementImport({
   const [mapping, setMapping] = useState<StatementMapping | null>(null);
   const [dateFormat, setDateFormat] = useState<StatementDateFormat>("iso");
   const fileRead = useRef(0);
+  const rows = preview?.flatMap((part) => part.rows) ?? [];
+  const shown = useRowWindow(rows);
   async function selectFile(selected: File | null) {
     const version = ++fileRead.current;
     setFile(selected);
@@ -64,8 +59,8 @@ export function StatementImport({
     if (!selected) return;
     setBusy(true);
     try {
-      if (selected.size > 200_000)
-        throw new Error("Choose a CSV under 200 KB.");
+      if (selected.size > STATEMENT_FILE_BYTES)
+        throw new Error("Choose a CSV under 2 MB.");
       const info = inspectStatementCsv(await selected.text());
       if (version === fileRead.current) {
         setHeaders(info.headers);
@@ -84,34 +79,38 @@ export function StatementImport({
     setError("");
     setBusy(true);
     try {
-      if (!file || !mapping || file.size > 200_000)
-        throw new Error("Choose a CSV under 200 KB.");
+      if (!file || !mapping || file.size > STATEMENT_FILE_BYTES)
+        throw new Error("Choose a CSV under 2 MB.");
       const bytes = await file.arrayBuffer();
       const hash = [
         ...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
       ]
         .map((byte) => byte.toString(16).padStart(2, "0"))
         .join("");
-      const parsed = AmsStatementSchema.safeParse({
-        carrier,
-        reference,
-        statementDate: date,
-        sourceName: file.name,
-        sourceSha256: hash,
-        rows: parseStatementCsv(new TextDecoder().decode(bytes), {
-          mapping,
-          dateFormat,
-        }),
-        notes: `CSV date format: ${dateFormat}. Reviewed column mapping: ${statementColumns.map((key) => `${columnLabels[key]} = ${mapping[key] || "not supplied"}`).join("; ")}.`,
+      const rows = parseStatementCsv(new TextDecoder().decode(bytes), {
+        mapping,
+        dateFormat,
       });
-      if (!parsed.success)
-        throw new Error(
-          parsed.error.issues
-            .map((issue) => `${issue.path.join(" ")}: ${issue.message}`)
-            .slice(0, 3)
-            .join(" · "),
-        );
-      setPreview(parsed.data);
+      const statements = splitStatement(reference.trim(), rows).map((part) => {
+        const parsed = AmsStatementSchema.safeParse({
+          carrier,
+          statementDate: date,
+          sourceName: file.name,
+          sourceSha256: hash,
+          ...part,
+          notes: `CSV date format: ${dateFormat}. Reviewed column mapping: ${statementColumns.map((key) => `${columnLabels[key]} = ${mapping[key] || "not supplied"}`).join("; ")}.`,
+        });
+        if (!parsed.success)
+          throw new Error(
+            parsed.error.issues
+              .map((issue) => `${issue.path.join(" ")}: ${issue.message}`)
+              .slice(0, 3)
+              .join(" · "),
+          );
+        return parsed.data;
+      });
+      setDone(0);
+      setPreview(statements);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Cannot read statement.");
     } finally {
@@ -120,17 +119,19 @@ export function StatementImport({
   }
   async function save() {
     if (!preview) return;
-    if (
-      await mutation.run(() => ({
+    for (let next = done; next < preview.length; next += 1) {
+      const ok = await mutation.run(() => ({
         id: crypto.randomUUID(),
         kind: "statements",
         action: "create",
-        data: preview,
+        data: preview[next],
         reason:
           "Imported carrier statement for review; source fingerprint and column mapping preserved.",
-      }))
-    )
-      close();
+      }));
+      if (!ok) return;
+      setDone(next + 1);
+    }
+    close();
   }
   function download() {
     const url = URL.createObjectURL(
@@ -266,19 +267,13 @@ export function StatementImport({
         {preview && (
           <div className="agency-import-review">
             <div className="agency-import-totals">
-              <strong>{preview.rows.length} transactions</strong>
-              <span>
-                {money(
-                  preview.rows.reduce(
-                    (sum, row) => sum + row.commissionCents,
-                    0,
-                  ),
-                )}{" "}
-                statement commission
-              </span>
+              <strong>
+                {rows.length.toLocaleString("en-US")} transactions
+              </strong>
+              <span>{money(rowsTotal(rows))} statement commission</span>
             </div>
             <div className="agency-import-rows">
-              {preview.rows.map((row) => (
+              {shown.shown.map((row) => (
                 <div key={row.id}>
                   <strong>{row.policyNumber}</strong>
                   <span>
@@ -290,14 +285,23 @@ export function StatementImport({
                       ? "Premium not supplied"
                       : `${money(row.premiumCents)} premium`}
                     · {money(row.commissionCents)} commission · Paid{" "}
-                    {dateLabel(row.paidDate || preview.statementDate)}
+                    {dateLabel(row.paidDate || date)}
                   </span>
                 </div>
               ))}
+              {shown.more}
             </div>
             <p>
+              Compare the total with the statement.{" "}
+              {preview.length > 1 &&
+                `It is saved as ${preview.length} statements of up to ${preview[0].rows.length} rows. `}
               No commission is posted during import. Every row starts unmatched.
             </p>
+            {done > 0 && (
+              <p role="status">
+                {done} of {preview.length} saved.
+              </p>
+            )}
           </div>
         )}
         {(error || mutation.error) && (
@@ -309,7 +313,7 @@ export function StatementImport({
           <button
             className="agency-button"
             onClick={() => (preview ? setPreview(null) : close())}
-            disabled={busy || mutation.busy || mutation.uncertain}
+            disabled={busy || mutation.busy || mutation.uncertain || done > 0}
           >
             {preview ? "Back to file" : "Cancel"}
           </button>
@@ -324,270 +328,13 @@ export function StatementImport({
                 ? "Saving…"
                 : mutation.uncertain
                   ? "Retry same import"
-                  : "Save statement for matching"}
+                  : done
+                    ? "Save the rest"
+                    : "Save statement for matching"}
             </button>
           )}
         </footer>
       </DialogContent>
     </Dialog>
-  );
-}
-export function StatementReview({
-  record,
-  book,
-  canWrite,
-  saved,
-  post,
-}: {
-  record: Statement;
-  book: Book;
-  canWrite: boolean;
-  saved: (records: AmsRecord[]) => void;
-  post: () => void;
-}) {
-  const [choices, setChoices] = useState<Record<string, string>>({});
-  const [reviewed, setReviewed] = useState<Record<string, boolean>>({});
-  const [reasons, setReasons] = useState<Record<string, string>>({});
-  const mutation = useAccountCommand(saved);
-  const { error, busy, uncertain } = mutation;
-  const directory = carrierIndex(
-    (book.carriers || []) as AmsRecord<"carriers">[],
-  );
-  const carrierOf = (name: string) =>
-    findCarrier(directory, name)?.id ?? carrierKey(name);
-  async function match(
-    row: Statement["data"]["rows"][number],
-    commissionId: string | null,
-  ) {
-    await mutation.run(() => ({
-      id: crypto.randomUUID(),
-      kind: "statements",
-      action: "statement.match",
-      recordId: record.id,
-      expectedVersion: record.version,
-      data: {
-        rowId: row.id,
-        commissionId,
-        reviewedMissingFields: Boolean(reviewed[row.id]),
-        ...(commissionId
-          ? {
-              expectedCommissionVersion: book.commissions?.find(
-                (item) => item.id === commissionId,
-              )?.version,
-            }
-          : {}),
-      },
-      reason: reasons[row.id] || "",
-    }));
-  }
-  const matched = record.data.rows.filter((row) => row.status === "matched");
-  const posted = record.data.rows.filter((row) => row.status === "posted");
-  return (
-    <section className="agency-statement-review">
-      <div className="agency-import-totals">
-        <strong>{posted.length} posted</strong>
-        <span>{matched.length} matched</span>
-        <span>
-          {record.data.rows.length - posted.length - matched.length} need review
-        </span>
-        <span>
-          {money(
-            record.data.rows.reduce((sum, row) => sum + row.commissionCents, 0),
-          )}{" "}
-          total
-        </span>
-      </div>
-      <p>
-        Match the carrier and policy term, then review the expected transaction.
-        Supplied transaction details must agree. Partial receipts leave the
-        remaining commission open; missing source fields require a recorded
-        review.
-      </p>
-      {error && (
-        <div className="agency-form-error" role="alert">
-          {error}
-          {uncertain && (
-            <button
-              className="agency-button"
-              disabled={busy}
-              onClick={() => void mutation.retry()}
-            >
-              Retry same match
-            </button>
-          )}
-        </div>
-      )}
-      {record.data.rows.map((row) => {
-        // The names and numbers agree however the statement writes them.
-        const candidates = (book.commissions || []).filter((item) => {
-          const commission = item.data as AmsRecord<"commissions">["data"];
-          const policy = book.policies?.find(
-            (policy) => policy.id === commission.policyId,
-          )?.data as AmsRecord<"policies">["data"] | undefined;
-          return (
-            policy &&
-            samePolicyNumber(policy.number, row.policyNumber) &&
-            carrierOf(policy.carrier) === carrierOf(record.data.carrier) &&
-            policy.effectiveDate === row.effectiveDate
-          );
-        });
-        const selected = choices[row.id] ?? row.commissionId ?? "";
-        const incomplete =
-          row.transaction == null ||
-          row.transactionDate == null ||
-          row.premiumCents == null;
-        const selectedCommission = candidates.find(
-          (item) => item.id === selected,
-        ) as AmsRecord<"commissions"> | undefined;
-        const partial =
-          selectedCommission &&
-          Math.abs(row.commissionCents) <
-            Math.abs(
-              selectedCommission.data.expectedCents -
-                selectedCommission.data.receivedCents,
-            );
-        return (
-          <article key={row.id}>
-            <div className="agency-inline">
-              <FileSpreadsheet size={18} />
-              <strong>{row.policyNumber}</strong>
-              <span className="agency-badge">{human(row.status)}</span>
-            </div>
-            <p>
-              {row.transaction
-                ? human(row.transaction)
-                : "Transaction type not supplied"}{" "}
-              ·{" "}
-              {row.transactionDate
-                ? dateLabel(row.transactionDate)
-                : "Transaction date not supplied"}{" "}
-              · Term begins {dateLabel(row.effectiveDate)} · Paid{" "}
-              {dateLabel(row.paidDate || record.data.statementDate)}
-            </p>
-            <div className="agency-import-totals">
-              <span>
-                {row.premiumCents == null
-                  ? "Premium not supplied"
-                  : `${money(row.premiumCents)} premium`}
-              </span>
-              <strong>{money(row.commissionCents)} commission</strong>
-            </div>
-            {row.status === "posted" ? (
-              <small>
-                <Check size={13} /> Posted {dateLabel(row.postedAt)}
-              </small>
-            ) : canWrite ? (
-              <div className="agency-match-controls">
-                <select
-                  aria-label={`Expected commission for ${row.policyNumber}`}
-                  value={selected}
-                  onChange={(e) => {
-                    setChoices((previous) => ({
-                      ...previous,
-                      [row.id]: e.target.value,
-                    }));
-                    setReviewed((previous) => ({
-                      ...previous,
-                      [row.id]: false,
-                    }));
-                    setReasons((previous) => ({ ...previous, [row.id]: "" }));
-                  }}
-                  disabled={busy || uncertain}
-                >
-                  <option value="">Choose expected transaction</option>
-                  {candidates.map((item) => {
-                    const c = item.data as AmsRecord<"commissions">["data"];
-                    return (
-                      <option key={item.id} value={item.id}>
-                        {human(c.transaction)} · {dateLabel(c.transactionDate)}{" "}
-                        · {money(c.expectedCents - c.receivedCents)} remaining
-                      </option>
-                    );
-                  })}
-                </select>
-                {partial && (
-                  <p>
-                    This is a partial receipt. The unpaid balance will remain
-                    open.
-                  </p>
-                )}
-                {incomplete && (
-                  <div className="agency-field agency-span">
-                    <label>
-                      <input
-                        type="checkbox"
-                        aria-label={`Review missing fields for ${row.policyNumber}`}
-                        checked={Boolean(reviewed[row.id])}
-                        disabled={busy || uncertain}
-                        onChange={(e) =>
-                          setReviewed((values) => ({
-                            ...values,
-                            [row.id]: e.target.checked,
-                          }))
-                        }
-                      />{" "}
-                      I reviewed missing source fields against this expected
-                      transaction.
-                    </label>
-                    <label>
-                      Basis for matching
-                      <textarea
-                        aria-label={`Match review for ${row.policyNumber}`}
-                        value={reasons[row.id] || ""}
-                        disabled={busy || uncertain}
-                        maxLength={2000}
-                        onChange={(e) =>
-                          setReasons((values) => ({
-                            ...values,
-                            [row.id]: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                  </div>
-                )}
-                <button
-                  className="agency-button"
-                  onClick={() => void match(row, selected)}
-                  disabled={
-                    busy ||
-                    uncertain ||
-                    !selected ||
-                    (incomplete &&
-                      (!reviewed[row.id] || !reasons[row.id]?.trim()))
-                  }
-                >
-                  Match row
-                </button>
-                {row.status === "matched" && (
-                  <button
-                    className="agency-button quiet"
-                    onClick={() => void match(row, null)}
-                    disabled={busy || uncertain}
-                  >
-                    Unmatch
-                  </button>
-                )}
-                {!candidates.length && (
-                  <p>
-                    No matching policy transaction is recorded. Add or correct
-                    the expected commission, then return to this statement.
-                  </p>
-                )}
-              </div>
-            ) : null}
-          </article>
-        );
-      })}
-      {canWrite && matched.length > 0 && (
-        <button
-          className="agency-button primary"
-          onClick={post}
-          disabled={busy || uncertain}
-        >
-          Post {matched.length} matched rows
-        </button>
-      )}
-    </section>
   );
 }

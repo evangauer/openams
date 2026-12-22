@@ -86,7 +86,7 @@ export async function policyDependents(
     rows.filter((row) => row.data.policyId === policyId);
   const live = successors.filter((term) => !term.archivedAt);
   const posted = about(invoices).filter((i) => i.data.status === "posted");
-  const received = about(commissions).filter((c) => c.data.receivedCents !== 0);
+  const received = about(commissions).filter(settled);
   const renewing = renewals.filter(
     ({ data }) =>
       !isRenewalClosed(data.stage) &&
@@ -321,16 +321,23 @@ export async function correctPolicy(
         await withdrawPolicies(ctx.renewals, renewal, [policy.id]);
   const saved = await save("policies", next, policy);
   await correctCommission(ctx, dependents, before, saved);
-  for (const invoice of dependents.draftInvoices)
-    if (invoice.data.accountId !== next.accountId)
-      await save(
-        "invoices",
-        { ...invoice.data, accountId: next.accountId },
-        invoice,
-      );
+  for (const invoice of dependents.draftInvoices) {
+    const corrected = {
+      ...invoice.data,
+      accountId: next.accountId,
+      ...(invoice.data.producerId === before.producerId && {
+        producerId: next.producerId,
+      }),
+    };
+    if (digest(corrected) !== digest(invoice.data))
+      await save("invoices", corrected, invoice);
+  }
   return saved;
 }
 
+/** The carrier paid it, or its producer was. */
+const settled = ({ data }: AmsRecord<"commissions">) =>
+  data.receivedCents !== 0 || !!data.producerPaidCents;
 /** Brings commission still to be received in line with a corrected policy. */
 async function correctCommission(
   { save, now, expectedCommission }: Context,
@@ -347,7 +354,7 @@ async function correctCommission(
   for (const commission of commissions) {
     const { data } = commission;
     // Money already received stays as it was posted. Adjust it in Billing.
-    if (data.receivedCents !== 0) continue;
+    if (settled(commission)) continue;
     const base = isBase(commission);
     const premiumCents = data.premiumCents + (base ? premium : 0);
     const next = {

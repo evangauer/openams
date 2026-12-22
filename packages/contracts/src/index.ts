@@ -22,6 +22,7 @@ export * from "./al3-layout.js";
 export * from "./pipeline-report.js";
 export * from "./carriers.js";
 export * from "./policy-identity.js";
+export * from "./accounting.js";
 import {
   AMS_INTEREST_TYPES,
   contentsProblem,
@@ -351,6 +352,8 @@ export const AmsReinstatementSchema = z
     reason: AmsText,
     recordedAt: z.string().datetime(),
     recordedBy: AmsId,
+    /** What the cancelled term's return premium was, before it was put back. */
+    returnPremiumCents: AmsCents.optional(),
   })
   .strict();
 const checkContents = (
@@ -389,6 +392,8 @@ export const AmsPolicySchema = z
     forms: z.array(AmsPolicyFormSchema).max(200).optional(),
     cancellationDate: AmsDate.nullable().default(null),
     cancellationReason: optionalText,
+    /** Premium the carrier gives back for a cancelled term. Absent until it is known. */
+    returnPremiumCents: AmsCents.optional(),
     reinstatements: z.array(AmsReinstatementSchema).max(100).default([]),
     nonrenewal: z
       .object({
@@ -1872,22 +1877,54 @@ export const AmsInvoiceLineSchema = z
     amountCents: AmsCents,
   })
   .strict();
+const shareBps = z.number().int().min(0).max(10000);
+/** Zero follows the producer's rate, unless producerShareFixed says it was set here. */
+const producerShare = shareBps.default(0);
+/**
+ * What an agency-billed client owes for a policy, or gets back. A return is an invoice
+ * the other way round: its amounts are positive and its money runs from the carrier to
+ * the client. Every amount settled so far is in the invoice's own direction.
+ */
 export const AmsInvoiceSchema = z
   .object({
     accountId: AmsId,
     policyId: AmsId,
+    type: z.enum(["invoice", "return"]).default("invoice"),
     number: AmsText,
     issueDate: AmsDate,
     dueDate: AmsDate,
     lines: z.array(AmsInvoiceLineSchema).min(1).max(100),
     commissionCents: AmsCents.default(0),
     status: z.enum(["draft", "posted", "void"]).default("draft"),
+    /** The date it entered the ledger. */
+    postingDate: AmsDate.nullable().default(null),
+    /** Received from the client. On a return: given back to them. */
     paidCents: AmsCents.default(0),
+    /** Paid to the carrier. On a return: received from it. */
     carrierPaidCents: AmsCents.default(0),
+    taxPaidCents: AmsCents.default(0),
+    /** Commission and fees moved from trust to operating. On a return: moved back. */
+    transferredCents: AmsCents.default(0),
+    producerId: reference,
+    producerShareBps: producerShare,
+    producerShareFixed: z.literal(true).optional(),
+    /** Producer share already on a producer statement. */
+    producerPaidCents: AmsSignedCents.default(0),
     postedAt: z.string().datetime().nullable().default(null),
     notes: note,
   })
   .strict();
+export const AMS_PAYMENT_KINDS = [
+  "receipt",
+  "refund",
+  "carrier_payment",
+  "carrier_return",
+  "tax_payment",
+  "tax_return",
+  "transfer",
+  "transfer_return",
+] as const;
+export type AmsPaymentKind = (typeof AMS_PAYMENT_KINDS)[number];
 export const AmsPaymentSchema = z
   .object({
     accountId: AmsId,
@@ -1896,7 +1933,18 @@ export const AmsPaymentSchema = z
     date: AmsDate,
     method: z.enum(["check", "ach", "card", "wire", "other"]),
     reference: AmsText,
-    kind: z.enum(["receipt", "carrier_payment", "refund"]),
+    kind: z.enum(AMS_PAYMENT_KINDS),
+    /** One bank movement can settle several invoices. Each part is numbered from 1. */
+    movement: z
+      .object({
+        id: AmsId,
+        part: z.number().int().min(1).max(50),
+        parts: z.number().int().min(2).max(50),
+        /** Into trust, or out of it when negative. */
+        netCents: AmsSignedCents,
+      })
+      .strict()
+      .optional(),
     reversedPaymentId: reference,
     status: z.enum(["posted", "reversed"]).default("posted"),
     notes: note,
@@ -1918,6 +1966,9 @@ export const AmsCommissionSchema = z
     premiumCents: AmsSignedCents,
     expectedCents: AmsSignedCents,
     receivedCents: AmsSignedCents.default(0),
+    /** What the agency accepted the carrier pays more, or less, than expected. */
+    differenceCents: AmsSignedCents.default(0),
+    differenceReason: optionalText,
     hasReceipts: z.boolean().default(false),
     status: z
       .enum(["expected", "partial", "reconciled", "exception"])
@@ -1926,7 +1977,10 @@ export const AmsCommissionSchema = z
     sourceReference: optionalText,
     statementReference: optionalText,
     producerId: reference,
-    producerShareBps: z.number().int().min(0).max(10000).default(0),
+    producerShareBps: producerShare,
+    producerShareFixed: z.literal(true).optional(),
+    /** Producer share already on a producer statement. */
+    producerPaidCents: AmsSignedCents.default(0),
     notes: note,
   })
   .strict();
@@ -1949,10 +2003,18 @@ export const AmsStatementRowSchema = z
       .regex(/^[a-f0-9]{64}$/)
       .nullable()
       .default(null),
+    /** The carrier's amount is accepted as final, whatever was expected. */
+    accepted: z.literal(true).optional(),
+    /** Commission on a policy that is not in the agency's records. */
+    withoutPolicy: z.literal(true).optional(),
     status: z.enum(["unmatched", "matched", "posted"]).default("unmatched"),
     postedAt: z.string().datetime().nullable().default(null),
   })
   .strict();
+/** The most rows one statement record holds. A longer file is saved as several. */
+export const STATEMENT_ROWS = 200;
+/** The most rows matched or posted together. */
+export const STATEMENT_SET = 50;
 export const AmsStatementSchema = z
   .object({
     carrier: AmsText,
@@ -1961,7 +2023,7 @@ export const AmsStatementSchema = z
     status: z.enum(["review", "partial", "posted"]).default("review"),
     sourceName: optionalText,
     sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
-    rows: z.array(AmsStatementRowSchema).min(1).max(50),
+    rows: z.array(AmsStatementRowSchema).min(1).max(STATEMENT_ROWS),
     notes: note,
   })
   .strict()
@@ -1979,7 +2041,10 @@ export const AmsLedgerAccountSchema = z.enum([
   "operating_cash",
   "commission_income",
   "fee_income",
+  "producer_expense",
+  "producer_payable",
 ]);
+export type AmsLedgerAccount = z.infer<typeof AmsLedgerAccountSchema>;
 export const AmsJournalSchema = z
   .object({
     date: AmsDate,
@@ -1988,6 +2053,10 @@ export const AmsJournalSchema = z
     policyId: reference,
     sourceKind: AmsText,
     sourceId: AmsId,
+    /** Postings that reached the bank as one amount, such as the rows of a statement. */
+    movementId: AmsId.optional(),
+    /** The statement row this posting came from. */
+    rowId: AmsId.optional(),
     reversalOf: reference,
     entries: z
       .array(
@@ -2014,6 +2083,104 @@ export const AmsJournalSchema = z
       ) === 0,
     "Every posting must balance and each entry must have one positive side.",
   );
+
+/** The most lines one producer statement holds. */
+export const PRODUCER_LINES = 100;
+/** What a producer is paid for: their share of commission the agency has received. */
+export const AmsProducerPaySchema = z
+  .object({
+    producerId: AmsId,
+    /** As the producer was called then. They may have left since. */
+    producerName: AmsText,
+    number: AmsText,
+    /** Money received up to this day is on it. */
+    through: AmsDate,
+    /** The date it entered the ledger. */
+    date: AmsDate,
+    lines: z
+      .array(
+        z
+          .object({
+            kind: z.enum(["commissions", "invoices"]),
+            recordId: AmsId,
+            accountId: AmsId,
+            policyId: AmsId,
+            description: AmsText,
+            /** Commission the agency has received, and the producer's share of it. */
+            commissionCents: AmsSignedCents,
+            shareBps,
+            /** The producer's share so far, less what earlier statements paid. */
+            amountCents: AmsSignedCents,
+            /** The share was set on the transaction before this statement. */
+            fixed: z.literal(true).optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(PRODUCER_LINES),
+    totalCents: AmsCents,
+    status: z.enum(["approved", "paid", "void"]).default("approved"),
+    paidDate: AmsDate.nullable().default(null),
+    method: z.enum(["check", "ach", "wire", "payroll", "other"]).nullable().default(null),
+    reference: optionalText,
+    notes: note,
+  })
+  .strict();
+
+export const AmsProducerRateSchema = z
+  .object({
+    producerId: AmsId,
+    /** For policy terms that start on or after this day. null: any term. */
+    from: AmsDate.nullable().default(null),
+    newShareBps: shareBps,
+    renewalShareBps: shareBps,
+  })
+  .strict();
+const ledgerName = z.string().trim().min(1).max(100);
+/** The agency's accounting setup: producer rates, closed months and exports. One record. */
+export const AmsAccountingSchema = z
+  .object({
+    producers: z.array(AmsProducerRateSchema).max(300).default([]),
+    /** What the agency's accounting software calls each ledger account. */
+    accountNames: z
+      .partialRecord(AmsLedgerAccountSchema, ledgerName)
+      .default({}),
+    /** Nothing can be posted on or before this day. */
+    closedThrough: AmsDate.nullable().default(null),
+    closes: z
+      .array(
+        z
+          .object({
+            action: z.enum(["close", "reopen"]),
+            /** Closed through this day afterwards. null: nothing is closed. */
+            through: AmsDate.nullable(),
+            by: AmsId,
+            at: z.string().datetime(),
+            reason: optionalText,
+          })
+          .strict(),
+      )
+      .max(200)
+      .default([]),
+    /** What was taken to other software, so a later change to those days shows. */
+    exports: z
+      .array(
+        z
+          .object({
+            format: z.enum(["quickbooks_online", "quickbooks_desktop"]),
+            from: AmsDate,
+            through: AmsDate,
+            entries: z.number().int().min(1),
+            debitCents: AmsCents,
+            by: AmsId,
+            at: z.string().datetime(),
+          })
+          .strict(),
+      )
+      .max(200)
+      .default([]),
+  })
+  .strict();
 
 /** Agency setup is operational configuration, not cutover approval. */
 export const AmsWorkspaceProfileSchema = z
@@ -2109,6 +2276,8 @@ export const AMS_KINDS = [
   "commissions",
   "journals",
   "statements",
+  "producerpay",
+  "accounting",
   "suggestions",
   "forms",
   "formsubmissions",
@@ -2145,6 +2314,8 @@ export const AMS_DATA_SCHEMAS = {
   commissions: AmsCommissionSchema,
   journals: AmsJournalSchema,
   statements: AmsStatementSchema,
+  producerpay: AmsProducerPaySchema,
+  accounting: AmsAccountingSchema,
   suggestions: AmsSuggestionSchema,
   forms: AmsFormSchema,
   formsubmissions: AmsFormSubmissionSchema,
@@ -2275,6 +2446,7 @@ export const AmsCommandSchema = z
       "service.progress",
       "policy.endorse",
       "policy.cancel",
+      "policy.returnPremium",
       "policy.reinstate",
       "policy.correct",
       "policy.void",
@@ -2319,10 +2491,20 @@ export const AmsCommandSchema = z
       "invoice.post",
       "invoice.void",
       "payment.record",
+      "payment.recordMany",
       "payment.reverse",
       "commission.receive",
       "commission.allocate",
       "commission.adjust",
+      "commission.settle",
+      "invoice.allocate",
+      "producerpay.approve",
+      "producerpay.pay",
+      "producerpay.void",
+      "accounting.configure",
+      "accounting.close",
+      "accounting.reopen",
+      "accounting.export",
       "journal.reverseCommission",
       "statement.match",
       "statement.post",
@@ -2376,6 +2558,8 @@ export const AMS_FINANCIAL_KINDS: readonly AmsKind[] = [
   "commissions",
   "journals",
   "statements",
+  "producerpay",
+  "accounting",
 ];
 export function amsCanWrite(role: AmsRole, kind: AmsKind) {
   if (kind === "downloadreviews" || kind === "carrierchanges" || kind === "carrierwork") return false;

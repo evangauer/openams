@@ -52,6 +52,15 @@ export const renewalNumber = ({ term }: Pick<RecordingPlan, "term">, fact: Chang
     ? term.data.number
     : fact.number;
 
+/** What a cancellation in the file gives back, when it can be a return on this term. */
+export const returnedPremium = (
+  { term }: Pick<RecordingPlan, "term">,
+  { kind, delta }: ChangeFact,
+) =>
+  kind === "cancellation" && delta !== null && delta < 0 && -delta <= term.data.premiumCents
+    ? -delta
+    : 0;
+
 /** The one ordinary policy save that records a change. */
 export function recordingCommand(
   plan: RecordingPlan,
@@ -96,7 +105,13 @@ export function recordingCommand(
       return {
         ...on,
         action: "policy.cancel",
-        data: { effectiveDate, sourceReference },
+        data: {
+          effectiveDate,
+          sourceReference,
+          ...(returnedPremium(plan, fact) && {
+            returnPremiumCents: returnedPremium(plan, fact),
+          }),
+        },
       };
     case "endorsement":
       return {
@@ -119,8 +134,8 @@ export const recordingSource = (
 ) => `Carrier file ${file}, row ${row.line ?? index + 1}`;
 /**
  * Whether a checked change only waits to be recorded: it agrees with its policy and the
- * one thing to say about it is that it isn't there yet. Any other remark, such as a
- * premium the record has no place for, is for a person to look into.
+ * one thing to say about it is that it isn't there yet. Any other remark, such as an
+ * amount that can't be right, is for a person to look into.
  */
 export const readyToRecord = (row: ChangeResult) =>
   !!row.recordable && row.status === "exception" && row.issues.length === 1;

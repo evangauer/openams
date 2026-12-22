@@ -3,7 +3,14 @@
 import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
 import dynamic from "next/dynamic";
-import { amsCanRead, isRenewalClosed, listedItems } from "@openams/contracts";
+import {
+  amsCanRead,
+  commissionRemaining,
+  invoiceDue,
+  isRenewalClosed,
+  listedItems,
+  paymentTrust,
+} from "@openams/contracts";
 import { exportRows } from "./csv-export";
 import { canViewRenewalReport } from "./renewal-report-model";
 import { marketingPath } from "./renewal-model";
@@ -11,6 +18,7 @@ import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
 import { MyBindingReviews, Opportunities } from "./opportunities";
 import { MyMarketFollowUps } from "./market-queue";
+import { shareOf } from "./producer-model";
 import { DetailValue, detailLabel, RecordRevisions } from "./record-revisions";
 import { AgencyAvatar } from "./agency-switcher";
 import { ConnectedAppPage } from "./connected-app-page";
@@ -87,7 +95,8 @@ import {
 import { PolicyHistory, PolicyRenewal } from "./policy-history";
 import { interestRequest } from "./contents-model";
 import { ContentsView } from "./policy-contents";
-import { StatementImport, StatementReview } from "./statements";
+import { StatementImport } from "./statements";
+import { StatementReview } from "./statement-review";
 import { CarrierFiles } from "./carrier-files";
 import { AccessKeys } from "./access-keys";
 import { TaskFollowUp, ReminderQueue } from "./task-follow-up";
@@ -126,7 +135,9 @@ import {
 } from "./themes/portal-parts";
 import { appIcon } from "./app-icon";
 import { BrandNav, BrandSchemePicker, BrandSidebarSettings, type NavItem } from "./themes/brand-parts";
-import { actionLabels } from "./fields";
+import { actionLabel, actionLabels } from "./fields";
+import type { PaymentStart } from "./payment-dialog";
+import { FinancialTabs } from "./financial-tabs";
 import {
   AgencyRequestError,
   dateLabel,
@@ -203,6 +214,22 @@ const MigrationReport = dynamic(() =>
 );
 const AgencyBillReport = dynamic(() =>
   import("./agency-bill-report").then((m) => m.AgencyBillReport),
+);
+const Financials = dynamic(() =>
+  import("./financials").then((m) => m.Financials),
+);
+const ProducerPay = dynamic(() =>
+  import("./producer-pay").then((m) => m.ProducerPay),
+);
+const ProducerReport = dynamic(() =>
+  import("./producer-pay").then((m) => m.ProducerReport),
+);
+const Books = dynamic(() => import("./books").then((m) => m.Books));
+const PaymentDialog = dynamic(() =>
+  import("./payment-dialog").then((m) => m.PaymentDialog),
+);
+const TransferDialog = dynamic(() =>
+  import("./payment-dialog").then((m) => m.TransferDialog),
 );
 const Carriers = dynamic(() =>
   import("./carriers").then((m) => m.Carriers),
@@ -420,6 +447,8 @@ const financeKinds: AmsKind[] = [
   "payments",
   "journals",
 ];
+const isFinancial = (kind: AmsKind | null) =>
+  Boolean(kind && financeKinds.includes(kind));
 const accountKinds: AmsKind[] = [
   "policies",
   "policychanges",
@@ -474,6 +503,26 @@ const statusOf = (record: AmsRecord, timeZone = "UTC") =>
           today(timeZone),
         )
       : String(dataOf(record).status || dataOf(record).stage || "");
+/** What a posted invoice or return still has open with each party. */
+function leftToSettle(invoice: AmsRecord<"invoices">) {
+  const due = invoiceDue(invoice.data);
+  const back = invoice.data.type === "return";
+  const open = [
+    [due.client, back ? "owed to the client" : "owed by the client"],
+    [due.carrier, back ? "to come back from the carrier" : "owed to the carrier"],
+    [due.tax, back ? "tax to come back" : "owed in taxes"],
+    [due.operating, back ? "in commission given back" : "for operating"],
+  ].filter(([cents]) => cents) as [number, string][];
+  return open.length
+    ? open
+        .map(([cents, words]) =>
+          cents < 0
+            ? `${money(-cents)} overpaid by the client`
+            : `${money(cents)} ${words}`,
+        )
+        .join(" · ")
+    : "Fully settled.";
+}
 const sum = (records: AmsRecord[], key: string) =>
   records.reduce(
     (total, record) => total + Number(dataOf(record)[key] || 0),
@@ -580,7 +629,15 @@ export function AgencyWorkspace({
   const [said, setSaid] = useState("");
   const [status, setStatus] = useState("all");
   const theme = useAgencyTheme();
-  const [intent, setIntent] = useState<EditIntent | null>(null);
+  const [intent, openEditor] = useState<EditIntent | null>(null);
+  const [payment, setPayment] = useState<PaymentStart | null>(null);
+  const [transferring, setTransferring] = useState(false);
+  /** Opens the form for an action. A payment has a screen of its own. */
+  function setIntent(next: EditIntent | null) {
+    if (next?.action === "payment.record" && next.record?.kind === "invoices")
+      setPayment({ invoice: next.record as AmsRecord<"invoices"> });
+    else openEditor(next);
+  }
   const [selected, setSelected] = useState<AmsRecord | null>(null);
   const [message, setMessage] = useState("");
   const [demoBusy, setDemoBusy] = useState(false);
@@ -639,11 +696,9 @@ export function AgencyWorkspace({
       ? accountKinds.includes(accountTab as AmsKind)
         ? (accountTab as AmsKind)
         : "policies"
-      : view === "financials"
-        ? "commissions"
-        : view in titles
-          ? (view as AmsKind)
-          : null;
+      : view in titles
+        ? (view as AmsKind)
+        : null;
   const writable =
     activeKind &&
     session?.writableKinds.includes(activeKind) &&
@@ -654,6 +709,8 @@ export function AgencyWorkspace({
       "reminders",
       "correspondence",
       "workspace",
+      "producerpay",
+      "accounting",
     ].includes(activeKind);
   // The whole agency's notes, email, files or reminders: read a page at a time.
   const paged = Boolean(activeKind && isHistoryKind(activeKind) && !accountId);
@@ -1418,6 +1475,61 @@ export function AgencyWorkspace({
               <RenewalReport book={book} session={session} navigate={navigate} />
             ) : view === "reports" && accountId === "pipeline" && book.opportunities ? (
               <PipelineReport book={book} session={session} navigate={navigate} />
+            ) : view === "financials" &&
+              accountId === "producers" &&
+              session.readableKinds.includes("producerpay") ? (
+              <>
+                <PageHeader
+                  eyebrow="AGENCY FINANCIALS"
+                  title="Producer pay"
+                  description="What each producer has earned, their statements and their rates."
+                />
+                <FinancialTabs current="financials/producers" navigate={navigate} />
+                <ProducerPay
+                  book={book}
+                  session={session}
+                  navigate={navigate}
+                  open={openRecord}
+                  saved={saved}
+                  route={[accountTab, termId].filter(Boolean)}
+                />
+              </>
+            ) : view === "financials" &&
+              accountId === "books" &&
+              session.readableKinds.includes("accounting") ? (
+              <>
+                <PageHeader
+                  eyebrow="AGENCY FINANCIALS"
+                  title="Books"
+                  description="A month at a time: check it against the bank, close it and take it to QuickBooks."
+                />
+                <FinancialTabs current="financials/books" navigate={navigate} />
+                <Books
+                  book={book}
+                  session={session}
+                  navigate={navigate}
+                  open={openRecord}
+                  saved={saved}
+                />
+              </>
+            ) : view === "financials" && session.readableKinds.includes("invoices") ? (
+              <>
+                <PageHeader
+                  eyebrow="AGENCY FINANCIALS"
+                  title="Financials"
+                  description="What to bill, collect, pay and move, from everything recorded here."
+                />
+                <FinancialTabs current="financials" navigate={navigate} />
+                <Financials
+                  book={book}
+                  session={session}
+                  navigate={navigate}
+                  open={openRecord}
+                  edit={setIntent}
+                  pay={setPayment}
+                  transfer={() => setTransferring(true)}
+                />
+              </>
             ) : view === "reports" ? (
               <Reports book={book} session={session} navigate={navigate} />
             ) : view === "audit" ? (
@@ -1549,9 +1661,7 @@ export function AgencyWorkspace({
                         : "AGENCY WORKSPACE"
                     }
                     title={
-                      view === "financials"
-                        ? "Financials"
-                        : searchKinds.includes(activeKind!)
+                      searchKinds.includes(activeKind!)
                           ? "Notes & email"
                           : activeKind
                             ? titles[activeKind]
@@ -1615,18 +1725,8 @@ export function AgencyWorkspace({
                       ))}
                   </nav>
                 )}
-                {financeKinds.includes(activeKind!) && !accountId && (
-                  <div className="agency-tabs" aria-label="Financial sections">
-                    {financeKinds.map((kind) => (
-                      <button
-                        key={kind}
-                        aria-current={activeKind === kind ? "page" : undefined}
-                        onClick={() => navigate(kind)}
-                      >
-                        {titles[kind]}
-                      </button>
-                    ))}
-                  </div>
+                {isFinancial(activeKind) && !accountId && (
+                  <FinancialTabs current={activeKind!} navigate={navigate} />
                 )}
                 {[
                   "certificates",
@@ -1829,6 +1929,23 @@ export function AgencyWorkspace({
             close={() => setImporting(false)}
             done={() => void refresh()}
             saved={saved}
+          />
+        )}
+        {payment && (
+          <PaymentDialog
+            start={payment}
+            book={book}
+            session={session}
+            saved={saved}
+            close={() => setPayment(null)}
+          />
+        )}
+        {transferring && (
+          <TransferDialog
+            book={book}
+            session={session}
+            saved={saved}
+            close={() => setTransferring(false)}
           />
         )}
         {intent && (
@@ -2406,7 +2523,8 @@ function RecordsTable({
                 );
                 const amount =
                   kind === "invoices"
-                    ? (d.lines as { amountCents: number }[]).reduce(
+                    ? (d.type === "return" ? -1 : 1) *
+                      (d.lines as { amountCents: number }[]).reduce(
                         (s, l) => s + l.amountCents,
                         0,
                       )
@@ -2418,7 +2536,7 @@ function RecordsTable({
                       : kind === "commissions"
                         ? Number(d.expectedCents)
                         : kind === "payments"
-                          ? Number(d.amountCents)
+                          ? paymentTrust(d as AmsRecord<"payments">["data"])
                           : kind === "journals"
                             ? (d.entries as { debitCents: number }[]).reduce(
                                 (s, e) => s + e.debitCents,
@@ -2444,7 +2562,13 @@ function RecordsTable({
                               d.line ||
                                 d.industry ||
                                 d.nextAction ||
-                                d.type ||
+                                (kind === "invoices"
+                                  ? d.type === "return"
+                                    ? "Return"
+                                    : ""
+                                  : kind === "payments"
+                                    ? human(String(d.kind))
+                                    : d.type) ||
                                 d.category ||
                                 (kind === "notes" ? d.category : "") ||
                                 "",
@@ -2553,7 +2677,7 @@ function recordActions(
       ];
       if (policy.data.status === "draft") return ["policy.issue", ...fixes];
       if (policy.data.status === "cancelled")
-        return ["policy.reinstate", ...fixes];
+        return ["policy.reinstate", "policy.returnPremium", ...fixes];
       const notice: AmsCommand["action"] = policy.data.nonrenewal
         ? "policy.withdrawNonrenewal"
         : "policy.nonrenew";
@@ -2585,7 +2709,7 @@ function recordActions(
       return status === "draft"
         ? ["invoice.post"]
         : status === "posted"
-          ? ["payment.record", "invoice.void"]
+          ? ["payment.record", "invoice.allocate", "invoice.void"]
           : [];
     case "payments":
       return status === "posted" && !dataOf(record).reversedPaymentId
@@ -2593,10 +2717,23 @@ function recordActions(
         : [];
     case "commissions":
       return status === "reconciled"
-        ? ["commission.allocate", "commission.adjust"]
-        : ["commission.receive", "commission.allocate", "commission.adjust"];
+        ? [
+            "commission.allocate",
+            "commission.adjust",
+            ...(dataOf(record).differenceCents
+              ? ["commission.settle" as const]
+              : []),
+          ]
+        : [
+            "commission.receive",
+            "commission.settle",
+            "commission.allocate",
+            "commission.adjust",
+          ];
     case "journals":
-      return dataOf(record).sourceKind === "commissions" &&
+      return ["commissions", "statements"].includes(
+        String(dataOf(record).sourceKind),
+      ) &&
         !dataOf(record).reversalOf
         ? ["journal.reverseCommission"]
         : [];
@@ -2604,6 +2741,14 @@ function recordActions(
       return [];
   }
 }
+/** Amounts that say nothing until there is one. */
+const quietZeros = [
+  "differenceCents",
+  "producerPaidCents",
+  "producerShareBps",
+  "taxPaidCents",
+  "transferredCents",
+];
 function editable(record: AmsRecord, session: AgencySession) {
   if (record.archivedAt) return false;
   const status = statusOf(record, session?.timeZone);
@@ -2615,6 +2760,8 @@ function editable(record: AmsRecord, session: AgencySession) {
       "payments",
       "journals",
       "statements",
+      "producerpay",
+      "accounting",
       "policychanges",
       "reminders",
       "correspondence",
@@ -2724,7 +2871,16 @@ function RecordDetail({
         (book.exposures || []) as AmsRecord<"exposures">[],
       )
     : [];
-  const shown = Object.entries(d).filter(
+  // The share a producer earns here, from their rate unless one was set.
+  const share =
+    record.kind === "commissions" || record.kind === "invoices"
+      ? shareOf(book, record as AmsRecord<"commissions"> | AmsRecord<"invoices">)
+      : undefined;
+  const shown = Object.entries(
+    share
+      ? { ...d, producerId: share.producerId, producerShareBps: share.shareBps }
+      : d,
+  ).filter(
     ([key, value]) =>
       record.kind !== "correspondence" &&
       ![
@@ -2754,6 +2910,10 @@ function RecordDetail({
         "serviceId",
         "previousCertificateId",
         "reissueReason",
+        "movement",
+        "movementId",
+        "rowId",
+        "producerShareFixed",
         // Shown as what the policy covers.
         ...(record.kind === "policies"
           ? ["coverages", "exposureIds", "interests", "forms"]
@@ -2761,6 +2921,7 @@ function RecordDetail({
       ].includes(key) &&
       value !== null &&
       value !== "" &&
+      !(value === 0 && quietZeros.includes(key)) &&
       (!Array.isArray(value) || value.length),
   );
   // A follow-up task leads back to the record that opened it.
@@ -2828,6 +2989,23 @@ function RecordDetail({
                 Open download review
               </button>
             )}
+          </p>
+        )}
+        {record.kind === "payments" && !!d.movement && (
+          <p className="agency-form-note">
+            Part {(record as AmsRecord<"payments">).data.movement!.part} of{" "}
+            {(record as AmsRecord<"payments">).data.movement!.parts} of one{" "}
+            {money(
+              Math.abs(
+                (record as AmsRecord<"payments">).data.movement!.netCents,
+              ),
+            )}{" "}
+            bank movement. Reversing it takes back every part.
+          </p>
+        )}
+        {record.kind === "invoices" && d.status === "posted" && (
+          <p className="agency-form-note">
+            {leftToSettle(record as AmsRecord<"invoices">)}
           </p>
         )}
         <PortalRenewalStepper record={record} />
@@ -3051,11 +3229,15 @@ function RecordDetail({
                           )?.version,
                         },
                       }
-                    : {}),
+                    : action === "commission.settle"
+                      ? { initial: { accepted: d.status !== "reconciled" } }
+                      : {}),
                 })
               }
             >
-              {actionLabels[action]}
+              {actionLabel(action, {
+                accepted: d.status !== "reconciled",
+              })}
             </button>
           ))}
           {record.kind === "documents" && (
@@ -3116,10 +3298,8 @@ function RecordDetail({
               record={record as AmsRecord<"statements">}
               book={book}
               canWrite={writable}
+              day={today(session.timeZone)}
               saved={saved}
-              post={() =>
-                edit({ kind: "statements", record, action: "statement.post" })
-              }
             />
           )}
           {policy && (
@@ -3296,16 +3476,11 @@ function Reports({
   const ar = (book.invoices || []).filter(
     (r) => statusOf(r, session?.timeZone) === "posted",
   );
-  const outstanding = ar.reduce(
-    (total, r) =>
-      total +
-      (r.data as AmsRecord<"invoices">["data"]).lines.reduce(
-        (s, l) => s + l.amountCents,
-        0,
-      ) -
-      Number(dataOf(r).paidCents),
-    0,
-  );
+  // What clients owe, less what they are owed on returns.
+  const outstanding = ar.reduce((total, r) => {
+    const { data } = r as AmsRecord<"invoices">;
+    return total + (data.type === "return" ? -1 : 1) * invoiceDue(data).client;
+  }, 0);
   const renewed = (book.renewals || []).filter(
     (r) => statusOf(r, session?.timeZone) === "renewed",
   ).length;
@@ -3373,7 +3548,7 @@ function Reports({
             <strong className="agency-money-metric">
               {money(outstanding)}
             </strong>
-            <small>Posted invoices less recorded receipts</small>
+            <small>Posted invoices and returns less recorded payments</small>
           </button>
         )}
         {book.commissions && (
@@ -3381,8 +3556,10 @@ function Reports({
             <span>Unreconciled direct-bill commission</span>
             <strong className="agency-money-metric">
               {money(
-                sum(book.commissions, "expectedCents") -
-                  sum(book.commissions, "receivedCents"),
+                (book.commissions as AmsRecord<"commissions">[]).reduce(
+                  (total, r) => total + commissionRemaining(r.data),
+                  0,
+                ),
               )}
             </strong>
             <small>Expected less recorded commission</small>
@@ -3444,14 +3621,14 @@ function Reports({
             </table>
           </div>
           <p className="agency-form-note">
-            This ledger covers transactions recorded here. Bank reconciliation,
-            opening balances, producer settlements, and period close remain
-            prerequisites for replacing agency accounting.
+            This ledger covers transactions recorded here. It has no opening
+            balances and no other agency expenses. Close a month and export it to
+            QuickBooks under Financials, Books.
           </p>
         </section>
       )}
       {book.commissions && (
-        <ProducerReport records={book.commissions} session={session} />
+        <ProducerReport book={book} session={session} navigate={navigate} />
       )}
       <section className="agency-panel agency-report-quality">
         <h2>Book quality</h2>
@@ -3604,64 +3781,4 @@ function downloadCsv(records: AmsRecord[], book: Book) {
     ]),
   ];
   exportRows(rows, `agency-${records[0]?.kind || "records"}-${today()}.csv`);
-}
-
-function ProducerReport({
-  records,
-  session,
-}: {
-  records: AmsRecord[];
-  session: AgencySession;
-}) {
-  const totals = new Map<
-    string,
-    { expected: number; received: number; share: number }
-  >();
-  for (const record of records) {
-    const data = record.data as AmsRecord<"commissions">["data"];
-    const id = data.producerId || "unassigned";
-    const row = totals.get(id) || { expected: 0, received: 0, share: 0 };
-    row.expected += data.expectedCents;
-    row.received += data.receivedCents;
-    row.share += amsBasisPoints(data.receivedCents, data.producerShareBps);
-    totals.set(id, row);
-  }
-  return (
-    <section className="agency-panel agency-producer-report">
-      <div className="agency-section-heading">
-        <h2>Producer commission allocation</h2>
-        <small>All recorded transactions</small>
-      </div>
-      <div className="agency-table-scroll">
-        <table data-narrow="columns">
-          <thead>
-            <tr>
-              <th>Producer</th>
-              <th>Expected agency commission</th>
-              <th>Received agency commission</th>
-              <th>Calculated producer share</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...totals].map(([id, row]) => (
-              <tr key={id}>
-                <td>
-                  {session.members.find((member) => member.id === id)?.name ||
-                    "Unassigned"}
-                </td>
-                <td>{money(row.expected)}</td>
-                <td>{money(row.received)}</td>
-                <td>{money(row.share)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="agency-form-note">
-        Calculated from recorded receipts and each transaction’s saved producer
-        share. Returns reduce the allocation. This report does not record a
-        producer payout.
-      </p>
-    </section>
-  );
 }

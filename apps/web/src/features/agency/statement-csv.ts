@@ -1,5 +1,8 @@
-import { AmsDate } from "@openams/contracts";
+import { AmsDate, STATEMENT_ROWS } from "@openams/contracts";
 import { readCsvRows } from "./import-csv";
+/** The longest statement file read at once, and its size. */
+export const STATEMENT_FILE_ROWS = 5_000;
+export const STATEMENT_FILE_BYTES = 2_000_000;
 export const statementTemplate =
   "policy_number,effective_date,transaction_date,transaction,premium,commission\nEXAMPLE-GL-001,2026-01-01,2026-01-01,new_business,12500,1875\n";
 export const statementColumns = [
@@ -47,8 +50,10 @@ const aliases: Record<StatementColumn, string[]> = {
     "agencycommission",
   ],
 };
+const statementRows = (text: string) =>
+  readCsvRows(text, { maxBytes: STATEMENT_FILE_BYTES });
 export function inspectStatementCsv(text: string) {
-  const rows = readCsvRows(text);
+  const rows = statementRows(text);
   const headers = rows[0]?.map((value) => value.trim());
   if (
     !headers?.length ||
@@ -59,9 +64,9 @@ export function inspectStatementCsv(text: string) {
     throw new Error(
       "Use distinct, nonempty column headers (up to 50 columns).",
     );
-  if (rows.length < 2 || rows.length > 51)
+  if (rows.length < 2 || rows.length > STATEMENT_FILE_ROWS + 1)
     throw new Error(
-      "Review between 1 and 50 statement rows per batch. Use a distinct statement reference for each batch.",
+      `Choose a file with 1 to ${STATEMENT_FILE_ROWS.toLocaleString("en-US")} statement rows.`,
     );
   const mapping = Object.fromEntries(
     statementColumns.map((key) => {
@@ -133,7 +138,7 @@ export function parseStatementCsv(
   options?: { mapping: StatementMapping; dateFormat: StatementDateFormat },
 ) {
   const { headers } = inspectStatementCsv(text);
-  const rows = readCsvRows(text).slice(1);
+  const rows = statementRows(text).slice(1);
   const templateKeys = statementColumns.filter((key) => key !== "paid_date");
   if (
     !options &&
@@ -199,4 +204,15 @@ export function parseStatementCsv(
       );
     }
   });
+}
+/** A long file as statements of at most STATEMENT_ROWS, each with a reference of its own. */
+export function splitStatement<T>(reference: string, rows: T[]) {
+  const parts = Math.ceil(rows.length / STATEMENT_ROWS);
+  return Array.from({ length: parts }, (_, index) => ({
+    reference:
+      parts === 1
+        ? reference
+        : `${reference} (${index + 1} of ${parts})`,
+    rows: rows.slice(index * STATEMENT_ROWS, (index + 1) * STATEMENT_ROWS),
+  }));
 }

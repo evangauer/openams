@@ -16,6 +16,8 @@
 - [Public demo](public-demo.md): the same build open to anyone, with a private sandbox per visitor.
 - [What a policy covers](policy-contents.md): coverages, vehicles, drivers, property, interests and forms, entered once and reused on certificates and applications.
 - [Certificate servicing](certificates.md): authorized templates, holders, reviewed PDFs, delivery records and reissue.
+- [Accounting](accounting.md): invoices, returns, payments, the trust account, direct-bill commission statements, producer pay, month close and the QuickBooks export.
+- [Agency-bill reconciliation](agency-bill-reconciliation.md): the report that checks invoices, payments and the ledger against each other.
 - [Architecture](architecture.md): application and adapter boundaries.
 - [Carriers and markets](carriers-and-markets.md): the agency's directory of carriers, wholesalers and MGAs, how names are matched to records, and who can change what.
 - [Carrier downloads](carrier-files.md) covers the file inbox, reconciliation and a fictional renewal exercise.

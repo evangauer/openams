@@ -22,16 +22,18 @@ import {
   AMS_DATA_SCHEMAS,
   AmsId,
   AmsIssuedPolicySchema,
+  commissionRemaining,
 } from "@openams/contracts";
 import {
   fields,
   actionFields,
-  actionLabels,
+  actionLabel,
   correctable,
   issuedEvidence,
   type FieldSpec,
 } from "./fields";
 import { carrierNameOptions } from "./carrier-model";
+import { accountingOf, shareOf } from "./producer-model";
 import { directoryRate } from "./carrier-change-model";
 import { addMonths, lineNames, renewalPlan, termMonths } from "./sale-model";
 import {
@@ -100,7 +102,17 @@ const accountLinked = [
   "supersedesId",
   "serviceId",
 ];
-const policyNotes: Record<string, string> = {
+const shareNote =
+  "Applies to this transaction only, in place of the producer’s rate. Leave the producer empty if nobody is paid for it.";
+const actionNotes: Record<string, string> = {
+  "commission.allocate": shareNote,
+  "invoice.allocate": shareNote,
+  "policy.returnPremium":
+    "Records what the carrier gives back for this cancelled term. A direct-bill policy expects its commission back too. For an agency-billed policy, create the client's return from Financials.",
+  "commission.settle":
+    "Changes what is still expected from the carrier. The original expected amount and your reason stay on the transaction. No money moves.",
+  "payment.reverse":
+    "Takes the whole payment back, on every invoice it settled, for example when a check is returned. No money is moved.",
   "policy.correct":
     "Fixes what was entered here. Nothing is sent to the carrier. If the carrier changed the policy, record an endorsement, a cancellation or the next term instead. Commission still expected follows the corrected policy. Commission already received stays as posted. A policy moved to another account leaves its files behind and takes a copy of its vehicles, drivers and property.",
   "policy.renew":
@@ -119,6 +131,27 @@ function starting(intent: EditIntent, book: Book): Values {
       return renewalResult(book, intent.record as AmsRecord<"renewals">);
     if (intent.action === "certificate.issue" && d?.documentId)
       return { documentId: d.documentId };
+    // A posting belongs to the month of its invoice, unless that month is closed.
+    if (intent.action === "invoice.post" && d) {
+      const issued = String(d.issueDate);
+      const closed = accountingOf(book)?.data.closedThrough ?? "";
+      return issued <= today() && issued > closed ? { date: issued } : {};
+    }
+    if (intent.action?.endsWith(".allocate") && intent.record) {
+      const { producerId, shareBps } = shareOf(
+        book,
+        intent.record as AmsRecord<"commissions"> | AmsRecord<"invoices">,
+      );
+      return { producerId, producerShareBps: shareBps };
+    }
+    if (intent.action === "commission.receive" && d)
+      return {
+        amountCents: commissionRemaining(
+          d as AmsRecord<"commissions">["data"],
+        ),
+      };
+    if (intent.action === "policy.returnPremium" && d)
+      return { returnPremiumCents: d.returnPremiumCents };
     if (intent.action === "policy.endorse" && d)
       return {
         effectiveDate:
@@ -405,7 +438,7 @@ export function AgencyEditor({
   const title = upload
     ? "Upload document"
     : lifecycle
-      ? actionLabels[action]
+      ? actionLabel(action, intent.initial)
       : `${current ? "Edit" : "New"} ${singular[intent.kind]}`;
 
   // New records keep optional fields folded away; edits show everything.
@@ -1040,7 +1073,7 @@ export function AgencyEditor({
                     onChange={(event) => setReason(event.target.value)}
                     maxLength={2000}
                     rows={3}
-                    required={[
+                    required={values.accepted === true || [
                       "archive",
                       "restore",
                       "policy.endorse",
@@ -1055,7 +1088,10 @@ export function AgencyEditor({
                       "invoice.void",
                       "payment.reverse",
                       "commission.allocate",
+                      "invoice.allocate",
                       "commission.adjust",
+                      "commission.settle",
+                      "policy.returnPremium",
                       "journal.reverseCommission",
                       "policy.nonrenew",
                       "policyChange.apply",
@@ -1069,7 +1105,7 @@ export function AgencyEditor({
             </fieldset>
             {lifecycle && (
               <p className="agency-form-note">
-                {policyNotes[action] ??
+                {actionNotes[action] ??
                   (action.startsWith("policy.")
                     ? "Records carrier-confirmed activity. This action does not bind coverage or instruct a carrier."
                     : action.startsWith("payment.") ||

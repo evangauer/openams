@@ -49,8 +49,8 @@ for (const path of screens) {
 }
 for (const path of Object.keys(own)) assert.ok(screens.includes(path), `${path} is listed but no longer exists`);
 const folded = (layout: string) => marked.filter((table) => new RegExp(`data-narrow=[^>]*"${layout}"`).test(table));
-assert.equal(folded("columns").length, 6, "figures tables: ledger, producer shares, pipeline (2), migration (2)");
-assert.equal(folded("stack").length, 10, "record tables: agency bill, an account's policies, a policy's coverages and the staff portal's seven");
+assert.equal(folded("columns").length, 5, "figures tables: ledger, pipeline (2), migration (2)");
+assert.equal(folded("stack").length, 18, "record tables: agency bill, an account's policies, a policy's coverages, to invoice, the books (2), producer pay (5) and the staff portal's seven");
 assert.equal(folded("columns").length + folded("stack").length, marked.length, "data-narrow is columns or stack");
 
 // 2. A stacked cell is labelled with a heading of its own table, so the two cannot drift apart.
@@ -98,7 +98,7 @@ const bill = renderToStaticMarkup(
   createElement(AgencyBillReport, { book, session, navigate: () => {}, openRecord: () => {} }),
 ).match(/<table data-narrow="stack">.*?<\/table>/s)?.[0] ?? "";
 const headings = [...bill.matchAll(/<th>(.*?)<\/th>/g)].map((found) => found[1]);
-assert.deepEqual(headings, ["Invoice / client due", "Account / policy", "Client balance", "Carrier payable", "Source checks", "Payments"]);
+assert.deepEqual(headings, ["Invoice / client due", "Account / policy", "Client balance", "Carrier payable", "Taxes / for operating", "Source checks", "Payments"]);
 const cells = [...(bill.match(/<tbody><tr>(.*?)<\/tr>/s)?.[1] ?? "").matchAll(/<td(?: data-label="([^"]*)")?>/g)].map((found) => found[1]);
 assert.deepEqual(cells, [undefined, ...headings.slice(1)]);
 

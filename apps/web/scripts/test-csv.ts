@@ -7,6 +7,7 @@ import {
   importKindFromValue,
 } from "../src/features/agency/import-csv";
 import {
+  inspectStatementCsv,
   parseStatementCsv,
   statementTemplate,
 } from "../src/features/agency/statement-csv";
@@ -101,9 +102,15 @@ const negative = parseStatementCsv(
 assert.equal(negative[0].premiumCents, -10001);
 assert.equal(negative[0].commissionCents, -1501);
 assert.throws(
-  () => parseStatementCsv(statementTemplate.repeat(51)),
-  /between 1 and 50/,
+  () => parseStatementCsv(statementTemplate.repeat(5_001)),
+  /1 to 5,000 statement rows/,
 );
+// A large agency's statement: thousands of rows and well over 200 KB.
+const [statementHeader, statementRow] = statementTemplate.trim().split("\n");
+const longStatement = [statementHeader, ...Array(5_000).fill(statementRow)].join("\n");
+assert.ok(longStatement.length > 300_000);
+assert.equal(inspectStatementCsv(longStatement).count, 5_000);
+assert.equal(parseStatementCsv(longStatement).length, 5_000);
 console.log(
   "PASS AMS migration and direct-bill statement CSV parsing, quoted/newline fields, stable external IDs and signed monetary values.",
 );

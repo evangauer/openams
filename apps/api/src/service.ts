@@ -37,17 +37,17 @@ import {
   AmsTaskFollowUpSchema,
   AmsWorkspaceProfileSchema,
   AMS_DATA_SCHEMAS,
+  AMS_FINANCIAL_KINDS,
+  AmsCents,
   AmsCommandSchema,
   AmsDate,
   AmsIssuedPolicySchema,
   AmsSaleSchema,
-  AmsSignedCents,
   AmsId,
   AmsMarketActionSchema,
   carrierHandoff,
   carrierResponse,
   reconcileChangesInput,
-  samePolicyNumber,
   AmsDownloadReviewInputSchema,
   type AmsDownloadReviewInput,
   AmsBindingActionSchema,
@@ -68,6 +68,7 @@ import {
   applicationApproval,
   checkMapping,
   DEFAULT_RENEWAL_LEAD_DAYS,
+  entriesFrom,
   unpricedCoverages,
   amsCanRead,
   amsCanWrite,
@@ -105,7 +106,30 @@ import {
   recordMarketActivity,
   verifyMarketPacket,
 } from "./market-activity.js";
-import { carrierInUse, guardCarrier } from "./carrier-directory.js";
+import { changeAccounting, requireOpen } from "./accounting-setup.js";
+import { guardCarrier } from "./carrier-directory.js";
+import type { Ledger } from "./ledger.js";
+import {
+  postInvoice,
+  recordPayment,
+  recordPayments,
+  reversePayment,
+  voidInvoice,
+} from "./agency-bill.js";
+import {
+  allocate,
+  approvePay,
+  payStatement,
+  voidStatement,
+} from "./producer-pay.js";
+import {
+  adjustCommission,
+  matchStatement,
+  postStatement,
+  receive,
+  reverseReceipt,
+  settleCommission,
+} from "./direct-bill.js";
 import {
   correctPolicy,
   policyDependents,
@@ -157,7 +181,12 @@ const immutableKinds: AmsKind[] = [
   "carrierchanges",
   "downloadreviews",
   "marketactivities",
+  "producerpay",
+  "accounting",
 ];
+/** Records from before a field existed don't have it. A form sends its empty value. */
+const orNothing = (value: unknown) =>
+  value === 0 || value === "" || value === false ? null : (value ?? null);
 /** What the public form endpoint hands over once a submission has been checked. */
 const FormReceipt = AmsFormSubmissionSchema.pick({
   lines: true,
@@ -785,12 +814,13 @@ export class AmsService {
           "This form edition is no longer approved. Prepare a new draft with an authorized template.",
         );
       };
-      const canonicalAccount = async (id: string) => {
-        const account = await requireRecord("accounts", id);
+      const canonicalAccount = async (id: string, includeArchived = false) => {
+        const account = await requireRecord("accounts", id, includeArchived);
         if (!account.data.consolidation) return account;
         const target = await requireRecord(
           "accounts",
           account.data.consolidation.targetId,
+          includeArchived,
         );
         if (
           target.data.consolidation ||
@@ -803,10 +833,14 @@ export class AmsService {
           );
         return target;
       };
-      const sameAccount = async (left: string, right: string) =>
+      const sameAccount = async (
+        left: string,
+        right: string,
+        includeArchived = false,
+      ) =>
         left === right ||
-        (await canonicalAccount(left)).id ===
-          (await canonicalAccount(right)).id;
+        (await canonicalAccount(left, includeArchived)).id ===
+          (await canonicalAccount(right, includeArchived)).id;
       const validate = async <K extends AmsKind>(
         kind: K,
         data: AmsData<K>,
@@ -820,8 +854,11 @@ export class AmsService {
             : kind === "accounts"
               ? id
               : null;
+        // Money still settles for a client the agency no longer works with.
+        const settling =
+          AMS_FINANCIAL_KINDS.includes(kind) && command.action !== "create";
         if (kind !== "accounts" && kind !== "reminders" && accountId)
-          await canonicalAccount(accountId);
+          await canonicalAccount(accountId, settling);
         if (
           kind === "accounts" &&
           values.email &&
@@ -844,8 +881,32 @@ export class AmsService {
               kind === "opportunities" &&
               command.action === "opportunity.reschedule"
             ) &&
+            // Policies and money keep the producer they had, whoever has left since.
+            !(
+              (kind === "policies" || AMS_FINANCIAL_KINDS.includes(kind)) &&
+              previous &&
+              (previous.data as Record<string, unknown>)[field] === values[field]
+            ) &&
+            // Someone who left is still paid what they earned. Its workflow checks.
+            kind !== "producerpay" &&
+            !(
+              settling &&
+              ![
+                "update",
+                "commission.allocate",
+                "invoice.allocate",
+              ].includes(command.action)
+            ) &&
             values[field] &&
-            !memberIds.has(String(values[field]))
+            !memberIds.has(String(values[field])) &&
+            // A new invoice or commission names whoever sold the policy.
+            !(
+              AMS_FINANCIAL_KINDS.includes(kind) &&
+              field === "producerId" &&
+              values.policyId &&
+              (await tx.get("policies", String(values.policyId)))?.data
+                .producerId === values[field]
+            )
           )
             throw new AmsError(
               422,
@@ -867,8 +928,7 @@ export class AmsService {
             accountId &&
             accountOf(related) !== accountId &&
             (!accountOf(related) ||
-              (await canonicalAccount(accountOf(related)!)).id !==
-                (await canonicalAccount(accountId)).id)
+              !(await sameAccount(accountOf(related)!, accountId, settling)))
           )
             throw new AmsError(
               422,
@@ -1306,93 +1366,27 @@ export class AmsService {
         }
         return record;
       };
-      const journal = async (
-        date: string,
-        description: string,
-        source: AmsRecord,
-        entries: AmsData<"journals">["entries"],
-        reversalOf: string | null = null,
-      ) => {
-        const filtered = entries.filter(
-          (entry) => entry.debitCents || entry.creditCents,
-        );
-        if (!filtered.length) return;
+      let setup: Promise<AmsRecord<"accounting"> | null> | undefined;
+      const accounting = () => (setup ??= tx.get("accounting", "agency"));
+      const journal: Ledger["journal"] = async ({
+        source,
+        amounts,
+        reversalOf = null,
+        ...posting
+      }) => {
+        // A credit applied to an invoice posts nothing, but still changes that day.
+        requireOpen((await accounting())?.data, posting.date);
+        const entries = entriesFrom(amounts);
+        if (!entries.length) return;
         return save("journals", {
-          date,
-          description,
-          sourceKind: source.kind,
-          sourceId: source.id,
           accountId: accountOf(source),
           policyId: "policyId" in source.data ? source.data.policyId : null,
+          ...posting,
+          sourceKind: source.kind,
+          sourceId: source.id,
           reversalOf,
-          entries: filtered,
+          entries,
         });
-      };
-      const receiveCommission = async (
-        commission: AmsRecord<"commissions">,
-        input: {
-          amountCents: number;
-          date: string;
-          statementReference: string;
-        },
-      ) => {
-        const policy = await requireRecord(
-          "policies",
-          commission.data.policyId,
-        );
-        if (policy.data.billing !== "direct")
-          throw new AmsError(
-            422,
-            "direct_bill_required",
-            "Agency-bill commission is recorded through invoice posting.",
-          );
-        if (input.date > businessDate)
-          throw new AmsError(
-            422,
-            "future_transaction",
-            "Record completed receipts using their actual transaction date.",
-          );
-        const remaining =
-          commission.data.expectedCents - commission.data.receivedCents;
-        if (
-          Math.sign(remaining) !== Math.sign(input.amountCents) ||
-          Math.abs(input.amountCents) > Math.abs(remaining)
-        )
-          throw new AmsError(
-            422,
-            "commission_mismatch",
-            "The receipt must match the sign and remaining expected commission. Resolve the difference before posting.",
-          );
-        const total = commission.data.receivedCents + input.amountCents;
-        const posted = await save(
-          "commissions",
-          {
-            ...commission.data,
-            receivedCents: total,
-            hasReceipts: true,
-            statementReference: input.statementReference,
-            status:
-              total === commission.data.expectedCents
-                ? "reconciled"
-                : "partial",
-          },
-          commission,
-        );
-        const amount = Math.abs(input.amountCents);
-        await journal(
-          input.date,
-          `Direct-bill commission · ${input.statementReference}`,
-          posted,
-          input.amountCents > 0
-            ? [
-                debit("operating_cash", amount),
-                credit("commission_income", amount),
-              ]
-            : [
-                debit("commission_income", amount),
-                credit("operating_cash", amount),
-              ],
-        );
       };
       const expectedCommission = async (
         policy: AmsRecord<"policies">,
@@ -1427,6 +1421,11 @@ export class AmsService {
         canonicalAccount,
         known: knownRenewals,
       };
+      /** The account's producer, when they still work here. */
+      const currentProducer = async (accountId: string) => {
+        const { producerId } = (await canonicalAccount(accountId)).data;
+        return producerId && memberIds.has(producerId) ? producerId : null;
+      };
       /** An issued policy makes the account a client and gives it a producer. */
       const welcomeClient = async (policy: AmsRecord<"policies">) => {
         if (
@@ -1442,7 +1441,11 @@ export class AmsService {
           {
             ...account.data,
             status: "active",
-            producerId: account.data.producerId ?? policy.data.producerId,
+            producerId:
+              account.data.producerId ??
+              (memberIds.has(policy.data.producerId ?? "")
+                ? policy.data.producerId
+                : null),
           },
           account,
         );
@@ -1480,24 +1483,40 @@ export class AmsService {
         await issued(policy);
         return policy;
       };
-      const adds = ["create", "policy.add"].includes(command.action);
-      const original =
-        command.action === "workspace.configure"
+      const adds = [
+        "create",
+        "policy.add",
+        "payment.recordMany",
+        "producerpay.approve",
+      ].includes(command.action);
+      // One record for the whole agency, made by its first change.
+      const single =
+        command.action === "workspace.configure" ||
+        command.action.startsWith("accounting.");
+      const original = single
+        ? command.action === "workspace.configure"
           ? workspace
-          : adds || changes
-            ? null
-            : command.recordId
-              ? await requireRecord(
-                  command.kind,
-                  command.recordId,
-                  command.action === "restore",
-                )
-              : null;
+          : await accounting()
+        : adds || changes
+          ? null
+          : command.recordId
+            ? await requireRecord(
+                command.kind,
+                command.recordId,
+                command.action === "restore",
+              )
+            : null;
       if (
-        !adds &&
-        !changes &&
-        !(command.action === "workspace.configure" && !original)
-      ) {
+        single &&
+        ((command.recordId && command.recordId !== "agency") ||
+          (!original && command.expectedVersion))
+      )
+        throw new AmsError(
+          409,
+          "stale_record",
+          "Refresh agency setup before saving.",
+        );
+      if (!adds && !changes && !(single && !original)) {
         if (!original)
           throw new AmsError(
             400,
@@ -1556,6 +1575,21 @@ export class AmsService {
         return command.reason;
       };
 
+      const books = {
+        tx,
+        save,
+        journal,
+        requireRecord,
+        reason,
+        today: businessDate,
+        now,
+        commandId: command.id,
+        createId,
+        explained: !!command.reason.trim(),
+        accounting,
+        members,
+        actor,
+      };
       const work = { ...servicing, defaultOwnerId: workspace?.data.defaultOwnerId };
       if ((assignment || response) && original?.kind === "carrierwork") {
         const record = original as AmsRecord<"carrierwork">;
@@ -1577,15 +1611,6 @@ export class AmsService {
         command.action === "workspace.configure" &&
         command.kind === "workspace"
       ) {
-        if (
-          (command.recordId && command.recordId !== "agency") ||
-          (!workspace && command.expectedVersion)
-        )
-          throw new AmsError(
-            409,
-            "stale_record",
-            "Refresh agency setup before saving.",
-          );
         const { calendarAcknowledged: _ack, ...profile } = parseAms(
           AmsWorkspaceProfileSchema.extend({
             calendarAcknowledged: z.literal(true),
@@ -2008,6 +2033,28 @@ export class AmsService {
             holderName: holder.data.name,
             holderAddress: holder.data.address,
             holderEmail: holder.data.email,
+          };
+        }
+        if (
+          ["commissions", "invoices"].includes(command.kind) &&
+          creation.policyId
+        ) {
+          const policy = await requireRecord(
+            "policies",
+            parseAms(AmsId, creation.policyId),
+          );
+          if (
+            command.kind === "commissions" &&
+            policy.data.billing !== "direct"
+          )
+            throw new AmsError(
+              422,
+              "direct_bill_required",
+              "Commission on an agency-billed policy is recorded with its invoice or return.",
+            );
+          creation = {
+            ...creation,
+            producerId: creation.producerId ?? policy.data.producerId,
           };
         }
         const created = await save(command.kind, creation);
@@ -2495,9 +2542,13 @@ export class AmsService {
               "invalid_policy_state",
               "Only an active policy can be cancelled.",
             );
-          const change = parseAms(
+          const { returnPremiumCents, ...change } = parseAms(
             z
-              .object({ effectiveDate: AmsDate, sourceReference: text })
+              .object({
+                effectiveDate: AmsDate,
+                sourceReference: text,
+                returnPremiumCents: AmsCents.nullable().optional(),
+              })
               .strict(),
             command.data,
           );
@@ -2510,19 +2561,63 @@ export class AmsService {
               "date_outside_term",
               "The cancellation date must fall within this term.",
             );
-          await followRenewal(
-            renewals,
-            await save(
-              "policies",
-              {
-                ...policy.data,
-                status: "cancelled",
-                cancellationDate: change.effectiveDate,
-                cancellationReason: reason(),
-                sourceReference: change.sourceReference,
-              },
-              policy,
-            ),
+          if ((returnPremiumCents ?? 0) > policy.data.premiumCents)
+            throw new AmsError(
+              422,
+              "return_exceeds_premium",
+              "The return premium can't be more than the term premium.",
+            );
+          const { returnPremiumCents: _earlier, ...kept } = policy.data;
+          const cancelled = await save(
+            "policies",
+            {
+              ...kept,
+              status: "cancelled",
+              cancellationDate: change.effectiveDate,
+              cancellationReason: reason(),
+              sourceReference: change.sourceReference,
+              ...(returnPremiumCents != null && { returnPremiumCents }),
+            },
+            policy,
+          );
+          await expectedCommission(
+            cancelled,
+            -(returnPremiumCents ?? 0),
+            change.effectiveDate,
+            "cancellation",
+          );
+          await followRenewal(renewals, cancelled);
+        } else if (command.action === "policy.returnPremium") {
+          if (policy.data.status !== "cancelled" || !policy.data.cancellationDate)
+            throw new AmsError(
+              409,
+              "invalid_policy_state",
+              "Record the cancellation first. Its return premium goes on a cancelled policy.",
+            );
+          const { returnPremiumCents } = parseAms(
+            z.object({ returnPremiumCents: AmsCents }).strict(),
+            command.data,
+          );
+          reason();
+          if (returnPremiumCents > policy.data.premiumCents)
+            throw new AmsError(
+              422,
+              "return_exceeds_premium",
+              "The return premium can't be more than the term premium.",
+            );
+          const before = policy.data.returnPremiumCents;
+          if (returnPremiumCents === before)
+            throw new AmsError(
+              422,
+              "no_changes",
+              "This return premium is already recorded.",
+            );
+          // Commission follows the change, so an earlier amount stays as it was reconciled.
+          await expectedCommission(
+            await save("policies", { ...policy.data, returnPremiumCents }, policy),
+            (before ?? 0) - returnPremiumCents,
+            businessDate,
+            "cancellation",
           );
         } else if (command.action === "policy.reinstate") {
           if (policy.data.status !== "cancelled")
@@ -2577,10 +2672,11 @@ export class AmsService {
                 "The reinstatement evidence must belong to this account.",
               );
           }
+          const { returnPremiumCents, ...restored } = policy.data;
           const reinstated = await save(
             "policies",
             {
-              ...policy.data,
+              ...restored,
               status: "active",
               cancellationDate: null,
               cancellationReason: "",
@@ -2596,11 +2692,21 @@ export class AmsService {
                   reason: reason(),
                   recordedAt: now,
                   recordedBy: actor.userId,
+                  ...(returnPremiumCents !== undefined && {
+                    returnPremiumCents,
+                  }),
                 },
               ],
               sourceReference: change.sourceReference,
             },
             policy,
+          );
+          // The premium that was to come back stays with the carrier after all.
+          await expectedCommission(
+            reinstated,
+            returnPremiumCents ?? 0,
+            change.effectiveDate,
+            "adjustment",
           );
           await followRenewal(renewals, reinstated);
         } else if (
@@ -2675,6 +2781,12 @@ export class AmsService {
             coverages: unpricedCoverages(contents.coverages),
             ...terms,
             accountId: policy.data.accountId,
+            // Someone who left keeps what they sold, not what renews.
+            ...(policy.data.producerId &&
+              !memberIds.has(policy.data.producerId) &&
+              !("producerId" in terms) && {
+                producerId: await currentProducer(policy.data.accountId),
+              }),
             previousPolicyId: policy.id,
             nonrenewal: null,
             status: "draft",
@@ -3893,561 +4005,114 @@ export class AmsService {
           certificate,
         );
       } else if (
-        (command.action === "invoice.post" ||
-          command.action === "invoice.void") &&
-        original?.kind === "invoices"
+        original?.kind === "invoices" &&
+        ["invoice.post", "invoice.void", "payment.record"].includes(command.action)
       ) {
         const invoice = original as AmsRecord<"invoices">;
-        const policy = await requireRecord("policies", invoice.data.policyId);
-        if (policy.data.billing !== "agency")
-          throw new AmsError(
-            422,
-            "agency_bill_required",
-            "Agency invoices require an agency-billed policy.",
-          );
-        const totals = invoiceTotals(invoice.data);
-        if (totals.total <= 0)
-          throw new AmsError(
-            422,
-            "empty_invoice",
-            "A posted invoice must have a positive balance.",
-          );
-        if (totals.premium < invoice.data.commissionCents)
-          throw new AmsError(
-            422,
-            "invalid_commission",
-            "Commission cannot exceed the premium portion.",
-          );
-        if (
-          command.action === "invoice.post" &&
-          invoice.data.status !== "draft"
-        )
-          throw new AmsError(
-            409,
-            "already_posted",
-            "Only a draft invoice can be posted.",
-          );
-        if (
-          command.action === "invoice.void" &&
-          (invoice.data.status !== "posted" ||
-            invoice.data.paidCents ||
-            invoice.data.carrierPaidCents)
-        )
-          throw new AmsError(
-            409,
-            "reverse_payments_first",
-            "Reverse receipts and carrier payments before voiding the posted invoice.",
-          );
-        if (command.action === "invoice.void") reason();
-        const posted = await save(
-          "invoices",
-          {
-            ...invoice.data,
-            status: command.action === "invoice.post" ? "posted" : "void",
-            postedAt: invoice.data.postedAt ?? now,
-          },
-          invoice,
-        );
-        const entries: AmsData<"journals">["entries"] = [
-          debit("accounts_receivable", totals.total),
-          credit(
-            "carrier_payable",
-            totals.premium - invoice.data.commissionCents,
-          ),
-          credit("tax_payable", totals.tax),
-          credit("fee_income", totals.fee),
-          credit("commission_income", invoice.data.commissionCents),
-        ];
-        await journal(
-          businessDate,
-          `${command.action === "invoice.post" ? "Posted" : "Voided"} invoice ${invoice.data.number}`,
-          posted,
-          command.action === "invoice.void" ? reverse(entries) : entries,
-          command.action === "invoice.void" ? invoice.id : null,
-        );
-      } else if (
-        command.action === "payment.record" &&
-        original?.kind === "invoices"
-      ) {
-        const invoice = original as AmsRecord<"invoices">;
-        if (invoice.data.status !== "posted")
-          throw new AmsError(
-            409,
-            "invoice_not_posted",
-            "Post the invoice before recording money received or paid.",
-          );
-        const payment = parseAms(AMS_DATA_SCHEMAS.payments, {
-          ...command.data,
-          accountId: invoice.data.accountId,
-          invoiceId: invoice.id,
-          status: "posted",
-          reversedPaymentId: null,
-        });
-        if (payment.kind === "refund")
-          throw new AmsError(
-            422,
-            "use_reversal",
-            "Use the receipt reversal workflow to retain its source link.",
-          );
-        if (payment.date > businessDate)
-          throw new AmsError(
-            422,
-            "future_transaction",
-            "Record completed receipts and carrier payments using their actual transaction date, no later than today.",
-          );
-        const receipt = payment.kind === "receipt";
-        const remaining = receipt
-          ? invoiceTotals(invoice.data).total - invoice.data.paidCents
-          : invoiceTotals(invoice.data).premium -
-            invoice.data.commissionCents -
-            invoice.data.carrierPaidCents;
-        if (payment.amountCents > remaining)
-          throw new AmsError(
-            422,
-            "overpayment",
-            "This amount exceeds the remaining balance.",
-          );
-        const entry = await save("payments", payment);
-        await save(
-          "invoices",
-          {
-            ...invoice.data,
-            paidCents:
-              invoice.data.paidCents + (receipt ? payment.amountCents : 0),
-            carrierPaidCents:
-              invoice.data.carrierPaidCents +
-              (receipt ? 0 : payment.amountCents),
-          },
-          invoice,
-        );
-        await journal(
-          payment.date,
-          `${receipt ? "Receipt" : "Carrier payment"} · ${payment.reference}`,
-          entry,
-          receipt
-            ? [
-                debit("trust_cash", payment.amountCents),
-                credit("accounts_receivable", payment.amountCents),
-              ]
-            : [
-                debit("carrier_payable", payment.amountCents),
-                credit("trust_cash", payment.amountCents),
-              ],
-        );
-      } else if (
+        if (command.action === "invoice.post")
+          await postInvoice(books, invoice, command.data);
+        else if (command.action === "invoice.void")
+          await voidInvoice(books, invoice, command.data);
+        else await recordPayment(books, invoice, command.data);
+      } else if (command.action === "payment.recordMany" && command.kind === "payments")
+        await recordPayments(books, command.data);
+      else if (
         command.action === "payment.reverse" &&
         original?.kind === "payments"
-      ) {
-        const payment = original as AmsRecord<"payments">;
-        if (payment.data.status !== "posted" || payment.data.reversedPaymentId)
-          throw new AmsError(
-            409,
-            "already_reversed",
-            "This entry cannot be reversed again.",
-          );
-        const invoice = await requireRecord("invoices", payment.data.invoiceId);
-        const receipt = payment.data.kind === "receipt";
-        reason();
-        const date = parseAms(AmsDate, command.data.date);
-        if (date < payment.data.date || date > businessDate)
-          throw new AmsError(
-            422,
-            "invalid_reversal_date",
-            "The reversal must be on or after the original payment and no later than today.",
-          );
-        const reversing = await save("payments", {
-          ...payment.data,
-          date,
-          reference: command.reason,
-          reversedPaymentId: payment.id,
-        });
-        await save(
-          "payments",
-          { ...payment.data, status: "reversed" },
-          payment,
-        );
-        await save(
-          "invoices",
-          {
-            ...invoice.data,
-            paidCents:
-              invoice.data.paidCents - (receipt ? payment.data.amountCents : 0),
-            carrierPaidCents:
-              invoice.data.carrierPaidCents -
-              (receipt ? 0 : payment.data.amountCents),
-          },
-          invoice,
-        );
-        await journal(
-          date,
-          `Reversal · ${payment.data.reference}`,
-          reversing,
-          receipt
-            ? [
-                debit("accounts_receivable", payment.data.amountCents),
-                credit("trust_cash", payment.data.amountCents),
-              ]
-            : [
-                debit("trust_cash", payment.data.amountCents),
-                credit("carrier_payable", payment.data.amountCents),
-              ],
-          payment.id,
-        );
-      } else if (
-        command.action === "commission.adjust" &&
-        original?.kind === "commissions"
-      ) {
-        const commission = original as AmsRecord<"commissions">;
-        const input = parseAms(
-          z
-            .object({
-              date: AmsDate,
-              premiumDeltaCents: AmsSignedCents,
-              commissionDeltaCents: AmsSignedCents.refine(
-                (value) => value !== 0,
-              ),
-              sourceReference: text,
-            })
-            .strict(),
+      )
+        await reversePayment(
+          books,
+          original as AmsRecord<"payments">,
           command.data,
         );
-        if (input.date > businessDate)
-          throw new AmsError(
-            422,
-            "future_transaction",
-            "Record an adjustment confirmed by the carrier.",
-          );
-        const policy = await requireRecord(
-          "policies",
-          commission.data.policyId,
-        );
-        if (policy.data.billing !== "direct")
-          throw new AmsError(
-            422,
-            "direct_bill_required",
-            "Use agency-bill invoice corrections for this policy.",
-          );
-        await save("commissions", {
-          accountId: commission.data.accountId,
-          policyId: commission.data.policyId,
-          carrier: commission.data.carrier,
-          transaction: "adjustment",
-          transactionDate: input.date,
-          premiumCents: input.premiumDeltaCents,
-          expectedCents: input.commissionDeltaCents,
-          adjustsCommissionId: commission.id,
-          sourceReference: input.sourceReference,
-          producerId: commission.data.producerId,
-          producerShareBps: commission.data.producerShareBps,
-          notes: reason(),
-        });
-      } else if (
+      else if (
         command.action === "journal.reverseCommission" &&
         original?.kind === "journals"
-      ) {
-        const posting = original as AmsRecord<"journals">;
-        const input = parseAms(
-          z.object({ date: AmsDate, sourceReference: text }).strict(),
+      )
+        await reverseReceipt(
+          books,
+          original as AmsRecord<"journals">,
           command.data,
         );
-        if (
-          posting.data.sourceKind !== "commissions" ||
-          posting.data.reversalOf ||
-          posting.data.entries.length !== 2 ||
-          posting.data.entries.some(
-            (e) =>
-              !["operating_cash", "commission_income"].includes(
-                e.ledgerAccount,
-              ),
-          )
-        )
-          throw new AmsError(
-            422,
-            "not_commission_receipt",
-            "Only an original direct-bill receipt posting can be reversed here.",
-          );
-        if (input.date < posting.data.date || input.date > businessDate)
-          throw new AmsError(
-            422,
-            "invalid_reversal_date",
-            "The reversal must be on or after the receipt and no later than today.",
-          );
-        await tx.unique(`commission-reversal:${posting.id}`, command.id);
-        const commission = await requireRecord(
-          "commissions",
-          posting.data.sourceId,
-        );
-        const cash = posting.data.entries.find(
-          (e) => e.ledgerAccount === "operating_cash",
-        );
-        if (!cash)
-          throw new AmsError(
-            422,
-            "not_commission_receipt",
-            "This is not an operating-cash receipt.",
-          );
-        const amount = cash.debitCents - cash.creditCents;
-        const received = commission.data.receivedCents - amount;
-        if (
-          received &&
-          (Math.sign(received) !== Math.sign(commission.data.expectedCents) ||
-            Math.abs(received) > Math.abs(commission.data.expectedCents))
-        )
-          throw new AmsError(
-            409,
-            "commission_balance_conflict",
-            "Review the receipt history before reversing this transaction.",
-          );
-        const corrected = await save(
-          "commissions",
-          {
-            ...commission.data,
-            receivedCents: received,
-            hasReceipts: true,
-            status:
-              received === commission.data.expectedCents
-                ? "reconciled"
-                : received
-                  ? "partial"
-                  : "expected",
-          },
-          commission,
-        );
-        await journal(
-          input.date,
-          `Reversed direct-bill receipt · ${input.sourceReference} · ${reason()}`.slice(
-            0,
-            500,
-          ),
-          corrected,
-          reverse(posting.data.entries),
-          posting.id,
-        );
-      } else if (
-        command.action === "commission.allocate" &&
-        original?.kind === "commissions"
-      ) {
-        const commission = original as AmsRecord<"commissions">;
-        const allocation = parseAms(
-          z
-            .object({
-              producerId: AmsId.nullable(),
-              producerShareBps: z.number().int().min(0).max(10000),
-            })
-            .strict(),
-          command.data,
-        );
-        reason();
-        await save(
-          "commissions",
-          { ...commission.data, ...allocation },
-          commission,
-        );
-      } else if (
-        (command.action === "statement.match" ||
-          command.action === "statement.post") &&
+      else if (
+        command.action === "statement.match" &&
         original?.kind === "statements"
-      ) {
-        const statement = original as AmsRecord<"statements">;
-        if (statement.data.status === "posted")
-          throw new AmsError(
-            409,
-            "statement_posted",
-            "This statement is fully posted. Preserve it and use adjustment transactions for corrections.",
-          );
-        if (command.action === "statement.match") {
-          const input = parseAms(
-            z
-              .object({
-                rowId: AmsId,
-                commissionId: AmsId.nullable(),
-                reviewedMissingFields: z.boolean().default(false),
-                expectedCommissionVersion: z
-                  .string()
-                  .regex(/^[a-f0-9]{64}$/)
-                  .optional(),
-              })
-              .strict(),
-            command.data,
-          );
-          const row = statement.data.rows.find((row) => row.id === input.rowId);
-          if (!row || row.status === "posted")
-            throw new AmsError(
-              409,
-              "statement_row_closed",
-              "Choose an unposted statement row.",
-            );
-          let version: string | null = null;
-          if (input.commissionId) {
-            if (
-              statement.data.rows.some(
-                (other) =>
-                  other.id !== row.id &&
-                  other.commissionId === input.commissionId,
-              )
-            )
-              throw new AmsError(
-                422,
-                "duplicate_match",
-                "Each expected transaction can match only one row in this statement.",
-              );
-            const commission = await requireRecord(
-              "commissions",
-              input.commissionId,
-            );
-            const policy = await requireRecord(
-              "policies",
-              commission.data.policyId,
-            );
-            if (
-              policy.data.billing !== "direct" ||
-              !samePolicyNumber(policy.data.number, row.policyNumber) ||
-              (await carrierInUse(tx, policy.data.carrier)) !==
-                (await carrierInUse(tx, statement.data.carrier)) ||
-              policy.data.effectiveDate !== row.effectiveDate ||
-              (row.transaction != null &&
-                commission.data.transaction !== row.transaction) ||
-              (row.transactionDate != null &&
-                commission.data.transactionDate !== row.transactionDate)
-            )
-              throw new AmsError(
-                422,
-                "statement_match_mismatch",
-                "Match the carrier, policy term and expected transaction. Resolve differences in the expected transaction first.",
-              );
-            if (
-              (row.transaction == null ||
-                row.transactionDate == null ||
-                row.premiumCents == null) &&
-              (!input.reviewedMissingFields || !command.reason.trim())
-            )
-              throw new AmsError(
-                422,
-                "statement_review_required",
-                "Review the missing statement fields against the selected expected transaction and record the basis for this match.",
-              );
-            if (
-              row.premiumCents != null &&
-              commission.data.premiumCents !== row.premiumCents
-            )
-              throw new AmsError(
-                422,
-                "premium_mismatch",
-                "The statement premium differs from the expected transaction premium. Review the difference before matching.",
-              );
-            const remaining =
-              commission.data.expectedCents - commission.data.receivedCents;
-            if (
-              Math.sign(remaining) !== Math.sign(row.commissionCents) ||
-              Math.abs(row.commissionCents) > Math.abs(remaining)
-            )
-              throw new AmsError(
-                422,
-                "commission_mismatch",
-                "The statement commission exceeds or conflicts with the remaining expected commission. Review or record the appropriate adjustment before matching.",
-              );
-            if (
-              input.expectedCommissionVersion &&
-              input.expectedCommissionVersion !== commission.version
-            )
-              throw new AmsError(
-                409,
-                "stale_record",
-                "The expected commission changed. Refresh it and review this match again.",
-              );
-            if (
-              (row.transaction == null ||
-                row.transactionDate == null ||
-                row.premiumCents == null ||
-                Math.abs(row.commissionCents) < Math.abs(remaining)) &&
-              !input.expectedCommissionVersion
-            )
-              throw new AmsError(
-                428,
-                "version_required",
-                "Review the current expected transaction before matching missing fields or a partial receipt.",
-              );
-            version = commission.version;
-          }
-          await save(
-            "statements",
-            {
-              ...statement.data,
-              rows: statement.data.rows.map((item) =>
-                item.id === row.id
-                  ? {
-                      ...item,
-                      commissionId: input.commissionId,
-                      commissionVersion: version,
-                      status: input.commissionId ? "matched" : "unmatched",
-                    }
-                  : item,
-              ),
-            },
-            statement,
-          );
-        } else {
-          parseAms(z.object({}).strict(), command.data);
-          const matched = statement.data.rows.filter(
-            (row) => row.status === "matched",
-          );
-          if (!matched.length)
-            throw new AmsError(
-              422,
-              "no_matched_rows",
-              "Match and review at least one row before posting. Unmatched rows remain open.",
-            );
-          for (const row of matched) {
-            const commission = await requireRecord(
-              "commissions",
-              row.commissionId!,
-            );
-            if (commission.version !== row.commissionVersion)
-              throw new AmsError(
-                409,
-                "stale_statement_match",
-                "An expected commission changed after matching. Review and match that row again before posting.",
-              );
-            await receiveCommission(commission, {
-              amountCents: row.commissionCents,
-              date: row.paidDate || statement.data.statementDate,
-              statementReference: statement.data.reference,
-            });
-          }
-          const rows = statement.data.rows.map((row) =>
-            row.status === "matched"
-              ? { ...row, status: "posted" as const, postedAt: now }
-              : row,
-          );
-          await save(
-            "statements",
-            {
-              ...statement.data,
-              rows,
-              status: rows.every((row) => row.status === "posted")
-                ? "posted"
-                : "partial",
-            },
-            statement,
-          );
-        }
-      } else if (
+      )
+        await matchStatement(
+          books,
+          original as AmsRecord<"statements">,
+          command.data,
+        );
+      else if (
+        command.action === "statement.post" &&
+        original?.kind === "statements"
+      )
+        await postStatement(
+          books,
+          original as AmsRecord<"statements">,
+          command.data,
+        );
+      else if (
         command.action === "commission.receive" &&
         original?.kind === "commissions"
-      ) {
-        const commission = original as AmsRecord<"commissions">;
-        const input = parseAms(
-          z
-            .object({
-              amountCents: AmsSignedCents.refine((value) => value !== 0),
-              date: AmsDate,
-              statementReference: text,
-            })
-            .strict(),
+      )
+        await receive(books, original as AmsRecord<"commissions">, command.data);
+      else if (
+        command.action === "commission.settle" &&
+        original?.kind === "commissions"
+      )
+        await settleCommission(
+          books,
+          original as AmsRecord<"commissions">,
           command.data,
         );
-        await receiveCommission(commission, input);
-      } else if (
+      else if (
+        command.action === "commission.adjust" &&
+        original?.kind === "commissions"
+      )
+        await adjustCommission(
+          books,
+          original as AmsRecord<"commissions">,
+          command.data,
+        );
+      else if (
+        (command.action === "commission.allocate" &&
+          original?.kind === "commissions") ||
+        (command.action === "invoice.allocate" && original?.kind === "invoices")
+      )
+        await allocate(
+          books,
+          original as AmsRecord<"commissions"> | AmsRecord<"invoices">,
+          command.data,
+        );
+      else if (
+        command.action === "producerpay.approve" &&
+        command.kind === "producerpay"
+      )
+        await approvePay(books, command.data);
+      else if (
+        (command.action === "producerpay.pay" ||
+          command.action === "producerpay.void") &&
+        original?.kind === "producerpay"
+      )
+        await (command.action === "producerpay.pay"
+          ? payStatement
+          : voidStatement)(
+          books,
+          original as AmsRecord<"producerpay">,
+          command.data,
+        );
+      else if (
+        command.action.startsWith("accounting.") &&
+        command.kind === "accounting"
+      )
+        await changeAccounting(
+          books,
+          command.action,
+          original as AmsRecord<"accounting"> | null,
+          command.data,
+        );
+      else if (
         command.action === "suggestion.vote" &&
         original?.kind === "suggestions"
       ) {
@@ -4860,6 +4525,8 @@ export class AmsService {
         parsed.rows.some(
           (row) =>
             row.status !== "unmatched" ||
+            row.accepted ||
+            row.withoutPolicy ||
             row.commissionId ||
             row.commissionVersion ||
             row.postedAt,
@@ -4876,6 +4543,7 @@ export class AmsService {
       policies: {
         status: "draft",
         cancellationDate: null,
+        returnPremiumCents: null,
         nonrenewal: null,
         reinstatements: [],
       },
@@ -4914,11 +4582,18 @@ export class AmsService {
         status: "draft",
         paidCents: 0,
         carrierPaidCents: 0,
+        taxPaidCents: 0,
+        transferredCents: 0,
+        producerPaidCents: 0,
+        postingDate: null,
         postedAt: null,
       },
       commissions: {
         status: "expected",
         receivedCents: 0,
+        differenceCents: 0,
+        differenceReason: "",
+        producerPaidCents: 0,
         hasReceipts: false,
         adjustsCommissionId: null,
       },
@@ -4980,12 +4655,24 @@ export class AmsService {
           ]
         : []),
       ...(record.kind === "invoices"
-        ? ["paidCents", "carrierPaidCents", "postedAt"]
+        ? [
+            "paidCents",
+            "carrierPaidCents",
+            "taxPaidCents",
+            "transferredCents",
+            "postingDate",
+            "postedAt",
+          ]
         : []),
       "receivedCents",
+      "differenceCents",
+      "differenceReason",
+      "producerPaidCents",
       "adjustsCommissionId",
       "hasReceipts",
-      ...(record.kind === "policies" ? ["nonrenewal", "reinstatements"] : []),
+      ...(record.kind === "policies"
+        ? ["nonrenewal", "reinstatements", "returnPremiumCents"]
+        : []),
       "issuedAt",
       "issuedBy",
       "policySnapshots",
@@ -5002,7 +4689,10 @@ export class AmsService {
       ...(record.kind === "forms" ? ["status", "linkId", "publishedAt"] : []),
       "replacementPolicyIds",
     ])
-      if (field in patch && digest(patch[field]) !== digest(current[field]))
+      if (
+        field in patch &&
+        digest(orNothing(patch[field])) !== digest(orNothing(current[field]))
+      )
         throw new AmsError(
           422,
           "immutable_field",
@@ -5136,35 +4826,4 @@ export class AmsService {
         "Use invoice posting or void.",
       );
   }
-}
-export function invoiceTotals(invoice: AmsData<"invoices">) {
-  const total = (type?: string) =>
-    invoice.lines
-      .filter((line) => !type || line.type === type)
-      .reduce((sum, line) => sum + line.amountCents, 0);
-  return {
-    total: total(),
-    premium: total("premium"),
-    tax: total("tax"),
-    fee: total("fee"),
-  };
-}
-function debit(
-  ledgerAccount: AmsData<"journals">["entries"][number]["ledgerAccount"],
-  amount: number,
-) {
-  return { ledgerAccount, debitCents: amount, creditCents: 0 };
-}
-function credit(
-  ledgerAccount: AmsData<"journals">["entries"][number]["ledgerAccount"],
-  amount: number,
-) {
-  return { ledgerAccount, debitCents: 0, creditCents: amount };
-}
-function reverse(entries: AmsData<"journals">["entries"]) {
-  return entries.map((entry) => ({
-    ...entry,
-    debitCents: entry.creditCents,
-    creditCents: entry.debitCents,
-  }));
 }
