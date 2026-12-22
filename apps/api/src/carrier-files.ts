@@ -33,7 +33,7 @@ import {
   type AmsDownloadReviewInput,
   type ChangeFileRow,
 } from "@openams/contracts";
-import { fileHash } from "./files.js";
+import { fileHash, requestFile } from "./files.js";
 import { AmsError } from "./repository.js";
 import type { AmsRouterDependencies } from "./routes.js";
 import {
@@ -634,10 +634,8 @@ export function mountCarrierFiles(
           .max(100),
         req.body,
       );
-      if (
-        new Set(queries.map((r) => r.feed + "/" + r.deliveryId)).size !==
-        queries.length
-      )
+      const wanted = queries.map((r) => r.feed + "/" + r.deliveryId);
+      if (new Set(wanted).size !== wanted.length)
         throw new AmsError(
           400,
           "duplicate_delivery",
@@ -840,13 +838,7 @@ export function mountCarrierFiles(
   const raw = express.raw({ type: media, limit: "20mb", inflate: false });
   const receive = (source: "manual" | "connector") =>
     handle(async (req, res, actor) => {
-      const body: unknown = req.body;
-      if (!Buffer.isBuffer(body))
-        throw new AmsError(
-          415,
-          "binary_required",
-          "Upload an application/octet-stream file.",
-        );
+      const body = requestFile(req, "Upload an application/octet-stream file.");
       const bytes = Buffer.byteLength(body);
       if (!bytes)
         throw new AmsError(400, "empty", "Upload a nonempty binary file.");

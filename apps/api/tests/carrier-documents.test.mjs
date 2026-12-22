@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { documentFacts, matchDocument, policyNumberKey } from "@openams/contracts";
+import { documentFacts, fieldText, matchDocument, policyNumberKey } from "@openams/contracts";
 import { setup } from "./support/submission-fixture.mjs";
 import { carrierPdf } from "./support/download.mjs";
 
@@ -203,4 +203,16 @@ test("a document for a policy whose account was merged stays with that policy", 
   const { filed, failed, records } = await f.call("carrier-files/file", { files: [{ sha256, policyId: policy.id, category: "policy" }] });
   assert.deepEqual([filed.length, failed], [1, []]);
   assert.deepEqual([records[0].data.accountId, records[0].data.policyId], [f.account.id, policy.id]);
+});
+
+test("a file from outside can't hold the server up with a long run of one mark", () => {
+  const started = performance.now();
+  for (const mark of ['"', "'", "*", ".", "-", "#", "/", " ", "\t", "9", "A"])
+    documentFacts("Fictional.pdf", `Policy A${mark.repeat(59_000)}A`);
+  assert.equal(fieldText(`1 Fictional Way${"\t".repeat(59_000)}Suite 2`).length, 59_022);
+  assert.ok(performance.now() - started < 2_000);
+  // The marks around a number still come off, and lines still become one.
+  assert.deepEqual(documentFacts("x.pdf", 'Policy: #"FIC-204418"*.').numbers, ["FIC204418"]);
+  assert.equal(fieldText("1 Fictional Way\r\n\n  Suite 2. \nColumbus"), "1 Fictional Way, Suite 2. Columbus");
+  assert.equal(fieldText(" \n "), "");
 });

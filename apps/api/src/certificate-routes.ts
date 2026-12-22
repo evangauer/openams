@@ -13,7 +13,7 @@ import {
   type AmsCommandResult,
 } from "@openams/contracts";
 import { AmsError, digest } from "./repository.js";
-import { fileHash } from "./files.js";
+import { fileHash, requestFile } from "./files.js";
 import { parseAms, type AmsService } from "./service.js";
 import type { AmsRouterDependencies } from "./routes.js";
 import { processCertificatePdf } from "./certificate-renderer.js";
@@ -105,13 +105,11 @@ export function mountCertificateRoutes(
           .strict(),
         req.query,
       );
-      if (!Buffer.isBuffer(req.body))
-        throw new AmsError(
-          415,
-          "binary_required",
-          "Upload a fillable PDF as application/octet-stream.",
-        );
-      const sha256 = fileHash(req.body);
+      const pdf = requestFile(
+        req,
+        "Upload a fillable PDF as application/octet-stream.",
+      );
+      const sha256 = fileHash(pdf);
       const requestFingerprint = digest({
         operation: "template",
         ...input,
@@ -122,9 +120,9 @@ export function mountCertificateRoutes(
         res.json(prior);
         return;
       }
-      const inspected = await processCertificatePdf(req.body);
+      const inspected = await processCertificatePdf(pdf);
       const storageKey = `ams-documents/${actor.tenantId}/templates/${input.commandId}/${sha256}`;
-      await deps.files.put(storageKey, req.body, "application/pdf");
+      await deps.files.put(storageKey, pdf, "application/pdf");
       const result = await service().registerPdfTemplate(actor, {
         id: input.commandId,
         action: "create",

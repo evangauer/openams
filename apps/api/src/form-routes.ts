@@ -26,7 +26,7 @@ import {
   type AmsRecord,
 } from "@openams/contracts";
 import { AmsError, digest } from "./repository.js";
-import { fileHash, verifiedFile, type AmsFiles } from "./files.js";
+import { fileHash, requestFile, verifiedFile, type AmsFiles } from "./files.js";
 import {
   admissionKey,
   requestLimitOptions,
@@ -537,11 +537,12 @@ export function mountFormRoutes(
     express.raw({ type: "application/octet-stream", limit: AMS_FORM_UPLOAD_MAX_BYTES }),
     publicHandle(async (request, response) => {
       const client = pageUpload(request);
-      // Held in a name of its own once it is known to be the raw bytes, so nothing below
-      // reads the request body as anything else.
-      const bytes: unknown = request.body;
-      if (!Buffer.isBuffer(bytes))
-        throw new AmsError(400, "invalid_file", "This file couldn't be read. Try attaching it again.");
+      const bytes = requestFile(
+        request,
+        "This file couldn't be read. Try attaching it again.",
+        400,
+        "invalid_file",
+      );
       // Its size, read as a buffer's (as the document upload route does), never as the
       // length of whatever a request might have put there.
       const size = Buffer.byteLength(bytes);

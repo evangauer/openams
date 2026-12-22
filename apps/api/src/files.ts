@@ -16,6 +16,21 @@ export interface AmsFiles {
 }
 export const fileHash = (bytes: Buffer) =>
   createHash("sha256").update(bytes).digest("hex");
+/**
+ * The raw bytes a request carries. Everything that reads an uploaded file starts here:
+ * a body of any other type, such as a list, could pass for one further on.
+ */
+export function requestFile(
+  request: { body?: unknown },
+  message: string,
+  status = 415,
+  code = "binary_required",
+): Buffer {
+  const { body } = request;
+  if (Array.isArray(body) || !Buffer.isBuffer(body))
+    throw new AmsError(status, code, message);
+  return body;
+}
 export function verifiedFile(
   name: string,
   bytes: Buffer,

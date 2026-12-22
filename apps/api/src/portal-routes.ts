@@ -27,7 +27,7 @@ import {
 } from "@openams/contracts";
 import { AmsError, type AmsRepository } from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
-import { fileHash, verifiedFile, type AmsFiles } from "./files.js";
+import { fileHash, requestFile, verifiedFile, type AmsFiles } from "./files.js";
 import { documentCopy } from "./document-copy.js";
 import {
   addClientFile,
@@ -731,9 +731,7 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
         req.query.request === undefined
           ? null
           : parseAms(z.uuid(), req.query.request);
-      const bytes: unknown = req.body;
-      if (!Buffer.isBuffer(bytes))
-        throw new AmsError(415, "invalid_file", "Choose a file to upload.");
+      const bytes = requestFile(req, "Choose a file to upload.", 415, "invalid_file");
       let name = "";
       try {
         name = decodeURIComponent(req.header("x-file-name") ?? "");

@@ -848,12 +848,20 @@ export function certificateValues({
 }
 
 /** A fact as a PDF field can hold it: one line, unless the field takes several. */
-export const fieldText = (value: string, multiline?: boolean) =>
-  multiline
-    ? value
-    : value
-        .trim()
-        .replace(/([.,;:]?)[ \t]*[\r\n]\s*/g, (_, end) => `${end || ","} `);
+export function fieldText(value: string, multiline?: boolean) {
+  if (multiline) return value;
+  const lines = value
+    .split(/[\r\n]/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines
+    .map((line, index) =>
+      index === lines.length - 1 || /[.,;:]/.test(line.slice(-1))
+        ? line
+        : `${line},`,
+    )
+    .join(" ");
+}
 
 /** "Vehicle 2 · VIN": a source as people read it. */
 export const sourceName = ({ group, item, label }: FormSource) =>

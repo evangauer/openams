@@ -39,12 +39,23 @@ const word = /^[A-Za-z0-9][A-Za-z0-9./\\_#‑–-]*$/;
 const prefix = /^[A-Z]{1,5}$/;
 const numeric = /\d/;
 
+/**
+ * A word without the marks around it. Carrier files come from outside, and a pattern that
+ * looks for marks at the end of a word takes many seconds on a long run of them.
+ */
+function bare(text: string) {
+  let start = 0,
+    end = text.length;
+  while (start < end && "#.*\"'-".includes(text[start])) start++;
+  while (end > start && ".*\"'-".includes(text[end - 1])) end--;
+  return text.slice(start, end);
+}
 /** Every run of up to four words on a line that could be one policy number. */
 function numbersIn(line: string) {
   const words = line
     .split(/[\s,;:()[\]|]+/)
     // An amount is never a policy number.
-    .map((part) => (/[$%]|^\d*\.\d\d$/.test(part) ? "" : part.replace(/^[#.*"'-]+|[.*"'-]+$/g, "")));
+    .map((part) => (/[$%]|^\d*\.\d\d$/.test(part) ? "" : bare(part)));
   const keys: string[] = [];
   const add = (text: string) => {
     const key = policyNumberKey(text);

@@ -46,7 +46,7 @@ import {
   type AmsRepository,
 } from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
-import { fileHash, verifiedFile, type AmsFiles } from "./files.js";
+import { fileHash, requestFile, verifiedFile, type AmsFiles } from "./files.js";
 import { EmailFilingInput, fileOriginalEmail } from "./correspondence.js";
 import { applyImport, planImport } from "./import.js";
 import type { AmsDemoInfo } from "./local-demo.js";
@@ -377,12 +377,10 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           "permission_denied",
           "Your role cannot file correspondence.",
         );
-      if (!Buffer.isBuffer(request.body))
-        throw new AmsError(
-          415,
-          "binary_required",
-          "Upload the original .eml as application/octet-stream.",
-        );
+      const bytes = requestFile(
+        request,
+        "Upload the original .eml as application/octet-stream.",
+      );
       const accountId = parseAms(AmsId, request.params.id);
       const filing = parseAms(EmailFilingInput, {
         ...request.query,
@@ -403,7 +401,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         accountId,
         filing,
         filename,
-        bytes: request.body,
+        bytes,
         repository: deps.repository(),
         files: deps.files,
         service: service(),
@@ -662,12 +660,10 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           .strict(),
         request.query,
       );
-      if (!Buffer.isBuffer(request.body))
-        throw new AmsError(
-          415,
-          "binary_required",
-          "Upload the file as application/octet-stream.",
-        );
+      const bytes = requestFile(
+        request,
+        "Upload the file as application/octet-stream.",
+      );
       let filename: string;
       try {
         filename = decodeURIComponent(request.header("x-file-name") ?? "");
@@ -696,11 +692,11 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
               "Related documents and policies must belong to this account.",
             );
         }
-      const metadata = verifiedFile(filename, request.body);
+      const metadata = verifiedFile(filename, bytes);
       const key = `ams-documents/${actor.tenantId}/${input.commandId}/${metadata.sha256}`;
       // An immutable content-addressed object may remain after a failed metadata transaction.
       // It is never listed/downloadable without authorized metadata; retries reuse the bytes.
-      await deps.files.put(key, request.body, metadata.mediaType);
+      await deps.files.put(key, bytes, metadata.mediaType);
       const result = await service().createDocument(actor, {
         id: input.commandId,
         action: "create",
