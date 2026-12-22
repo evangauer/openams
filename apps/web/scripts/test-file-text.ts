@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { fileTextNote, searchedInside } from "../src/features/agency/file-text";
+import { fileTextNote, passagePlace, searchedInside } from "../src/features/agency/file-text";
 import { readSome } from "../src/features/agency/history-list";
 
 const info = (state: string, pages = 3, readPages = 3) => ({ state, pages, readPages }) as Parameters<typeof fileTextNote>[0];
@@ -12,12 +12,21 @@ assert.equal(fileTextNote(info("partial", 9, 7)), "7 of 9 pages have searchable 
 
 assert.equal(fileTextNote({ ...info("partial", 9, 7)!, pendingPages: 2 }), "Scan: 2 of 9 pages still to be recognized.");
 assert.match(fileTextNote({ ...info("read")!, recognizedPages: 1 }), /recognized from scanned pages/);
-assert.match(searchedInside({ unsearched: { waiting: 0, scans: 1, incomplete: 0 } }), /1 scan still to be recognized\.$/);
+assert.match(searchedInside({ unsearched: { waiting: 0, scans: 1, incomplete: 0 } }), /1 scan or photo still to be recognized\.$/);
+
+// Photos: what is said about them, and only where they are looked into.
+assert.match(fileTextNote({ ...info("no_text", 1, 0)!, pendingPages: 1 }, "image/jpeg"), /^Photo: .*still to be recognized/);
+assert.match(fileTextNote(info("no_words", 1, 0), "image/png"), /No words could be made out/);
+assert.match(searchedInside({ unsearched: { waiting: 0, scans: 0, pictures: 2, incomplete: 0 } }), /inside PDFs and photos\. No words could be made out in 2 photos\.$/);
+assert.match(searchedInside({ unsearched: { waiting: 0, incomplete: 3 } }), /inside PDFs\. 3 files can’t be searched fully \(photos, scans, /);
+assert.equal(passagePlace({ page: 1, parts: [], recognized: true }, "image/jpeg"), "In the photo");
+assert.equal(passagePlace({ page: 2, parts: [], recognized: true }, "application/pdf"), "Page 2 (scan)");
+assert.equal(passagePlace({ page: 2, parts: [] }, "application/pdf"), "Page 2");
 
 const base = "Searches names, descriptions and the text inside PDFs.";
 assert.equal(searchedInside({ unsearched: { waiting: 0, incomplete: 0 } }), base);
-assert.match(searchedInside({ unsearched: { waiting: 1, incomplete: 1200 } }), /1 PDF still to be read\. 1,200 PDFs can’t be searched fully/);
-assert.match(searchedInside({ unordered: true }), /older PDFs isn’t searched/);
+assert.match(searchedInside({ unsearched: { waiting: 1, incomplete: 1200 } }), /1 file still to be read\. 1,200 files can’t be searched fully/);
+assert.match(searchedInside({ unordered: true }), /older files isn’t searched/);
 
 // Passages from every page of results are kept, and the counts from the first.
 const pages = [

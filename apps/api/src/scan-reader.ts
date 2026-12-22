@@ -1,7 +1,7 @@
 import { fork } from "node:child_process";
 import type { AmsFiles } from "./files.js";
 import { fileHash } from "./files.js";
-import { documentText, PAGE_BREAK, type DocumentText } from "./document-text.js";
+import { documentText, isPicture, PAGE_BREAK, unread, type DocumentText } from "./document-text.js";
 import type { AmsRepository } from "./repository.js";
 import type { ScanMessage } from "./scan-text.js";
 
@@ -11,16 +11,22 @@ const START_MS = 60_000;
 const TURN_MS = 45_000;
 
 export type ScanOutcome = {
-  pages: Map<number, { text: string | null; blank: boolean }>;
+  pages: Map<number, { text: string | null; blank: boolean; unopened?: true }>;
   /** unavailable: the engine never started, which says nothing about the file. */
   end: "done" | "stopped" | "broke" | "unavailable";
 };
 export function recognizePages(
   bytes: Buffer,
   pages: number[],
-  options: { until?: number; pageMs?: number; stopped?: () => boolean } = {},
+  options: {
+    until?: number;
+    pageMs?: number;
+    stopped?: () => boolean;
+    /** The file is a JPEG or PNG, not a PDF. */
+    picture?: boolean;
+  } = {},
 ): Promise<ScanOutcome> {
-  const { until = Infinity, pageMs = PAGE_MS, stopped } = options;
+  const { until = Infinity, pageMs = PAGE_MS, stopped, picture } = options;
   return new Promise((resolve) => {
     const found: ScanOutcome["pages"] = new Map();
     let ready = false;
@@ -54,13 +60,17 @@ export function recognizePages(
     child.on("message", (message: ScanMessage) => {
       if ("ready" in message) ready = true;
       else {
-        found.set(message.page, { text: message.text, blank: message.blank });
+        found.set(message.page, {
+          text: message.text,
+          blank: message.blank,
+          ...(message.unopened ? { unopened: true as const } : {}),
+        });
         if (found.size === pages.length) return finish("done");
         if (Date.now() > until) return finish("stopped");
       }
       wait(pageMs);
     });
-    child.send({ bytes, pages }, (error) => {
+    child.send({ bytes, pages, picture }, (error) => {
       if (error) finish("unavailable");
     });
   });
@@ -68,6 +78,8 @@ export function recognizePages(
 
 /** Adds what was recognized to a file's text. Pages not reached stay pending. */
 export function withRecognized(before: DocumentText, found: ScanOutcome["pages"]): DocumentText {
+  // A photo nobody could look at is not a photo without words.
+  if (before.picture && found.get(1)?.unopened) return unread("failed", 1);
   const texts = before.text ? before.text.split(PAGE_BREAK) : [];
   const { pending, recognized, unreadable } = before.scan;
   while (texts.length < Math.max(0, ...pending)) texts.push("");
@@ -83,13 +95,14 @@ export function withRecognized(before: DocumentText, found: ScanOutcome["pages"]
   while (texts.length < before.keptPages) texts.push("");
   return documentText(texts, before.pages, {
     scan: next,
+    picture: before.picture,
     // Pages the first reading never got to are still missing.
     complete: before.keptPages >= before.pages,
   });
 }
 
 /**
- * Recognizes scanned pages of files that have been read, the longest waiting first. Each
+ * Recognizes scanned pages and photos among files that have been read, the longest waiting first. Each
  * file gets one turn. Safe to stop at any time: what was recognized is saved per turn.
  */
 export async function recognizeWaitingScans(input: {
@@ -123,9 +136,10 @@ export async function recognizeWaitingScans(input: {
     const outcome = await recognize(bytes, text.scan.pending, {
       until: Math.min(input.deadline, Date.now() + TURN_MS),
       stopped,
+      picture: isPicture(document),
     });
     if (outcome.end === "unavailable") {
-      console.error("Text recognition could not start, so scans stay unread. It will be retried.");
+      console.error("Text recognition could not start, so scans and photos stay unread. It will be retried.");
       break;
     }
     const found = new Map(outcome.pages);
@@ -135,7 +149,7 @@ export async function recognizeWaitingScans(input: {
       // The same page twice: leave it out so the rest of the file can go on.
       failures = found.size ? 1 : attempts + 1;
       if (failures >= 2 && stuck) {
-        found.set(stuck, { text: null, blank: false });
+        found.set(stuck, { text: null, blank: false, unopened: true });
         failures = 0;
       }
     }

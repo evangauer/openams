@@ -5,10 +5,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { createCanvas } from "@napi-rs/canvas";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { AmsListSchema, searchWords, searchWordMatches } from "@openams/contracts";
 import {
   documentText, PAGE_BREAK, readPdfText, readWaitingDocuments, searchPassage, textHasWord, foldedText, TEXT_LIMITS,
+  pictureSize, readPicture,
   withoutRecognition,
 } from "../dist/document-text.js";
 import { recognizePages, recognizeWaitingScans } from "../dist/scan-reader.js";
@@ -144,7 +146,7 @@ test("search finds files by what is inside them and says what it could not look 
     // Before anything is read only names match, and the search says so.
     let page = await search(repository, "hail");
     assert.deepEqual(ids(page), ["sheet", "scan"]);
-    assert.deepEqual(page.unsearched, { waiting: 4, scans: 0, incomplete: 0 });
+    assert.deepEqual(page.unsearched, { waiting: 4, scans: 0, pictures: 0, incomplete: 0 });
     assert.equal(page.texts.scan.state, "waiting");
 
     const run = () => readWaitingDocuments({ repository, files, tenantId: tenant, deadline: Date.now() + 60_000 });
@@ -153,7 +155,7 @@ test("search finds files by what is inside them and says what it could not look 
 
     page = await search(repository, "hail");
     assert.deepEqual(ids(page), ["sheet", "dec", "scan", "loss"], "newest first, names and text together");
-    assert.deepEqual(page.unsearched, { waiting: 1, scans: 1, incomplete: 0 });
+    assert.deepEqual(page.unsearched, { waiting: 1, scans: 1, pictures: 0, incomplete: 0 });
     assert.equal(page.texts.loss.passage.page, 2);
     assert.equal(shown(page, "loss"), "Claim 88213: hail damage to the garage roof");
     assert.equal(page.texts.scan.state, "no_text");
@@ -167,7 +169,7 @@ test("search finds files by what is inside them and says what it could not look 
       ...AmsListSchema.parse({ order: "recent", search: "hail" }), accountIds: ["acct-b"],
     });
     assert.deepEqual(ids(scoped), ["dec"]);
-    assert.deepEqual(scoped.unsearched, { waiting: 0, scans: 0, incomplete: 0 });
+    assert.deepEqual(scoped.unsearched, { waiting: 0, scans: 0, pictures: 0, incomplete: 0 });
 
     // Page by page gives the same files, without repeating the counts.
     const first = await search(repository, "hail", { limit: 2 });
@@ -197,7 +199,7 @@ test("search finds files by what is inside them and says what it could not look 
     await repository.saveDocumentText(tenant, "lost", { attempts: 3, retryAt: "2026-01-01T00:00:00.000Z" });
     assert.equal(await run(), 1);
     assert.equal(await later(), undefined);
-    assert.deepEqual((await search(repository, "hail")).unsearched, { waiting: 0, scans: 1, incomplete: 1 });
+    assert.deepEqual((await search(repository, "hail")).unsearched, { waiting: 0, scans: 1, pictures: 0, incomplete: 1 });
     if (repository.reindex) {
       await repository.reindex(tenant);
       assert.equal(await later(), undefined, "reindexing doesn't read files again");
@@ -268,7 +270,7 @@ test("scans are searched once recognized, resume where they stopped, and never b
 
     let page = await search(repository, "sprinkler");
     assert.deepEqual(ids(page), []);
-    assert.deepEqual(page.unsearched, { waiting: 0, scans: 2, incomplete: 0 });
+    assert.deepEqual(page.unsearched, { waiting: 0, scans: 2, pictures: 0, incomplete: 0 });
     assert.equal((await state("first")).pendingPages, 4);
     const off = withoutRecognition(await search(repository, "first"));
     assert.deepEqual(off.unsearched, { waiting: 0, incomplete: 2 }, "nothing is promised while it is off");
@@ -289,7 +291,7 @@ test("scans are searched once recognized, resume where they stopped, and never b
     assert.deepEqual(ids(page), ["second", "first"]);
     assert.equal(page.texts.first.passage.recognized, true);
     assert.equal(page.texts.first.passage.page, 2);
-    assert.deepEqual(page.unsearched, { waiting: 0, scans: 2, incomplete: 0 });
+    assert.deepEqual(page.unsearched, { waiting: 0, scans: 2, pictures: 0, incomplete: 0 });
     assert.equal((await search(repository, "cover letter")).texts.first.passage.recognized, undefined);
 
     // Page 3 stops the engine twice, so it is left out and the rest goes on.
@@ -304,7 +306,7 @@ test("scans are searched once recognized, resume where they stopped, and never b
     await run(breaks);
     const done = await search(repository, "caption");
     assert.deepEqual(ids(done), ["second", "first"]);
-    assert.deepEqual(done.unsearched, { waiting: 0, scans: 0, incomplete: 2 });
+    assert.deepEqual(done.unsearched, { waiting: 0, scans: 0, pictures: 0, incomplete: 2 });
     assert.deepEqual(
       [done.texts.first.state, done.texts.first.readPages, done.texts.first.recognizedPages],
       ["partial", 4, 2],
@@ -332,4 +334,90 @@ test("a page that takes too long ends the engine, not the server", async () => {
   assert.ok(end === "broke" || end === "unavailable");
   assert.equal(pages.size, 0);
   assert.equal((await recognizePages(scans, [2, 3], { stopped: () => true })).end, "stopped");
+});
+
+// A letter on a table, held at an angle, in shadow, with the phone on its side.
+const letter = await readFile(new URL("./fixtures/photo-letter.jpg", import.meta.url));
+function drawn(width, height, type, paint) {
+  const canvas = createCanvas(width, height);
+  paint?.(canvas.getContext("2d"));
+  return canvas.toBuffer(type);
+}
+
+/** A right header with nothing usable after it. */
+const torn = Buffer.concat([drawn(400, 300, "image/png").subarray(0, 33), Buffer.alloc(200, 7)]);
+
+test("a picture's size is known before it is opened", () => {
+  assert.deepEqual(pictureSize(drawn(31, 17, "image/png")), { width: 31, height: 17 });
+  assert.deepEqual(pictureSize(drawn(31, 17, "image/jpeg")), { width: 31, height: 17 });
+  assert.equal(readPicture(letter).state, "no_text");
+  assert.deepEqual(readPicture(letter).scan.pending, [1]);
+  const huge = drawn(31, 17, "image/png");
+  huge.writeUInt32BE(60_000, 16);
+  huge.writeUInt32BE(60_000, 20);
+  assert.equal(readPicture(huge).state, "failed", "refused without allocating it");
+  for (const bad of [Buffer.alloc(0), Buffer.from([255, 216, 255]), Buffer.from("no picture at all, only text"), letter.subarray(0, 40), Buffer.concat([Buffer.from([255, 216]), Buffer.alloc(40, 255)])])
+    assert.equal(readPicture(bad).state, "failed");
+});
+
+test("photos and screenshots are recognized", async () => {
+  const read = async (bytes) => (await recognizePages(bytes, [1], { picture: true })).pages.get(1);
+  const { text } = await read(letter);
+  for (const words of [/Zeppelin Hangar Rentals/i, /FIC-204418/, /sprinkler system at 14 Lakeshore Road/, /4,815\.20/])
+    assert.match(text, words);
+  // Black writing on a see-through background.
+  const clear = drawn(900, 300, "image/png", (context) => {
+    context.font = "36px sans-serif";
+    context.fillText("Deductible for hail is two percent", 40, 120);
+  });
+  assert.match((await read(clear)).text, /Deductible for hail is two percent/);
+  assert.deepEqual(await read(drawn(400, 300, "image/png")), { text: null, blank: true });
+  const wall = drawn(900, 600, "image/jpeg", (context) => {
+    for (let row = 0; row < 12; row++)
+      for (let brick = 0; brick < 9; brick++) {
+        context.fillStyle = `rgb(${140 + ((row * 7 + brick * 13) % 40)},60,45)`;
+        context.fillRect(brick * 110 - (row % 2) * 55, row * 50, 104, 45);
+      }
+  });
+  assert.deepEqual(await read(wall), { text: null, blank: false }, "no made-up words");
+  assert.equal((await read(torn)).unopened, true);
+});
+
+test("a photo of a letter is found by its words, and one without words is told apart", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "openams-photo-"));
+  const repository = openRepository(":memory:");
+  const files = openFiles(folder);
+  try {
+    const photo = (id, n, bytes, mediaType = "image/jpeg") =>
+      doc(id, n, bytes, { name: `${id}.${mediaType === "image/png" ? "png" : "jpg"}`, mediaType });
+    const contents = { letter, roof: Buffer.concat([letter, Buffer.from("1")]), torn };
+    const rows = [photo("letter", 1, contents.letter), photo("roof", 2, contents.roof), photo("torn", 3, contents.torn, "image/png")];
+    for (const row of rows) await files.put(row.data.storageKey, contents[row.id], row.data.mediaType);
+    await save(repository, ...rows);
+    const input = { repository, files, tenantId: tenant, deadline: Date.now() + 60_000 };
+    assert.equal((await search(repository, "sprinkler")).unsearched.waiting, 3);
+    assert.equal(await readWaitingDocuments(input), 3);
+    assert.deepEqual((await search(repository, "sprinkler")).unsearched, { waiting: 0, scans: 3, pictures: 0, incomplete: 0 });
+    assert.deepEqual(withoutRecognition(await search(repository, "sprinkler")).unsearched, { waiting: 0, incomplete: 3 });
+
+    await recognizeWaitingScans({
+      ...input,
+      recognize: async (bytes, pages, options) => {
+        assert.equal(options.picture, true);
+        return bytes.equals(contents.roof)
+          ? { pages: new Map([[1, { text: null, blank: false }]]), end: "done" }
+          : recognizePages(bytes, pages, options);
+      },
+    });
+    const page = await search(repository, "sprinkler lakeshore");
+    assert.deepEqual(ids(page), ["letter"]);
+    assert.equal(page.texts.letter.state, "read");
+    assert.equal(page.texts.letter.passage.recognized, true);
+    assert.deepEqual(page.unsearched, { waiting: 0, scans: 0, pictures: 1, incomplete: 1 });
+    assert.equal((await search(repository, "roof")).texts.roof.state, "no_words");
+    assert.equal((await search(repository, "torn")).texts.torn.state, "failed");
+  } finally {
+    repository.close?.();
+    await rm(folder, { recursive: true, force: true });
+  }
 });

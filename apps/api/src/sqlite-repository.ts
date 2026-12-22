@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   documentTextInfo,
   isReadable,
+  READABLE,
   type DocumentText,
 } from "./document-text.js";
 import {
@@ -51,7 +52,7 @@ const RECENT =
   "coalesce(CASE kind WHEN 'notes' THEN json_extract(value,'$.data.occurredAt') WHEN 'correspondence' THEN json_extract(value,'$.data.messageAt') END,json_extract(value,'$.createdAt'))";
 const ARCHIVED = "json_extract(value,'$.archivedAt')";
 const STATUS = `CASE WHEN ${ARCHIVED} IS NOT NULL THEN 'archived' ELSE coalesce(json_extract(value,'$.data.status'),json_extract(value,'$.data.stage'),'') END`;
-const PDF = "json_extract(value,'$.data.mediaType')='application/pdf'";
+const READ = `json_extract(value,'$.data.mediaType') IN (${READABLE.map((type) => `'${type}'`).join(",")})`;
 /** Most records one list request checks before returning a cursor. */
 const LIST_SCAN_LIMIT = 1000;
 /** Durable isolated-development adapter. Never selected by production's repository factory. */
@@ -75,7 +76,8 @@ export class SqliteAmsRepository implements AmsRepository {
       CREATE INDEX IF NOT EXISTS ams_records_status ON ams_records(tenant,kind,${STATUS},${RECENT},id);
       CREATE INDEX IF NOT EXISTS ams_audit_account ON ams_audit(tenant,json_extract(value,'$.accountId'),sequence);
       CREATE INDEX IF NOT EXISTS ams_audit_accounts ON ams_audit(tenant,sequence) WHERE json_extract(value,'$.accountIds') IS NOT NULL;`);
-    // Read from the files themselves (document-text.ts). A PDF without a row is waiting.
+    // Read from the files themselves (document-text.ts). A PDF or picture
+    // without a row is waiting.
     // `value` is the DocumentText without its text. An earlier layout is read again.
     const layout = this.db.prepare("PRAGMA table_info(ams_document_text)").all();
     if (layout.length && !layout.some((column) => column.name === "scan_at"))
@@ -216,16 +218,17 @@ export class SqliteAmsRepository implements AmsRepository {
       ? ({ ...JSON.parse(String(row.value)), text: String(row.text) } as DocumentText)
       : null;
   }
-  /** How many of the PDFs a search covers it can't look inside, or not fully. */
+  /** How many of the files a search covers it can't look inside, or not fully. */
   private unsearched(where: string[], values: (string | number)[]) {
-    const counts = { waiting: 0, scans: 0, incomplete: 0 };
+    const counts = { waiting: 0, scans: 0, pictures: 0, incomplete: 0 };
     for (const row of this.db
       .prepare(
-        `SELECT coalesce((SELECT CASE WHEN scan_at IS NULL THEN state ELSE 'scan' END FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id),'waiting') AS state,count(*) AS n FROM ams_records WHERE ${where.join(" AND ")} AND ${PDF} GROUP BY 1`,
+        `SELECT coalesce((SELECT CASE WHEN scan_at IS NULL THEN state ELSE 'scan' END FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id),'waiting') AS state,count(*) AS n FROM ams_records WHERE ${where.join(" AND ")} AND ${READ} GROUP BY 1`,
       )
       .all(...values))
       if (row.state === "waiting") counts.waiting += Number(row.n);
       else if (row.state === "scan") counts.scans += Number(row.n);
+      else if (row.state === "no_words") counts.pictures += Number(row.n);
       else if (row.state !== "read") counts.incomplete += Number(row.n);
     return counts;
   }
@@ -233,7 +236,7 @@ export class SqliteAmsRepository implements AmsRepository {
     return this.serial(() =>
       this.db
         .prepare(
-          `SELECT value,(SELECT attempts FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id) AS attempts FROM ams_records WHERE tenant=? AND kind='documents' AND NOT EXISTS(SELECT 1 FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id AND (t.retry_at IS NULL OR t.retry_at>?)) AND ${PDF} ORDER BY ${RECENT},id LIMIT ?`,
+          `SELECT value,(SELECT attempts FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id) AS attempts FROM ams_records WHERE tenant=? AND kind='documents' AND NOT EXISTS(SELECT 1 FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id AND (t.retry_at IS NULL OR t.retry_at>?)) AND ${READ} ORDER BY ${RECENT},id LIMIT ?`,
         )
         .all(tenant, now, limit)
         .map((row) => ({

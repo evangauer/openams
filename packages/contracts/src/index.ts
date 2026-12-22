@@ -2023,23 +2023,27 @@ export interface AmsPage<T> {
   unordered?: true;
   /** A document search: what is known about the text inside each file found, by id. */
   texts?: Record<string, AmsDocumentTextInfo>;
-  /** A document search's first page: PDFs it could not look inside, or not fully. */
+  /** A document search's first page: files it could not look inside, or not fully. */
   unsearched?: {
     waiting: number;
-    /** Scans whose pictures are still to be recognized. Not counted as incomplete. */
+    /** Scans and photos still to be recognized. Missing where recognition is off. */
     scans?: number;
+    /** Photos in which no words were made out. */
+    pictures?: number;
     incomplete: number;
   };
 }
 /**
  * partial: pages without readable text, or a file too long to keep whole.
- * no_text: usually a scan. locked: needs a password.
+ * no_text: usually a scan. no_words: a photo in which none were made out.
+ * locked: needs a password.
  */
 export type AmsDocumentTextState =
   | "waiting"
   | "read"
   | "partial"
   | "no_text"
+  | "no_words"
   | "locked"
   | "failed";
 export interface AmsSearchPassage {

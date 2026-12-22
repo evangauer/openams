@@ -20,7 +20,7 @@ there are more, and **Export all matching** reads every match before it writes t
 Agency-wide search matches the beginnings of words: `roof` finds "Roofing", and every
 word typed must match. Words of one or two letters match whole words only. It covers a
 note's text, an email's subject, people and body, a document's name and description, and
-the text inside PDFs.
+the text inside PDFs and, where recognition is on, photos.
 The account directory uses it too, so searching for something said in a note finds the
 account. When there are more than 200 matches of a type it uses the newest and says so.
 
@@ -32,18 +32,19 @@ can match on a person who was only copied; the result then says so.
 
 Search inside one account still matches any part of a word.
 
-## Text inside PDFs
+## Text inside files
 
-Every PDF filed on an account is read for search, however it arrived: uploaded, attached to
+Every PDF, JPEG and PNG filed on an account is read for search, however it arrived: uploaded, attached to
 an email, sent through the portal, or produced by OpenAMS. That includes what was typed
 into a fillable form. A result shows the page and passage that matched.
 
 - **When.** Locally, within seconds. On Firebase, in the scheduled reminder run, so a new
   file is searchable after the next one (every 15 minutes in the documented setup).
   Until then the file is found by its name.
-- **What a search missed.** Every document search says how many PDFs are still to be read,
-  how many scans are still to be recognized, and how many can't be searched fully: pages
-  nothing could be read from, password-protected or damaged files, and very long ones. A file's text is kept up to 500,000 bytes, roughly 150
+- **What a search missed.** Every document search says how many files are still to be read,
+  how many scans and photos are still to be recognized, and how many can't be searched fully: pages
+  nothing could be read from, password-protected or damaged files, and very long ones. Photos in which no words
+  were made out, such as one of a roof, are counted separately. A file's text is kept up to 500,000 bytes, roughly 150
   dense pages. A result says how many of its pages have searchable text.
 - **Where it is kept.** Beside the document's record in the agency's own database, never
   in the record, its history or an export. It can always be read again from the file. The
@@ -65,6 +66,10 @@ nothing is downloaded while it runs.
   are turned. Blank pages count as read. The usual scanner formats work (JPEG, JPEG 2000,
   fax-style CCITT and JBIG2), up to legal size at 600 dpi. Larger pictures are reported as
   unreadable.
+- **Photos.** A JPEG or PNG is treated as one scanned page: a phone picture of a signed
+  form, or a screenshot. Shadows, a page held at an angle, a sideways phone and small
+  pictures sent by text are handled. Pictures over 50 million pixels are reported as
+  unreadable without being opened. iPhone HEIC files can't be filed; send them as JPEG.
 - **How good it is.** Clear scans read well. Faint, small or fax-quality ones can have
   wrong letters or numbers. A result found this way says so: check the page before relying
   on a number. A page the engine isn't confident about is reported as unreadable, not
@@ -73,8 +78,9 @@ nothing is downloaded while it runs.
   deployment has it off until `AMS_SCAN_TEXT=1`. It uses up to about 600 MB of memory while
   it runs. The release image peaked at 840 MB with nobody using it, so give the service
   2 GiB. Hosted previews and the public demo never use it.
-  While it is off, scans are counted as files that can't be searched fully.
-- **How fast.** About two seconds a page on a current laptop. In a Linux container limited
+  While it is off, scans and photos are counted as files that can't be searched fully.
+- **How fast.** About two seconds a page on a current laptop. A photo without any words
+  can take up to 15, because it is tried each way round. In a Linux container limited
   to one CPU, dense pages took 3 to 13 seconds. The scheduled run spends what is left of its 150 seconds on it, one file at a
   time per agency, and a long scan continues in the next run. For a large backlog, run
   `scripts/read-documents.mjs` with `--scans` from another computer.
@@ -105,7 +111,7 @@ lists are not in date order. To index it:
 3. From the built distribution, under a maintenance identity, run
    `node scripts/index-records.mjs PROJECT DATABASE AGENCY`.
 
-4. PDFs filed earlier are now waiting to be read. The scheduled run works through them. To
+4. PDFs and pictures filed earlier are now waiting to be read. The scheduled run works through them. To
    finish a large backlog sooner, run
    `node scripts/read-documents.mjs PROJECT DATABASE BUCKET AGENCY [--scans]`.
 
@@ -126,7 +132,7 @@ that looks complete. The web server allows ten minutes for it.
   of each. Earlier notes, tasks, contacts and exposures are found by their import key.
 - Working records are held in the browser. Opening time grows with them, not with history.
 - Notes, filed email and documents are searched separately, one tab each.
-- Only PDFs are read. Picture, Word, Excel, text and email files are found by name and
+- Only PDFs, JPEGs and PNGs are read. Word, Excel, text and email files are found by name and
   description.
 - Scans are recognized in English only. Handwriting is not recognized.
 - Access keys' `query` filter matches any text by scanning, 1,000 records per call.

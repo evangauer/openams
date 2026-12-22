@@ -1,7 +1,7 @@
-// Reads the text inside one agency's filed PDFs for search (docs/large-agencies.md).
+// Reads the text inside one agency's filed PDFs and pictures for search (docs/large-agencies.md).
 // The scheduled run does this by itself; use this after index-records.mjs to finish a
 // large backlog sooner. Safe to stop and run again. Add --scans to recognize the text in
-// scanned pages too: about two seconds and 600 MB of memory a page, on this computer.
+// scanned pages and photos too: about two seconds and 600 MB of memory a page, on this computer.
 import { initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
@@ -33,7 +33,7 @@ if (scans) {
     const found = await recognizeWaitingScans({ repository, files, tenantId, deadline: Infinity });
     if (!found) break;
     pages += found;
-    console.log(`Recognized ${pages} scanned pages so far.`);
+    console.log(`Recognized ${pages} pages and photos so far.`);
   }
-  console.log(`Done: ${pages} scanned pages.`);
+  console.log(`Done: ${pages} pages and photos.`);
 }

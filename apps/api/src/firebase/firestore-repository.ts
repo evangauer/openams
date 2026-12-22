@@ -424,7 +424,7 @@ export class FirestoreAmsRepository implements AmsRepository {
       ]),
     );
   }
-  /** How many of the PDFs a search covers it can't look inside, or not fully. */
+  /** How many of the files a search covers it can't look inside, or not fully. */
   private async unsearched(
     collection: CollectionReference,
     accounts: string[] | null,
@@ -435,15 +435,16 @@ export class FirestoreAmsRepository implements AmsRepository {
     if (options.includeArchived === "only") scope = scope.where("status", "==", "archived");
     if (options.includeArchived === "false") scope = scope.where("status", "==", "");
     const count = async (query: Query) => (await query.count().get()).data().count;
-    const [waiting, scans, ...rest] = await Promise.all([
+    const [waiting, scans, pictures, ...rest] = await Promise.all([
       count(scope.where("textState", "==", "waiting")),
       count(scope.where("scanning", "==", true)),
+      count(scope.where("textState", "==", "no_words")),
       ...["partial", "no_text", "locked", "failed"].map((state) =>
         count(scope.where("textState", "==", state)),
       ),
     ]);
     // Every file waiting for recognition is also partial or without text.
-    return { waiting, scans, incomplete: rest.reduce((sum, n) => sum + n, 0) - scans };
+    return { waiting, scans, pictures, incomplete: rest.reduce((sum, n) => sum + n, 0) - scans };
   }
   async documentsToRead(tenantId: string, now: string, limit: number) {
     const { docs } = await this.records(tenantId, "documents")

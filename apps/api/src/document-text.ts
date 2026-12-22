@@ -14,7 +14,7 @@ import type { PdfTextMessage } from "./pdf-text.js";
 import { wordTokens, type AmsRepository } from "./repository.js";
 
 /*
- * The words inside an agency's PDFs, for search. They are read from the stored file after
+ * The words inside an agency's PDFs and pictures, for search. They are read from the stored file after
  * it is filed and kept beside the document's record, never in it: the record, its
  * revisions, its version and exports are the same whether or not a file has been read,
  * and the text can always be read again.
@@ -35,6 +35,8 @@ export interface DocumentText {
   text: string;
   /** Pages the text goes up to. Fewer than `pages` when the file is too long. */
   keptPages: number;
+  /** The file is itself a picture, such as a photo of a letter. It counts as one page. */
+  picture?: true;
   /** Page numbers whose words are in a picture (scan-reader.ts). */
   scan: { pending: number[]; recognized: number[]; unreadable: number[] };
 }
@@ -47,16 +49,30 @@ export interface DocumentToRead {
   document: AmsRecord<"documents">;
   attempts: number;
 }
-/** Only PDFs are read. Other files are found by name and description. */
+const PICTURES = ["image/jpeg", "image/png"];
+/** The files that are read. Others are found by name and description. */
+export const READABLE = ["application/pdf", ...PICTURES];
 export const isReadable = (document: AmsRecord) =>
   document.kind === "documents" &&
-  (document as AmsRecord<"documents">).data.mediaType === "application/pdf";
+  READABLE.includes((document as AmsRecord<"documents">).data.mediaType);
+export const isPicture = (document: AmsRecord<"documents">) =>
+  PICTURES.includes(document.data.mediaType);
+/**
+ * Most pixels held at once for one page, four bytes each. A legal page scanned at 600 dpi
+ * needs 48 million, and so does a phone's largest usual photo. A small hostile file could
+ * otherwise ask for gigabytes.
+ */
+export const MAX_PIXELS = 50_000_000;
 
 /** Joins pages up to the limits, so the stored text and its index always cover the same words. */
 export function documentText(
   pages: string[],
   total: number,
-  options: { complete?: boolean; scan?: Partial<DocumentText["scan"]> } = {},
+  options: {
+    complete?: boolean;
+    picture?: boolean;
+    scan?: Partial<DocumentText["scan"]>;
+  } = {},
 ): DocumentText {
   const tokens = new Set<string>();
   const kept: string[] = [];
@@ -93,12 +109,15 @@ export function documentText(
       complete && !dropped && !missing
         ? "read"
         : !tokens.size && !dropped
-          ? "no_text"
+          ? options.picture && !scan.pending.length
+            ? "no_words"
+            : "no_text"
           : "partial",
     pages: total,
     readPages: kept.length - missing,
     text: tokens.size ? kept.join(PAGE_BREAK) : "",
     keptPages: kept.length,
+    ...(options.picture ? { picture: true as const } : {}),
     scan,
   };
 }
@@ -125,7 +144,7 @@ export function searchPassage(text: string, search: string): AmsSearchPassage | 
     : undefined;
 }
 
-/** What a search result says about one PDF. `found` is null while the file waits. */
+/** What a search result says about one file. `found` is null while the file waits. */
 export function documentTextInfo(
   found: DocumentText | null,
   search: string,
@@ -148,7 +167,7 @@ export function documentTextInfo(
   };
 }
 
-const unread = (state: "locked" | "failed", pages = 0): DocumentText => ({
+export const unread = (state: "locked" | "failed", pages = 0): DocumentText => ({
   state,
   pages,
   readPages: 0,
@@ -173,11 +192,40 @@ export function withoutRecognition<T>(page: AmsPage<T>): AmsPage<T> {
       ? {
           unsearched: {
             waiting: unsearched.waiting,
+            ...(unsearched.pictures ? { pictures: unsearched.pictures } : {}),
             incomplete: unsearched.incomplete + (unsearched.scans ?? 0),
           },
         }
       : {}),
   };
+}
+
+/** A picture's width and height from its header, without opening it. null: not a picture. */
+export function pictureSize(bytes: Buffer): { width: number; height: number } | null {
+  if (bytes.length >= 24 && bytes.toString("latin1", 12, 16) === "IHDR")
+    return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+  if (bytes.length < 4 || bytes.readUInt16BE(0) !== 0xffd8) return null;
+  for (let at = 2; at + 9 <= bytes.length; ) {
+    if (bytes[at] !== 0xff) return null;
+    const marker = bytes[at + 1];
+    // Any number of fill bytes may come before a marker.
+    if (marker === 0xff) {
+      at += 1;
+      continue;
+    }
+    // The frame header: C0 to CF, except the three that are other tables.
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
+      return { width: bytes.readUInt16BE(at + 7), height: bytes.readUInt16BE(at + 5) };
+    at += 2 + bytes.readUInt16BE(at + 2);
+  }
+  return null;
+}
+/** A picture has no text of its own: all of it is left to recognition, if it isn't too big. */
+export function readPicture(bytes: Buffer): DocumentText {
+  const size = pictureSize(bytes);
+  if (!size?.width || !size.height) return unread("failed", 1);
+  if (size.width * size.height > MAX_PIXELS) return unread("failed", 1);
+  return documentText([""], 1, { picture: true, scan: { pending: [1] } });
 }
 
 /** null: the reader was interrupted and it is worth trying again. */
@@ -261,7 +309,9 @@ export async function readWaitingDocuments(input: {
         : null;
       result =
         bytes && fileHash(bytes) === data.sha256
-          ? await readPdfText(bytes, { lastTry })
+          ? isPicture(document)
+            ? readPicture(bytes)
+            : await readPdfText(bytes, { lastTry })
           : unread("failed");
     } catch {
       // The store didn't answer. Later, unless it never does.

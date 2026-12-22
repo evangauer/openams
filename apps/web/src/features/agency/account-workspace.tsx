@@ -49,7 +49,7 @@ import { AccountProfile } from "./account-profile";
 import { AccountHistory, useAccountHistory } from "./history";
 import { historyFilters, readSome } from "./history-list";
 import { Parts } from "./history-results";
-import { searchedInside } from "./file-text";
+import { passagePlace, searchedInside } from "./file-text";
 import { AccountCorrespondence } from "./account-correspondence";
 import { EmailComposer, UnfinishedEmail } from "./email-composer";
 import type { EmailStart } from "./email-model";
@@ -1840,8 +1840,8 @@ function AccountSearch({
                   </small>
                   {inside.texts?.[record.id]?.passage && (
                     <small className="account-result-passage">
-                      Page {inside.texts[record.id].passage!.page}
-                      {inside.texts[record.id].passage!.recognized && " (scan, check the page)"}:{" "}
+                      {passagePlace(inside.texts[record.id].passage!, dataOf(record).mediaType)}
+                      {inside.texts[record.id].passage!.recognized && ", may contain mistakes"}:{" "}
                       <Parts parts={inside.texts[record.id].passage!.parts} />
                     </small>
                   )}
@@ -1863,10 +1863,10 @@ function AccountSearch({
       {(inside.looking || inside.key) && (
         <p role="status" className="agency-history-status account-search-coverage">
           {inside.looking
-            ? "Looking inside this account’s PDFs…"
+            ? "Looking inside this account’s files…"
             : inside.items
               ? searchedInside(inside)
-              : "The text inside this account’s PDFs couldn’t be searched. Try the search again."}
+              : "The text inside this account’s files couldn’t be searched. Try the search again."}
         </p>
       )}
       {kind !== "all" && (
