@@ -716,6 +716,7 @@ const quote = {
 const lost = {
   stage: "lost",
   followUp: { mode: "expiration", nextExpiration: "2027-03-01", leadDays: 90 },
+  lossReason: "incumbent",
 };
 const byKind = (result, kind) => result.records.find((r) => r.kind === kind);
 
@@ -793,6 +794,7 @@ test("a loss schedules one producer task and reminder, with safe retry and versi
     f.execute("opportunities", "opportunity.close", data, start, actor, extra);
   await rejectsCode(close(lost, { reason: "" }), "reason_required");
   await rejectsCode(close({ stage: "lost" }), "invalid_request");
+  await rejectsCode(close({ ...lost, lossReason: "weather" }), "invalid_request");
   await rejectsCode(
     close({
       stage: "lost",
@@ -817,6 +819,7 @@ test("a loss schedules one producer task and reminder, with safe retry and versi
   const task = byKind(result, "tasks");
   const closed = byKind(result, "opportunities");
   assert.equal(closed.data.outcomeReason, extra.reason);
+  assert.equal(closed.data.lossReason, "incumbent");
   assert.equal(closed.data.followUpTaskId, task.id);
   assert.equal(task.data.ownerId, actor.userId);
   assert.equal(task.data.dueDate, "2026-12-01");

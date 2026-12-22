@@ -2,9 +2,19 @@ import {
   isRenewalClosed,
   isRenewalItem,
   outstandingRequirements,
+  type AmsMember,
   type AmsRenewalMarketing,
+  type RenewalOffer,
 } from "@openams/contracts";
 import { dateLabel, money, type AmsRecord, type Book } from "./model";
+import {
+  comparePremium,
+  increaseThreshold,
+  manual,
+  replacementEvidence,
+  type Comparison,
+} from "./premium-comparison";
+import { exceptionRows, type ExceptionRow } from "./exception-model";
 import { bindingDue, currentBinding } from "./binding-model";
 import { quotedMarkets, type Opportunity } from "./opportunity-model";
 
@@ -17,6 +27,12 @@ export type Line = {
   draft?: Policy;
   replacement?: Policy;
   issued: Policy[];
+  comparison?: Comparison;
+  offer?: RenewalOffer;
+  comparedPolicy?: Policy;
+  downloadIssue?: ExceptionRow;
+  /** What OpenAMS noted about this policy by itself. */
+  finding?: NonNullable<Renewal["data"]["findings"]>[number];
 };
 export type Case = {
   record: Renewal;
@@ -26,8 +42,52 @@ export type Case = {
   quotes: number;
   premium: number;
   closed: boolean;
+  attention?: Line;
+  download?: Line;
   outcome?: "renewed" | "lost" | "partial";
 };
+/** Open renewals that rely on a portal conversation held by this account. */
+export function portalRenewals(book: Book, accountId: string): Renewal[] {
+  return ((book.renewals || []) as Renewal[]).filter(
+    (r) =>
+      !r.archivedAt &&
+      r.data.accountId === accountId &&
+      !isRenewalClosed(r.data.stage) &&
+      r.data.premiumReview?.intake?.some((i) => i.source.kind === "portal"),
+  );
+}
+
+/** Why staff cannot open a renewal's linked portal conversation, if they cannot. */
+export function portalLinkBlock(
+  portalEnabled: boolean | undefined,
+  holder?: AmsRecord<"accounts">,
+): "account" | "portal" | null {
+  if (
+    !holder ||
+    holder.archivedAt ||
+    holder.data.consolidation ||
+    holder.data.status === "archived"
+  )
+    return "account";
+  return portalEnabled ? null : "portal";
+}
+
+/** Active administrators and managers, named for staff who need one of them. */
+export function managerNames(members: AmsMember[]) {
+  const names = members
+    .filter((m) => m.active && (m.role === "admin" || m.role === "manager"))
+    .map((m) => m.name);
+  return (
+    "An administrator or manager" +
+    (names.length
+      ? " (" +
+        names.slice(0, 3).join(", ") +
+        (names.length > 3 ? " and others" : "") +
+        ")"
+      : "")
+  );
+}
+
 export const marketingPath = (caseId?: string, policyId?: string) =>
   "renewals/marketing" +
   (caseId ? "/" + caseId : "") +
@@ -39,6 +99,28 @@ export function outcomeLabel(value: string) {
     : value === "renewed"
       ? "Renewed"
       : "Lost";
+}
+
+/** The book without a renewal's expiring policies, which can't replace themselves. */
+export const withoutExpiring = (book: Book, { data }: Renewal): Book => ({
+  ...book,
+  policies: book.policies?.filter((p) => !data.policyIds.includes(p.id)),
+});
+/** How a renewal ended, as far as the issued next terms on file say. */
+export function renewalResult(book: Book, { data }: Renewal) {
+  const next = ((book.policies || []) as Policy[]).filter(
+    (p) =>
+      !p.archivedAt &&
+      p.data.status === "active" &&
+      data.policyIds.includes(p.data.previousPolicyId ?? ""),
+  );
+  const renewed = new Set(next.map((p) => p.data.previousPolicyId)).size;
+  return {
+    ...(renewed && {
+      stage: renewed === data.policyIds.length ? "renewed" : "partial",
+    }),
+    replacementPolicyIds: next.map((p) => p.id),
+  };
 }
 
 export function sourceWarning(d: Opportunity["data"], policy?: Policy) {
@@ -61,7 +143,26 @@ export function premiumChange(quote: number, current: number) {
   return direction + money(Math.abs(delta)) + percent;
 }
 
-export function renewalCases(book: Book) {
+export function renewalCases(
+  book: Book,
+  carrier?: { members: AmsMember[]; day: string },
+) {
+  // Use the same assignments and stale-clearance rules as Download exceptions.
+  // An orphaned assignment has no verified route back to a renewal.
+  const downloads = new Map(
+    (carrier && book.downloadreviews?.length
+      ? exceptionRows(book, carrier.members, carrier.day)
+      : []
+    )
+      .filter((row) => row.category === "renewal" && row.open && !row.closed)
+      .map((row) => [row.key, row]),
+  );
+  const threshold = increaseThreshold(book);
+  const files = new Map(
+    (book.documents || [])
+      .filter((f) => !f.archivedAt)
+      .map((f) => [f.id, f.version]),
+  );
   const accounts = new Map(
     (
       [
@@ -96,6 +197,10 @@ export function renewalCases(book: Book) {
     if (!account || account.archivedAt || record.archivedAt) continue;
     const closed = isRenewalClosed(d.stage);
     const dates = [d.followUpDate || d.expirationDate];
+    const offers = new Map(d.premiumReview?.offers.map((o) => [o.policyId, o]));
+    const intakePolicies = new Set(
+      d.premiumReview?.intake?.map((i) => i.policyId),
+    );
     const placements = new Map(d.marketing?.map((m) => [m.policyId, m]));
     let quotes = 0,
       premium = 0;
@@ -114,7 +219,14 @@ export function renewalCases(book: Book) {
         root(candidate.data.accountId) === account.id
           ? candidate
           : undefined;
+      let downloadIssue: ExceptionRow | undefined;
       if (deal && !deal.data.closedAt) {
+        const link = deal.data.binding?.download;
+        const issue = link && downloads.get(link.reviewId + "/0");
+        if (issue?.download?.opportunityId === deal.id) {
+          downloadIssue = issue;
+          if (issue.due) dates.push(issue.due);
+        }
         quotes += quotedMarkets(deal.data.markets).length;
         for (const item of outstandingRequirements(deal.data.preparation))
           if (item.dueDate) dates.push(item.dueDate);
@@ -128,9 +240,50 @@ export function renewalCases(book: Book) {
       const candidates = (issued.get(id) || []).filter(
         (p) => root(p.data.accountId) === account.id,
       );
+      const offer = offers.get(id);
+      const comparedPolicy =
+        !offer && candidates.length === 1 ? candidates[0] : undefined;
+      let comparison: Comparison | undefined;
+      if (offer) {
+        const staleFile =
+          !!offer.document &&
+          files.get(offer.document.id) !== offer.document.version;
+        const staleQuote =
+          !!offer.quote && offer.quote.version !== deal?.version;
+        comparison = comparePremium(
+          policy,
+          offer,
+          threshold,
+          staleFile || staleQuote,
+        );
+      } else if (!policy?.data.premiumCents) {
+        comparison = manual("The expiring premium is missing or zero.");
+      } else if (
+        intakePolicies.has(id) &&
+        d.premiumReview?.status !== "reviewed"
+      ) {
+        comparison = manual(
+          "Check the linked evidence and record the renewal terms.",
+        );
+      } else if (comparedPolicy) {
+        comparison = comparePremium(
+          policy,
+          replacementEvidence(policy, comparedPolicy),
+          threshold,
+        );
+      } else if (candidates.length > 1) {
+        comparison = manual("Confirm which replacement to compare.");
+      } else if (deal?.data.markets.some((m) => m.status === "quoted")) {
+        comparison = manual("Confirm the quoted dates and coverage.");
+      }
       return {
         id,
         policy,
+        finding: d.findings?.find((f) => f.policyId === id),
+        offer,
+        comparison,
+        comparedPolicy,
+        downloadIssue,
         deal,
         draft: policyFor(ref?.draftId),
         issued: candidates,
@@ -152,6 +305,23 @@ export function renewalCases(book: Book) {
     const won = lines.filter((l) => l.deal?.data.stage === "won").length;
     results.push({
       record,
+      download: closed
+        ? undefined
+        : lines
+            .filter((line) => line.downloadIssue)
+            .sort((a, b) =>
+              (a.downloadIssue?.due || "").localeCompare(
+                b.downloadIssue?.due || "",
+              ),
+            )[0],
+      attention: closed
+        ? undefined
+        : lines.find(
+            (l) =>
+              l.comparison?.stale ||
+              ((!l.offer || d.premiumReview?.status !== "reviewed") &&
+                (l.comparison?.flagged || l.comparison?.reason)),
+          ),
       account,
       closed,
       due: dates.sort()[0],

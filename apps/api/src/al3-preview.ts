@@ -4,7 +4,7 @@ import {
   readTransactions,
   type Al3Check,
 } from "@openams/contracts/al3-preview";
-import { AmsError, type AmsRepository } from "./repository.js";
+import { AmsError, numberLink, type AmsRepository } from "./repository.js";
 
 export { previewInput, readTransactions } from "@openams/contracts/al3-preview";
 
@@ -15,21 +15,28 @@ export async function previewAl3(
   checks: Al3Check[] = [],
 ) {
   try {
-    const comparison = createAl3Comparison(readTransactions(bytes), checks);
-    let cursor: string | undefined;
+    const rows = readTransactions(bytes);
+    const comparison = createAl3Comparison(rows, checks);
     if (comparison.needsTerms) {
-      for (let page = 0; page < 10; page++) {
-        const result = await repo.list(tenant, "policies", {
-          limit: 100,
-          includeArchived: "false",
-          cursor,
-        });
-        comparison.addTerms(result.items);
-        cursor = result.nextCursor ?? undefined;
-        if (!cursor) break;
-      }
+      const terms = await repo.linked(
+        tenant,
+        "policies",
+        rows.flatMap((row) => (row.number ? [numberLink(row.number)] : [])),
+      );
+      comparison.addTerms(terms);
+      // A renewal may carry a new number, so read the terms that follow these too.
+      if (terms.length && checks.some((check) => check.kind === "renewal"))
+        comparison.addTerms(
+          (
+            await repo.linked(
+              tenant,
+              "policies",
+              terms.map((term) => `previous:${term.id}` as const),
+            )
+          ).filter((next) => !terms.some((term) => term.id === next.id)),
+        );
     }
-    return comparison.preview(undefined, Boolean(cursor));
+    return comparison.preview();
   } catch (error) {
     if (error instanceof Al3Error)
       throw new AmsError(error.status, error.code, error.message);

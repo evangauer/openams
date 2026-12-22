@@ -2,22 +2,38 @@
 import { useRef, useState } from "react";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import type { AmsCommandResult, AmsRecord } from "@openams/contracts";
+import {
+  certificateSources,
+  type AmsCommandResult,
+  type AmsRecord,
+} from "@openams/contracts";
+import { Unlisted } from "./application-editor";
+import { ApplicationFields } from "./application-fields";
+import { accountItems } from "./contents-model";
+import { SourcePicker } from "./form-source-picker";
 import {
   AgencyRequestError,
+  findAccount,
   request,
   today,
   dateLabel,
   type Book,
   type AgencySession,
 } from "./model";
-import { certificateDefaults } from "./certificate-model";
+import {
+  certificateEmail,
+  certificateFields,
+  templateMapping,
+} from "./certificate-model";
 import { useAccountCommand } from "./account-command";
+import { WriteEmail } from "./write-email";
 
 type Certificate = AmsRecord<"certificates">;
 type Template = AmsRecord<"certificatetemplates">;
@@ -48,25 +64,24 @@ export function CertificatePreparation({
   const policies = (book.policies || []).filter((r) =>
     record.data.policyIds.includes(r.id),
   ) as AmsRecord<"policies">[];
-  const defaults: Record<string, string | boolean> = {
-    ...(account
-      ? certificateDefaults(record, account, policies, agency, timeZone)
-      : {}),
-    insured: account?.data.legalName || account?.data.name || "",
-    agency,
-    holder: record.data.holderName,
-    holder_email: record.data.holderEmail,
-    description: record.data.description,
-    date: today(timeZone),
-    policies: policies
-      .map(
-        (p) =>
-          `${p.data.number} | ${p.data.carrier} | ${p.data.effectiveDate} to ${p.data.expirationDate}`,
-      )
-      .join("\n"),
-  };
+  /** What the records say for a template's fields. */
+  const filled = (chosen: Template | undefined) =>
+    chosen && account
+      ? certificateFields({
+          template: chosen.data,
+          certificate: record.data,
+          account: account.data,
+          workspace: (
+            book.workspace as AmsRecord<"workspace">[] | undefined
+          )?.[0]?.data,
+          agency,
+          policies: policies.map((policy) => policy.data),
+          items: accountItems(book, record.data.accountId),
+          date: today(timeZone),
+        })
+      : undefined;
   const [values, setValues] = useState<Record<string, string | boolean>>(
-    record.data.preparation?.fields || defaults,
+    () => record.data.preparation?.fields || filled(template)?.fields || {},
   );
   const [draft, setDraft] = useState<Certificate | null>(
     record.data.preparation && record.data.documentId ? record : null,
@@ -173,15 +188,16 @@ export function CertificatePreparation({
         )}
         <div className="agency-editor-scroll">
           <p className="agency-form-note">
-            Check the complete PDF against the issued policy documents. Coverage
-            limits, additional-insured wording, cancellation promises and
-            signatures require your review; they are not inferred.
+            Check the complete PDF against the issued policy documents. Limits
+            and vehicles come from the policy records. Checkboxes,
+            additional-insured wording, cancellation promises and signatures are
+            never filled in for you.
           </p>
           <ul>
             {policies.map((p) => (
               <li key={p.id}>
-                {p.data.number} · {p.data.line} · {p.data.effectiveDate}–
-                {p.data.expirationDate}
+                {p.data.number} · {p.data.line} · {dateLabel(p.data.effectiveDate)}{" "}
+                to {dateLabel(p.data.expirationDate)}
               </li>
             ))}
           </ul>
@@ -220,8 +236,9 @@ export function CertificatePreparation({
                 <select
                   value={templateId}
                   onChange={(e) => {
+                    const chosen = usable.find((t) => t.id === e.target.value);
                     setTemplateId(e.target.value);
-                    setValues(defaults);
+                    setValues(filled(chosen)?.fields || {});
                   }}
                 >
                   <option value="">Choose a template</option>
@@ -243,8 +260,11 @@ export function CertificatePreparation({
                 <p className="agency-form-note">
                   Authorization reference: {template.data.authorization}. Empty
                   fields are cleared when preparing the PDF. Review every field.
+                  {!template.data.mapping &&
+                    " To fill limits, vehicles and more from the policy, a manager can map this form once under Certificates → Templates."}
                 </p>
               )}
+              <Unlisted rows={filled(template)?.unlisted || []} />
               <div className="agency-form-grid">
                 {template?.data.fields.map((f) => (
                   <label className="agency-field" key={f.pdfKey}>
@@ -340,6 +360,7 @@ export function CertificateTemplates({
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
   const [revokeReason, setRevokeReason] = useState("");
+  const [mapping, setMapping] = useState<Template>();
   const pending = useRef<{ query: string; file: File } | null>(null);
   const inFlight = useRef(false);
   const mutation = useAccountCommand(saved);
@@ -505,6 +526,15 @@ export function CertificateTemplates({
                 {canManage && (
                   <button
                     className="agency-button"
+                    disabled={mutation.busy || mutation.uncertain}
+                    onClick={() => setMapping(t)}
+                  >
+                    {t.data.mapping ? "Change what fills it" : "Map fields"}
+                  </button>
+                )}
+                {canManage && (
+                  <button
+                    className="agency-button"
                     disabled={
                       !revokeReason.trim() ||
                       mutation.busy ||
@@ -539,9 +569,160 @@ export function CertificateTemplates({
           Retry revocation
         </button>
       )}
+      {mapping && (
+        <TemplateMapping
+          template={mapping}
+          saved={saved}
+          close={() => setMapping(undefined)}
+        />
+      )}
     </section>
   );
 }
+
+/** Says once what fills each field of a form, for every certificate after it. */
+function TemplateMapping({
+  template,
+  saved,
+  close,
+}: {
+  template: Template;
+  saved: (records: AmsRecord[]) => void;
+  close: () => void;
+}) {
+  const { fields, name, edition } = template.data;
+  const [mapping, setMapping] = useState(() => templateMapping(template.data));
+  const [dirty, setDirty] = useState(false);
+  const mutation = useAccountCommand(saved);
+  const locked = mutation.busy || mutation.uncertain;
+  function leave() {
+    if (
+      !locked &&
+      (!dirty || window.confirm("Discard the changes to this mapping?"))
+    )
+      close();
+  }
+  async function save() {
+    const done = mutation.uncertain
+      ? await mutation.retry()
+      : await mutation.run(() => ({
+          id: crypto.randomUUID(),
+          kind: "certificatetemplates",
+          action: "template.map",
+          recordId: template.id,
+          expectedVersion: template.version,
+          data: { mapping },
+          reason: "Reviewed what fills each field.",
+        }));
+    if (done) close();
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) leave();
+      }}
+    >
+      <DialogContent
+        className="agency-dialog op-editor sp-dialog"
+        showClose={!locked}
+        onPointerDownOutside={(e) => e.preventDefault()}
+      >
+        <DialogHeader>
+          <DialogTitle>Map certificate fields</DialogTitle>
+          <DialogDescription>
+            {name} · {edition}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <DialogBody>
+            <div className="af-bar">
+              <a
+                className="sp-original"
+                href={`/api/agency/certificate-templates/${template.id}/content`}
+              >
+                Download original
+              </a>
+              <small>
+                {fields.length} fields ·{" "}
+                {mapping.filter((source) => source !== "manual").length} mapped
+              </small>
+            </div>
+            <p className="op-hint">
+              Check each field against the printed form. A person still reviews
+              every certificate. Checkboxes and signatures stay manual.
+            </p>
+            <fieldset disabled={locked}>
+              <ApplicationFields
+                fields={fields.map(({ pdfKey }) => ({ key: pdfKey }))}
+                labels={(i) => fields[i].label}
+              >
+                {(i) => (
+                  <>
+                    <strong>{fields[i].label}</strong>
+                    {fields[i].type === "checkbox" ? (
+                      <p className="op-hint">Checkbox · marked by a person</p>
+                    ) : (
+                      <SourcePicker
+                        field={fields[i].label}
+                        sources={certificateSources}
+                        fixed={{ manual: "Manual entry" }}
+                        value={mapping[i]}
+                        change={(source) => {
+                          setDirty(true);
+                          setMapping(mapping.with(i, source));
+                        }}
+                      />
+                    )}
+                  </>
+                )}
+              </ApplicationFields>
+            </fieldset>
+          </DialogBody>
+          {mutation.error && (
+            <p role="alert" className="op-error">
+              {mutation.error}
+            </p>
+          )}
+          <DialogFooter>
+            <button
+              type="button"
+              className="agency-button"
+              disabled={locked}
+              onClick={leave}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="agency-button primary"
+              disabled={mutation.busy}
+            >
+              {mutation.busy
+                ? "Saving…"
+                : mutation.uncertain
+                  ? "Retry same save"
+                  : "Save mapping"}
+            </button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** A moment as a date and time field shows it on this device. */
+const localTime = (iso: string) => {
+  const at = new Date(iso);
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 19);
+};
 
 export function CertificateServicing({
   record,
@@ -559,6 +740,7 @@ export function CertificateServicing({
   open: (record: AmsRecord) => void;
 }) {
   const canWrite = session.writableKinds.includes("certificates");
+  const account = findAccount(book, record.data.accountId);
   const [recipient, setRecipient] = useState(
     record.data.holderEmail || record.data.holderName,
   );
@@ -577,7 +759,7 @@ export function CertificateServicing({
         kind: "certificates",
         recordId: record.id,
         expectedVersion: record.version,
-        reason: "Staff recorded external delivery",
+        reason: "Staff recorded delivery",
         data: {
           recipient,
           method,
@@ -660,17 +842,44 @@ export function CertificateServicing({
         <>
           <h3>Delivery</h3>
           <p>
-            Download the issued PDF and send it using your agency’s approved
-            channel. An email draft does not send a message or confirm delivery.
+            Send the issued PDF, then record its delivery below. An email your
+            mailbox accepted can still bounce.
           </p>
-          {record.data.holderEmail && (
-            <a
-              className="agency-button"
-              href={`/api/agency/certificates/${record.id}/email-draft`}
-            >
-              Download email draft with PDF
-            </a>
-          )}
+          <div className="email-actions">
+            {canWrite && record.data.documentId && (
+              <WriteEmail
+                className="agency-button primary"
+                label="Email certificate"
+                accountId={record.data.accountId}
+                book={book}
+                session={session}
+                filed={saved}
+                start={() => ({
+                  to: record.data.holderEmail,
+                  documentId: record.data.documentId!,
+                  ...certificateEmail(
+                    record,
+                    account?.data.legalName || account?.data.name || "",
+                  ),
+                })}
+                sent={(email) => {
+                  setRecipient(email.to.slice(0, 200));
+                  setMethod("email");
+                  setEvidence(email.reference);
+                  setDeliveredAt(localTime(email.at));
+                  setConfirmed(false);
+                }}
+              />
+            )}
+            {record.data.holderEmail && (
+              <a
+                className="agency-button"
+                href={`/api/agency/certificates/${record.id}/email-draft`}
+              >
+                Download email draft with PDF
+              </a>
+            )}
+          </div>
           {canWrite && (
             <form onSubmit={delivery}>
               <fieldset
@@ -736,7 +945,7 @@ export function CertificateServicing({
                     required
                     onChange={(e) => setConfirmed(e.target.checked)}
                   />
-                  I confirm delivery occurred outside OpenAMS and have recorded
+                  I confirm this certificate was delivered and have recorded
                   the supporting reference.
                 </label>
               </fieldset>
@@ -746,7 +955,7 @@ export function CertificateServicing({
               >
                 {mutation.uncertain
                   ? "Retry same delivery record"
-                  : "Record external delivery"}
+                  : "Record delivery"}
               </button>
             </form>
           )}
@@ -771,7 +980,7 @@ export function CertificateServicing({
                   Recorded by{" "}
                   {session.members.find((m) => m.id === d.recordedBy)?.name ||
                     d.recordedBy}
-                  ; staff-attested external delivery.
+                  ; staff-attested delivery.
                 </small>
               </li>
             ))}

@@ -101,8 +101,8 @@ the first time a day's allowance runs out.
   up to 25 changes per instance before reaching the exact limit. The check runs after
   external access control, so a refused change does not use up the quota. Background
   polling sent as `POST` (team chat presence and read markers, import validation) is not
-  counted; the request limit bounds it. One request counts once, so an import that adds
-  many records is one change.
+  counted; the request limit bounds it. One request counts once, so an import counts
+  as one change for each 250 rows.
 - **Storage** is a durable counter of document bytes per agency. Bytes are reserved in a
   transaction before a new object is written, and released if the write does not create
   one (an identical retry, or a failed write). Documents are archived rather than

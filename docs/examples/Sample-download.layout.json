@@ -1,0 +1,68 @@
+{
+  "name": "Fictional sample layout (invented positions)",
+  "fields": {
+    "kind": {
+      "group": "2TRG",
+      "start": 31,
+      "length": 3,
+      "map": {
+        "REN": "renewal",
+        "END": "endorsement",
+        "CAN": "cancellation"
+      }
+    },
+    "effectiveDate": {
+      "group": "2TRG",
+      "start": 35,
+      "length": 8,
+      "format": "yyyymmdd"
+    },
+    "reference": {
+      "group": "2TRG",
+      "start": 44,
+      "length": 20
+    },
+    "line": {
+      "group": "2TRG",
+      "start": 65,
+      "length": 5,
+      "map": {
+        "CGL": "General liability",
+        "BAUTO": "Business auto",
+        "CPROP": "Commercial property"
+      }
+    },
+    "delta": {
+      "group": "2TRG",
+      "start": 71,
+      "length": 12,
+      "format": "cents",
+      "sign": "trailing"
+    },
+    "carrier": {
+      "group": "1MHG",
+      "start": 31,
+      "length": 5,
+      "map": {
+        "EVGFX": "Evergreen Fixture"
+      }
+    },
+    "expirationDate": {
+      "group": "5BPI",
+      "start": 56,
+      "length": 8,
+      "format": "yyyymmdd"
+    },
+    "premium": {
+      "group": "5BPI",
+      "start": 64,
+      "length": 11,
+      "format": "cents"
+    },
+    "priorNumber": {
+      "group": "5BPI",
+      "start": 75,
+      "length": 25
+    }
+  }
+}

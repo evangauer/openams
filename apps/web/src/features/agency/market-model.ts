@@ -79,6 +79,13 @@ export function dueForProducer(rows: MarketRow[], producerId: string) {
   );
 }
 
+/** Opens an email that carries a prepared packet. The packet says the rest. */
+export const submissionDraft = (account: string, line: string) => `Hello,
+
+Please see the attached ${line} submission for ${account}. Please confirm you received it, and let us know if you need anything else to quote.
+
+Thank you.`;
+
 // Use only the selected submission's identifying details. Internal notes,
 // terms, other destinations and premiums have no place in a follow-up.
 export function followUpDraft(account: string, line: string, market: Market) {

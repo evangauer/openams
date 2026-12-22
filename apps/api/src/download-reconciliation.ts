@@ -4,6 +4,7 @@ import {
   downloadCurrent,
   outstandingRequirements,
   relatedTerm,
+  samePolicyNumber,
   type AmsBinding,
   type AmsData,
   type AmsDownloadReviewInput,
@@ -97,7 +98,7 @@ export async function reviewDownload(
     return { id, previous, review, binding, assignment: undefined };
   }
   if (
-    p.data.number !== number ||
+    !samePolicyNumber(p.data.number, number) ||
     !["draft", "active"].includes(p.data.status) ||
     !relatedTerm(b, p.data) ||
     b.applicant !== applicant

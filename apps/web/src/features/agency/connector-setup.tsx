@@ -6,11 +6,13 @@ import { Check, Copy, Download, RefreshCw } from "lucide-react";
 export type FolderGrant = {
   expiresAt: string;
   issuedBy: string;
+  /** Why uploads with this key are refused right now, if they are. */
+  paused?: "issuer" | "expired" | null;
   pairing: string;
   testReceipt: { receivedAt: string; checksum: string } | null;
 };
 
-function Command({ text }: { text: string }) {
+export function Command({ text }: { text: string }) {
   const [label, setLabel] = useState("Copy command");
   return (
     <div className="connector-command">
@@ -104,6 +106,17 @@ export function ConnectorSetup({
                 Key issued by {who(grant.issuedBy)} ·{" "}
                 {expired ? "Expired" : "Expires"} {date(grant.expiresAt)}
               </p>
+              {grant.paused === "issuer" && (
+                <p role="alert">
+                  <strong>
+                    Paused · {who(grant.issuedBy)} is no longer an active
+                    manager.
+                  </strong>{" "}
+                  Uploads from the paired folder are refused. Revoke this key,
+                  pair again with a new one, then rerun the connector so it
+                  sends the files still waiting in the folder.
+                </p>
+              )}
               {confirm ? (
                 <>
                   <p>

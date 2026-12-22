@@ -15,7 +15,7 @@ import {
 } from "@openams/contracts";
 import { processCertificatePdf } from "./certificate-renderer.js";
 import { applicationBytes } from "./application-preparation.js";
-import { fileHash } from "./files.js";
+import { fileHash, requestFile } from "./files.js";
 import { AmsError, digest } from "./repository.js";
 import { parseAms, type AmsService } from "./service.js";
 import type { AmsRouterDependencies } from "./routes.js";
@@ -49,13 +49,7 @@ export function mountApplicationTemplates(
           .strict(),
         req.query,
       );
-      const pdf: unknown = req.body;
-      if (!Buffer.isBuffer(pdf))
-        throw new AmsError(
-          415,
-          "binary_required",
-          "Upload a blank fillable PDF.",
-        );
+      const pdf = requestFile(req, "Upload a blank fillable PDF.");
       const sha256 = fileHash(pdf);
       const requestFingerprint = digest({ commandId, number, edition, sha256 });
       const tenant = actor.tenantId;

@@ -1976,3 +1976,11 @@
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* Beneath a HEIC photo's name, on a line of its own. */
+.cp-text-button.cp-jpeg {
+  display: block;
+  margin: 0;
+  padding: 6px 0;
+  font-size: 13px;
+}

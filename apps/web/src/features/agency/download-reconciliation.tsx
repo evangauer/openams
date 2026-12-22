@@ -101,7 +101,7 @@ function Queue({ props, rows }: { props: Props; rows: Placement[] }) {
             className="agency-button"
             onClick={() => navigate("documents/changes")}
           >
-            Endorsements &amp; cancellations
+            Policy changes
           </button>
           <button
             className="agency-button primary"
@@ -574,7 +574,8 @@ function DownloadFile({
           <p>
             Only policy numbers and transaction positions are read from AL3. Use
             the original to verify a renewal or new-business issuance. Handle
-            endorsements and cancellations separately.
+            endorsements, cancellations and renewals without a proposal under
+            Policy changes.
           </p>
         )}
         {choices.length > 1 && !option && !prior && (

@@ -153,7 +153,7 @@ export function DeliveryPage({ data }: { data: PortalSnapshot }) {
         <p role="status">Loading delivery activity…</p>
       ) : (
         <div className="cp-table-wrap">
-          <table className="cp-table">
+          <table className="cp-table" data-narrow="stack">
             <thead>
               <tr>
                 <th>Notification</th>
@@ -173,9 +173,9 @@ export function DeliveryPage({ data }: { data: PortalSnapshot }) {
                         ? "Staff update"
                         : "Client update"}
                   </td>
-                  <td>{row.accountName}</td>
-                  <td>{date(row.createdAt)}</td>
-                  <td>{labels[row.state] || "Unavailable"}</td>
+                  <td data-label="Account">{row.accountName}</td>
+                  <td data-label="Created">{date(row.createdAt)}</td>
+                  <td data-label="Status">{labels[row.state] || "Unavailable"}</td>
                   <td>
                     {canReview && (
                       <>

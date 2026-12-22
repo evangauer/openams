@@ -1,6 +1,7 @@
-// Guided CSV migration (import-mapping.ts, import-mapping-view.tsx, import-dialog.tsx):
-// legacy headers are matched locally, ignored columns need a person's choice, mapped rows
-// parse exactly like the template, and the dry run must reconcile before import.
+// Guided CSV migration (import-mapping.ts, import-rows.ts, import-mapping-view.tsx,
+// import-dialog.tsx): legacy headers are matched locally, ignored columns need a person's
+// choice, mapped rows read exactly like the template, a bad row never hides the others and
+// the dry run must reconcile before import. scripts/first-load.test.mjs sends a whole book.
 // Fictional data only.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -14,21 +15,32 @@ import {
   parseImportCsv,
   readCsvRows,
   formatCsvRow,
+  type ImportKind,
 } from "../src/features/agency/import-csv";
 import {
   IGNORE_COLUMN,
+  PROBLEM_COLUMN,
   checkImportMapping,
   describeMapping,
   describeMappingIssues,
-  importRowsFromTable,
   isTemplateHeaders,
-  mappedTemplateCsv,
   readImportTable,
   reconcileImportPlan,
   requiredImportHeaders,
   suggestImportField,
   suggestImportMapping,
+  type ImportMapping,
+  type ImportTable,
 } from "../src/features/agency/import-mapping";
+import {
+  describeDate,
+  describeRate,
+  importParts,
+  problemCsv,
+  readImportRows,
+  slashedDates,
+  smallRates,
+} from "../src/features/agency/import-rows";
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -37,9 +49,13 @@ registerHooks({
       : next(specifier, context);
   },
 });
-const { ImportColumnMapping, ImportReconciliationSummary } = await import(
-  "../src/features/agency/import-mapping-view"
-);
+const { ImportColumnMapping, ImportProblems, ImportReading, ImportReconciliationSummary } =
+  await import("../src/features/agency/import-mapping-view");
+const valuesOf = (kind: ImportKind, table: ImportTable, mapping: ImportMapping) =>
+  readImportRows(kind, table, mapping, "month_first").map((row) => {
+    assert.equal(row.problem, undefined);
+    return row.values;
+  });
 
 // The required fields match what parseImportCsv enforces for every kind.
 for (const kind of importKinds) {
@@ -62,12 +78,20 @@ for (const kind of importKinds) {
   assert.equal(isTemplateHeaders(kind, headers.map((h) => h.toUpperCase())), true);
   const table = readImportTable(importTemplates[kind]);
   assert.deepEqual(
-    importRowsFromTable(kind, importTemplates[kind], table, []),
+    valuesOf(kind, table, []),
     parseImportCsv(importTemplates[kind], kind),
   );
-  // Mapping a template file onto itself produces the same rows.
+  // The same file with a column to leave behind is mapped, and produces the same rows.
+  const wider = readImportTable(
+    `${formatCsvRow([...headers, "Legacy flag"])}\n${formatCsvRow([...sample, "yes"])}\n`,
+  );
+  assert.equal(isTemplateHeaders(kind, wider.headers), false);
   assert.deepEqual(
-    parseImportCsv(mappedTemplateCsv(table, suggestImportMapping(kind, table.headers)), kind),
+    valuesOf(
+      kind,
+      wider,
+      suggestImportMapping(kind, wider.headers).map((choice) => choice ?? IGNORE_COLUMN),
+    ),
     parseImportCsv(importTemplates[kind], kind),
   );
 }
@@ -110,7 +134,10 @@ assert.equal(check.ready, false);
 assert.deepEqual(check.undecided, ["Producer Code", "Column 10"]);
 assert.deepEqual(check.missing, []);
 assert.match(describeMappingIssues(check).join(" "), /"Ignore" for Producer Code, Column 10/);
-assert.throws(() => importRowsFromTable("policies", legacy, table, suggested), /Choose a field or "Ignore"/);
+assert.throws(
+  () => readImportRows("policies", table, suggested, "month_first"),
+  /Choose a field or "Ignore"/,
+);
 
 // Missing and duplicate fields block validation with plain messages.
 const broken = [...suggested];
@@ -140,9 +167,13 @@ check = checkImportMapping("policies", table, mapping);
 assert.equal(check.ready, true);
 assert.equal(check.mapped, 8);
 assert.equal(check.ignored, 2);
-const rows = importRowsFromTable("policies", legacy, table, mapping);
-assert.equal(rows.length, 3);
-assert.deepEqual(rows[0], {
+const rows = readImportRows("policies", table, mapping, "month_first");
+assert.deepEqual(rows.map((row) => [row.line, row.identity, row.problem]), [
+  [2, "EX-GL-100", undefined],
+  [3, "EX-AU-101", undefined],
+  [4, "EX-WC-102", undefined],
+]);
+assert.deepEqual(rows[0].values, {
   accountExternalId: "ex-100",
   number: "EX-GL-100",
   line: "General liability",
@@ -155,22 +186,176 @@ assert.deepEqual(rows[0], {
   feeCents: 0,
   commissionBps: 1500,
 });
-assert.equal(rows[1].commissionBps, 1250);
+assert.equal(rows[1].values?.commissionBps, 1250);
 assert.ok(!JSON.stringify(rows).includes("P7"), "ignored columns never leave the browser");
 assert.deepEqual(describeMapping(table, mapping).slice(-2), [
   { column: "Producer Code", field: "ignored" },
   { column: "Column 10", field: "ignored" },
 ]);
-// Values from mapped columns are still validated centrally.
-const dollars = legacy.replace("12500.50", '"$12,500"');
-assert.throws(
-  () => importRowsFromTable("policies", dollars, readImportTable(dollars), mapping),
-  /premium must be a plain number/,
+
+// Ordinary ways of writing a value are read. Anything else is that row's problem alone.
+const written = (cells: Record<string, string>) => {
+  const values = { external_id: "ex-1", name: "Example", ...cells };
+  const file = readImportTable(
+    `${formatCsvRow(Object.keys(values))}\n${formatCsvRow(Object.values(values))}\n`,
+  );
+  return readImportRows("accounts", file, [], "month_first")[0];
+};
+assert.equal(written({ status: "Active" }).values?.status, "active");
+const term = (cells: Record<string, string>, order: "month_first" | "day_first" = "month_first") => {
+  const values = {
+    account_external_id: "ex-1",
+    policy_number: "EX-1",
+    line: "Business auto",
+    carrier: "Example Mutual",
+    effective_date: "2026-03-04",
+    expiration_date: "2027-03-04",
+    premium: "100",
+    ...cells,
+  };
+  const file = readImportTable(
+    `${formatCsvRow(Object.keys(values))}\n${formatCsvRow(Object.values(values))}\n`,
+  );
+  return readImportRows("policies", file, [], order)[0];
+};
+for (const [cell, cents] of [
+  ["$12,500", 1250000],
+  ["$ 1,250.5", 125050],
+  ["1250.5000", 125050],
+  ["0", 0],
+  ["100", 10000],
+] as const)
+  assert.equal(term({ premium: cell }).values?.premiumCents, cents, cell);
+for (const cell of ["12,50", "1,2340", "$", "12.345", "1 250", "€10"]) {
+  const read = term({ premium: cell });
+  assert.equal(read.values, null, cell);
+  assert.equal(read.premiumCents, undefined, cell);
+  assert.match(read.problem ?? "", /^Premium must be a plain number/, cell);
+}
+assert.equal(term({ commission_rate: "12.5%" }).values?.commissionBps, 1250);
+for (const [cell, billing] of [
+  ["Direct Bill", "direct"],
+  ["agency-billed", "agency"],
+  ["AGENCY", "agency"],
+  ["Mortgagee", "Mortgagee"],
+])
+  assert.equal(term({ billing: cell }).values?.billing, billing);
+for (const [cell, order, date] of [
+  ["3/4/2026", "month_first", "2026-03-04"],
+  ["3/4/2026", "day_first", "2026-04-03"],
+  ["03-04-2026 12:00:00 AM", "month_first", "2026-03-04"],
+  ["2026-03-04T00:00:00", "month_first", "2026-03-04"],
+  ["2026-03-04 00:00:00.000", "day_first", "2026-03-04"],
+] as const)
+  assert.equal(term({ effective_date: cell }, order).values?.effectiveDate, date, cell);
+for (const cell of ["2/30/2026", "14/3/2026", "3/4/26", "2026-3-4", "3/4/2026 9:30", "soon"]) {
+  const read = term({ effective_date: cell });
+  assert.deepEqual(
+    [read.values, read.problem, read.premiumCents],
+    [null, "Effective date is not a real date.", 10000],
+    cell,
+  );
+}
+// Everything wrong with a row is said at once.
+assert.equal(
+  term({ policy_number: "", line: "", expiration_date: "never", premium: "" }).problem,
+  "Policy number and Line of business are blank. Expiration date is not a real date. Premium is required. Enter 0 only for a zero-premium term.",
 );
 
-// Local reading rejects malformed files before any mapping.
-assert.throws(() => readImportTable("a,b\n1,2,3\n"), /Row 2 has 3 fields; expected 2/);
+// Only a number above 12 shows which way round a file writes its dates.
+const dated = (...cells: string[]) =>
+  slashedDates(
+    "policies",
+    { headers: ["Eff Date"], rows: cells.map((cell) => [cell]) },
+    ["effective_date"],
+  );
+assert.equal(dated("2026-03-04", ""), null);
+assert.deepEqual(dated("", "3/4/2026"), { order: "month_first", example: "3/4/2026" });
+assert.deepEqual(dated("3/4/2026", "25/4/2026"), { order: "day_first", example: "3/4/2026" });
+assert.deepEqual(dated("3/4/2026", "25/4/2026", "4/25/2026")?.order, "month_first");
+assert.equal(describeDate("3/4/2026", "month_first"), "3/4/2026 is read as March 4, 2026.");
+assert.equal(describeDate("3/4/2026", "day_first"), "3/4/2026 is read as April 3, 2026.");
+assert.equal(describeDate("25/4/2026", "month_first"), "25/4/2026 is not a real date read this way.");
+
+// Rates that are all below 1 are probably fractions. One ordinary rate settles it.
+const rated = (...cells: string[]) => {
+  const file = readImportTable(
+    `${importTemplates.policies.split("\n")[0]}\n${cells
+      .map((rate, i) => `ex-1,EX-${i},Auto,Example,2026-01-01,2027-01-01,direct,100,0,0,${rate},`)
+      .join("\n")}\n`,
+  );
+  const example = smallRates("policies", file, []);
+  return [
+    example,
+    ...readImportRows("policies", file, [], "month_first", example !== null).map(
+      (row) => row.values?.commissionBps,
+    ),
+  ];
+};
+assert.deepEqual(rated("0", "", "0.15", ".125", "0.1"), ["0.15", 0, 0, 1500, 1250, 1000]);
+assert.deepEqual(rated("0.5", "12"), [null, 50, 1200]);
+assert.deepEqual(rated("0.5%"), [null, 50]);
+assert.deepEqual(rated("0", ""), [null, 0, 0]);
+assert.equal(smallRates("accounts", readImportTable(importTemplates.accounts), []), null);
+assert.equal(describeRate(".125", true), ".125 is read as 12.5%.");
+assert.equal(describeRate(".125", false), ".125 is read as 0.125%.");
+assert.equal(describeRate("0.07", true), "0.07 is read as 7%.");
+
+// One bad row keeps its place and the rest are read.
+const mixed = readImportTable(
+  "Client ID,Account Name,Legacy flag\n1,Example,yes\n2,Example two\n,,only\n1,Same id,no\n3,Example three,\n",
+);
+const flagged: ImportMapping = ["external_id", "name", IGNORE_COLUMN];
+const mixedRows = readImportRows("accounts", mixed, flagged, "month_first");
+assert.deepEqual(
+  mixedRows.map(({ line, problem, repeats }) => [line, problem, repeats]),
+  [
+    [2, undefined, undefined],
+    [3, "This row has 2 columns and the header has 3.", undefined],
+    [4, "The matched columns are blank in this row.", undefined],
+    [5, "This is the same record as row 2.", true],
+    [6, undefined, undefined],
+  ],
+);
+// Those rows come back with their own cells, ignored ones too, and can be sent again.
+const listed = mixedRows.flatMap(({ line, problem }) =>
+  problem ? [{ line, message: problem }] : [],
+);
+const returned = readImportTable(problemCsv(mixed, listed));
+assert.deepEqual(returned.headers, ["Client ID", "Account Name", "Legacy flag", PROBLEM_COLUMN]);
+assert.deepEqual(returned.rows[2], ["1", "Same id", "no", "This is the same record as row 2."]);
+assert.deepEqual(suggestImportMapping("accounts", returned.headers), [
+  "external_id",
+  "name",
+  null,
+  IGNORE_COLUMN,
+]);
+assert.deepEqual(
+  readImportTable(problemCsv(returned, [{ line: 4, message: "Another reason" }])),
+  { headers: returned.headers, rows: [["1", "Same id", "no", "Another reason"]] },
+);
+
+// A request holds up to 250 rows and stays under the size the server accepts.
+const long = (line: number, size: number) => ({
+  line,
+  identity: String(line),
+  values: { name: "x".repeat(size) },
+});
+assert.deepEqual(
+  importParts(Array.from({ length: 600 }, (_, i) => long(i + 2, 10))).map((part) => part.length),
+  [250, 250, 100],
+);
+assert.deepEqual(
+  importParts([long(2, 200_000), long(3, 100_000), long(4, 100_000)]).map((part) => part.length),
+  [1, 2],
+);
+const tooLong = readImportTable(`external_id,name\n1,${"x".repeat(280_000)}\n2,Example\n`);
+assert.deepEqual(
+  readImportRows("accounts", tooLong, [], "month_first").map((row) => row.problem),
+  ["This row is too long to import.", undefined],
+);
 assert.throws(() => readImportTable("a,b\n"), /no data rows/);
+assert.throws(() => readImportTable("a\n" + "1\n".repeat(50_001)), /at most 50,000 rows/);
 
 // Reconciliation: every source row once, and policy premium by status.
 const plan = (statuses: string[], premiumCents: number, lines = statuses.map((_, i) => i + 2)) => ({
@@ -189,6 +374,7 @@ assert.deepEqual(r.premium, {
   errors: 420000,
   unaccounted: 0,
   reported: 1250050,
+  unread: 0,
   balanced: true,
 });
 // The server's ready premium disagrees with the rows it called ready.
@@ -203,14 +389,20 @@ assert.equal(r.balanced, false);
 assert.equal(r.premium?.unaccounted, 420000);
 r = reconcileImportPlan("policies", rows, plan(["ready", "ready", "ready"], 3300050, [2, 3, 3]));
 assert.equal(r.rowsBalanced, false);
+// A row whose premium can't be read is counted, not guessed.
+r = reconcileImportPlan(
+  "policies",
+  [...rows, { line: 5 }],
+  plan(["ready", "ready", "ready", "error"], 2470050),
+);
+assert.equal(r.premium?.unread, 1);
+assert.equal(r.balanced, true);
 // Other kinds reconcile row counts only.
-r = reconcileImportPlan("contacts", [{}, {}], plan(["existing", "ready"], 0));
+r = reconcileImportPlan("contacts", [{ line: 2 }, { line: 3 }], plan(["existing", "ready"], 0));
 assert.equal(r.premium, null);
 assert.equal(r.balanced, true);
 
-const dropped = readImportTable("Client ID,Account Name,Legacy flag\n1,Example,yes\n,,only");
-assert.throws(() => mappedTemplateCsv(dropped, ["external_id", "name", IGNORE_COLUMN]), /Row 3 has no data/);
-assert.equal(reconcileImportPlan("accounts", [{}], {
+assert.equal(reconcileImportPlan("accounts", [{ line: 2 }], {
   ...plan(["existing"], 0), ready: 1, existing: 0,
 }).balanced, false);
 
@@ -271,8 +463,49 @@ assert.match(mismatch, /accounts for 2 of 3 source rows \(1 unmatched\)/);
 assert.match(mismatch, /Not reported by the dry run/);
 assert.match(mismatch, /Import is held until the dry run balances/);
 
-// The dialog: nothing is sent while reading or mapping, import waits for a balanced dry
-// run, and late answers for an earlier state are dropped.
+// Dates that could be read either way are shown in words.
+const dates = renderToStaticMarkup(
+  createElement(ImportReading, {
+    label: "Dates in this file",
+    value: "day_first",
+    options: { month_first: "Month/day/year", day_first: "Day/month/year" },
+    note: describeDate("3/4/2026", "day_first"),
+    onChange: () => {},
+  }),
+);
+assert.match(dates, /<option value="day_first" selected="">Day\/month\/year/);
+assert.match(dates, /3\/4\/2026 is read as April 3, 2026\./);
+
+// Problems are listed once per reason, the most common first.
+const problemList = (leaveOut: boolean | null) =>
+  renderToStaticMarkup(
+    createElement(ImportProblems, {
+      problems: [
+        { line: 9, message: "Policy number is blank." },
+        ...Array.from({ length: 8 }, (_, i) => ({
+          line: 1200 + i,
+          message: `This is the same record as row ${100 + i}.`,
+        })),
+      ],
+      download: () => {},
+      leaveOut,
+      others: 4991,
+      onLeaveOut: () => {},
+    }),
+  ).replace(/<!-- -->/g, "");
+const reasons = problemList(false);
+assert.match(reasons, /9 rows need attention/);
+assert.match(
+  reasons,
+  /<strong>8 rows<\/strong><span>This is the same record as an earlier row\.<small>Row 1,200, 1,201, 1,202, 1,203, 1,204, 1,205 and 2 more/,
+);
+assert.ok(reasons.indexOf("an earlier row") < reasons.indexOf("Policy number is blank"));
+assert.match(reasons, /Leave these rows out and import the other 4,991/);
+assert.doesNotMatch(reasons, /checked=""/);
+assert.doesNotMatch(problemList(null), /Leave these rows out/);
+
+// The dialog: nothing is sent while reading or mapping, and an import waits for a balanced
+// dry run and for a person to leave out the rows it can't use.
 const dialog = readFileSync(new URL("../src/features/agency/import-dialog.tsx", import.meta.url), "utf8");
 const body = (name: string) => {
   const start = dialog.indexOf(`function ${name}(`);
@@ -280,13 +513,15 @@ const body = (name: string) => {
   return dialog.slice(start, dialog.indexOf("\n  }\n", start));
 };
 for (const name of ["chooseFile", "chooseColumn", "ignoreUndecided", "invalidate"])
-  assert.doesNotMatch(body(name), /request|fetch\(/, `${name} sends nothing`);
-assert.equal(dialog.match(/request</g)?.length, 2);
-assert.match(body("validate"), /"import\/validate"/);
-assert.match(body("validate"), /if \(token !== revision\.current\) return;\n\s+setInput\(value\);/);
-assert.match(body("apply"), /reconciliation\?\.balanced/);
-assert.match(body("apply"), /fingerprint: plan\.fingerprint/);
-assert.match(dialog, /const canImport =\n\s+!!plan && !!reconciliation\?\.balanced && plan\.ready > 0 && !plan\.errors && !result\?\.complete/);
+  assert.doesNotMatch(body(name), /request|fetch\(|sender\(/, `${name} sends nothing`);
+assert.equal(dialog.match(/sender\(/g)?.length, 2);
+assert.match(body("validate"), /checkImport\(/);
+assert.match(body("validate"), /if \(!signal\.aborted\)\n\s+setReview\(/);
+assert.match(body("apply"), /if \(!check \|\| !canImport \|\| busy\) return;/);
+assert.match(
+  dialog,
+  /const canImport =\n\s+!!check &&\n\s+!!reconciliation\?\.balanced &&\n\s+check\.ready > 0 &&\n\s+\(!check\.errors \|\| leaveOut\)/,
+);
 for (const name of ["chooseFile", "chooseColumn", "ignoreUndecided"]) assert.match(body(name), /invalidate\(\)/);
 assert.match(body("ignoreUndecided"), /mapping\[index\] \?\? IGNORE_COLUMN/);
 

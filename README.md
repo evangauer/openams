@@ -28,7 +28,7 @@
 >
 > The [carrier file inbox](docs/carrier-files.md) accepts completed exports for manual review.
 > [Access keys](docs/access-keys.md) let an AI assistant read records and do everyday data entry.
-> Direct carrier downloads, automatic policy updates from files, agency-bill accounting, a bundled ACORD catalog, a
+> Carrier network pickup, automatic policy updates from files, a bundled ACORD catalog, a
 > versioned REST API and webhooks, and self-hosting on Docker Compose with PostgreSQL are still planned.
 > The [roadmap](ROADMAP.md) separates what exists from what is planned.
 
@@ -76,10 +76,15 @@ sample** downloads a sample CSV (a made-up book of 8 accounts, 12 policies, cont
 notes and tasks). Choose that file as the CSV file, then **Validate without importing**
 to see a dry run before anything is saved.
 
-For a CSV with different headers, review the suggested field for each column.
-Choose which columns to ignore. The browser sends only the mapped rows when you
-validate. Keep the same source name across batches. Import accounts first, then
-policy terms, then dependent records. Imported terms start as drafts.
+Choose the whole list, up to 50,000 rows. For a CSV with different headers, review
+the suggested field for each column and choose which columns to ignore. Dates like
+`3/14/2026` and amounts like `$1,250.00` are read as they are. The browser sends only
+the mapped rows when you validate. Rows that can't be imported are listed with the
+reason. You can download them to correct, and choose to import the others without
+them. Keep the same source name for every file. Import accounts first, then policy
+terms, then dependent records. Imported terms start as drafts. A manager can accept
+the ones that agree with their source rows together, right after the import or from
+the [migration comparison](docs/migration-reconciliation.md#accept-imported-terms).
 
 To check a whole mapped book on your computer, compare the files with counts and
 base premium from the source system. Try these totals from the fictional sample:
@@ -93,6 +98,11 @@ your workspace. The workspace dry run reports matching terms with different
 premiums as errors. Review those differences before importing. See the
 [CSV preparation guide](skills/migrate-book/SKILL.md) for formats and batch splitting.
 
+After import, open **Reports → Migration reconciliation** to compare saved rows,
+premiums, ownership and document metadata with mapped source files. The
+[reconciliation guide](docs/migration-reconciliation.md) also covers checking
+the agency JSON export and rehearsing local recovery.
+
 Records and uploaded files persist in `~/.openams/local` (set
 `AMS_LOCAL_DIRECTORY` to use another folder). Both servers bind to 127.0.0.1 only.
 Nothing is sent to carriers, mailboxes or payment providers.
@@ -101,18 +111,36 @@ Nothing is sent to carriers, mailboxes or payment providers.
 new business from intake through outcomes and follow-up. Track outstanding items,
 prepare a separate packet for each market and compare selected quotes in a client
 PDF. Use **Market follow-ups** to record activity, link the packet used and set
-the next review date. **Proposal to bind** tracks the client’s choice, conditions,
-request and written confirmation through review of the issued policy.
+the next review date. **Record sale** turns a won quote into the issued policy, an
+active client and a scheduled renewal in one save. **Proposal to bind** tracks the
+client’s choice, conditions, request and written confirmation first.
 [Post-bind servicing](docs/opportunities.md#service-an-issued-policy) connects
 the issued term to delivery, outstanding requirements, endorsement requests and
 renewal preparation. **My day** shows each person their due reviews.
+The [pipeline report](docs/opportunities.md#report-on-results-by-period) gives the
+hit ratio for any period, wins and losses by producer, source, line, loss reason
+and carrier, and lost business by the month it next expires.
+The [carrier and market directory](docs/carriers-and-markets.md) keeps each
+carrier, wholesaler and MGA's contacts, submission address, lines and commission
+terms in one place, and shows them wherever that market is named.
 In the fictional demo, open **Tools → Opportunities → Taproom expansion →
 Prepare submission** to try it. Nothing is sent automatically.
 
+[What a policy covers](docs/policy-contents.md) is entered once: coverages with limits
+and deductibles, vehicles, drivers, property, lienholders and form numbers. The same
+entry carries from the application to the policy and its next term, and fills the
+certificates and applications an agency has mapped.
+
+[Renewals open by themselves](docs/opportunities.md#renewals-that-open-by-themselves)
+90 days before a policy expires, or on the schedule an agency sets.
 [Renewal marketing](docs/opportunities.md#market-a-renewal) starts in **Renewals**
 or on a serviced policy. Review exposures and loss runs, compare the incumbent
 and other markets against the expiring premium, then track each line through an
 issued replacement or a documented loss. A single case can have both outcomes.
+
+[Direct delivery](docs/carrier-files.md#receive-direct-deliveries) lets an
+authorized sender push completed files into the inbox. Managers can check a
+sender's expected list for missing files and investigate conflicting retries.
 
 [Download reconciliation](docs/carrier-files.md#reconcile-an-issuance-download)
 connects a stored carrier transaction to a confirmed new-business proposal or
@@ -120,10 +148,20 @@ renewal. Managers can compare terms, place discrepancies on hold and record
 a resolution before staff record issuance. Only the policy number and position
 come from the supported AL3 layout. Staff verify terms against the original.
 
-[Endorsement and cancellation reconciliation](docs/carrier-files.md#reconcile-endorsements-and-cancellations)
-checks selected change files against recorded events. Managers can review
-premium differences, scheduled changes, reinstatements and duplicates in
-one queue. Policy changes remain separate servicing actions.
+[Policy changes from carrier files](docs/carrier-files.md#check-and-record-policy-changes)
+checks new business, renewals, endorsements, cancellations and
+reinstatements in a change file against the policies. Managers can review premium differences, scheduled
+changes and duplicates in one queue. Changes that agree with their policy
+and are not on it yet are reviewed and recorded together, each as its own
+policy save. A manager can let OpenAMS record chosen types by itself. Every rule
+is off until then, and anything in doubt waits for a person. With an agency-supplied
+[download layout](docs/carrier-files.md#read-changes-from-a-download), OpenAMS
+reads those changes from a stored download instead of staff typing them. If
+a manager turns it on, each file is read and checked as it arrives, so
+differences reach their owners without anyone starting a run. No layout is
+included. [Declarations and notices](docs/carrier-files.md#file-documents-to-their-policies)
+that arrive as PDF files are matched to their policies by number and term dates, and a
+manager files them together.
 
 [Download exceptions](docs/carrier-files.md#manage-download-exceptions)
 brings unresolved changes and issuance holds into one daily queue. OpenAMS
@@ -131,13 +169,20 @@ assigns policy checks to eligible staff. Managers see overdue work and staff
 replies, then resolve each item in its original review.
 
 [Application form preparation](docs/application-forms.md) fills compatible,
-agency-supplied PDFs using mappings approved for each edition. Producers can
-save answers, review the filled PDF and include it in a market packet. OpenAMS
-distributes no licensed ACORD forms.
+agency-supplied PDFs using mappings approved for each edition, including limits,
+vehicles, drivers, property and lienholders. Producers can save answers, review
+the filled PDF and include it in a market packet. OpenAMS distributes no
+licensed ACORD forms.
 
 Optional [Incoming mail](docs/mailboxes.md) supports read-only Gmail and Microsoft
-365 connections with a shared review and filing queue. Provider credentials and
-consent are required; the local demo leaves live connections disabled.
+365 connections with a shared review and filing queue. Managers can enable
+[automatic sync and recovery](docs/mailboxes.md#automatic-sync-and-recovery)
+for an approved folder on a configured deployment. The local demo leaves live
+connections disabled.
+
+[Email from the record](docs/outgoing-email.md) lets staff write, review and send from
+their own Gmail or Microsoft 365 mailbox, then files the sent message on the account.
+Sending is off until a deployment enables it; drafts can be downloaded either way.
 
 [Hosted forms](docs/forms.md) let clients send you their information and files from a
 link. In the demo agency, open **Tools → Forms**: a sample form is live with two

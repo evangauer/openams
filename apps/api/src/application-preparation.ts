@@ -4,6 +4,7 @@ import {
   applicationValues,
   type AmsRecord,
   type ApplicationDraft,
+  type FormContents,
 } from "@openams/contracts";
 import { AmsError, digest } from "./repository.js";
 import { processCertificatePdf } from "./certificate-renderer.js";
@@ -84,16 +85,25 @@ export function formSources(
   account: AmsRecord<"accounts">,
   workspace: AmsRecord<"workspace"> | null,
   agency: string,
+  on: FormContents,
 ) {
-  const values = applicationValues(
-    account.data,
-    workspace?.data,
-    agency,
-    deal.data,
-  );
+  const read = (contents?: FormContents) =>
+    applicationValues(
+      account.data,
+      workspace?.data,
+      agency,
+      deal.data,
+      contents,
+    );
+  const values = read(on);
+  const base = read();
   // Other forms, checklist updates and market responses are independent of
   // this edition. A changed applicant, request or override requires new review.
-  return function (source: Source) {
+  return function (source: Source, template: Template) {
+    // So do the vehicles, people and limits this edition's mapping prints.
+    const printed = { ...base };
+    for (const map of template.data.approval?.mapping ?? [])
+      printed[map.source] = values[map.source] ?? "";
     const draft = deal.data.applicationDrafts?.find(
       (d) => d.templateId === source.templateId,
     );
@@ -105,7 +115,7 @@ export function formSources(
         id: deal.id,
         account: account.version,
         workspace: workspace?.version || null,
-        values,
+        values: printed,
         overrides,
         year: deal.data.targetYear,
         template: source.templateVersion,

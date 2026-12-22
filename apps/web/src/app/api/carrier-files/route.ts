@@ -24,7 +24,7 @@ export async function POST(request: Request) {
   const authorization = headers.get("authorization") ?? "";
   if (
     headers.has("origin") ||
-    !/^Bearer oacf_[a-f0-9]{64}$/.test(authorization)
+    !/^Bearer oac[fd]_[a-f0-9]{64}$/.test(authorization)
   )
     return new Response(null, { status: 401 });
   const length = Number(headers.get("content-length"));
@@ -51,6 +51,11 @@ export async function POST(request: Request) {
         ...clientAddressHeaders(request),
         "content-type": "application/octet-stream",
         "content-length": String(length),
+        ...Object.fromEntries(
+          ["x-openams-pairing", "x-delivery-id", "x-transaction-count"]
+            .filter((h) => headers.has(h))
+            .map((h) => [h, headers.get(h)!]),
+        ),
         "x-file-name": headers.get("x-file-name") ?? "",
         "x-file-sha256": headers.get("x-file-sha256") ?? "",
       },

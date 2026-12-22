@@ -7,6 +7,9 @@ import {
   type Market,
 } from "./opportunity-model";
 import { dateLabel, human, money } from "./model";
+import { findCarrier, type CarrierIndex } from "@openams/contracts";
+import { CarrierReach } from "./carrier-reach";
+import "./carriers.css";
 
 type Props = {
   markets: Market[];
@@ -19,6 +22,9 @@ type Props = {
   showActivity: (market: Market) => void;
   locked: boolean;
   dirty: boolean;
+  /** The carrier and market directory, by every name its entries answer to. */
+  directory: CarrierIndex;
+  directoryNames: string[];
 };
 
 export function MarketSubmissions({
@@ -32,6 +38,8 @@ export function MarketSubmissions({
   today,
   readOnly,
   update,
+  directory,
+  directoryNames,
 }: Props) {
   const quotes = quotedMarkets(markets);
   function change(id: string, patch: Partial<Market>) {
@@ -69,9 +77,14 @@ export function MarketSubmissions({
         )}
       </div>
       <p className="op-hint">
-        Record activity that happened outside OpenAMS. Saving does not send a
-        submission or bind coverage.
+        Save a market first, then open Market activity to email its packet or
+        log a reply. Saving here does not send a submission or bind coverage.
       </p>
+      <datalist id="op-market-names">
+        {directoryNames.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
       {quotes.length > 0 && (
         <div className="op-compare">
           <h4>Quote comparison</h4>
@@ -158,12 +171,22 @@ export function MarketSubmissions({
                     required
                     maxLength={500}
                     disabled={tracked}
+                    list="op-market-names"
+                    autoComplete="off"
                     value={market.carrier}
                     onChange={(e) =>
                       change(market.id, { carrier: e.target.value })
                     }
                   />
                 </label>
+                {directoryNames.length > 0 && market.carrier.trim() && (
+                  <div className="agency-span">
+                    <CarrierReach
+                      entry={findCarrier(directory, market.carrier)}
+                      name={market.carrier}
+                    />
+                  </div>
+                )}
                 <label className="agency-field">
                   <span>Market status</span>
                   <select

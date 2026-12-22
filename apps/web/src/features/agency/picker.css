@@ -204,7 +204,7 @@
   border-radius: 12px;
   background: var(--portal-tint-2, #f1f1f0);
 }
-.agency-dialog .agency-choice button {
+:is(.agency-dialog, .fin) .agency-choice button {
   flex: 1;
   min-width: 0;
   padding: 0 10px;
@@ -218,16 +218,16 @@
     background 120ms ease,
     color 120ms ease;
 }
-.agency-dialog .agency-choice button:hover {
+:is(.agency-dialog, .fin) .agency-choice button:hover {
   color: var(--portal-navy, #16181d);
 }
-.agency-dialog .agency-choice button[aria-checked="true"] {
+:is(.agency-dialog, .fin) .agency-choice button[aria-checked="true"] {
   border-color: var(--portal-line, #e6e3dc);
   background: #ffffff;
   color: var(--portal-navy, #16181d);
   box-shadow: 0 1px 3px rgba(var(--portal-ink-rgb, 22, 24, 29), 0.1);
 }
-.agency-dialog .agency-choice button:focus-visible {
+:is(.agency-dialog, .fin) .agency-choice button:focus-visible {
   outline: 2px solid var(--portal-teal, #16181d);
   outline-offset: 0;
 }
@@ -296,6 +296,16 @@
   font-size: 14.5px;
   font-weight: 700;
   text-align: left;
+}
+.agency-contents {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.agency-contents-note {
+  margin: 0;
+  color: var(--portal-muted, #5b6170);
+  font-size: 13.5px;
 }
 .agency-more-toggle svg {
   flex: none;

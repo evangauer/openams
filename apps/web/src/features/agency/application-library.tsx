@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import {
   applicationTitle,
+  applicationSourceList,
   applicationSources,
   type AmsCommandResult,
   type ApplicationMapping,
@@ -17,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useAccountCommand } from "./account-command";
+import { SourcePicker } from "./form-source-picker";
 import { request, AgencyRequestError, type AmsRecord } from "./model";
 import {
   ApplicationFields,
@@ -317,7 +319,8 @@ export function ApplicationLibrary({ templates, saved, close }: Props) {
                   </div>
                   <p className="op-hint">
                     Check each field against the printed PDF. Map facts to reuse
-                    across accounts. Leave signature and attestation fields
+                    across accounts: the applicant, limits by coverage, and each
+                    vehicle, driver, property and lienholder in turn. Leave signature and attestation fields
                     blank. Checkboxes always require manual review.
                   </p>
                   <ApplicationFields
@@ -339,36 +342,27 @@ export function ApplicationLibrary({ templates, saved, close }: Props) {
                           ) : (
                             <>
                               <div className="af-pair">
-                                <label className="agency-field">
-                                  <span>Fill from</span>
-                                  <select
-                                    aria-label={`Source for ${f.key}`}
-                                    value={m.source}
-                                    onChange={(e) =>
-                                      update(i, {
-                                        source: e.target
-                                          .value as ApplicationMapping["source"],
-                                        ...(e.target.value === "skip" && {
-                                          required: false,
-                                        }),
-                                      })
-                                    }
-                                  >
-                                    {Object.entries(applicationSources)
-                                      .filter(
-                                        ([k]) =>
-                                          (!f.checkbox ||
-                                            k === "manual" ||
-                                            k === "skip") &&
-                                          (!f.required || k !== "skip"),
-                                      )
-                                      .map(([k, v]) => (
-                                        <option key={k} value={k}>
-                                          {v}
-                                        </option>
-                                      ))}
-                                  </select>
-                                </label>
+                                <SourcePicker
+                                  field={f.key}
+                                  sources={
+                                    f.checkbox ? [] : applicationSourceList
+                                  }
+                                  fixed={{
+                                    manual: applicationSources.manual,
+                                    ...(!f.required && {
+                                      skip: applicationSources.skip,
+                                    }),
+                                  }}
+                                  value={m.source}
+                                  change={(source) =>
+                                    update(i, {
+                                      source,
+                                      ...(source === "skip" && {
+                                        required: false,
+                                      }),
+                                    })
+                                  }
+                                />
                                 <label className="agency-field">
                                   <span>Label for producers</span>
                                   <input

@@ -1,5 +1,6 @@
 import {
   canHandleCarrierWork,
+  readyToRecord,
   type AmsMember,
   type AmsRecord,
   type CarrierWork,
@@ -8,6 +9,7 @@ import {
   attention,
   changePath,
   changeRows,
+  inForce,
   summary,
   type Batch,
 } from "./carrier-change-model";
@@ -30,6 +32,7 @@ export const categories: Record<CarrierWork["category"], string> = {
   cancellation: "Cancellation",
   new_business: "New business",
   renewal: "Renewal",
+  reinstatement: "Reinstatement",
 };
 export function dueLabel(due: string, day: string) {
   if (due === day) return "Due today";
@@ -50,6 +53,13 @@ type Source = {
   held: boolean;
   due?: string;
   open: boolean;
+  /** Only waits to be recorded with the others, so it is nobody's exception. */
+  ready?: boolean;
+  download?: {
+    opportunityId: string;
+    proposal: number;
+    reported: number | null;
+  };
 };
 
 function caseRow(
@@ -122,6 +132,7 @@ export function exceptionRows(
     const work = cases.get(source.key);
     cases.delete(source.key);
     if (!work && !source.open) return;
+    if (source.ready && (!work || work.data.status === "closed")) return;
     result.push(caseRow(source, work, members, day));
   }
   for (const entry of changeRows(
@@ -147,6 +158,7 @@ export function exceptionRows(
       held: row.status === "held",
       due: entry.due || undefined,
       open,
+      ready: readyToRecord(row),
     });
   }
   for (const row of downloadIndex(book).rows) {
@@ -168,6 +180,11 @@ export function exceptionRows(
             : "Issuance review cleared.",
       reference: deal.data.title,
       path: downloadPath(deal.id),
+      download: {
+        opportunityId: review.data.opportunityId,
+        proposal: row.binding.premiumCents,
+        reported: review.data.facts.premiumCents,
+      },
       held: state === "held",
       stale: state === "stale",
       due: review.data.followUpOn || undefined,
@@ -216,8 +233,8 @@ export function exceptionRows(
       Number(b.overdue) - Number(a.overdue) ||
       Number(b.escalation) - Number(a.escalation) ||
       (a.due || "").localeCompare(b.due || "") ||
-      Number(b.category === "cancellation") -
-        Number(a.category === "cancellation") ||
+      Number(inForce({ kind: b.category })) -
+        Number(inForce({ kind: a.category })) ||
       a.key.localeCompare(b.key),
   );
 }

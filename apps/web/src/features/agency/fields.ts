@@ -1,3 +1,4 @@
+import { POLICY_DETAIL_FIELDS } from "@openams/contracts";
 import type { AmsKind } from "./model";
 export interface FieldSpec {
   key: string;
@@ -17,10 +18,8 @@ export interface FieldSpec {
     | "policies"
     | "document"
     | "documents"
-    | "exposures"
     | "check"
     | "address"
-    | "coverages"
     | "lines"
     | "facts"
     | "tags";
@@ -114,14 +113,12 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
       ...f("billing", "Billing", "select", true, ["direct", "agency"]),
       labels: { direct: "Direct bill", agency: "Agency bill" },
     },
+    f("producerId", "Producer", "member"),
+    f("commissionBps", "Commission rate", "percent"),
     more(f("carrierNaic", "Carrier NAIC")),
     more(f("mga", "MGA / wholesaler")),
     more(f("taxCents", "Taxes", "money")),
     more(f("feeCents", "Fees", "money")),
-    more(f("commissionBps", "Commission rate", "percent")),
-    more(f("producerId", "Producer", "member")),
-    more(f("coverages", "Coverages", "coverages")),
-    more(f("exposureIds", "Covered exposures", "exposures")),
     moreNotes,
   ],
   carrierwork: [], // Created and closed by carrier reconciliation.
@@ -129,10 +126,14 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
   downloadreviews: [], // Managers review the verified original in Carrier files.
   marketactivities: [], // Recorded through the opportunity workflow.
   opportunities: [], // Dedicated editor with market submissions and outcomes.
+  carriers: [], // Dedicated directory page and editor.
   renewals: [
     account,
     f("title", "Renewal name", "text", true),
-    f("policyIds", "Expiring terms", "policies", true),
+    {
+      ...f("policyIds", "Expiring terms", "policies", true),
+      hint: "A policy you add here leaves the renewal that opened for it by itself.",
+    },
     f("expirationDate", "Expiration date", "date", true),
     owner,
     f("stage", "Stage", "select", true, [
@@ -243,6 +244,12 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
     f("description", "Certificate requirements", "long"),
   ],
   invoices: [
+    {
+      ...f("type", "What is it?", "select", true, ["invoice", "return"]),
+      labels: { invoice: "Invoice", return: "Return or credit" },
+      span: true,
+      hint: "A return gives premium, tax or fees back to the client. Enter its amounts as positive.",
+    },
     account,
     policy,
     f("number", "Invoice number", "text", true),
@@ -273,12 +280,31 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
   ],
   journals: [],
   statements: [],
+  producerpay: [],
+  accounting: [],
   // Suggestions have their own screen (suggestions.tsx), not the generic editor.
   suggestions: [],
   // Forms and their submissions have their own screens (forms.tsx).
   forms: [],
   formsubmissions: [],
 };
+/** Where the carrier's confirmation is, for a policy added as already issued. */
+export const issuedEvidence: FieldSpec[] = [
+  span({
+    ...f("sourceReference", "Carrier confirmation", "text", true),
+    hint: "What confirms it and where to find it: the declarations page, a binder or an email.",
+  }),
+  span(f("sourceDocumentId", "Issued policy document", "document")),
+];
+const returnPremium: FieldSpec = {
+  ...f("returnPremiumCents", "Return premium", "money"),
+  hint: "What the carrier gives back for the rest of the term. Leave it blank if you don't know yet, and enter 0 if nothing comes back.",
+};
+/** Who earns one transaction and at what share, whatever their rate is. */
+const allocation = [
+  f("producerId", "Producer", "member"),
+  f("producerShareBps", "Producer share", "percent", true),
+];
 export const actionFields: Record<string, FieldSpec[]> = {
   "policyChange.review": [
     f(
@@ -305,10 +331,9 @@ export const actionFields: Record<string, FieldSpec[]> = {
     f("date", "Reversal date", "date", true),
     f("sourceReference", "Correction reference", "text", true),
   ],
-  "commission.allocate": [
-    f("producerId", "Producer", "member", true),
-    f("producerShareBps", "Producer share", "percent", true),
-  ],
+  "commission.settle": [],
+  "commission.allocate": allocation,
+  "invoice.allocate": allocation,
   "policy.issue": [
     f(
       "sourceReference",
@@ -323,12 +348,19 @@ export const actionFields: Record<string, FieldSpec[]> = {
     f("premiumDeltaCents", "Additional / return premium", "signedMoney", true),
     f("sourceReference", "Carrier endorsement reference", "text", true),
     f("sourceDocumentId", "Endorsement document", "document"),
-    f("coverages", "Complete updated coverages", "coverages"),
   ],
+  "policy.correct": [
+    ...fields.policies,
+    f("sourceReference", "Carrier / source reference"),
+    f("sourceDocumentId", "Policy document", "document"),
+  ].sort((a, b) => Number(a.key === "notes") - Number(b.key === "notes")),
+  "policy.void": [],
   "policy.cancel": [
     f("effectiveDate", "Cancellation effective date", "date", true),
     f("sourceReference", "Carrier cancellation reference", "text", true),
+    returnPremium,
   ],
+  "policy.returnPremium": [{ ...returnPremium, required: true, hint: "" }],
   "policy.reinstate": [
     {
       ...f(
@@ -349,7 +381,10 @@ export const actionFields: Record<string, FieldSpec[]> = {
     f("premiumCents", "New term premium", "money", true),
   ],
   "renewal.close": [
-    f("stage", "Outcome", "select", true, ["renewed", "lost"]),
+    {
+      ...f("stage", "Outcome", "select", true, ["renewed", "partial", "lost"]),
+      hint: "Partial: some of the policies were renewed and the others were not.",
+    },
     f("replacementPolicyIds", "Issued replacement terms", "policies"),
   ],
   "service.complete": [f("resolution", "How was this resolved?", "long", true)],
@@ -374,21 +409,17 @@ export const actionFields: Record<string, FieldSpec[]> = {
       hint: "Records issuance of the reviewed PDF. Delivery to the holder is a separate workflow.",
     },
   ],
-  "payment.record": [
-    f("kind", "Transaction", "select", true, ["receipt", "carrier_payment"]),
-    f("amountCents", "Amount", "money", true),
+  "invoice.post": [
     {
-      ...f("date", "Transaction date", "date", true),
-      hint: "Use the actual date of a completed receipt or carrier payment, no later than today. This records money movement; it does not send money.",
+      ...f("date", "Posting date", "date", true),
+      hint: "The month this belongs to in your books, usually the invoice date.",
     },
-    f("method", "Method", "select", true, [
-      "check",
-      "ach",
-      "card",
-      "wire",
-      "other",
-    ]),
-    f("reference", "Payment / bank reference", "text", true),
+  ],
+  "invoice.void": [
+    {
+      ...f("date", "Void date", "date", true),
+      hint: "On or after the posting date, and no later than today.",
+    },
   ],
   "payment.reverse": [
     {
@@ -400,13 +431,26 @@ export const actionFields: Record<string, FieldSpec[]> = {
     f("amountCents", "Commission received / returned", "signedMoney", true),
     f("date", "Statement date", "date", true),
     f("statementReference", "Carrier statement reference", "text", true),
+    {
+      ...f("accepted", "This is all the carrier will pay", "check"),
+      hint: "Closes the difference from what was expected. Say why below.",
+    },
   ],
 };
+/** Everyone else completes a policy's details; its identity and money need a manager. */
+export const correctable = (role: string) =>
+  actionFields["policy.correct"].filter(
+    ({ key }) =>
+      role === "admin" ||
+      role === "manager" ||
+      (POLICY_DETAIL_FIELDS as readonly string[]).includes(key),
+  );
 export const actionLabels: Record<string, string> = {
   "accessKey.create": "Created an access key",
   "accessKey.revoke": "Revoked an access key",
   "account.startWorkflow": "Start workflow",
   "account.bulkAssign": "Assign account team",
+  "policy.issueMany": "Accept draft terms",
   "account.consolidate": "Consolidate accounts",
   "account.undoConsolidation": "Undo account consolidation",
   "policyChange.apply": "Apply due endorsement",
@@ -415,22 +459,31 @@ export const actionLabels: Record<string, string> = {
   "policy.nonrenew": "Record nonrenewal notice",
   "policy.withdrawNonrenewal": "Withdraw nonrenewal notice",
   "commission.adjust": "Create linked adjustment",
+  "commission.settle": "Close the difference",
   "journal.reverseCommission": "Reverse commission receipt",
+  "policy.add": "Add issued policy",
   "policy.service": "Start policy servicing",
   "service.progress": "Record service activity",
   "policy.issue": "Record issued policy",
   "policy.endorse": "Record endorsement",
   "policy.cancel": "Record cancellation",
+  "policy.returnPremium": "Record return premium",
   "policy.reinstate": "Record reinstatement",
+  "policy.correct": "Correct details",
+  "policy.void": "Void · entered in error",
   "policy.renew": "Create next term",
   "template.approve": "Approved application template",
+  "template.map": "Mapped certificate fields",
   "opportunity.download": "Review carrier download",
   "opportunity.binding": "Record proposal or binding review",
   "opportunity.market": "Record market activity",
   "opportunity.prepare": "Prepare opportunity document",
   "opportunity.close": "Close opportunity",
+  "opportunity.sell": "Record sale",
   "opportunity.reschedule": "Change opportunity follow-up",
+  "renewal.open": "Open renewal",
   "renewal.market": "Renewal marketing",
+  "renewal.review": "Renewal premium review",
   "renewal.close": "Close renewal",
   "task.complete": "Complete task",
   "task.reopen": "Reopen task",
@@ -441,9 +494,18 @@ export const actionLabels: Record<string, string> = {
   "invoice.post": "Post invoice",
   "invoice.void": "Void invoice",
   "payment.record": "Record payment",
+  "payment.recordMany": "Record payment",
   "payment.reverse": "Reverse payment",
   "commission.receive": "Reconcile commission",
   "commission.allocate": "Set producer share",
+  "invoice.allocate": "Set producer share",
+  "producerpay.approve": "Approved producer statement",
+  "producerpay.pay": "Paid producer statement",
+  "producerpay.void": "Voided producer statement",
+  "accounting.configure": "Changed accounting setup",
+  "accounting.close": "Closed the books",
+  "accounting.reopen": "Reopened the books",
+  "accounting.export": "Exported to QuickBooks",
   "statement.post": "Post matched rows",
   "statement.match": "Match statement row",
   "form.publish": "Published form",
@@ -455,3 +517,8 @@ export const actionLabels: Record<string, string> = {
   archive: "Archive record",
   restore: "Restore record",
 };
+/** An action as its button and dialog name it for this record. */
+export const actionLabel = (action: string, initial?: Record<string, unknown>) =>
+  action === "commission.settle" && initial?.accepted === false
+    ? "Reopen the difference"
+    : actionLabels[action];

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import type { ApplicationTemplate } from "@openams/contracts";
 import type { AmsRecord } from "./model";
 
 export type Template = AmsRecord<"applicationtemplates">;
@@ -25,7 +24,7 @@ export function ApplicationFields({
   show,
   children,
 }: {
-  fields: ApplicationTemplate["fields"];
+  fields: readonly { key: string; page?: number }[];
   labels: (index: number) => string;
   show?: (index: number) => boolean;
   children: (index: number) => ReactNode;
@@ -33,7 +32,9 @@ export function ApplicationFields({
   const [query, setQuery] = useState("");
   const [page, setPage] = useState("");
   const [count, setCount] = useState(16);
-  const pages = [...new Set(fields.map((f) => f.page))].sort((a, b) => a - b);
+  const pages = [...new Set(fields.flatMap((f) => f.page ?? []))].sort(
+    (a, b) => a - b,
+  );
   const term = query.trim().toLocaleLowerCase();
   const indices = fields
     .map((_, i) => i)
@@ -64,23 +65,25 @@ export function ApplicationFields({
             }}
           />
         </label>
-        <label className="agency-field">
-          <span>Printed page</span>
-          <select
-            value={page}
-            onChange={(e) => {
-              setCount(16);
-              setPage(e.target.value);
-            }}
-          >
-            <option value="">All pages</option>
-            {pages.map((p) => (
-              <option key={p} value={p}>
-                Page {p}
-              </option>
-            ))}
-          </select>
-        </label>
+        {pages.length > 0 && (
+          <label className="agency-field">
+            <span>Printed page</span>
+            <select
+              value={page}
+              onChange={(e) => {
+                setCount(16);
+                setPage(e.target.value);
+              }}
+            >
+              <option value="">All pages</option>
+              {pages.map((p) => (
+                <option key={p} value={p}>
+                  Page {p}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       {indices.slice(0, count).map((i) => (
         <div className="af-row" key={i}>

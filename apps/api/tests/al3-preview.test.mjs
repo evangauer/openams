@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readTransactions, previewAl3 } from "../dist/al3-preview.js";
+import { recordLinks } from "../dist/repository.js";
 
 // Synthetic framing examples only. These are not carrier exports.
 const head = "1MHG176   ".padEnd(176);
@@ -52,26 +53,72 @@ test("unsupported fields and duplicate policy groups require manual review", () 
   }
 });
 
-test("bad lengths, nesting, binary payloads and oversized batches fail as a whole", () => {
+test("a file with nothing in it to rely on is refused", () => {
   for (const input of [
     "",
     head,
     head + end,
     tx + end,
     head + tx + head + end,
-    head + tx + end + "x",
     head + tx + "5BPI000" + end,
     head + tx + "5BPI285" + end,
-    head + policy("TEST") + tx + end,
-    head + tx + "5RMK010  \0" + end,
-    head + tx.repeat(251) + end,
+    "Not a download at all. 1MHG and 2TRG are only words here.",
   ])
     assert.throws(() => readTransactions(bytes(input)), {
       code: "unsupported_al3",
     });
+  assert.throws(() => readTransactions(bytes(head + tx.repeat(10_001) + end)), {
+    code: "too_many_transactions",
+  });
 });
 
-test("comparison scopes every page and handles ambiguity, missing and incomplete results", async () => {
+const seen = (input) =>
+  readTransactions(Buffer.isBuffer(input) ? input : bytes(input)).map((row) => [
+    row.message, row.transaction, row.number, Boolean(row.lost),
+  ]);
+test("damage stays in the transaction it is in, and the others are read", () => {
+  const whole = (number) => tx + policy(number);
+  // A wrong length: reading goes on at the next transaction that counts out exactly.
+  assert.deepEqual(
+    seen(head + whole("ONE") + tx + policy("TWO") + "5RMK099 too short" + whole("THREE") + end),
+    [[1, 1, "ONE", false], [1, 2, "TWO", true], [1, 3, "THREE", false]],
+  );
+  // The names alone are not enough to start again, because free text can hold them.
+  assert.deepEqual(
+    seen(head + whole("ONE") + "5RMK999   2TRG212   1MHG176   nothing follows" + head + whole("TWO") + end),
+    [[1, 1, "ONE", true], [2, 1, "TWO", false]],
+  );
+  // Cut short, or followed by something that isn't a download.
+  assert.deepEqual(seen(bytes(head, whole("ONE"), whole("TWO")).subarray(0, -9)), [
+    [1, 1, "ONE", false], [1, 2, null, true],
+  ]);
+  assert.deepEqual(seen(head + whole("ONE") + end + "End of transmission"), [
+    [1, 1, "ONE", false], [2, 1, null, true],
+  ]);
+  // Lines before the first message, as some mailbox programs add.
+  assert.deepEqual(seen("Received 02:14\r\n" + head + whole("ONE") + end), [
+    [1, 1, null, true], [2, 1, "ONE", false],
+  ]);
+  // An odd character with the right length harms nothing it isn't in.
+  const accent = Buffer.concat([
+    bytes(head, tx, "5RMK012  "), Buffer.from([0xe9, 0]), bytes(" ", policy("ONE"), whole("TWO").replace("TWO", "T@O"), end),
+  ]);
+  assert.deepEqual(seen(accent).map((row) => row[2]), ["ONE", null]);
+  const inside = policy("ONE").replace("??", "\u00e9?");
+  const [row] = readTransactions(Buffer.from(head + tx + inside + end, "latin1"));
+  assert.deepEqual([row.number, row.lost], [null, undefined]);
+  assert.match(row.issue, /character that can't be read/);
+});
+test("a night far larger than one screen is read once, and hostile input stays quick", () => {
+  const many = readTransactions(bytes(head + (tx + policy("BOOK-1")).repeat(5_000) + end));
+  assert.equal(many.length, 5_000);
+  const started = performance.now();
+  // Every start leads into the same long path that never ends a message.
+  assert.throws(() => readTransactions(bytes(head + "x" + "2TRG010   ".repeat(400_000))), { code: "unsupported_al3" });
+  assert.ok(performance.now() - started < 15_000);
+});
+
+test("comparison reads one agency's terms by number and handles ambiguity and missing numbers", async () => {
   const sample = bytes(
     head,
     tx,
@@ -82,7 +129,8 @@ test("comparison scopes every page and handles ambiguity, missing and incomplete
     policy("TEST-3"),
     end,
   );
-  const record = (number) => ({
+  const record = (id, number) => ({
+    id,
     data: {
       number,
       carrier: "Fictional Mutual",
@@ -93,13 +141,11 @@ test("comparison scopes every page and handles ambiguity, missing and incomplete
     },
   });
   const repo = {
-    list: async (tenant, kind, opts) => {
+    linked: async (tenant, kind, links) => {
       assert.equal(tenant, "test-tenant");
       assert.equal(kind, "policies");
-      assert.equal(opts.includeArchived, "false");
-      return opts.cursor
-        ? { items: [record("TEST-2")], nextCursor: null }
-        : { items: [record("TEST-1"), record("TEST-2")], nextCursor: "next" };
+      assert.deepEqual(links, ["number:TEST1", "number:TEST2", "number:TEST3"]);
+      return [record("a", "test 1"), record("b", "TEST-2"), record("c", "TEST-2")];
     },
   };
   const { rows } = await previewAl3(sample, repo, "test-tenant");
@@ -107,16 +153,6 @@ test("comparison scopes every page and handles ambiguity, missing and incomplete
   assert.ok(!("notes" in rows[0].candidate));
   assert.equal(rows[1].issue, "Multiple policy terms");
   assert.equal(rows[2].issue, "No matching policy number");
-  const partial = await previewAl3(
-    sample,
-    { list: async () => ({ items: [record("TEST-1")], nextCursor: "later" }) },
-    "test-tenant",
-  );
-  assert.ok(
-    partial.rows.every(
-      (row) => !row.candidate && row.issue === "Policy search incomplete",
-    ),
-  );
 });
 
 const term = (id, data = {}) => ({
@@ -140,15 +176,19 @@ const check = (kind, effectiveDate, transaction = 1, message = 1) => ({
   transaction,
 });
 const sample = bytes(head, tx, policy("TEST-123"), end);
+/** Terms by link, as the repository finds them. */
+const book = (terms) => ({
+  linked: async (tenant, _kind, links) => {
+    assert.equal(tenant, "fixture");
+    return terms.filter((term) =>
+      recordLinks({ kind: "policies", ...term }).some((link) =>
+        links.includes(link),
+      ),
+    );
+  },
+});
 const run = async (terms, ...checks) =>
-  (
-    await previewAl3(
-      sample,
-      { list: async () => ({ items: terms }) },
-      "fixture",
-      checks,
-    )
-  ).rows[0];
+  (await previewAl3(sample, book(terms), "fixture", checks)).rows[0];
 
 test("one bounded comparison handles repeated numbers across messages and term boundaries", async () => {
   const batch = bytes(
@@ -171,18 +211,9 @@ test("one bounded comparison handles repeated numbers across messages and term b
     expirationDate: "2026-01-01",
   });
   const current = term("second", { previousPolicyId: prior.id });
-  let calls = 0;
   const { rows } = await previewAl3(
     batch,
-    {
-      list: async (tenant, kind, opts) => {
-        assert.equal(tenant, "fixture");
-        calls++;
-        return opts.cursor
-          ? { items: [current] }
-          : { items: [prior], nextCursor: "next" };
-      },
-    },
+    book([prior, current]),
     "fixture",
     [
       check("renewal", "2027-01-01", 1, 2),
@@ -191,7 +222,6 @@ test("one bounded comparison handles repeated numbers across messages and term b
       check("cancellation", "2026-06-30", 2, 2),
     ],
   );
-  assert.equal(calls, 2);
   assert.equal(rows[0].candidate.effectiveDate, "2026-01-01");
   assert.match(rows[1].issue, /Multiple terms/);
   assert.equal(rows[1].candidate, null);
@@ -234,7 +264,7 @@ test("renewals require a unique eligible predecessor and flag existing or renumb
   );
 });
 
-test("status, reinstatements, overlaps, ambiguous identity and incomplete scans never produce false certainty", async () => {
+test("status, reinstatements, overlaps and ambiguous identity never produce false certainty", async () => {
   const event = { cancellationDate: "2026-04-01", effectiveDate: "2026-05-01" };
   const active = term("a", { reinstatements: [event] });
   const endorse = check("endorsement", "2026-05-01");
@@ -267,23 +297,24 @@ test("status, reinstatements, overlaps, ambiguous identity and incomplete scans 
     { accountId: "other" },
     { line: "Other" },
   ]) {
+    const known = term("a", { carrierId: "one", carrierNaic: "11111" });
     const later = term("b", {
       effectiveDate: "2027-01-01",
       expirationDate: "2028-01-01",
       ...mismatch,
     });
-    assert.match((await run([active, later], endorse)).issue, /shared/);
+    assert.match((await run([known, later], endorse)).issue, /shared/);
     assert.ok(
       (await run([active, { ...later, archivedAt: "2026-01-01" }], endorse))
         .candidate,
     );
   }
-  const partial = await previewAl3(
-    sample,
-    { list: async () => ({ items: [active], nextCursor: "next" }) },
-    "fixture",
-    [endorse],
-  );
-  assert.equal(partial.rows[0].canCompare, false);
-  assert.equal(partial.rows[0].candidate, null);
+  // A blank identifier is unknown, and a line can go by another name.
+  const later = term("b", {
+    effectiveDate: "2027-01-01",
+    expirationDate: "2028-01-01",
+    carrierNaic: "11111",
+    line: "commercial property",
+  });
+  assert.ok((await run([active, later], endorse)).candidate);
 });

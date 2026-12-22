@@ -31,6 +31,76 @@
           "order": "DESCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "records",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "accountId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "recentAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "records",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "recentAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "records",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "words",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "recentAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "records",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "textWords",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "recentAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "audit",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "accounts",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "sequence",
+          "order": "DESCENDING"
+        }
+      ]
     }
   ],
   "fieldOverrides": [
@@ -51,6 +121,36 @@
     },
     {
       "collectionGroup": "records",
+      "fieldPath": "value",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "records",
+      "fieldPath": "words",
+      "indexes": [
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "records",
+      "fieldPath": "textWords",
+      "indexes": [
+        {
+          "arrayConfig": "CONTAINS",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "document_text",
+      "fieldPath": "text",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "document_text",
       "fieldPath": "value",
       "indexes": []
     },
@@ -128,7 +228,12 @@
     {
       "collectionGroup": "grants",
       "fieldPath": "principal.email",
-      "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION" }]
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
     },
     {
       "collectionGroup": "mail_events",

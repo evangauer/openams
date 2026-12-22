@@ -17,8 +17,8 @@ are made up.
 | Order | `accounts` → `policies` → `contacts`, `exposures`, `notes`, `tasks` |
 | Header row | Required, first row. Names are matched after lowercasing. |
 | Columns | Any order. Optional columns may be left out. An unknown or repeated column refuses the whole file. |
-| Rows | 1 to 250 data rows per web upload (`npm run check:import` checks larger files offline—seconds for a few thousand rows, schema ceiling 50,000—and splits into ≤ 250-row batches). Blank lines are skipped. |
-| Size | At most 200,000 UTF-8 bytes per web upload file, and under the 300 KiB JSON request limit (`check:import` budgets both when splitting) |
+| Rows | 1 to 50,000 data rows per file, on the web and in `npm run check:import`. Blank lines are skipped. |
+| Size | At most 50 MB per file |
 | Row width | Every row has exactly as many fields as the header |
 | Quoting | Quote a cell that contains a comma, a double quote or a line break. Write a double quote inside a quoted cell as `""`. A quote in the middle of an unquoted cell is an error. |
 | Whitespace | Leading and trailing spaces are trimmed from every cell |
@@ -64,8 +64,8 @@ Other matching rules:
 ## accounts
 
 ```csv
-external_id,name,legal_name,dba,status,industry,naics,email,phone,website,address,city,state,zip
-example-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215
+external_id,name,legal_name,dba,status,industry,naics,email,phone,website,address,city,state,zip,service_owner_email,producer_email
+example-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215,,
 ```
 
 | Column | Required | Format and rules |
@@ -84,16 +84,23 @@ example-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturin
 | `city` | no | Up to 500 characters |
 | `state` | no | Up to 2 characters |
 | `zip` | no | Up to 20 characters |
+| `service_owner_email` | no | The email an active team member signs in to OpenAMS with. Blank assigns nobody. The column can be left out. |
+| `producer_email` | no | As above, for the account's producer. |
 
-Not importable: producer, service owner, tags, custom fields, the person/business type
-(imported accounts are businesses until edited) and archival. There are no columns for
-them. Staff assign team members after the import.
+An owner email must match exactly one active team member who can work on accounts
+(not a read-only or accounting-only role). Otherwise the row is an error and the
+message does not repeat the address. A user ID or name from the previous system is
+never accepted. The offline check cannot see the team, so it only counts these emails
+and checks their shape.
+
+Not importable: tags, custom fields, the person/business type (imported accounts are
+businesses until edited) and archival. There are no columns for them.
 
 ## policies
 
 ```csv
-account_external_id,policy_number,line,carrier,effective_date,expiration_date,billing,premium,tax,fee,commission_rate
-example-001,EXAMPLE-GL-001,General liability,Example Mutual,2026-01-01,2027-01-01,direct,12500,0,0,15
+account_external_id,policy_number,line,carrier,effective_date,expiration_date,billing,premium,tax,fee,commission_rate,producer_email
+example-001,EXAMPLE-GL-001,General liability,Example Mutual,2026-01-01,2027-01-01,direct,12500,0,0,15,
 ```
 
 | Column | Required | Format and rules |
@@ -109,12 +116,14 @@ example-001,EXAMPLE-GL-001,General liability,Example Mutual,2026-01-01,2027-01-0
 | `tax` | no | Money, `0` to `1000000000`. Blank means `0`. |
 | `fee` | no | Money, `0` to `1000000000`. Blank means `0`. |
 | `commission_rate` | no | Percent from `0` to `100`. `15` means 15%. Blank means `0`. |
+| `producer_email` | no | The email the term's producer signs in to OpenAMS with, as on accounts. Blank assigns nobody. The column can be left out. |
 
 Every imported term is a **draft**. There is no status column, and an import cannot
-record a cancellation, a nonrenewal, a previous term, a producer, a carrier connection,
-coverages or exposure links. Staff review each term against its source evidence and
-record issuance separately. Each term's source reference is set to the source name and
-account external ID.
+record a cancellation, a nonrenewal, a previous term, a carrier connection, coverages
+or exposure links. Issuance is recorded separately after review: one term at a time,
+or by a manager for all the terms that still agree with their source rows (see
+`docs/migration-reconciliation.md`). Each term's source reference is set to the source
+name and account external ID.
 
 Each term of a policy is its own row: a renewal has the same number and carrier and a
 different `effective_date`.

@@ -2,6 +2,8 @@ import type { Request, Response, RequestHandler, Router } from "express";
 import { z } from "zod";
 import { AmsId, type AmsActor } from "@openams/contracts";
 import { parseAms } from "./service.js";
+import type { MailboxPurpose } from "./mailbox-oauth.js";
+import type { MailboxProvider } from "./mailbox-providers.js";
 import type { Mailboxes } from "./mailboxes.js";
 
 const provider = z.enum(["gmail", "microsoft365"]);
@@ -24,6 +26,15 @@ export function mountMailboxRoutes(
       actor: AmsActor,
     ) => Promise<void>,
   ) => RequestHandler,
+  /** A person's own sending permission returns to the same registered address. */
+  sending: {
+    purpose: (actor: AmsActor, query: string) => Promise<MailboxPurpose>;
+    complete: (
+      actor: AmsActor,
+      provider: MailboxProvider,
+      query: string,
+    ) => Promise<unknown>;
+  },
 ) {
   router.get(
     "/ams/mailboxes",
@@ -50,13 +61,16 @@ export function mountMailboxRoutes(
         z.object({ query: z.string().min(1).max(20_000) }).strict(),
         request.body,
       );
-      response.json(
-        await mailboxes.complete(
+      const from = parseAms(provider, request.params.provider);
+      const purpose = await sending.purpose(actor, input.query);
+      response.json({
+        purpose,
+        mailbox: await (purpose === "send" ? sending : mailboxes).complete(
           actor,
-          parseAms(provider, request.params.provider),
+          from,
           input.query,
         ),
-      );
+      });
     }),
   );
   router.get(
@@ -191,6 +205,23 @@ export function mountMailboxRoutes(
           actor,
           parseAms(AmsId, request.params.id),
           input,
+        ),
+      );
+    }),
+  );
+  router.post(
+    "/ams/mailboxes/:id/schedule",
+    handle(async (request, response, actor) => {
+      const input = parseAms(
+        bodyRevision.extend({ enabled: z.boolean() }),
+        request.body,
+      );
+      response.json(
+        await mailboxes.schedule(
+          actor,
+          parseAms(AmsId, request.params.id),
+          input.expectedRevision,
+          input.enabled,
         ),
       );
     }),

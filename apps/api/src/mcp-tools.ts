@@ -8,11 +8,19 @@ import { z } from "zod";
 import {
   AMS_DATA_SCHEMAS,
   AMS_KINDS,
+  AmsDate,
   AmsId,
   AmsListSchema,
+  PIPELINE_PERIODS,
+  amsCalendarDate,
   amsCanRead,
   amsCanWrite,
+  pipelinePeriod,
+  pipelineReport,
   type AmsActor,
+  type AmsPage,
+  type AmsRecord,
+  type PipelinePeriod,
 } from "@openams/contracts";
 import { accountScope, AmsError } from "./repository.js";
 import { applyImport, planImport } from "./import.js";
@@ -145,6 +153,12 @@ export function mcpTools(
   support: McpToolSupport,
 ): McpTool[] {
   const repository = () => deps.repository();
+  const zone = async (actor: AmsActor) =>
+    (await repository().get(actor.tenantId, "workspace", "agency"))?.data
+      .timeZone ??
+    (await (deps.timeZone?.(actor.tenantId) ?? Promise.resolve("UTC")).catch(
+      () => "UTC",
+    ));
   const changed = async (actor: AmsActor, command: Record<string, unknown>) => {
     const result = await support.service().execute(actor, command);
     return { records: result.records, replayed: Boolean(result.replayed) };
@@ -158,16 +172,12 @@ export function mcpTools(
       write: false,
       input: z.object({}).strict(),
       async run(_args, { actor, key }) {
-        const [setup, members, workspaceName] = await Promise.all([
+        const [setup, members, workspaceName, timeZone] = await Promise.all([
           repository().get(actor.tenantId, "workspace", "agency"),
           deps.members(actor.tenantId),
           deps.workspaceName(actor.tenantId),
+          zone(actor),
         ]);
-        const timeZone =
-          setup?.data.timeZone ??
-          (await (deps.timeZone?.(actor.tenantId) ?? Promise.resolve("UTC")).catch(
-            () => "UTC",
-          ));
         const member = members.find((m) => m.id === actor.userId);
         return {
           agency: setup?.data.name ?? workspaceName,
@@ -272,22 +282,135 @@ export function mcpTools(
       },
     }),
     tool({
+      name: "pipeline_report",
+      title: "New-business results for a period",
+      description:
+        "The same figures as Reports → Pipeline in the workspace, for new business (renewal placements are left out). Give `period` or both `from` and `to` (YYYY-MM-DD, both days count, in the agency's time zone). Returns what was received, what closed as won and lost, the hit ratio (wins ÷ closed, 0 to 1, null when nothing closed), won premium, and breakdowns by producer, source, line, loss reason and carrier. `expiring` lists lost business by its next expiration over the coming twelve months, whenever it was lost; `basis` says whether that date was confirmed, recorded or estimated by moving a past date forward a year at a time. Quote the numbers as returned.",
+      write: false,
+      input: z
+        .object({
+          period: z
+            .enum(Object.keys(PIPELINE_PERIODS) as [PipelinePeriod, ...PipelinePeriod[]])
+            .optional(),
+          from: AmsDate.optional(),
+          to: AmsDate.optional(),
+          producerId: AmsId.optional().describe(
+            "Only this producer's opportunities (a team member id from whoami).",
+          ),
+        })
+        .strict(),
+      async run(args, { actor }) {
+        readable(actor, "opportunities");
+        readable(actor, "policies");
+        if (args.period ? args.from || args.to : !args.from || !args.to)
+          throw new AmsError(
+            422,
+            "invalid_period",
+            "Give either a period or both a from and a to date.",
+          );
+        const [timeZone, members] = await Promise.all([
+          zone(actor),
+          deps.members(actor.tenantId),
+        ]);
+        const today = amsCalendarDate(new Date(), timeZone);
+        const range = args.period
+          ? pipelinePeriod(args.period, today)
+          : { from: args.from!, to: args.to! };
+        if (range.from > range.to)
+          throw new AmsError(
+            422,
+            "invalid_period",
+            "Choose an end date on or after the start date.",
+          );
+        const every = async <K extends "opportunities" | "carriers">(wanted: K) => {
+          const records: AmsRecord<K>[] = [];
+          let cursor: string | null = null;
+          do {
+            const page: AmsPage<AmsRecord> = await repository().list(
+              actor.tenantId,
+              wanted,
+              parseAms(AmsListSchema, { limit: 100, ...(cursor ? { cursor } : {}) }),
+            );
+            records.push(...(page.items as AmsRecord<K>[]));
+            cursor = page.nextCursor;
+            if (records.length > 50_000)
+              throw new AmsError(
+                413,
+                "report_too_large",
+                "This agency has more records than one report can read.",
+              );
+          } while (cursor);
+          return records;
+        };
+        const opportunities = await every("opportunities");
+        // The directory gathers a market's other names into one row.
+        const carriers = await every("carriers");
+        // Only the issued terms the wins point to are read.
+        const wanted = [
+          ...new Set(
+            opportunities.flatMap((r) =>
+              r.data.stage === "won" && !r.data.renewal && r.data.policyId
+                ? [r.data.policyId]
+                : [],
+            ),
+          ),
+        ];
+        const policies: AmsRecord<"policies">[] = [];
+        for (let at = 0; at < wanted.length; at += 25)
+          for (const policy of await Promise.all(
+            wanted
+              .slice(at, at + 25)
+              .map((id) => repository().get(actor.tenantId, "policies", id)),
+          ))
+            if (policy) policies.push(policy as AmsRecord<"policies">);
+        const report = pipelineReport({
+          opportunities,
+          policies,
+          carriers,
+          timeZone,
+          today,
+          ...range,
+          producerId: args.producerId,
+        });
+        const names = new Map(members.map((m) => [m.id, m.name]));
+        const LIMIT = 100;
+        return {
+          timeZone,
+          today,
+          ...report,
+          byProducer: report.byProducer.map((g) => ({
+            ...g,
+            label: names.get(g.key) ?? "Former team member",
+          })),
+          outcomes: report.outcomes.slice(0, LIMIT),
+          outcomesOmitted: Math.max(0, report.outcomes.length - LIMIT),
+          expiring: {
+            ...report.expiring,
+            rows: report.expiring.rows.slice(0, LIMIT),
+            rowsOmitted: Math.max(0, report.expiring.rows.length - LIMIT),
+          },
+        };
+      },
+    }),
+    tool({
       name: "validate_import",
       title: "Check rows before importing",
       description:
-        "A dry run that saves nothing. Checks up to 250 rows and reports, row by row, which are ready, which already exist and which have errors, with a `fingerprint` for apply_import. Imported policies begin as drafts. Show the result and wait for explicit human approval of this exact batch before applying.",
+        "A dry run that saves nothing. Checks up to 250 rows and reports, row by row, which are ready, which already exist and which have errors, with a `fingerprint` for apply_import. Imported policies begin as drafts. An account row may name its team with `serviceOwnerEmail` and `producerEmail`, and a policy row its producer with `producerEmail`: the sign-in email of an active team member. Show the result and wait for explicit human approval of this exact batch before applying.",
       write: false,
       input: z.object(importRows).strict(),
       run: (args, { actor }) =>
         support.guardedImport(actor, () =>
-          planImport(actor, args, repository()),
+          planImport(actor, args, repository(), () =>
+            deps.members(actor.tenantId),
+          ),
         ),
     }),
     tool({
       name: "apply_import",
       title: "Import checked rows",
       description:
-        "Only after the person approves this batch, import exactly the rows validate_import checked: send the same `source`, `kind` and `rows` with its `fingerprint`. Refused if any row has an error or the rows changed. Rows already imported are kept as they are, so a retry is safe.",
+        "Only after the person approves this batch, import exactly the rows validate_import checked: send the same `source`, `kind` and `rows` with its `fingerprint`. Refused if any row has an error or the rows changed. Rows already imported are kept as they are, so a retry is safe. If `stopped` is true, send the same call again to finish the rows that have no answer yet.",
       write: true,
       input: z
         .object({
@@ -303,6 +426,7 @@ export function mcpTools(
             repository(),
             support.service(),
             fingerprint,
+            () => deps.members(actor.tenantId),
           ),
         ),
     }),
@@ -310,7 +434,7 @@ export function mcpTools(
       name: "create_record",
       title: "Create a record",
       description:
-        "Creates one account, contact, exposure, policy, opportunity, task or note. Call describe_kind first for the fields. Record only what the person or their documents state; leave out what is unknown. Policies are created as drafts. Other record types are created in the workspace.",
+        "Creates one account, contact, exposure, policy, opportunity, task or note. Call describe_kind first for the fields. Record only what the person or their documents state; leave out what is unknown. Policies are created as drafts. A policy lists what it covers by id: create each vehicle, driver or property as an exposure on the same account first, then name those ids in the policy's exposureIds, and in the coverages and interests that are only for them. Other record types are created in the workspace.",
       write: true,
       input: z
         .object({ kind: writableKind, data: fields, reason, commandId })
@@ -358,7 +482,7 @@ export function mcpTools(
       description: [
         "Runs one everyday action on a record:",
         "- task.complete (kind tasks): no data. task.reopen: needs a reason.",
-        '- opportunity.close (kind opportunities): needs a reason (why it was won or lost) and data {"stage":"won","policyId":"…"} or {"stage":"lost","followUp":F}, where F is {"mode":"expiration","nextExpiration":"YYYY-MM-DD","leadDays":1-365}, {"mode":"manual","dueDate":"YYYY-MM-DD"} or {"mode":"do_not_contact"}.',
+        '- opportunity.close (kind opportunities): needs a reason (why it was won or lost) and data {"stage":"won","policyId":"…"} or {"stage":"lost","followUp":F,"lossReason":R}, where R is optional and one of price, coverage, incumbent, service, no_market, no_response, timing, not_pursued or other, and F is {"mode":"expiration","nextExpiration":"YYYY-MM-DD","leadDays":1-365}, {"mode":"manual","dueDate":"YYYY-MM-DD"} or {"mode":"do_not_contact"}.',
         "- archive and restore (kind accounts, contacts, exposures, tasks or notes): need a reason.",
         "Issuing, endorsing, cancelling and renewing policies, certificates, invoices and payments are done in the workspace.",
       ].join("\n"),

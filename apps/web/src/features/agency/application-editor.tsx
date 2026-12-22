@@ -6,8 +6,11 @@ import {
   applicationTitle,
   applicationRows,
   applicationValues,
-  applicationSources,
+  applicationSourceLabel,
   amsSubmissionAnswers,
+  listedItems,
+  unlistedItems,
+  withoutItems,
   type ApplicationDraft,
   type AmsSubmissionReviewResult,
 } from "@openams/contracts";
@@ -16,9 +19,11 @@ import {
   Original,
   type Template,
 } from "./application-fields";
+import { accountItems } from "./contents-model";
 import { findAccount, type Book, type AmsRecord } from "./model";
 import { canonicalAccountId } from "./account-identity-model";
 import type { Opportunity, Intake } from "./opportunity-model";
+import { requestedOn } from "./sale-model";
 
 export function formEditor(
   book: Book,
@@ -43,11 +48,33 @@ export function formEditor(
   );
   const workspace = book.workspace?.find((r) => r.id === "agency") as
     AmsRecord<"workspace"> | undefined;
+  const requested = requestedOn(book, deal.data);
+  const items = listedItems(
+    requested.exposureIds,
+    accountItems(book, deal.data.accountId),
+  );
+  const on = {
+    contents: withoutItems(
+      requested,
+      new Set(
+        requested.exposureIds.filter(
+          (id) => !items.some((item) => item.id === id),
+        ),
+      ),
+    ),
+    items,
+  };
   const rows =
     selected && account
       ? applicationRows(
           selected.data,
-          applicationValues(account.data, workspace?.data, agency, deal.data),
+          applicationValues(
+            account.data,
+            workspace?.data,
+            agency,
+            deal.data,
+            on,
+          ),
           overrides,
         )
       : [];
@@ -78,6 +105,10 @@ export function formEditor(
     missing,
     filled,
     answers,
+    unlisted: unlistedItems(
+      rows.map((row) => row.map.source),
+      on,
+    ),
     updated: selected
       ? [
           ...drafts.filter((d) => d.templateId !== selected.id),
@@ -89,6 +120,25 @@ export function formEditor(
         ]
       : drafts,
   };
+}
+
+/** Says what a form had no room for, so nobody reads it as the whole list. */
+export function Unlisted({
+  rows,
+}: {
+  rows: ReturnType<typeof unlistedItems>;
+}) {
+  return rows.length ? (
+    <div className="sp-warning" role="status">
+      <strong>This form can’t list everything</strong>
+      {rows.map(({ many, places, listed }) => (
+        <p key={many}>
+          It has room for {places} of {listed} {many}. List the rest on an
+          attached schedule.
+        </p>
+      ))}
+    </div>
+  ) : null;
 }
 
 export function ApplicationEditor({
@@ -104,8 +154,16 @@ export function ApplicationEditor({
   manage?: () => void;
   dirty: boolean;
 }) {
-  const { available, selected, rows, filled, missing, overrides, answers } =
-    editor;
+  const {
+    available,
+    selected,
+    rows,
+    filled,
+    missing,
+    overrides,
+    answers,
+    unlisted,
+  } = editor;
   const [filter, setFilter] = useState("all");
   // Keep the current input mounted as it becomes valid while typing.
   const [editing, setEditing] = useState<number>();
@@ -171,6 +229,7 @@ export function ApplicationEditor({
                   {filled} filled · {missing.length} to review
                 </small>
               </div>
+              <Unlisted rows={unlisted} />
               <p className="op-hint">
                 Edits here apply only to this opportunity and edition. Review
                 all required answers and leave signatures blank.
@@ -216,7 +275,7 @@ export function ApplicationEditor({
                       <div className="af-bar">
                         <small>
                           Page {field.page} ·{" "}
-                          {custom ? "Edited" : applicationSources[map.source]}
+                          {custom ? "Edited" : applicationSourceLabel(map.source)}
                           {map.label && ` · ${field.key}`}
                         </small>
                         {custom && (

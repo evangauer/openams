@@ -27,7 +27,8 @@ import {
 } from "@openams/contracts";
 import { AmsError, type AmsRepository } from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
-import { fileHash, verifiedFile, type AmsFiles } from "./files.js";
+import { fileHash, requestFile, verifiedFile, type AmsFiles } from "./files.js";
+import { documentCopy } from "./document-copy.js";
 import {
   addClientFile,
   clientUploadFiling,
@@ -299,6 +300,7 @@ async function download(
   accountId: string,
   id: string,
   actor: string,
+  as: unknown,
 ) {
   const document = await deps.repository.get(tenant, "documents", id);
   if (
@@ -320,13 +322,14 @@ async function download(
       "file_integrity",
       "This file could not be verified. Contact your agency.",
     );
+  const copy = await documentCopy(document.data, bytes, as);
   res.set({
-    "Content-Type": document.data.mediaType,
-    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(document.data.name).replace(/'/g, "%27")}`,
+    "Content-Type": copy.mediaType,
+    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(copy.name).replace(/'/g, "%27")}`,
     "X-Content-Type-Options": "nosniff",
   });
   await deps.store.recordAccess(tenant, actor, "document_download", id);
-  res.send(bytes);
+  res.send(copy.bytes);
 }
 export function createPortalRouter(
   deps: PortalDependencies,
@@ -698,6 +701,7 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
         a.accountId,
         parseAms(AmsId, req.params.id),
         a.id,
+        req.query.as,
       );
     }),
   );
@@ -727,9 +731,7 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
         req.query.request === undefined
           ? null
           : parseAms(z.uuid(), req.query.request);
-      const bytes: unknown = req.body;
-      if (!Buffer.isBuffer(bytes))
-        throw new AmsError(415, "invalid_file", "Choose a file to upload.");
+      const bytes = requestFile(req, "Choose a file to upload.", 415, "invalid_file");
       let name = "";
       try {
         name = decodeURIComponent(req.header("x-file-name") ?? "");

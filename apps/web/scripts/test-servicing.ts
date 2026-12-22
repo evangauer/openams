@@ -12,9 +12,11 @@ import {
   type AmsRecord,
 } from "@openams/contracts";
 import type { Book } from "../src/features/agency/model";
+import { renewalResult, withoutExpiring } from "../src/features/agency/renewal-model";
 import {
   deliveryHolds,
   eligibleCopies,
+  expiringTogether,
   renewalBrief,
   reviewDate,
   serviceBook,
@@ -211,12 +213,12 @@ assert.deepEqual(
   ["Policy delivery", "Combined renewal"],
 );
 const brief = renewalBrief(book, term);
-assert.match(brief, /Premium \$1,205\.00 · 1 linked exposures/);
+assert.match(brief, /Premium \$1,205\.00 · 1 vehicles, people or property/);
 assert.match(
   brief,
   /Claims on file 2 \(1 not closed\) · Open service items 1 · Scheduled changes 1/,
 );
-assert.match(brief, /Tools · limit \$25,000 · deductible \$500/);
+assert.match(brief, /Tools · Limit \$25,000 · Deductible \$500/);
 assert.doesNotMatch(brief, /Private/);
 const more = {
   ...delivery,
@@ -268,6 +270,41 @@ assert.deepEqual(plan, {
   previous: { id: "delivery", version },
   prerequisites: [{ id: "hold", version }],
 });
+// A renewal started early covers the client's other policies expiring that day, unless taken off.
+const pair = (id: string, extra = {}, archivedAt: string | null = null) =>
+  ({ ...policy, id, archivedAt, data: { ...policy.data, number: id, status: "active", ...extra } }) as typeof policy;
+const same = [
+  pair("same-day"),
+  pair("other-day", { expirationDate: "2099-01-01" }),
+  pair("draft", { status: "draft" }),
+  pair("elsewhere", { accountId: "someone" }),
+  pair("planned"),
+  pair("void", {}, "2026-01-01T00:00:00.000Z"),
+];
+const early = { ...term, renewals: [] };
+const planned = { ...review, data: { ...review.data, policyIds: ["planned"] } } as AmsRecord<"renewals">;
+const sameDay = { policies: [policy, ...same], renewals: [planned] } as unknown as Book;
+assert.deepEqual(expiringTogether(sameDay, early, day).map((p) => p.id), ["same-day"]);
+const together = new FormData();
+for (const [key, value] of Object.entries({ ownerId: "csr", dueDate: day, nextAction: "Review", notes: "", alsoPolicyIds: "same-day" })) together.append(key, value);
+assert.deepEqual(
+  (AmsPolicyServiceSchema.parse(servicingData("renewal", together, early, [])) as { alsoPolicyIds: string[] }).alsoPolicyIds,
+  ["same-day"],
+);
+// Closing starts from the next terms on file.
+const shared = { ...review, data: { ...review.data, policyIds: [policy.id, "same-day"] } } as AmsRecord<"renewals">;
+const after = (...ids: string[]) =>
+  ({ policies: ids.map((id) => pair(`next-${id}`, { previousPolicyId: id })) }) as unknown as Book;
+assert.deepEqual(renewalResult(after(), shared), { replacementPolicyIds: [] });
+assert.deepEqual(renewalResult(after(policy.id), shared), { stage: "partial", replacementPolicyIds: [`next-${policy.id}`] });
+assert.equal(renewalResult(after(policy.id, "same-day", "unrelated"), shared).stage, "renewed");
+// An expiring policy is never offered as its own replacement.
+assert.deepEqual(
+  withoutExpiring(after(policy.id), shared).policies?.filter((p) => shared.data.policyIds.includes(p.id)),
+  [],
+);
+assert.ok(withoutExpiring(after(policy.id), shared).policies?.some((p) => p.id === `next-${policy.id}`));
+
 const file = {
   id: "policyCopy",
   data: {

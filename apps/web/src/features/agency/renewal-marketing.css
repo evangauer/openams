@@ -46,6 +46,11 @@
   align-items: start;
   gap: 20px;
 }
+@media (min-width: 1101px) {
+  .rm-layout.rm-intake {
+    grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr);
+  }
+}
 .rm-stack,
 .rm-panel,
 .rm-review {
@@ -178,6 +183,7 @@
   background: var(--color-accent-soft, #fff4d4);
   color: var(--color-accent-ink);
 }
+.rm-download,
 .rm-result {
   margin-bottom: 16px;
 }
@@ -285,6 +291,9 @@
   height: 16px;
   accent-color: var(--color-ink);
 }
+.rm-dialog .rm-review + .rm-review {
+  margin-top: 12px;
+}
 .rm-dialog .rm-review h3 {
   font-size: 15px;
 }
@@ -348,4 +357,13 @@
     height: auto;
     white-space: normal;
   }
+}
+.rm .op-scope {
+  gap: 0 14px;
+}
+.rm .op-scope button {
+  gap: 5px;
+}
+.rm .rm-review .agency-field {
+  min-width: 0;
 }

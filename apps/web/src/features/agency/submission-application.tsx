@@ -2,21 +2,40 @@
 
 import {
   amsSubmissionAnswers,
+  contentsOf,
   isRenewalItem,
   AmsSubmissionPreparationSchema,
   outstandingRequirements,
+  sameLine,
+  type AmsPolicyItem,
   type AmsSubmissionPreparation,
 } from "@openams/contracts";
 import { Plus, X } from "lucide-react";
+import { useMemo } from "react";
 import { sameAccount } from "./account-identity-model";
+import {
+  accountItems,
+  contentsSummary,
+  draftItems,
+  finishContents,
+  startContents,
+  type ContentsDraft,
+  type Exposure,
+} from "./contents-model";
 import { dateLabel, type AmsRecord, type Book } from "./model";
 import type { Intake, Opportunity } from "./opportunity-model";
+import { ContentsEditor } from "./policy-contents";
+import { requestedOn } from "./sale-model";
 
 type Requirement = AmsSubmissionPreparation["requirements"][number];
 type Draft = Pick<
   Opportunity["data"],
   "requestedCoverage" | "missingInfo" | "documentIds"
-> & { preparation: AmsSubmissionPreparation };
+> & {
+  preparation: AmsSubmissionPreparation;
+  /** What to cover, once someone changes it here. */
+  contents?: ContentsDraft;
+};
 export function applicationDraft(record: Opportunity): Draft {
   const { requestedCoverage, missingInfo, documentIds, preparation } =
     record.data;
@@ -25,6 +44,23 @@ export function applicationDraft(record: Opportunity): Draft {
     missingInfo,
     documentIds,
     preparation: preparation || AmsSubmissionPreparationSchema.parse({}),
+  };
+}
+/** What to save, or the first thing to fix. */
+export function preparedApplication(
+  { contents, ...data }: Draft,
+  saved: Exposure[],
+): { data: Omit<Draft, "contents">; items?: AmsPolicyItem[] } | { problem: string } {
+  if (!contents) return { data };
+  const finished = finishContents(contents, saved);
+  if ("problem" in finished) return finished;
+  const { forms: _none, ...requested } = finished.contents;
+  return {
+    data: {
+      ...data,
+      preparation: { ...data.preparation, contents: requested },
+    },
+    ...(finished.items.length && { items: finished.items }),
   };
 }
 export function toggle(list: string[], id: string) {
@@ -53,6 +89,26 @@ export function SubmissionApplication({
       f.data.status === "filed" &&
       sameAccount(book, data.accountId, f.data.accountId),
   );
+  const items = useMemo(
+    () => accountItems(book, data.accountId),
+    [book, data.accountId],
+  );
+  const contents = useMemo(
+    () => draft.contents || startContents(requestedOn(book, data)),
+    [draft.contents, book, data],
+  );
+  const summary = contentsSummary(contents, draftItems(contents, items));
+  // A client moving to another carrier usually wants what they have now.
+  const policies = (
+    summary ? [] : ((book.policies || []) as AmsRecord<"policies">[])
+  ).filter(
+    (policy) =>
+      !policy.archivedAt &&
+      policy.data.coverages.length + policy.data.exposureIds.length > 0 &&
+      sameLine(policy.data.line, data.line) &&
+      sameAccount(book, policy.data.accountId, data.accountId),
+  );
+  const cover = (next: ContentsDraft) => update({ ...draft, contents: next });
   const documents = ((book.documents || []) as AmsRecord<"documents">[]).filter(
     (d) =>
       !d.data.submissionOutput &&
@@ -102,7 +158,7 @@ export function SubmissionApplication({
           />
         </label>
         <label className="agency-field agency-span">
-          <span>Requested coverage and limits</span>
+          <span>Requested coverage and limits, in words</span>
           <textarea
             rows={3}
             maxLength={10000}
@@ -122,6 +178,41 @@ export function SubmissionApplication({
           />
         </label>
       </div>
+      <details className="sp-disclosure">
+        <summary>What to cover · {summary || "nothing listed yet"}</summary>
+        <p className="op-hint">
+          Fills the forms and the market packet, and the policy once it is sold.
+          {data.renewal &&
+            !data.preparation?.contents &&
+            !draft.contents &&
+            " This is what the expiring policy covers. Once you change it here, later changes to that policy no longer reach this application."}
+        </p>
+        {policies.length > 0 && (
+          <div className="pc-existing">
+            <span>Start from a policy on this account</span>
+            <div className="pc-actions">
+              {policies.map((policy) => (
+                <button
+                  key={policy.id}
+                  type="button"
+                  className="pc-add"
+                  onClick={() => cover(startContents(contentsOf(policy.data)))}
+                >
+                  {policy.data.number} · {policy.data.carrier}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <ContentsEditor
+          line={data.line}
+          draft={contents}
+          set={cover}
+          saved={items}
+          book={book}
+          request
+        />
+      </details>
       {intake && (
         <details className="sp-disclosure">
           <summary>

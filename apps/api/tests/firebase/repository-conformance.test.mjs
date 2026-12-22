@@ -395,14 +395,14 @@ for (const [name, open] of Object.entries(backends)) {
 
   test(`${name}: a page scans at most 1000 records and resumes after the last scanned id`, async (t) => {
     const repository = fixture(t);
-    // 1003 records; only the last three match the filter.
+    // 1003 records; only the last three match a filter that no index serves.
     await repository.transact(tenant, async (tx) => {
       for (let i = 0; i < 1003; i += 1) {
         const id = `r-${String(i).padStart(4, "0")}`;
-        tx.put(record("notes", id, { accountId: i >= 1000 ? "acct-hit" : "acct-miss" }));
+        tx.put(record("notes", id, { ownerId: i >= 1000 ? "owner-hit" : "owner-miss" }));
       }
     });
-    const options = AmsListSchema.parse({ accountId: "acct-hit", limit: 50 });
+    const options = AmsListSchema.parse({ ownerId: "owner-hit", limit: 50 });
     const first = await repository.list(tenant, "notes", options);
     assert.deepEqual(first.items, []);
     assert.ok(first.nextCursor);

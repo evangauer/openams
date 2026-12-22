@@ -9,14 +9,20 @@
 - [Client portal](client-portal.md): local client and team workflows with fictional data.
 - [White label portal and production plan](portal-production-plan.md): branding, hosted client access, mobile distribution, and launch criteria.
 - [Per-agency limits](limits.md): request, daily change and storage limits for each agency.
+- [Large agencies](large-agencies.md): what loads in the browser, how history is paged and searched, and indexing an agency from an earlier release.
 - [Instance status](instance-status.md): optional read-only health endpoint for monitors.
 - [External access control](external-access.md): optional per-agency access states set by an outside system.
 - [Hosted preview](hosted-preview.md): disposable fictional-data preview behind IAP.
 - [Public demo](public-demo.md): the same build open to anyone, with a private sandbox per visitor.
+- [What a policy covers](policy-contents.md): coverages, vehicles, drivers, property, interests and forms, entered once and reused on certificates and applications.
 - [Certificate servicing](certificates.md): authorized templates, holders, reviewed PDFs, delivery records and reissue.
+- [Accounting](accounting.md): invoices, returns, payments, the trust account, direct-bill commission statements, producer pay, month close and the QuickBooks export.
+- [Agency-bill reconciliation](agency-bill-reconciliation.md): the report that checks invoices, payments and the ledger against each other.
 - [Architecture](architecture.md): application and adapter boundaries.
+- [Carriers and markets](carriers-and-markets.md): the agency's directory of carriers, wholesalers and MGAs, how names are matched to records, and who can change what.
 - [Carrier downloads](carrier-files.md) covers the file inbox, reconciliation and a fictional renewal exercise.
 - [Incoming mail](mailboxes.md): optional Gmail and Microsoft 365 setup, review workflow and current limits.
+- [Email from the record](outgoing-email.md): writing, reviewing and sending from a person's own mailbox, setup and current limits.
 - [Hosted forms](forms.md): public intake forms by line of business, submissions and filing, limits and protections.
 - [Access keys](access-keys.md): connect an AI assistant or script over the Model Context Protocol in four stages, from a read-only key and a safe first check to a supervised dry run and an optional approved import; how a key differs from a browser sign-in and what revoking does.
 - [Preview screenshots](preview-screenshots.md): the tool screenshots shown while an agency is pending, and how to capture them.

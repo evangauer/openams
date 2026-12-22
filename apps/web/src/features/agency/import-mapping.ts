@@ -1,19 +1,20 @@
 // Guided CSV migration: match the columns of an arbitrary legacy export to one of the six
 // OpenAMS import templates, entirely in the browser. Nothing here sends data anywhere; the
-// mapped rows go through the same parseImportCsv as a template file, and only an explicit
+// mapped rows are read as a template file's are (import-rows.ts), and only an explicit
 // "Validate" sends them to the dry run.
 import {
-  formatCsvRow,
   importHeaders,
+  OFFLINE_IMPORT_MAX_BYTES,
+  OFFLINE_IMPORT_MAX_ROWS,
   requiredImportHeaders,
-  REVIEWED_BATCH_MAX_ROWS,
-  parseImportCsv,
   readCsvRows,
   type ImportKind,
 } from "./import-csv";
 
 /** A source column the agency has chosen to leave behind. */
 export const IGNORE_COLUMN = "__ignore__";
+/** The column a downloaded list of rows to fix adds. It is never imported. */
+export const PROBLEM_COLUMN = "OpenAMS problem";
 /**
  * One choice per source column, in source order: a template header, IGNORE_COLUMN, or
  * null while nobody has decided. Unknown columns start null and are never ignored for you.
@@ -157,6 +158,7 @@ export function suggestImportField(kind: ImportKind, sourceHeader: string): stri
 export function suggestImportMapping(kind: ImportKind, sourceHeaders: readonly string[]): ImportMapping {
   const claimed = new Set<string>();
   return sourceHeaders.map((header) => {
+    if (header === PROBLEM_COLUMN) return IGNORE_COLUMN;
     const target = suggestImportField(kind, header);
     if (!target || claimed.has(target)) return null;
     claimed.add(target);
@@ -181,18 +183,14 @@ export interface ImportTable {
   rows: string[][];
 }
 
-/** Read a legacy export locally: a header row and same-width data rows. */
+/** Read a legacy export locally: a header row and its data rows, whatever their width. */
 export function readImportTable(text: string): ImportTable {
-  const all = readCsvRows(text);
+  const all = readCsvRows(text, { maxBytes: OFFLINE_IMPORT_MAX_BYTES });
   const headers = all.shift();
   if (!headers || !headers.some(Boolean)) throw new Error("The CSV has no header row.");
   if (!all.length) throw new Error("The CSV has headers but no data rows.");
-  if (all.length > REVIEWED_BATCH_MAX_ROWS)
-    throw new Error("Use up to 250 rows per batch. Split larger files with the offline import checker.");
-  all.forEach((values, index) => {
-    if (values.length !== headers.length)
-      throw new Error(`Row ${index + 2} has ${values.length} fields; expected ${headers.length}.`);
-  });
+  if (all.length > OFFLINE_IMPORT_MAX_ROWS)
+    throw new Error(`Use a file with at most ${OFFLINE_IMPORT_MAX_ROWS.toLocaleString("en-US")} rows.`);
   return { headers, rows: all };
 }
 
@@ -255,39 +253,6 @@ export function describeMappingIssues(check: ImportMappingCheck): string[] {
   return issues;
 }
 
-/** Rewrite the mapped columns as a template CSV (ignored columns are dropped). */
-export function mappedTemplateCsv(table: ImportTable, mapping: ImportMapping): string {
-  const keep = table.headers.flatMap((_, index) => {
-    const choice = mapping[index];
-    return choice && choice !== IGNORE_COLUMN ? [index] : [];
-  });
-  return [
-    formatCsvRow(keep.map((index) => mapping[index] as string)),
-    ...table.rows.map((row, i) => {
-      const cells = keep.map((index) => row[index] ?? "");
-      if (!cells.some(Boolean))
-        throw new Error(`Row ${i + 2} has no data in the mapped columns. Review the ignored fields.`);
-      return formatCsvRow(cells);
-    }),
-  ].join("\n") + "\n";
-}
-
-/**
- * The rows the dry run receives. A file in template form is parsed exactly as before;
- * anything else must have a complete mapping first.
- */
-export function importRowsFromTable(
-  kind: ImportKind,
-  text: string,
-  table: ImportTable,
-  mapping: ImportMapping,
-): Record<string, unknown>[] {
-  if (isTemplateHeaders(kind, table.headers)) return parseImportCsv(text, kind);
-  const check = checkImportMapping(kind, table, mapping);
-  if (!check.ready) throw new Error(describeMappingIssues(check).join(" "));
-  return parseImportCsv(mappedTemplateCsv(table, mapping), kind);
-}
-
 export interface ImportPlanSummary {
   ready: number;
   existing: number;
@@ -312,6 +277,8 @@ export interface ImportReconciliation {
     unaccounted: number;
     /** The server's ready premium, to compare with the local sum. */
     reported: number;
+    /** Rows with errors whose premium can't be read, so it is in none of these. */
+    unread: number;
     balanced: boolean;
   } | null;
   balanced: boolean;
@@ -329,14 +296,14 @@ const cents = (value: unknown) => {
  */
 export function reconcileImportPlan(
   kind: ImportKind,
-  rows: readonly Record<string, unknown>[],
+  rows: readonly { line: number; premiumCents?: number }[],
   plan: ImportPlanSummary,
 ): ImportReconciliation {
+  const lines = new Set(rows.map((row) => row.line));
   const seen = new Map<number, string>();
   let invalid = 0;
   for (const row of plan.rows) {
-    const index = row.line - 2;
-    if (!Number.isInteger(index) || index < 0 || index >= rows.length || seen.has(row.line)) invalid++;
+    if (!lines.has(row.line) || seen.has(row.line)) invalid++;
     else seen.set(row.line, row.status);
   }
   const unaccounted = rows.length - seen.size + invalid;
@@ -348,10 +315,12 @@ export function reconcileImportPlan(
   let premium: ImportReconciliation["premium"] = null;
   if (kind === "policies") {
     const totals = { source: 0, ready: 0, existing: 0, errors: 0, unaccounted: 0 };
-    rows.forEach((row, index) => {
+    let unread = 0;
+    rows.forEach((row) => {
+      if (row.premiumCents === undefined) unread++;
       const value = cents(row.premiumCents);
       totals.source += value;
-      const status = seen.get(index + 2);
+      const status = seen.get(row.line);
       if (status === "ready") totals.ready += value;
       else if (status === "existing") totals.existing += value;
       else if (status === "error") totals.errors += value;
@@ -361,6 +330,7 @@ export function reconcileImportPlan(
     premium = {
       ...totals,
       reported,
+      unread,
       balanced:
         totals.unaccounted === 0 &&
         reported === totals.ready &&

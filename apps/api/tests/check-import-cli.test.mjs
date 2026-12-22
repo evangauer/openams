@@ -8,6 +8,10 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { importHeaders, parseImportCsv, REVIEWED_BATCH_MAX_BYTES } from "@openams/contracts/import-csv";
 
+// A book exported without the optional team columns, as most are.
+const plain = (kind) =>
+  importHeaders[kind].filter((h) => h !== "service_owner_email" && h !== "producer_email").join(",");
+
 const script = fileURLToPath(new URL("../../../scripts/check-import.mjs", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const samplesDir = fileURLToPath(new URL("../../web/public/samples", import.meta.url));
@@ -35,12 +39,12 @@ test("catches cross-file missing accounts, bad policy links, and scrubs dynamic 
 
   writeFileSync(
     join(dir, "accounts.csv"),
-    `${importHeaders.accounts.join(",")}\n` +
+    `${plain("accounts")}\n` +
       `acc-1,Harbor Bakery,Harbor Bakery LLC,,active,Bakery,311811,info@harbor.example.test,555-0100,,10 Dock St,Portland,ME,04101\n`,
   );
   writeFileSync(
     join(dir, "policies.csv"),
-    `${importHeaders.policies.join(",")}\n` +
+    `${plain("policies")}\n` +
       `acc-1,HB-GL-01,General liability,Example Mutual,2026-01-01,2027-01-01,direct,4200,0,0,15\n` +
       `acc-missing,HB-GL-02,General liability,Example Mutual,2026-01-01,2027-01-01,direct,1800,0,0,15\n`,
   );
@@ -87,7 +91,7 @@ test("validates >250-row and multi-byte UTF-8 books, enforces 200 KB UTF-8 byte 
   // Unrecognized CSV filename in --dir is refused rather than silently skipped.
   const typoDir = join(dir, "typo");
   mkdirSync(typoDir);
-  writeFileSync(join(typoDir, "Policies.CSV"), `${importHeaders.policies.join(",")}\n`);
+  writeFileSync(join(typoDir, "Policies.CSV"), `${plain("policies")}\n`);
   const typoRes = run("--dir", typoDir);
   assert.equal(typoRes.status, 2);
   assert.match(typoRes.stderr, /Unrecognized CSV filename.*Policies\.CSV/);
@@ -104,13 +108,13 @@ test("validates >250-row and multi-byte UTF-8 books, enforces 200 KB UTF-8 byte 
     );
   }
   const cleanFile = join(dir, "accounts.csv");
-  writeFileSync(cleanFile, `${importHeaders.accounts.join(",")}\n${rows.join("\n")}\n`);
+  writeFileSync(cleanFile, `${plain("accounts")}\n${rows.join("\n")}\n`);
 
   // Cross-batch duplicate (row 2 matches row 275 in batch 2) fails with exact CSV record row.
   const dupFile = join(dir, "dup-accounts.csv");
   const dupRows = [...rows];
   dupRows[273] = rows[0];
-  writeFileSync(dupFile, `${importHeaders.accounts.join(",")}\n${dupRows.join("\n")}\n`);
+  writeFileSync(dupFile, `${plain("accounts")}\n${dupRows.join("\n")}\n`);
 
   const dupResult = run("--kind", "accounts", dupFile, "--json");
   assert.equal(dupResult.status, 1);
@@ -224,4 +228,30 @@ test("rejects invalid UTF-8 and aliases pointing into the checkout", (t) => {
   const alias = run("--dir", samplesDir, "--split-dir", join(dir, "alias", "unused-output"));
   assert.equal(alias.status, 2);
   assert.match(alias.stderr, /outside the OpenAMS repository/);
+});
+
+test("a book that names its team by email passes the offline check without printing an address", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "openams-import-team-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(
+    join(dir, "accounts.csv"),
+    `${importHeaders.accounts.join(",")}\n` +
+      `acc-1,Harbor Bakery,Harbor Bakery LLC,,active,Bakery,311811,info@harbor.example.test,555-0100,,10 Dock St,Portland,ME,04101,service@agency.example.test,producer@agency.example.test\n` +
+      `acc-2,Dockside Cafe,Dockside Cafe LLC,,active,Cafe,722515,info@dockside.example.test,555-0101,,12 Dock St,Portland,ME,04101,,not an email\n`,
+  );
+  writeFileSync(
+    join(dir, "policies.csv"),
+    `${importHeaders.policies.join(",")}\n` +
+      `acc-1,HB-GL-01,General liability,Example Mutual,2026-01-01,2027-01-01,direct,4200,0,0,15,producer@agency.example.test\n`,
+  );
+  const json = run("--dir", dir, "--json");
+  assert.equal(json.status, 1);
+  const report = JSON.parse(json.stdout);
+  assert.equal(report.teamEmails, 2);
+  assert.deepEqual(report.files.find((f) => f.kind === "accounts").issues.map((i) => i.row), [3]);
+  assert.equal(report.files.find((f) => f.kind === "policies").ready, 1);
+  const text = run("--dir", dir);
+  assert.match(text.stdout, /NOTE {2}2 team emails are named as owners/);
+  for (const out of [json.stdout, text.stdout])
+    assert.equal(/agency\.example\.test|not an email/.test(out), false, "never echo an owner cell");
 });

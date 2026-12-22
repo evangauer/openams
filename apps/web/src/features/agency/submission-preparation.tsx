@@ -20,12 +20,14 @@ import {
 } from "@/components/ui/dialog";
 import { useAccountCommand } from "./account-command";
 import { canonicalAccountId } from "./account-identity-model";
+import { accountItems } from "./contents-model";
 import { findAccount, request, today, type AmsRecord } from "./model";
 import type { Opportunity } from "./opportunity-model";
 import type { OpportunityProps } from "./opportunities";
 import {
   SubmissionApplication,
   applicationDraft,
+  preparedApplication,
 } from "./submission-application";
 import {
   PacketSelection,
@@ -130,7 +132,7 @@ export function SubmissionPreparation({
   const canReview = isForm
     ? !!editor.selection && !editor.missing.length && editor.filled > 0
     : isPacket
-      ? !packetBlockers(record, packet.marketId).length
+      ? !packetBlockers(book, record, packet.marketId).length
       : comparison.options.length > 0 &&
         comparison.options.every((o) => o.terms.trim());
   const changeStep = (next: Step) => {
@@ -160,13 +162,23 @@ export function SubmissionPreparation({
     setNotice("");
     if (step === "application" || (isForm && dirty)) {
       if (!dirty) return;
+      const prepared = isForm
+        ? { data: { applicationDrafts: editor.updated } }
+        : preparedApplication(
+            draft,
+            accountItems(book, record.data.accountId),
+          );
+      if ("problem" in prepared) {
+        setError(prepared.problem);
+        return;
+      }
       await mutation.run(() => ({
+        ...prepared,
         id: crypto.randomUUID(),
         action: "update",
         kind: "opportunities",
         recordId: record.id,
         expectedVersion: record.version,
-        data: isForm ? { applicationDrafts: editor.updated } : draft,
         reason: isForm
           ? "Saved application form answers."
           : "Updated application and submission requirements.",

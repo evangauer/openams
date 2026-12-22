@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   AmsId,
+  AmsLossReasonSchema,
   AmsOpportunityFollowUpSchema,
   opportunityDueDate,
   type AmsData,
@@ -15,6 +16,8 @@ export const closeOpportunity = z.discriminatedUnion("stage", [
     .object({
       stage: z.literal("lost"),
       followUp: AmsOpportunityFollowUpSchema,
+      // Optional so earlier callers keep working. Reports show the gap.
+      lossReason: AmsLossReasonSchema.nullable().default(null),
     })
     .strict(),
 ]);
@@ -50,6 +53,30 @@ export function checkOpportunityEdit(
       "submission_history",
       "Keep submitted markets on the record. Mark a submission withdrawn to retire it.",
     );
+}
+
+/** An open opportunity whose policy can be recorded without the bind steps. */
+export function checkSale(
+  deal: AmsData<"opportunities">,
+  marketId: string | null,
+) {
+  if (deal.closedAt)
+    throw new AmsError(
+      409,
+      "opportunity_closed",
+      "This opportunity already has an outcome.",
+    );
+  if (deal.binding || deal.renewal)
+    throw new AmsError(
+      409,
+      "binding_state",
+      "Record the issued policy in Proposal to bind, where this choice is tracked.",
+    );
+  if (
+    marketId &&
+    !deal.markets.some((m) => m.id === marketId && m.status === "quoted")
+  )
+    throw new AmsError(422, "quote_required", "Choose a current quote.");
 }
 
 export function followUpChanges(

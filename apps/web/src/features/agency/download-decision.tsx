@@ -9,6 +9,7 @@ import {
 import { dateLabel, money, today } from "./model";
 import type { OpportunityProps } from "./opportunities";
 import { useAccountCommand } from "./account-command";
+import { coverageText } from "./contents-model";
 import {
   downloadFacts,
   downloadPath,
@@ -262,16 +263,7 @@ export function DownloadDecision({
             <strong>Policy coverage</strong>
             {p.coverages.length ? (
               p.coverages.map((c, i) => (
-                <p key={i}>
-                  {[
-                    c.name,
-                    c.limit && "Limit " + c.limit,
-                    c.deductible && "Deductible " + c.deductible,
-                    c.notes,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
+                <p key={i}>{coverageText(c, props.book)}</p>
               ))
             ) : (
               <p>Check the declarations. No coverage detail on this record.</p>

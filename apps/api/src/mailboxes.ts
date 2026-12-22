@@ -20,6 +20,11 @@ import {
   type MailboxClient,
   type MailboxProvider,
 } from "./mailbox-providers.js";
+import { nextBatch, recovery } from "./mailbox-recovery.js";
+import {
+  redeemAuthorization,
+  startAuthorization,
+} from "./mailbox-authorization.js";
 import { MailboxVault } from "./mailbox-credentials.js";
 import type { MailboxOAuth } from "./mailbox-oauth.js";
 import type {
@@ -32,6 +37,8 @@ import type {
 
 type Dependencies = {
   store: MailboxStore;
+  scheduled?: boolean;
+  allowedSchedule?: (tenant: string) => boolean;
   files: AmsFiles;
   repository: AmsRepository;
   service: () => AmsService;
@@ -47,6 +54,7 @@ type Driver = {
   save: (
     patch: Partial<MailboxConnection>,
     message?: MailboxMessage,
+    history?: MailboxEvent,
   ) => Promise<void>;
 };
 const changed = () =>
@@ -60,12 +68,6 @@ const unavailable = () =>
     409,
     "mailbox_disconnected",
     "Connect this mailbox before syncing or choosing a folder.",
-  );
-const invalidCallback = () =>
-  new AmsError(
-    400,
-    "mailbox_authorization_invalid",
-    "This mailbox authorization expired or belongs to another session. Start connecting again.",
   );
 const safeError = (error: unknown) =>
   error instanceof AmsError
@@ -105,6 +107,8 @@ export function publicMailbox(
     address: connection.address,
     state: connection.state,
     folder: connection.folder,
+    automation: connection.automation ?? null,
+    pendingCount: connection.pending?.ids.length ?? 0,
     hasMore: connection.hasMore || Boolean(connection.pending),
     syncing: Boolean(
       connection.lease && Date.parse(connection.lease.until) > now.getTime(),
@@ -193,13 +197,26 @@ export class Mailboxes {
       throw new AmsError(404, "not_found", "Incoming message not found.");
     return message;
   }
+  private scheduling(tenant: string) {
+    return this.deps.scheduled && (this.deps.allowedSchedule?.(tenant) ?? true);
+  }
   async list(actor: AmsActor, cursor?: string) {
     await this.authorize(actor);
     const page = await this.deps.store.list(actor.tenantId, "connections", {
       ...(cursor ? { cursor } : {}),
     });
+    const attention = await Promise.all(
+      (["error", "unavailable", "filing"] as const).map(async (status) => {
+        const result = await this.deps.store.list(actor.tenantId, "messages", {
+          status,
+          limit: 1,
+        });
+        return result.items.length ? [status] : [];
+      }),
+    );
     return {
       ...page,
+      attention: attention.flat(),
       items: page.items.map((c) => publicMailbox(c, this.now())),
       providers: ["gmail", "microsoft365"].map((provider) => ({
         provider,
@@ -208,7 +225,9 @@ export class Mailboxes {
           this.deps.oauth?.configured(provider as MailboxProvider),
         ),
       })),
-      syncMode: "manual" as const,
+      syncMode: this.scheduling(actor.tenantId)
+        ? ("scheduled" as const)
+        : ("manual" as const),
     };
   }
   async messages(actor: AmsActor, page: MailboxPage) {
@@ -230,93 +249,17 @@ export class Mailboxes {
   }
   async begin(actor: AmsActor, provider: MailboxProvider) {
     await this.authorize(actor, true);
-    if (!this.deps.oauth?.configured(provider) || !this.deps.vault)
-      throw new AmsError(
-        503,
-        "mailbox_not_configured",
-        "This mailbox provider has not been configured for this deployment.",
-      );
-    const start = await this.deps.oauth.begin(provider);
-    const id = digest({ state: start.state });
-    const verifier = this.deps.vault.seal(
-      { tenantId: actor.tenantId, id, provider, purpose: "authorization" },
-      start.verifier,
-    );
-    await this.deps.store.commit(actor.tenantId, [
-      {
-        kind: "authorizations",
-        expectedRevision: null,
-        value: {
-          id,
-          revision: 1,
-          provider,
-          actorId: actor.userId,
-          createdAt: this.now().toISOString(),
-          expiresAt: new Date(this.now().getTime() + 10 * 60_000).toISOString(),
-          verifier,
-          consumed: false,
-        },
-      },
-    ]);
-    return { authorizationUrl: start.url };
+    return startAuthorization(this.deps, actor, provider, "read", this.now());
   }
   async complete(actor: AmsActor, provider: MailboxProvider, query: string) {
     await this.authorize(actor, true);
-    if (
-      !this.deps.oauth?.configured(provider) ||
-      !this.deps.vault ||
-      query.length > 20_000
-    )
-      throw invalidCallback();
-    const parameters = new URLSearchParams(query),
-      state = parameters.get("state");
-    if (
-      !state ||
-      !/^[A-Za-z0-9_-]{32,200}$/.test(state) ||
-      parameters.getAll("state").length !== 1 ||
-      parameters.getAll("code").length > 1 ||
-      parameters.getAll("error").length > 1
-    )
-      throw invalidCallback();
-    const authorization = await this.deps.store.get(
-      actor.tenantId,
-      "authorizations",
-      digest({ state }),
-    );
-    if (
-      !authorization ||
-      authorization.actorId !== actor.userId ||
-      authorization.provider !== provider ||
-      authorization.consumed ||
-      Date.parse(authorization.expiresAt) <= this.now().getTime()
-    )
-      throw invalidCallback();
-    const verifier = this.deps.vault.open(
-      {
-        tenantId: actor.tenantId,
-        id: authorization.id,
-        provider,
-        purpose: "authorization",
-      },
-      authorization.verifier,
-    );
-    // Consume before contacting the provider. A lost authorization response requires a new consent flow.
-    await this.deps.store.commit(actor.tenantId, [
-      {
-        kind: "authorizations",
-        expectedRevision: authorization.revision,
-        value: {
-          ...authorization,
-          revision: authorization.revision + 1,
-          consumed: true,
-        },
-      },
-    ]);
-    const credentials = await this.deps.oauth.exchange(
+    const credentials = await redeemAuthorization(
+      this.deps,
+      actor,
       provider,
-      parameters,
-      state,
-      verifier,
+      query,
+      "read",
+      this.now(),
     );
     const identity = await (this.deps.client ?? createMailboxClient)(
       provider,
@@ -337,7 +280,7 @@ export class Mailboxes {
       createdAt: previous?.createdAt ?? this.now().toISOString(),
       createdBy: previous?.createdBy ?? actor.userId,
       state: previous?.folder ? "connected" : "choose_folder",
-      credentials: this.deps.vault.seal(
+      credentials: this.deps.vault!.seal(
         { tenantId: actor.tenantId, id, provider, purpose: "credentials" },
         JSON.stringify(credentials),
       ),
@@ -381,6 +324,7 @@ export class Mailboxes {
       ...current,
       revision: revision + 1,
       state: "disconnected" as const,
+      automation: null,
       credentials: null,
       lease: null,
       nextAttemptAt: null,
@@ -402,12 +346,158 @@ export class Mailboxes {
     ]);
     return publicMailbox(value, this.now());
   }
+  async schedule(
+    actor: AmsActor,
+    id: string,
+    revision: number,
+    enabled: boolean,
+  ) {
+    await this.authorize(actor, true);
+    const c = await this.connection(actor, id);
+    if (c.revision !== revision) throw changed();
+    if (!c.folder || c.state !== "connected" || !c.credentials)
+      throw unavailable();
+    if (
+      enabled &&
+      (!this.scheduling(actor.tenantId) ||
+        !this.deps.vault ||
+        !this.deps.oauth?.configured(c.provider))
+    )
+      throw new AmsError(
+        409,
+        "mailbox_schedule_disabled",
+        "Automatic sync is unavailable for this mailbox.",
+      );
+    if (
+      enabled &&
+      (c.automation?.dueAt ||
+        (c.lease && Date.parse(c.lease.until) > this.now().getTime()))
+    )
+      throw changed();
+    if (!enabled && !c.automation) throw changed();
+    const at = this.now().toISOString();
+    const dueAt =
+      c.nextAttemptAt && c.nextAttemptAt > at ? c.nextAttemptAt : at;
+    const value: MailboxConnection = {
+      ...c,
+      revision: revision + 1,
+      lease: null,
+      automation: enabled
+        ? {
+            enabledAt: at,
+            enabledBy: actor.userId,
+            dueAt,
+            failures: 0,
+            rescanning: false,
+            lastRunAt: null,
+            pauseReason: null,
+          }
+        : null,
+    };
+    await this.deps.store.commit(actor.tenantId, [
+      { kind: "connections", expectedRevision: revision, value },
+      {
+        kind: "events",
+        expectedRevision: null,
+        value: event(
+          actor,
+          id,
+          at,
+          enabled ? "schedule_enabled" : "schedule_paused",
+          enabled
+            ? "Allowed background import and recovery for the selected folder and start date."
+            : "Stopped automatic sync. Retained the checkpoint and all review decisions.",
+        ),
+      },
+    ]);
+    return publicMailbox(value, this.now());
+  }
+
+  /** Server-only entry point. Each due connection gets at most one normal batch. */
+  async runDue(admit: (tenant: string) => Promise<void>, budgetMs = 140_000) {
+    if (!this.deps.scheduled) return;
+    const deadline = Date.now() + budgetMs;
+    const jobs = this.deps.store.due(this.now().toISOString());
+    if (budgetMs <= 0) return;
+    for await (const job of jobs) {
+      try {
+        if (Date.now() >= deadline) break;
+        if (!this.scheduling(job.tenant)) continue;
+        await admit(job.tenant);
+        const c = await this.deps.store.get(job.tenant, "connections", job.id);
+        const schedule = c?.automation;
+        const at = this.now().toISOString();
+        if (
+          !c ||
+          c.revision !== job.revision ||
+          !schedule?.dueAt ||
+          schedule.dueAt > at ||
+          !c.folder ||
+          c.state !== "connected" ||
+          !c.credentials ||
+          c.id !== job.id ||
+          (c.lease && c.lease.until > at) ||
+          (c.nextAttemptAt && c.nextAttemptAt > at)
+        )
+          continue;
+        const member = (await this.deps.members(job.tenant)).find(
+          (m) => m.id === schedule.enabledBy,
+        );
+        const actor: AmsActor = {
+          tenantId: job.tenant,
+          userId: schedule.enabledBy,
+          role: member?.role ?? "viewer",
+          name: member?.name ?? "Former member",
+        };
+        const reason =
+          !member?.active || !["manager", "admin"].includes(member.role)
+            ? "An active manager or administrator must enable automatic sync again."
+            : !this.deps.vault || !this.deps.oauth?.configured(c.provider)
+              ? "Restore the mailbox provider settings before resuming."
+              : null;
+        if (reason) {
+          await this.deps.store.commit(job.tenant, [
+            {
+              kind: "connections",
+              expectedRevision: c.revision,
+              value: {
+                ...c,
+                revision: c.revision + 1,
+                automation: { ...schedule, dueAt: null, pauseReason: reason },
+              },
+            },
+            {
+              kind: "events",
+              expectedRevision: null,
+              value: event(actor, c.id, at, "schedule_paused", reason),
+            },
+          ]);
+          continue;
+        }
+        await this.sync(actor, c.id, c.revision);
+      } catch (error) {
+        // Provider failures are saved under the lease. Admission refusals and
+        // lost races must not update a newer revision or stop other mailboxes.
+        if (!(error instanceof AmsError))
+          console.error(
+            "Mailbox worker interrupted. The saved checkpoint will be retried.",
+          );
+      }
+    }
+  }
   private async withClient<T>(
     actor: AmsActor,
     id: string,
     action: (driver: Driver) => Promise<T>,
+    sync?: { scheduledRevision?: number },
   ) {
     let current = await this.connection(actor, id);
+    if (
+      sync?.scheduledRevision !== undefined &&
+      (sync.scheduledRevision !== current.revision ||
+        !current.automation?.dueAt)
+    )
+      throw changed();
     if (current.state === "disconnected" || !current.credentials)
       throw unavailable();
     if (!this.deps.vault)
@@ -438,6 +528,7 @@ export class Mailboxes {
     const update = async (
       patch: Partial<MailboxConnection>,
       message?: MailboxMessage,
+      history?: MailboxEvent,
     ) => {
       const value = {
         ...current,
@@ -447,6 +538,15 @@ export class Mailboxes {
       };
       await this.deps.store.commit(actor.tenantId, [
         { kind: "connections", expectedRevision: current.revision, value },
+        ...(history
+          ? [
+              {
+                kind: "events" as const,
+                expectedRevision: null,
+                value: history,
+              },
+            ]
+          : []),
         ...(message
           ? [
               {
@@ -461,7 +561,14 @@ export class Mailboxes {
       if (driver) driver.connection = current;
     };
     let driver: Driver | undefined;
-    await update({ lease });
+    const startedAt = this.now().toISOString();
+    await update({
+      lease,
+      ...(sync ? { lastAttemptAt: startedAt } : {}),
+      ...(sync?.scheduledRevision !== undefined && current.automation
+        ? { automation: { ...current.automation, lastRunAt: startedAt } }
+        : {}),
+    });
     try {
       let credentials = this.deps.vault.credentials(
         { tenantId: actor.tenantId, id, provider: current.provider },
@@ -511,7 +618,33 @@ export class Mailboxes {
                 this.now().getTime() + error.retryAfterSeconds * 1000,
               ).toISOString()
             : null;
-        await update({ error: failure, nextAttemptAt });
+        const patch =
+          sync && this.scheduling(actor.tenantId)
+            ? recovery(current, failure.code, this.now(), nextAttemptAt)
+            : {};
+        const schedule = patch.automation;
+        const history = schedule?.pauseReason
+          ? event(
+              actor,
+              id,
+              this.now().toISOString(),
+              "schedule_paused",
+              schedule.pauseReason,
+            )
+          : schedule?.rescanning && !current.automation?.rescanning
+            ? event(
+                actor,
+                id,
+                this.now().toISOString(),
+                "rescan_started",
+                "Expired checkpoint. Rechecking the approved folder from its original start date.",
+              )
+            : undefined;
+        await update(
+          { error: failure, nextAttemptAt, ...patch },
+          undefined,
+          history,
+        );
       }
       if (error instanceof AmsError) throw error;
       throw new AmsError(
@@ -585,6 +718,7 @@ export class Mailboxes {
         ...driver.connection,
         revision: driver.connection.revision + 1,
         state: "connected",
+        automation: null,
         folder: {
           id: folder.id,
           name: folder.name,
@@ -628,6 +762,7 @@ export class Mailboxes {
     connection: MailboxConnection,
     providerMessageId: string,
     client: MailboxClient,
+    scheduled = false,
   ): Promise<MailboxMessage | null> {
     const id = `incoming_${digest({ connectionId: connection.id, providerMessageId }).slice(0, 48)}`;
     const blank: MailboxMessage = {
@@ -677,6 +812,15 @@ export class Mailboxes {
       });
       const sha256 = fileHash(original.bytes);
       const storageKey = `ams-documents/${actor.tenantId}/${connection.id}/${sha256}`;
+      // Fetch and parsing may outlive a stop, disconnect or manager removal.
+      // Recheck before storing bytes. The commit also guards the revision.
+      if (scheduled) await this.authorize(actor, true);
+      const latest = await this.connection(actor, connection.id);
+      if (
+        latest.revision !== connection.revision ||
+        latest.lease?.id !== connection.lease?.id
+      )
+        throw changed();
       await this.deps.files.put(storageKey, original.bytes, "message/rfc822");
       const to = Array.isArray(mail.to)
         ? mail.to.map((a) => a.text).join(", ")
@@ -702,73 +846,102 @@ export class Mailboxes {
       throw error;
     }
   }
-  async sync(actor: AmsActor, id: string) {
-    await this.authorize(actor);
+  async sync(actor: AmsActor, id: string, scheduledRevision?: number) {
+    await this.authorize(actor, scheduledRevision !== undefined);
     let imported = 0,
       checked = 0;
-    await this.withClient(actor, id, async (driver) => {
-      if (!driver.connection.folder || driver.connection.state !== "connected")
-        throw new AmsError(
-          409,
-          "mailbox_folder_required",
-          "Choose an agency folder and authorize sharing before syncing.",
-        );
-      await driver.save({
-        lastAttemptAt: this.now().toISOString(),
-        error: null,
-      });
-      if (!driver.connection.pending) {
-        const page = await driver.client.page(
-          {
-            folderId: driver.connection.folder!.id,
-            since: driver.connection.folder!.since,
-          },
-          driver.connection.cursor,
-        );
-        await driver.save({
-          pending: {
-            ids: page.messageIds,
-            cursor: page.cursor,
-            more: page.more,
-          },
-          hasMore: true,
-        });
-      }
-      // Bounded batches survive request deadlines. A page cursor is promoted only after every ID is durable or skipped.
-      while (driver.connection.pending!.ids.length && checked < 3) {
-        const pending = driver.connection.pending!,
-          providerId = pending.ids[0]!;
-        const messageId = `incoming_${digest({ connectionId: id, providerMessageId: providerId }).slice(0, 48)}`;
-        const existing = await this.deps.store.get(
-          actor.tenantId,
-          "messages",
-          messageId,
-        );
-        const message = existing
-          ? null
-          : await this.retainedMessage(
-              actor,
-              driver.connection,
-              providerId,
-              driver.client,
-            );
-        await driver.save(
-          { pending: { ...pending, ids: pending.ids.slice(1) } },
-          message ?? undefined,
-        );
-        if (message) imported++;
-        checked++;
-      }
-      if (!driver.connection.pending!.ids.length) {
+    await this.withClient(
+      actor,
+      id,
+      async (driver) => {
+        if (
+          !driver.connection.folder ||
+          driver.connection.state !== "connected"
+        )
+          throw new AmsError(
+            409,
+            "mailbox_folder_required",
+            "Choose an agency folder and authorize sharing before syncing.",
+          );
+        if (!driver.connection.pending) {
+          const page = await driver.client.page(
+            {
+              folderId: driver.connection.folder!.id,
+              since: driver.connection.folder!.since,
+            },
+            driver.connection.cursor,
+          );
+          await driver.save({
+            pending: {
+              ids: page.messageIds,
+              cursor: page.cursor,
+              more: page.more,
+            },
+            hasMore: true,
+          });
+        }
+        // Bounded batches survive request deadlines. A page cursor is promoted only after every ID is durable or skipped.
+        while (driver.connection.pending!.ids.length && checked < 3) {
+          const pending = driver.connection.pending!,
+            providerId = pending.ids[0]!;
+          const messageId = `incoming_${digest({ connectionId: id, providerMessageId: providerId }).slice(0, 48)}`;
+          const existing = await this.deps.store.get(
+            actor.tenantId,
+            "messages",
+            messageId,
+          );
+          const message = existing
+            ? null
+            : await this.retainedMessage(
+                actor,
+                driver.connection,
+                providerId,
+                driver.client,
+                scheduledRevision !== undefined,
+              );
+          await driver.save(
+            { pending: { ...pending, ids: pending.ids.slice(1) } },
+            message ?? undefined,
+          );
+          if (message) imported++;
+          checked++;
+        }
         const pending = driver.connection.pending!;
-        await driver.save({
-          cursor: pending.cursor,
-          pending: null,
-          hasMore: pending.more,
-          ...(!pending.more ? { lastSyncedAt: this.now().toISOString() } : {}),
-        });
-      }
-    });
+        const more = !!pending.ids.length || pending.more;
+        const now = this.now();
+        const schedule = driver.connection.automation;
+        const recovered =
+          schedule?.dueAt &&
+          ((!more && schedule.rescanning) || schedule.failures > 0);
+        await driver.save(
+          {
+            ...(!pending.ids.length
+              ? { cursor: pending.cursor, pending: null }
+              : {}),
+            hasMore: more,
+            ...(!more ? { lastSyncedAt: now.toISOString() } : {}),
+            error: null,
+            nextAttemptAt: null,
+            ...(schedule?.dueAt
+              ? { automation: nextBatch(schedule, now, more) }
+              : {}),
+          },
+          undefined,
+          recovered
+            ? event(
+                actor,
+                id,
+                now.toISOString(),
+                "sync_recovered",
+                more
+                  ? "Resumed from the saved batch. More messages remain."
+                  : "Completed mailbox recovery and saved a fresh checkpoint.",
+              )
+            : undefined,
+        );
+      },
+      { scheduledRevision },
+    );
     return {
       connection: publicMailbox(await this.connection(actor, id), this.now()),
       imported,
@@ -783,6 +956,7 @@ export class Mailboxes {
     const value = {
       ...current,
       revision: revision + 1,
+      automation: null,
       cursor: null,
       pending: null,
       hasMore: true,

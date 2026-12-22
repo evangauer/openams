@@ -10,6 +10,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useAccountCommand } from "./account-command";
+import { sameAccount } from "./account-identity-model";
+import type { SentEmail } from "./email-model";
+import { daysAfter } from "./sale-model";
+import { EmailDraft, type EmailHost } from "./write-email";
 import {
   dateLabel,
   today,
@@ -21,6 +25,7 @@ import {
   canOwn,
   eligibleCopies,
   reviewDate,
+  expiringTogether,
   renewalBrief,
   serviceDraft,
   servicingData,
@@ -64,57 +69,65 @@ function Field({
     </label>
   );
 }
-function Draft({ term, item }: { term: ServiceTerm; item: Work }) {
-  const [result, setResult] = useState("");
-  const text = serviceDraft(term, item);
-  return (
-    <details className="sr-draft">
-      <summary>Review copyable draft</summary>
-      <p>{text}</p>
-      <button
-        className="agency-button"
-        type="button"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(text);
-            setResult(
-              "Copied. Check the wording and files before sending externally.",
-            );
-          } catch {
-            setResult("Select the draft above to copy it manually.");
-          }
-        }}
-      >
-        Copy draft
-      </button>{" "}
-      <small role="status">{result}</small>
-    </details>
+const primaryContact = (book: Book, account: AmsRecord<"accounts">) =>
+  ((book.contacts || []) as AmsRecord<"contacts">[]).find(
+    (c) =>
+      !c.archivedAt &&
+      c.data.primary &&
+      sameAccount(book, c.data.accountId, account.id),
   );
-}
 function Evidence({
   term,
   item,
   mode,
   day,
   files,
+  email,
 }: {
   term: ServiceTerm;
   item: Work;
   mode: Action;
   day: string;
   files: AmsRecord<"documents">[];
+  email: EmailHost;
 }) {
   const b = item.data.postBind;
-  const [copy, setCopy] = useState("");
+  const [sent, setSent] = useState<SentEmail>();
+  const [copy, setCopy] = useState(
+    mode === "deliver" && files.length === 1 ? files[0].id : "",
+  );
   const file = files.find((f) => f.id === copy);
   const submit = mode === "submit";
   const resolve = mode === "resolve";
   const [outcome, setOutcome] = useState("");
   const noDelivery = b.kind === "delivery" || !!b.issuance;
   const kind = b.kind === "delivery" ? "policy" : "endorsement";
+  const p = term.policy.data;
+  const client = primaryContact(email.book, term.account);
   return (
     <>
-      {!resolve && <Draft term={term} item={item} />}
+      {!resolve && (
+        <details className="sr-draft" open={!submit || undefined}>
+          <summary>
+            {submit ? "Request to the carrier" : `Send the ${kind} copy`}
+          </summary>
+          <EmailDraft
+            {...email}
+            text={serviceDraft(term, item)}
+            start={{
+              policyId: term.policy.id,
+              documentId: file?.id,
+              to: submit
+                ? ""
+                : client?.data.email || term.account.data.email || "",
+              subject: submit
+                ? `Change request: policy ${p.number}`
+                : `Your ${p.line} ${kind === "policy" ? "policy" : "policy change"}, ${p.number}`,
+            }}
+            sent={setSent}
+          />
+        </details>
+      )}
       <div className="op-grid">
         {resolve ? (
           <Field label="Outcome" wide>
@@ -164,7 +177,7 @@ function Evidence({
                         {d.data.sha256.slice(0, 8)}
                       </option>
                     ))}
-                    <option value="external">Copy kept outside OpenAMS</option>
+                    <option value="external">Copy kept somewhere else</option>
                   </select>
                 </Field>
                 {file && (
@@ -190,16 +203,23 @@ function Evidence({
             )}
             <Field label={submit ? "Carrier destination" : "Delivered to"}>
               <input
+                key={sent?.id}
                 name="recipient"
                 required
                 maxLength={500}
+                defaultValue={sent?.to}
                 placeholder={
                   submit ? "Underwriter or desk" : "Recipient and destination"
                 }
               />
             </Field>
             <Field label="Method">
-              <select name="method" required defaultValue="">
+              <select
+                key={sent?.id}
+                name="method"
+                required
+                defaultValue={sent ? "email" : ""}
+              >
                 <option value="" disabled>
                   Choose method
                 </option>
@@ -218,16 +238,24 @@ function Evidence({
           }
         >
           <input
+            key={sent?.id}
             type="date"
             name="occurredOn"
             required
+            defaultValue={sent?.on || day}
             max={day}
             min={b.submitted?.occurredOn || b.request?.receivedOn}
           />
         </Field>
         {submit && (
           <Field label="Follow up on">
-            <input type="date" name="followUpOn" min={day} required />
+            <input
+              type="date"
+              name="followUpOn"
+              min={day}
+              required
+              defaultValue={daysAfter(day, 7)}
+            />
           </Field>
         )}
         <Field
@@ -241,9 +269,11 @@ function Evidence({
           wide={submit}
         >
           <input
+            key={sent?.id}
             name="reference"
             required
             maxLength={500}
+            defaultValue={sent?.reference}
             placeholder="Receipt, file or correspondence reference"
           />
         </Field>
@@ -264,7 +294,7 @@ function Evidence({
           {resolve
             ? "I verified this outcome and resolved any outstanding instructions externally."
             : submit
-              ? "I verified that the request was sent to this destination outside OpenAMS."
+              ? "I verified that the request was sent to this destination."
               : `I verified the exact ${kind} copy and the delivery evidence for this recipient.`}
         </label>
       </div>
@@ -285,6 +315,7 @@ function Planning({
   const valid = (id?: string | null) => members.find((m) => m.id === id)?.id;
   const d = term.policy.data;
   const renewal = mode === "renewal";
+  const together = renewal ? expiringTogether(book, term, day) : [];
   const requirements = term.requests.filter(
     ({ data: { postBind: b } }) =>
       b.kind === "requirement" && !b.blocksId && !b.closure,
@@ -326,6 +357,22 @@ function Planning({
               {r.data.title} · due {dateLabel(r.data.dueDate)}
             </label>
           ))}
+        {together.length > 0 && (
+          <fieldset className="agency-span sr-together">
+            <legend>Also expiring that day</legend>
+            {together.map((p) => (
+              <label className="sr-check" key={p.id}>
+                <input
+                  name="alsoPolicyIds"
+                  type="checkbox"
+                  value={p.id}
+                  defaultChecked
+                />
+                {p.data.line} · {p.data.number} · {p.data.carrier}
+              </label>
+            ))}
+          </fieldset>
+        )}
         {mode === "requirement" && (
           <>
             <Field label="Required item" wide>
@@ -351,10 +398,24 @@ function Planning({
         {mode === "endorsement" && (
           <>
             <Field label="Requested by">
-              <input required maxLength={500} name="requestedBy" />
+              <input
+                required
+                maxLength={500}
+                name="requestedBy"
+                defaultValue={
+                  primaryContact(book, term.account)?.data.name ||
+                  term.account.data.name
+                }
+              />
             </Field>
             <Field label="Received on">
-              <input type="date" required name="receivedOn" max={day} />
+              <input
+                type="date"
+                required
+                name="receivedOn"
+                max={day}
+                defaultValue={day}
+              />
             </Field>
             <Field label="Requested effective date">
               <input
@@ -518,6 +579,12 @@ export function ServicingDialog({
                   mode={mode}
                   day={day}
                   files={files}
+                  email={{
+                    accountId: term.account.id,
+                    book,
+                    session,
+                    filed: saved,
+                  }}
                 />
               ) : (
                 <Planning
@@ -549,8 +616,8 @@ export function ServicingDialog({
             ) : (
               <>
                 <small className="op-hint">
-                  Internal record only. Nothing is sent or changed with the
-                  carrier.
+                  Saving records this step. It does not send anything or change
+                  the policy with the carrier.
                 </small>
                 <button
                   type="button"

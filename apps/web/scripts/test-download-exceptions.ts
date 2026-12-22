@@ -104,6 +104,15 @@ assert.equal(current.today.length, 1);
 assert.equal(current.mine.length, 1);
 assert.equal(current.escalated.length, 0);
 assert.equal(current.open[0].path, "documents/changes/" + sha256 + "/1");
+// A change that only waits to be recorded is offered with the others on the Policy
+// changes page. It is nobody's exception, unless someone was asked to look into it.
+const ready: ChangeResult = { ...row, recordable: true, issues: ["Not recorded yet"] };
+assert.equal(queue(day, [staff], [], ready).open.length, 0);
+assert.equal(queue(day, [staff], [work], ready).open.length, 1);
+assert.equal(
+  queue(day, [staff], [], { ...ready, issues: ["Check the premium", "Not recorded yet"] }).open.length,
+  1,
+);
 const late = queue(next);
 assert.equal(late.today.length, 0);
 assert.equal(late.overdue.length, 1);
@@ -137,7 +146,7 @@ assert.equal(
   "Help requested",
 );
 
-// A changed term invalidates a match. Its closed assignment is history only.
+// A match whose policy is gone needs a recheck. Its closed assignment is history only.
 // Dismissals remain final and older unresolved reviews must never disappear.
 const closed: WorkRecord = {
   ...work,
@@ -148,7 +157,12 @@ const done = queue(next, [staff], [closed], matched);
 assert.equal(done.open.length, 0);
 assert.equal(done.closed.length, 1);
 assert.equal(done.escalated.length, 0);
-const changed = { ...matched, policyVersion: "e".repeat(64) };
+// What was found on the policy stays found when the policy changes later. Every
+// endorsement would otherwise reopen each earlier file about the same policy.
+const renamed = { ...matched, policyVersion: "e".repeat(64) };
+assert.equal(queue(next, [staff], [closed], renamed).open.length, 0);
+// A policy that is no longer on the book can't answer for it.
+const changed = { ...matched, policyId: "removed" };
 const stale = queue(next, [staff], [closed], changed);
 assert.equal(stale.escalated[0].status, "Recheck required");
 assert.equal(stale.escalated[0].work, undefined);

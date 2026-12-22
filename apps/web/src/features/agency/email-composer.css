@@ -1,0 +1,154 @@
+.email-composer form {
+  display: grid;
+  gap: 14px;
+}
+.email-composer .account-profile-form {
+  margin: 0;
+}
+.email-composer textarea {
+  resize: vertical;
+  line-height: 1.55;
+}
+.email-host {
+  display: contents;
+}
+.email-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.email-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: -8px;
+}
+.email-suggestions button {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 5px 11px;
+  border: 1px solid var(--color-border, #dde4df);
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.email-more {
+  min-width: 0;
+  font-size: 13px;
+}
+.email-more > summary {
+  padding: 4px 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+.email-more > summary svg {
+  display: inline;
+  vertical-align: -2px;
+}
+.email-more > :not(summary) {
+  margin-top: 10px;
+}
+.email-more label {
+  display: grid;
+  gap: 6px;
+}
+.email-more textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--color-border, #dde4df);
+  border-radius: 7px;
+  font: inherit;
+}
+.email-documents {
+  display: grid;
+  gap: 10px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.email-documents span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.email-documents small {
+  display: block;
+  opacity: 0.75;
+}
+.email-outcome {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border, #dde4df);
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.email-outcome.attention {
+  border-color: #c98a2b;
+  background: #fdf6e9;
+  color: #3d2c0c;
+}
+.email-review {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 0;
+  font-size: 14px;
+}
+.email-review dt {
+  opacity: 0.75;
+}
+.email-review dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.email-review-body {
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 16px;
+  border: 1px solid var(--color-border, #dde4df);
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.email-unfinished {
+  margin-bottom: 20px;
+}
+.email-unfinished ul {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 4px 24px 20px;
+  list-style: none;
+}
+.email-unfinished li {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.email-unfinished .account-text-button {
+  text-align: left;
+  white-space: normal;
+}
+.email-unfinished .account-text-button svg {
+  flex: none;
+}
+.email-unfinished p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+/* Three account actions do not fit one line on a phone. */
+@media (max-width: 640px) {
+  .account-heading .account-heading-actions {
+    flex-wrap: wrap;
+  }
+}

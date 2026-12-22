@@ -74,6 +74,47 @@ for (const provider of ["gmail", "microsoft365"]) {
       assert.equal(url.searchParams.get("access_type"), "offline");
     else assert.match(url.searchParams.get("scope"), /offline_access/);
   });
+  test(`${provider}: sending is a separate consent that cannot read mail, and a grant without it is refused`, async () => {
+    const send =
+      provider === "gmail"
+        ? "https://www.googleapis.com/auth/gmail.send"
+        : "https://graph.microsoft.com/Mail.Send";
+    const f = fixture([
+      json(tokens({ scope: provider === "gmail" ? `openid ${send}` : "Mail.Send User.Read" })),
+      json(tokens()),
+      json(
+        tokens({
+          scope:
+            provider === "gmail"
+              ? "https://www.googleapis.com/auth/gmail.readonly"
+              : "Mail.Read User.Read",
+        }),
+      ),
+    ]);
+    const begin = await f.oauth.begin(provider, "send");
+    const url = new URL(begin.url);
+    assert.ok(url.searchParams.get("scope").split(" ").includes(send));
+    assert.doesNotMatch(url.searchParams.get("scope"), /Mail\.Read|readonly|modify|compose/i);
+    assert.equal(
+      url.searchParams.get("redirect_uri"),
+      `${config.origin}/api/mailbox/callback/${provider}`,
+    );
+    const exchange = () =>
+      f.oauth.exchange(
+        provider,
+        new URLSearchParams({ state: begin.state, code: "code" }),
+        begin.state,
+        begin.verifier,
+        "send",
+      );
+    await f.oauth.refresh(provider, await exchange(), "send");
+    assert.ok(f.calls[1].init.body.get("scope").split(" ").includes(send));
+    await assert.rejects(exchange(), (e) => {
+      assert.equal(e.code, "mailbox_reconnect_required");
+      assert.match(e.message, /permission to send/);
+      return true;
+    });
+  });
   test(`${provider}: code exchange and refresh retain credentials only server-side and rotate refresh tokens`, async () => {
     const f = fixture([
       json(tokens()),

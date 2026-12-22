@@ -1,6 +1,7 @@
 import {
   canHandleCarrierWork,
   carrierAssignment,
+  readyToRecord,
   type AmsActor,
   type AmsMember,
   type AmsRecord,
@@ -39,6 +40,8 @@ type Source = {
   scheduledFor?: string;
   duplicate?: boolean;
   outcome?: CarrierWork["outcome"];
+  /** Agrees with its policy and only waits to be recorded. */
+  ready?: boolean;
 };
 
 function fromChange(row: ChangeResult): Source {
@@ -56,12 +59,17 @@ function fromChange(row: ChangeResult): Source {
         ? row.recorded.effectiveDate
         : undefined,
     duplicate: row.status === "duplicate" || row.duplicate,
+    ready: readyToRecord(row),
     outcome:
       row.status === "matched" || row.status === "dismissed"
         ? row.status
         : undefined,
   };
 }
+
+// Whether coverage is in force is at stake, so these are due the same day.
+const urgent = (source: Source) =>
+  source.category === "cancellation" || source.category === "reinstatement";
 
 async function routing(ctx: Context, source: Source) {
   const term =
@@ -87,7 +95,7 @@ async function routing(ctx: Context, source: Source) {
     ? "check_duplicate"
     : !link
       ? "check_identity"
-      : source.category === "cancellation"
+      : urgent(source)
         ? "check_cancellation"
         : source.scheduledFor
           ? "check_schedule"
@@ -158,6 +166,9 @@ export async function syncCarrierWork(
           },
         };
       }
+      // Nothing is in doubt, so nobody has to look into it. A manager records it with
+      // the others. A change in coverage still reaches the client's own people that day.
+      if (source.ready && !prior && !urgent(source)) return;
       const next = await routing(ctx, source);
       // A reply applies only to the transaction and facts behind that check.
       const same =
@@ -174,7 +185,7 @@ export async function syncCarrierWork(
         prior && prior.holdDate === source.holdDate && prior.task === next.task
           ? prior.dueDate
           : (source.holdDate ??
-            (source.category === "cancellation"
+            (urgent(source)
               ? ctx.today
               : source.scheduledFor
                 ? source.scheduledFor > ctx.today

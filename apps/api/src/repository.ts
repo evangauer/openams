@@ -1,4 +1,17 @@
 import { createHash } from "node:crypto";
+import {
+  policyNumberKey,
+  SEARCH_PREFIX_MIN,
+  searchWordMatches,
+  searchWords,
+} from "@openams/contracts";
+import {
+  foldedText,
+  textHasWord,
+  type DocumentText,
+  type DocumentToRead,
+  type ScanToRead,
+} from "./document-text.js";
 import type {
   AmsAudit,
   AmsCommandResult,
@@ -7,6 +20,7 @@ import type {
   AmsList,
   AmsPage,
   AmsRecord,
+  PortalRequest,
 } from "@openams/contracts";
 
 export class AmsError extends Error {
@@ -25,6 +39,8 @@ export interface AmsReceipt {
 }
 export type AmsQuery = AmsList & { accountIds?: string[] };
 export interface AmsTransaction {
+  /** Read the same tenant's conversation in the transaction that records a staff handoff. */
+  portalRequest?(id: string): Promise<PortalRequest | null>;
   consumeFormPromotion?(attempt: string, submissionId: string): Promise<void>;
   accountEpoch(id: string): Promise<number>;
   advanceAccountEpoch(id: string): Promise<number>;
@@ -40,6 +56,8 @@ export interface AmsTransaction {
   nextSequence(): Promise<number>;
   keyOwner(key: string): Promise<string | null>;
   unique(key: string, recordId: string): Promise<void>;
+  /** Give a key back when this record holds it. Never in the command that claims it. */
+  release(key: string, recordId: string): Promise<void>;
   releaseDraftDownload(
     key: `carrier-download:${string}`,
     policyId: string,
@@ -74,10 +92,46 @@ export interface AmsRepository {
     id: string,
     revision: number,
   ): Promise<AmsRecord | null>;
+  /**
+   * Every record of a kind holding one of these links, archived ones included. Never
+   * a part of them: it reads the whole kind when the links aren't indexed yet.
+   */
+  linked<K extends LinkedKind>(
+    tenantId: string,
+    kind: K,
+    links: RecordLink[],
+  ): Promise<AmsRecord<K>[]>;
+  /** Every change-log entry that saved this record, oldest first. */
+  recordHistory(
+    tenantId: string,
+    kind: AmsKind,
+    id: string,
+  ): Promise<AmsAudit[]>;
   transact<T>(
     tenantId: string,
     action: (transaction: AmsTransaction) => Promise<T>,
   ): Promise<T>;
+  /** PDFs whose text nobody has read yet and that are due, oldest first. */
+  documentsToRead(
+    tenantId: string,
+    now: string,
+    limit: number,
+  ): Promise<DocumentToRead[]>;
+  /** Keeps a file's text for search, or when to try again. The record doesn't change. */
+  saveDocumentText(
+    tenantId: string,
+    documentId: string,
+    value: DocumentText | { attempts: number; retryAt: string },
+  ): Promise<void>;
+  /** Files with pages to recognize from their picture that are due, longest waiting first. */
+  scansToRead(tenantId: string, now: string, limit: number): Promise<ScanToRead[]>;
+  /** Keeps what was recognized so far. `next` applies while pages are left. */
+  saveScanText(
+    tenantId: string,
+    documentId: string,
+    text: DocumentText,
+    next: { attempts: number; retryAt: string },
+  ): Promise<void>;
 }
 function stable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stable);
@@ -94,6 +148,20 @@ export function digest(value: unknown) {
     .update(JSON.stringify(stable(value)))
     .digest("hex");
 }
+/** The same command identifier for the same work, so repeating it replays the first save. */
+export function repeatableId(value: unknown) {
+  const hex = digest(value);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+/** The unique key an account holds for its id in the system it came from. */
+export const accountKey = (account: { source: string; externalId: string }) =>
+  `account:${account.source.toLowerCase()}:${account.externalId}`;
+/** The unique key an imported record holds, so the same source row is never saved twice. */
+export const importKey = (
+  kind: AmsKind,
+  origin: { source: string; externalId: string },
+) =>
+  `import:${kind}:${digest([origin.source.toLowerCase(), origin.externalId])}`;
 export function versioned<K extends AmsKind>(
   record: Omit<AmsRecord<K>, "version">,
 ): AmsRecord<K> {
@@ -106,6 +174,31 @@ export function accountOf(record: AmsRecord): string | null {
       ? record.data.accountId
       : null;
 }
+/** Kinds found by what they point to, however large the book is. */
+export type LinkedKind = "policies" | "policychanges";
+export type RecordLink =
+  | `number:${string}`
+  | `previous:${string}`
+  | `expires:${string}`
+  | `policy:${string}`;
+export const numberLink = (number: string): RecordLink =>
+  `number:${policyNumberKey(number)}`;
+/** What a record can be found by with `linked`. */
+export function recordLinks(record: AmsRecord): RecordLink[] {
+  if (record.kind === "policies") {
+    const { number, previousPolicyId, expirationDate } = (
+      record as AmsRecord<"policies">
+    ).data;
+    return [
+      numberLink(number),
+      `expires:${expirationDate}`,
+      ...(previousPolicyId ? [`previous:${previousPolicyId}` as const] : []),
+    ];
+  }
+  if (record.kind === "policychanges")
+    return [`policy:${(record as AmsRecord<"policychanges">).data.policyId}`];
+  return [];
+}
 export function listFingerprint(
   tenantId: string,
   kind: AmsKind,
@@ -114,20 +207,26 @@ export function listFingerprint(
   const { cursor: _cursor, ...filters } = options;
   return digest({ tenantId, kind, filters });
 }
+/** Where a page ended: the last id and, for newest-first lists, its recentAt. */
+export interface CursorPosition {
+  id: string;
+  at?: string;
+}
 export function decodeCursor(
   cursor: string | undefined,
   fingerprint: string,
-): string | null {
+): CursorPosition | null {
   if (!cursor) return null;
   try {
     const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
     if (
       value.fingerprint !== fingerprint ||
       typeof value.id !== "string" ||
-      !/^[A-Za-z0-9_-]{1,128}$/.test(value.id)
+      !/^[A-Za-z0-9_-]{1,128}$/.test(value.id) ||
+      (value.at !== undefined && typeof value.at !== "string")
     )
       throw new Error();
-    return value.id;
+    return { id: value.id, ...(value.at === undefined ? {} : { at: value.at }) };
   } catch {
     throw new AmsError(
       400,
@@ -136,11 +235,91 @@ export function decodeCursor(
     );
   }
 }
-export function encodeCursor(id: string, fingerprint: string) {
-  return Buffer.from(JSON.stringify({ id, fingerprint })).toString("base64url");
+export function encodeCursor(position: CursorPosition, fingerprint: string) {
+  return Buffer.from(JSON.stringify({ ...position, fingerprint })).toString(
+    "base64url",
+  );
 }
-export function matches(record: AmsRecord, options: AmsQuery): boolean {
-  if (record.archivedAt && options.includeArchived !== "true") return false;
+/** The text a person would search for, by kind. Other kinds have no word search index. */
+const SEARCH_FIELDS: Partial<Record<AmsKind, readonly string[]>> = {
+  notes: ["body", "category"],
+  correspondence: ["subject", "from", "to", "cc", "body"],
+  documents: ["name", "description", "category"],
+  reminders: ["title", "detail"],
+  marketactivities: ["carrier"],
+};
+export function recordWords(record: AmsRecord): string[] {
+  const data = record.data as Record<string, unknown>;
+  const fields = SEARCH_FIELDS[record.kind];
+  return searchWords(
+    fields
+      ? fields.map((field) => String(data[field] ?? "")).join(" ")
+      : Object.values(data)
+          .filter((value) => typeof value === "string")
+          .join(" "),
+  );
+}
+/** The longest word beginning kept in the index. */
+const PREFIX_MAX = 8;
+/** Index entries for a record's words: each word's beginnings, or the whole short word. */
+export function searchTokens(record: AmsRecord): string[] {
+  return SEARCH_FIELDS[record.kind] ? wordTokens(recordWords(record)) : [];
+}
+export function wordTokens(words: string[]): string[] {
+  const tokens = new Set<string>();
+  for (const word of words) {
+    const letters = [...word];
+    if (letters.length < SEARCH_PREFIX_MIN) tokens.add(word);
+    for (let n = SEARCH_PREFIX_MIN; n <= Math.min(letters.length, PREFIX_MAX); n++)
+      tokens.add(letters.slice(0, n).join(""));
+  }
+  return [...tokens];
+}
+/** The one index entry to look up for a search: its longest word. null: nothing to search. */
+export function searchToken(search: string): string | null {
+  const [longest] = searchWords(search).sort(
+    (a, b) => [...b].length - [...a].length,
+  );
+  return longest ? [...longest].slice(0, PREFIX_MAX).join("") : null;
+}
+/** `text` is what was read inside the record's file, if it has one. */
+export function matchesSearch(record: AmsRecord, search: string, text = ""): boolean {
+  const wanted = searchWords(search);
+  const words = recordWords(record);
+  const inside = foldedText(text);
+  return (
+    wanted.length > 0 &&
+    wanted.every(
+      (term) =>
+        words.some((word) => searchWordMatches(term, word)) ||
+        (inside !== "" && textHasWord(inside, term)),
+    )
+  );
+}
+/**
+ * When a record happened, for newest-first lists: a call when it was made and an email
+ * when it was sent, so imported history doesn't all land on the day of the import.
+ */
+export function recentAt(record: AmsRecord): string {
+  const data = record.data as Record<string, unknown>;
+  const happened =
+    record.kind === "notes"
+      ? data.occurredAt
+      : record.kind === "correspondence"
+        ? data.messageAt
+        : null;
+  return typeof happened === "string" ? happened : record.createdAt;
+}
+/** The single status a list can be narrowed to in an index. */
+export const statusKey = (record: AmsRecord) => {
+  const data = record.data as Record<string, unknown>;
+  return record.archivedAt
+    ? "archived"
+    : String(data.status ?? data.stage ?? "");
+};
+export function matches(record: AmsRecord, options: AmsQuery, text = ""): boolean {
+  if (record.archivedAt && options.includeArchived === "false") return false;
+  if (!record.archivedAt && options.includeArchived === "only") return false;
   const data = record.data as AmsData & Record<string, unknown>;
   if (options.accountIds) {
     if (!options.accountIds.includes(accountOf(record) || "")) return false;
@@ -152,6 +331,8 @@ export function matches(record: AmsRecord, options: AmsQuery): boolean {
     options.ownerId &&
     (data.ownerId ?? data.serviceOwnerId ?? data.producerId) !== options.ownerId
   )
+    return false;
+  if (options.search && !matchesSearch(record, options.search, text))
     return false;
   if (
     options.query &&
@@ -165,6 +346,29 @@ export function matches(record: AmsRecord, options: AmsQuery): boolean {
 export const revisionKey = (
   record: Pick<AmsRecord, "kind" | "id" | "revision">,
 ) => `${record.kind}_${record.id}_${record.revision}`;
+
+/** Every record of a kind on these accounts, not a page of them. */
+export async function onAccounts<K extends AmsKind>(
+  repository: AmsRepository,
+  tenant: string,
+  kind: K,
+  accountIds: string[],
+  includeArchived: AmsQuery["includeArchived"] = "false",
+) {
+  const items: AmsRecord<K>[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await repository.list(tenant, kind, {
+      accountIds,
+      limit: 500,
+      cursor,
+      includeArchived,
+    });
+    items.push(...page.items);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return items;
+}
 
 /** Resolve one-level retained identities without erasing original foreign keys. */
 export async function accountScope(

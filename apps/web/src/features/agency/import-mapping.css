@@ -169,6 +169,101 @@ li[data-state="attention"] .import-map-state {
   color: #9a6735;
   border: 1px solid #ecdcc6;
 }
+.import-reading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 16px;
+  padding: 0 28px 20px;
+}
+.import-reading p {
+  font-size: 13px;
+  color: #475446;
+  margin: 0 0 10px;
+}
+.import-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 0 28px 22px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.import-progress progress {
+  appearance: none;
+  flex: 1 1 160px;
+  height: 8px;
+  border: 0;
+  border-radius: 4px;
+  background: #e0e7d9;
+  overflow: hidden;
+}
+.import-progress progress::-webkit-progress-bar {
+  background: #e0e7d9;
+}
+.import-progress progress::-webkit-progress-value {
+  background: #245b4b;
+}
+.import-progress progress::-moz-progress-bar {
+  background: #245b4b;
+}
+.import-problems {
+  border: 1px solid #ecdcc6;
+  border-radius: 7px;
+  background: #fffaf2;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.import-problems h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+}
+.import-problems ul {
+  list-style: none;
+  margin: 8px 0 12px;
+  padding: 0;
+}
+.import-problems li {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid #ecdcc6;
+  overflow-wrap: anywhere;
+}
+.import-problems li strong {
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.import-problems li small {
+  display: block;
+  font-size: 12px;
+  color: #6b5a40;
+}
+.import-problems > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.import-problems > div p {
+  margin: 0;
+}
+.import-problems > .agency-button {
+  margin-bottom: 12px;
+}
+.import-leave {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 6px;
+  font-weight: 550;
+}
 .import-draft-note {
   font-size: 13px;
   line-height: 1.7;
@@ -197,6 +292,10 @@ li[data-state="attention"] .import-map-state {
   }
   .import-recon-counts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .import-reading,
+  .import-progress {
+    padding-inline: 20px;
   }
 }
 .import-map-wrap {

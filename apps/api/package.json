@@ -12,17 +12,23 @@
     "test:firebase-auth": "tsc -p tsconfig.json && firebase emulators:exec --config tests/firebase-auth/firebase.emulators.json --project demo-openams-auth --only auth,firestore \"node --test --test-concurrency=1 tests/firebase-auth/*.test.mjs\""
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
     "@openams/contracts": "*",
+    "@tesseract.js-data/eng": "1.0.0",
     "express": "^5.3.0",
     "express-rate-limit": "8.7.4",
     "fflate": "0.8.4",
     "firebase-admin": "14.5.0",
     "google-auth-library": "11.3.4",
     "html-to-text": "^10.0.1",
+    "htmlparser2": "10.1.0",
+    "libheif-js": "1.23.7",
     "mailparser": "^3.9.14",
     "nodemailer": "10.6.0",
     "oauth4webapi": "^3.8.8",
     "pdf-lib": "1.17.1",
+    "tesseract.js": "7.0.0",
+    "unpdf": "3.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

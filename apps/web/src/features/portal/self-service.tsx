@@ -111,7 +111,7 @@ export function SelfServicePage({
         author.
       </p>
       <div className="cp-table-wrap">
-        <table className="cp-table">
+        <table className="cp-table" data-narrow="stack">
           <thead>
             <tr>
               <th>Issued certificate</th>
@@ -126,8 +126,10 @@ export function SelfServicePage({
                   <strong>{offer.coverage || "Certificate"}</strong>
                   <small>Made out to {offer.holderName}</small>
                 </td>
-                <td className="cp-nowrap">{date(offer.issuedAt)}</td>
-                <td>
+                <td className="cp-nowrap" data-label="Issued">
+                  {date(offer.issuedAt)}
+                </td>
+                <td data-label="For the client">
                   {offer.unavailable && !offer.enabled ? (
                     <span className="cp-muted">{offer.unavailable}</span>
                   ) : (
@@ -183,7 +185,7 @@ export function SelfServicePage({
         each time the client downloads them, so they follow the policy term.
       </p>
       <div className="cp-table-wrap">
-        <table className="cp-table">
+        <table className="cp-table" data-narrow="stack">
           <thead>
             <tr>
               <th>Auto policy</th>
@@ -203,8 +205,8 @@ export function SelfServicePage({
                     {offer.carrier} · {offer.number}
                   </small>
                 </td>
-                <td>{offer.vehicles || "None listed"}</td>
-                <td>
+                <td data-label="Vehicles">{offer.vehicles || "None listed"}</td>
+                <td data-label="For the client">
                   {offer.unavailable && !offer.enabled ? (
                     <span className="cp-muted">{offer.unavailable}</span>
                   ) : (

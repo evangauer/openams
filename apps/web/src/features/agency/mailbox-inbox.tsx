@@ -37,6 +37,7 @@ import {
   type AgencySession,
   type Book,
 } from "./model";
+import { MailboxSchedule } from "./mailbox-schedule";
 import "./mailbox-inbox.css";
 
 const providerName = (provider: AmsMailboxProvider) =>
@@ -64,11 +65,13 @@ export function MailboxInbox({
   session,
   book,
   refreshBook,
+  routeRenewal,
   openAccount,
 }: {
   session: AgencySession;
   book: Book;
-  refreshBook: () => void;
+  refreshBook: (id: string | null) => void;
+  routeRenewal?: (id: string) => void;
   openAccount: (id: string) => void;
 }) {
   const [connections, setConnections] = useState<AmsMailboxList | null>(null);
@@ -132,6 +135,24 @@ export function MailboxInbox({
     [],
   );
 
+  // Keep review work and expanded pages stable while new batches arrive.
+  const autoRefresh =
+    connections?.syncMode === "scheduled" &&
+    connections.items.some((c) => c.automation?.dueAt) &&
+    connections.items.length <= 50 &&
+    messages.items.length <= 50 &&
+    !selected &&
+    !folder &&
+    !history &&
+    !disconnect &&
+    !busy;
+  useEffect(() => {
+    if (!canReview || !autoRefresh) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") setGeneration((n) => n + 1);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [canReview, autoRefresh]);
   async function run(key: string, action: () => Promise<void>, refresh = true) {
     if (busy) return;
     setBusy(key);
@@ -237,8 +258,11 @@ export function MailboxInbox({
           <div>
             <h2 id="mailbox-connections-title">Agency mailboxes</h2>
             <p>
-              Read-only access. Sync runs when you request it; your mailbox is
-              never marked read, moved, or sent from here.
+              Read-only access.{" "}
+              {connections?.syncMode === "scheduled"
+                ? "Managers can enable automatic sync for each approved folder."
+                : "Sync runs on request."}{" "}
+              OpenAMS leaves messages unchanged in your mailbox.
             </p>
           </div>
           {manager && (
@@ -319,10 +343,44 @@ export function MailboxInbox({
                     ? `Last complete sync: ${new Date(connection.lastSyncedAt).toLocaleString()}`
                     : "No complete sync yet."}
                 </p>
-                {connection.error && (
-                  <p className="mailbox-issue">{connection.error.message}</p>
-                )}
-                {connection.nextAttemptAt && (
+                <MailboxSchedule
+                  mailbox={connection}
+                  manager={manager}
+                  busy={Boolean(busy)}
+                  owner={
+                    session.members.find(
+                      (m) => m.id === connection.automation?.enabledBy,
+                    )?.name ?? "a former team member"
+                  }
+                  available={
+                    connections.syncMode === "scheduled" &&
+                    connections.providers.some(
+                      (p) => p.provider === connection.provider && p.configured,
+                    )
+                  }
+                  change={(enabled) =>
+                    void run("schedule", async () => {
+                      await post(connection.id + "/schedule", {
+                        expectedRevision: connection.revision,
+                        enabled,
+                      });
+                      setNotice(
+                        enabled
+                          ? "Automatic sync enabled. Check the next scheduled time below."
+                          : "Automatic sync stopped. The saved position and review decisions are retained.",
+                      );
+                    })
+                  }
+                />
+                {connection.error &&
+                  !(
+                    connection.error.code === "mailbox_sync_reset" &&
+                    connection.automation?.dueAt &&
+                    connection.automation.rescanning
+                  ) && (
+                    <p className="mailbox-issue">{connection.error.message}</p>
+                  )}
+                {connection.nextAttemptAt && !connection.automation?.dueAt && (
                   <p className="mailbox-muted">
                     Retry after{" "}
                     {new Date(connection.nextAttemptAt).toLocaleString()}.
@@ -366,6 +424,7 @@ export function MailboxInbox({
                     </button>
                   )}
                   {manager &&
+                    !connection.automation?.dueAt &&
                     connection.error?.code === "mailbox_sync_reset" && (
                       <button
                         className="agency-button"
@@ -469,6 +528,23 @@ export function MailboxInbox({
             </label>
           </div>
         </div>
+        {!!connections?.attention?.length && (
+          <div className="mailbox-actions">
+            <strong>Needs attention across mailboxes</strong>
+            {connections.attention.map((value) => (
+              <button
+                key={value}
+                className="agency-button"
+                onClick={() => {
+                  setConnectionId("");
+                  setStatus(value);
+                }}
+              >
+                {statuses.find((s) => s.value === value)?.label}
+              </button>
+            ))}
+          </div>
+        )}
         {loading ? (
           <p className="mailbox-empty" role="status">
             Loading messages…
@@ -548,10 +624,11 @@ export function MailboxInbox({
           book={book}
           close={() => setSelected(null)}
           openAccount={openAccount}
+          routeRenewal={routeRenewal}
           changed={(value) => {
             setSelected(value);
             reload();
-            if (value.status === "filed") refreshBook();
+            if (value.status === "filed") refreshBook(value.correspondenceId);
           }}
         />
       )}
@@ -563,7 +640,7 @@ export function MailboxInbox({
             setFolder(null);
             reload();
             setNotice(
-              "Folder selected. Choose Sync now to import messages for agency review.",
+              "Folder selected. Automatic sync is off. Start a sync to import messages for review.",
             );
           }}
         />
@@ -828,7 +905,7 @@ function FolderSelection({
                 disabled={saving}
               />
               Replace the current folder or start date and retain messages
-              already imported.
+              already imported. This turns off automatic sync.
             </label>
           )}
           <div className="mailbox-actions">
@@ -861,7 +938,9 @@ function MessageReview({
   close,
   changed,
   openAccount,
+  routeRenewal,
 }: {
+  routeRenewal?: (id: string) => void;
   message: AmsIncomingMessage;
   mailbox?: AmsMailbox;
   book: Book;
@@ -1148,6 +1227,14 @@ function MessageReview({
           <div className="mailbox-filed">
             <Check size={18} />
             <span>Filed as shared account correspondence.</span>
+            {routeRenewal && message.correspondenceId && (
+              <button
+                className="agency-button"
+                onClick={() => routeRenewal(message.correspondenceId!)}
+              >
+                Route to renewal
+              </button>
+            )}
             {message.accountId && (
               <button
                 className="agency-button"

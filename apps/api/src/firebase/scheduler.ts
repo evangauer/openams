@@ -1,6 +1,11 @@
 import type { RequestHandler } from "express";
 import { OAuth2Client } from "google-auth-library";
 import { FieldPath, type Firestore } from "firebase-admin/firestore";
+import type { downloadRun } from "../carrier-arrivals.js";
+import { readWaitingDocuments } from "../document-text.js";
+import { recognizeWaitingScans } from "../scan-reader.js";
+import type { AmsFiles } from "../files.js";
+import type { AmsRepository } from "../repository.js";
 import type { AmsService } from "../service.js";
 
 /**
@@ -43,24 +48,20 @@ export function createSchedulerAuthorization(options: {
 }
 
 /**
- * Processes due reminders for every agency within a time budget, fairly: each agency gets
- * at most `roundsPerAgency` batches per pass, and a run that runs out of time records where
- * it stopped so the next run starts there instead of at the first agency again.
+ * Visits every agency within a time budget, fairly: a run that runs out of time records
+ * where it stopped, so the next run starts there instead of at the first agency again.
  */
-export async function runRemindersForAllAgencies(input: {
+async function visitAgencies(input: {
   db: Firestore;
-  service: () => Pick<AmsService, "processDueReminders">;
-  budgetMs?: number;
-  roundsPerAgency?: number;
+  cursor: string;
+  deadline: number;
+  visit: (tenantId: string) => Promise<void>;
 }) {
-  const deadline = Date.now() + (input.budgetMs ?? 240_000);
-  const roundsPerAgency = input.roundsPerAgency ?? 3;
-  const cursorRef = input.db.collection("identity_limits").doc("reminders_cursor");
+  const { db, deadline } = input;
+  const cursorRef = db.collection("identity_limits").doc(input.cursor);
   const saved = (await cursorRef.get()).get("after");
   const start = typeof saved === "string" ? saved : null;
   let agencies = 0;
-  let processed = 0;
-  let conflicts = 0;
   let incomplete = false;
   let resumeAfter: string | null = null;
   // Two sweeps: from the saved position to the end, then from the beginning up to it.
@@ -70,7 +71,7 @@ export async function runRemindersForAllAgencies(input: {
   outer: for (const sweep of sweeps) {
     let cursor = sweep.after;
     for (;;) {
-      let query = input.db
+      let query = db
         .collection("identity_agencies")
         .orderBy(FieldPath.documentId())
         .select()
@@ -84,12 +85,7 @@ export async function runRemindersForAllAgencies(input: {
           break outer;
         }
         agencies += 1;
-        for (let round = 0; round < roundsPerAgency; round += 1) {
-          const result = await input.service().processDueReminders(agency.id);
-          processed += Number(result.processed ?? 0);
-          conflicts += Number(result.conflicts ?? 0);
-          if (!result.more) break;
-        }
+        await input.visit(agency.id);
         resumeAfter = agency.id;
       }
       if (page.size < 200) break;
@@ -99,5 +95,96 @@ export async function runRemindersForAllAgencies(input: {
   // Out of time: start after the last agency served. Finished: start from the beginning.
   // (Out of time before serving anyone: keep the saved position.)
   await cursorRef.set({ after: incomplete ? (resumeAfter ?? start) : null, updatedAt: new Date() });
+  return { agencies, incomplete };
+}
+
+/** Processes due reminders: each agency gets at most `roundsPerAgency` batches per pass. */
+export async function runRemindersForAllAgencies(input: {
+  db: Firestore;
+  service: () => Pick<AmsService, "processDueReminders">;
+  budgetMs?: number;
+  roundsPerAgency?: number;
+}) {
+  const roundsPerAgency = input.roundsPerAgency ?? 3;
+  let processed = 0;
+  let conflicts = 0;
+  const { agencies, incomplete } = await visitAgencies({
+    db: input.db,
+    cursor: "reminders_cursor",
+    deadline: Date.now() + (input.budgetMs ?? 240_000),
+    visit: async (tenantId) => {
+      for (let round = 0; round < roundsPerAgency; round += 1) {
+        const result = await input.service().processDueReminders(tenantId);
+        processed += Number(result.processed ?? 0);
+        conflicts += Number(result.conflicts ?? 0);
+        if (!result.more) break;
+      }
+    },
+  });
   return { agencies, processed, conflicts, incomplete };
+}
+
+/** Goes on with downloads each agency asked OpenAMS to check or record by itself. */
+export async function runDownloadsForAllAgencies(input: {
+  db: Firestore;
+  proceed: NonNullable<ReturnType<typeof downloadRun>>;
+  deadline: number;
+}) {
+  const total = { checked: 0, recorded: 0 };
+  await visitAgencies({
+    db: input.db,
+    cursor: "downloads_cursor",
+    deadline: input.deadline,
+    visit: async (tenantId) => {
+      try {
+        const { checked, recorded } = await input.proceed(tenantId, input.deadline);
+        total.checked += checked;
+        total.recorded += recorded;
+      } catch {
+        // One agency's files never hold up the others. The next run tries again.
+        console.error("One agency's downloads were interrupted.");
+      }
+    },
+  });
+  return total;
+}
+
+/**
+ * Reads the text inside filed PDFs for search, a few files per agency at a time, and goes
+ * round again while there is time and something was read. With `scans`, the rest of the
+ * time goes to recognizing scanned pages the same way.
+ */
+export async function readDocumentsForAllAgencies(input: {
+  db: Firestore;
+  repository: AmsRepository;
+  files: AmsFiles;
+  deadline: number;
+  scans?: boolean;
+}) {
+  const { db, repository, files, deadline } = input;
+  const rounds = async (cursor: string, work: (tenantId: string) => Promise<number>) => {
+    let done = 0;
+    let before: number;
+    do {
+      before = done;
+      await visitAgencies({
+        db,
+        cursor,
+        deadline,
+        visit: async (tenantId) => {
+          done += await work(tenantId);
+        },
+      });
+    } while (done > before && Date.now() < deadline);
+    return done;
+  };
+  const read = await rounds("documents_cursor", (tenantId) =>
+    readWaitingDocuments({ repository, files, tenantId, deadline, limit: 10 }),
+  );
+  const pages = input.scans
+    ? await rounds("scans_cursor", (tenantId) =>
+        recognizeWaitingScans({ repository, files, tenantId, deadline, limit: 1 }),
+      )
+    : 0;
+  return { read, pages };
 }

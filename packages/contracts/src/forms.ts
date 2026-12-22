@@ -54,6 +54,8 @@ export const AMS_FORM_UPLOAD_EXTENSIONS = [
   "jpg",
   "jpeg",
   "png",
+  "heic",
+  "heif",
   "docx",
   "xlsx",
   "csv",

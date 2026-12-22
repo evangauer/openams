@@ -1,4 +1,12 @@
 import { z } from "zod";
+import {
+  fieldText,
+  requestSources,
+  requestValues,
+  sourceName,
+  type FormContents,
+  type FormSource,
+} from "./form-sources.js";
 import type { AmsData } from "./index.js";
 
 // Agency mappings are pinned to the ordered field list of one PDF edition.
@@ -27,6 +35,36 @@ export const applicationSources = {
   coverage: "Requested coverage and limits",
   operations: "Business operations",
 } as const;
+type AccountSource = keyof typeof applicationSources;
+const groups: Partial<Record<AccountSource, string>> = {
+  agency: "Agency",
+  agencyPhone: "Agency",
+  agencyEmail: "Agency",
+  line: "Request",
+  effective: "Request",
+  coverage: "Request",
+  operations: "Request",
+};
+/** Everything an application field can be filled from, besides a person. */
+export const applicationSourceList: readonly FormSource[] = [
+  ...Object.entries(applicationSources)
+    .filter(([key]) => key !== "manual" && key !== "skip")
+    .map(([key, label]) => ({
+      key,
+      group: groups[key as AccountSource] ?? "Applicant",
+      label,
+    })),
+  ...requestSources,
+];
+const sourceLabels = new Map<string, string>([
+  ...Object.entries(applicationSources),
+  ...requestSources.map((source): [string, string] => [
+    source.key,
+    sourceName(source),
+  ]),
+]);
+export const applicationSourceLabel = (key: string) =>
+  sourceLabels.get(key) ?? key;
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const applicationNumber = z
@@ -46,12 +84,10 @@ export const applicationEdition = z
   );
 export const applicationMapping = z
   .object({
-    source: z.enum(
-      Object.keys(applicationSources) as [
-        keyof typeof applicationSources,
-        ...(keyof typeof applicationSources)[],
-      ],
-    ),
+    source: z
+      .string()
+      .max(80)
+      .refine((key) => sourceLabels.has(key), "Choose a listed source."),
     required: z.boolean(),
     label: z.string().trim().max(100).optional(),
   })
@@ -147,10 +183,11 @@ export function applicationValues(
   workspace: AmsData<"workspace"> | undefined,
   agency: string,
   deal: AmsData<"opportunities">,
-) {
+  on?: FormContents,
+): Record<string, string> {
   const a = account.address;
   const date = deal.preparation?.effectiveDate?.split("-");
-  return {
+  const base: Record<AccountSource, string> = {
     manual: "",
     skip: "",
     agency: workspace?.name || agency,
@@ -180,7 +217,8 @@ export function applicationValues(
     effective: date ? `${date[1]}/${date[2]}/${date[0]}` : "",
     coverage: deal.requestedCoverage,
     operations: deal.preparation?.operations || "",
-  } satisfies Record<keyof typeof applicationSources, string>;
+  };
+  return on ? { ...requestValues(deal.line, on), ...base } : base;
 }
 
 export function applicationRows(
@@ -195,7 +233,7 @@ export function applicationRows(
       ? overrides[i]
       : f.checkbox
         ? false
-        : values[map.source];
+        : fieldText(values[map.source] ?? "", f.multiline);
     const filled = typeof value === "string" ? Boolean(value.trim()) : value;
     const problem =
       map.source === "skip" && custom

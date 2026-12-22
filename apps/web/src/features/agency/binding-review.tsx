@@ -13,8 +13,18 @@ import {
   human,
   type AgencySession,
   type AmsRecord,
+  type Book,
 } from "./model";
 import { Check } from "./binding-choice";
+import {
+  parseAddresses,
+  submissionAddress,
+  type SentEmail,
+} from "./email-model";
+import { accountItems, coverageText } from "./contents-model";
+import { IssuedPolicyFields } from "./issued-policy";
+import { EmailDraft, type EmailHost } from "./write-email";
+import { daysAfter, issuedPolicy, type IssuedFields } from "./sale-model";
 
 type Policy = AmsRecord<"policies">;
 function Comparison({
@@ -22,7 +32,7 @@ function Comparison({
   issued,
 }: {
   binding: AmsBinding;
-  issued: Policy["data"] | NonNullable<AmsBinding["reconciliation"]>;
+  issued: Parameters<typeof issuedComparison>[1];
 }) {
   const rows = issuedComparison(b, issued);
   const count = rows.filter((r) => r.different).length;
@@ -75,23 +85,40 @@ function Comparison({
   );
 }
 
+/** The choice that enters the issued policy here instead of picking one on file. */
+export const NEW_POLICY = "new";
+
 export function Reconcile({
   binding: b,
   policies,
+  id,
+  pick,
+  issued,
+  book,
 }: {
+  book: Book;
   binding: AmsBinding;
   policies: Policy[];
+  id: string;
+  pick: (id: string) => void;
+  /** Left out when the policy has to be one already on file. */
+  issued?: Omit<Parameters<typeof IssuedPolicyFields>[0], "fields"> & {
+    fields: IssuedFields;
+  };
 }) {
-  const [id, pick] = useState("");
+  const adding = id === NEW_POLICY && issued;
+  const entered = adding
+    ? issuedPolicy(adding.fields, accountItems(adding.book, adding.accountId))
+    : undefined;
   const policy = policies.find((p) => p.id === id);
-  const p = policy?.data;
+  const p = entered && "policy" in entered ? entered.policy : policy?.data;
   const changed = p && needsBindingResolution(b, p);
   return (
     <>
       <h3>Review issued term</h3>
       <p className="op-hint">
         Check the issued policy against the client’s choice and written
-        confirmation. Record issuance separately in Policy terms.
+        confirmation.
       </p>
       {b.confirmation?.assessment.status === "review" && (
         <div className="bind-block">
@@ -111,10 +138,13 @@ export function Reconcile({
           onChange={(e) => pick(e.target.value)}
         >
           <option value="" disabled>
-            {policies.length
+            {policies.length || issued
               ? "Select the corresponding policy"
               : "No active issued terms on this account"}
           </option>
+          {issued && (
+            <option value={NEW_POLICY}>Not in OpenAMS yet: add it now</option>
+          )}
           {policies.map(({ id, data }) => (
             <option key={id} value={id} disabled={!relatedTerm(b, data)}>
               {data.number} · {data.carrier} · {data.line} ·{" "}
@@ -123,34 +153,31 @@ export function Reconcile({
           ))}
         </select>
       </label>
-      {policy && p && (
-        <div key={policy.version}>
+      {adding && <IssuedPolicyFields {...adding} />}
+      {p && (
+        <div key={policy?.version || NEW_POLICY}>
           <Comparison binding={b} issued={p} />
           <div className="bind-terms">
             <strong>Agreed terms</strong>
             <p>{b.terms}</p>
-            <strong>Issued coverages · revision {policy.revision}</strong>
-            {p.coverages.length ? (
+            {policy && (
+              <strong>Issued coverages · revision {policy.revision}</strong>
+            )}
+            {!policy ? null : p.coverages.length ? (
               p.coverages.map((c, i) => (
-                <p key={i}>
-                  {[
-                    c.name,
-                    c.limit && `Limit ${c.limit}`,
-                    c.deductible && `Deductible ${c.deductible}`,
-                    c.notes,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
+                <p key={i}>{coverageText(c, book)}</p>
               ))
             ) : (
               <p>
                 No coverage detail on file. Check the original declarations.
               </p>
             )}
-            <p>
-              Issuance reference · {p.sourceReference || "No source reference"}
-            </p>
+            {policy && (
+              <p>
+                Issuance reference ·{" "}
+                {p.sourceReference || "No source reference"}
+              </p>
+            )}
             {p.sourceDocumentId && (
               <a
                 className="sp-original"
@@ -200,11 +227,13 @@ export function Reconcile({
 export function RecordEvent({
   binding: b,
   day,
+  email,
 }: {
   binding: AmsBinding;
   day: string;
+  email: EmailHost;
 }) {
-  const [message, set] = useState("");
+  const [sent, setSent] = useState<SentEmail>();
   const [assessment, assess] = useState("");
   const request = b.request;
   const draft = bindingDraft(b);
@@ -229,31 +258,29 @@ export function RecordEvent({
       ) : (
         <div className="bind-letter">
           <strong>Draft for {b.recipient}</strong>
-          <p>{draft}</p>
-          <button
-            type="button"
-            className="agency-button"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(draft);
-                set("Copied. Review and send outside OpenAMS.");
-              } catch {
-                set("Select the draft to copy it manually.");
-              }
+          <EmailDraft
+            {...email}
+            text={draft}
+            start={{
+              subject: `Bind request: ${b.line} for ${b.applicant}`,
+              to:
+                parseAddresses(b.recipient).addresses.join(", ") ||
+                submissionAddress(email.book, b.carrier),
+              carrier: b.carrier,
             }}
-          >
-            Copy request
-          </button>
-          <small role="status">{message}</small>
+            sent={setSent}
+          />
         </div>
       )}
       <div className="op-grid">
         <label className="agency-field">
           <span>{request ? "Confirmation date" : "Request date"}</span>
           <input
+            key={sent?.id}
             type="date"
             name="occurredOn"
             required
+            defaultValue={sent?.on || day}
             min={request?.occurredOn || b.decisionOn}
             max={day}
           />
@@ -264,7 +291,13 @@ export function RecordEvent({
               ? "Check for issued policy on"
               : "Follow up with carrier on"}
           </span>
-          <input name="followUpOn" type="date" required min={day} />
+          <input
+            name="followUpOn"
+            type="date"
+            required
+            min={day}
+            defaultValue={daysAfter(day, request ? 14 : 3)}
+          />
         </label>
         <label className="agency-field agency-span">
           <span>
@@ -273,8 +306,10 @@ export function RecordEvent({
               : "Sent request reference"}
           </span>
           <input
+            key={sent?.id}
             name="reference"
             required
+            defaultValue={sent?.reference}
             maxLength={500}
             placeholder={
               request
@@ -318,7 +353,7 @@ export function RecordEvent({
           <Check key={assessment}>
             {request
               ? "I reviewed the carrier’s written confirmation for this selection."
-              : "I verified the request above was sent to this destination outside OpenAMS."}
+              : "I verified the request above was sent to this destination."}
           </Check>
         </div>
       </div>

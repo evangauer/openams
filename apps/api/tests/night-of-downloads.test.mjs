@@ -1,0 +1,377 @@
+// A fictional night of 120 carrier transactions: what reads and agrees is recorded
+// together or by the agency's rules, and everything in doubt is left to a person. Runs on
+// both storage adapters.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import { changeHeader, changeLimit } from "@openams/contracts";
+import { downloadRun } from "../dist/carrier-arrivals.js";
+import { fileHash } from "../dist/files.js";
+import { setup } from "./support/submission-fixture.mjs";
+import { download, sampleLayout } from "./support/download.mjs";
+
+const manager = { role: "manager" };
+const carrier = "Evergreen Fixture";
+const line = "Commercial property";
+const [start, end, after] = ["2026-02-01", "2027-02-01", "2028-02-01"];
+const range = (count, make) => Array.from({ length: count }, (_, n) => make(n));
+const code = (prefix, n) => `${prefix}-${String(n).padStart(3, "0")}`;
+
+async function office(t) {
+  const f = await setup(t, {
+    carrierInbox: true,
+    // Paired senders need an active manager behind their key.
+    staff: [{ id: "member-1", role: "manager", active: true, name: "Fixture Manager", email: "staff@example.test" }],
+  });
+  const call = async (path, body, { status = 200, method = "POST" } = {}) => {
+    const response = await fetch(f.url + path, {
+      method,
+      headers: { ...manager, ...(body && { "content-type": "application/json" }) },
+      body: body && JSON.stringify(body),
+    });
+    const value = await response.json();
+    assert.equal(response.status, status, JSON.stringify(value).slice(0, 300));
+    return value;
+  };
+  const read = (path) => call(path, undefined, { method: "GET" });
+  const upload = async (bytes, name) => {
+    const response = await fetch(f.url + "carrier-files", {
+      method: "POST",
+      headers: { ...manager, "content-type": "application/octet-stream", "x-file-name": name },
+      body: bytes,
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).sha256;
+  };
+  const save = async (kind, action, data, record, reason = "Fictional evidence") =>
+    (
+      await f.post("commands", {
+        id: randomUUID(), kind, action, data, reason,
+        ...(record && { recordId: record.id, expectedVersion: record.version }),
+      }, 200, manager)
+    ).records;
+  const add = async (number, data = {}) =>
+    (await save("policies", "policy.add", {
+      accountId: f.account.id, number, line, carrier, effectiveDate: start, expirationDate: end,
+      premiumCents: 100_000, commissionBps: 1000, sourceReference: "Policy copy", ...data,
+    })).find((r) => r.kind === "policies");
+  const list = async (kind) => {
+    const items = [];
+    let cursor;
+    do {
+      const page = await f.repository.list("fixture", kind, { limit: 500, cursor, includeArchived: "false" });
+      items.push(...page.items);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    return items;
+  };
+  const rules = async (downloadRules) => {
+    const setup = await f.repository.get("fixture", "workspace", "agency");
+    return save("workspace", "workspace.configure", {
+      name: "Fictional Agency", timeZone: "UTC", calendarAcknowledged: true, ...(downloadRules && { downloadRules }),
+    }, setup && { id: "agency", version: setup.version });
+  };
+  const onArrival = async () => {
+    await call("carrier-files/layout", sampleLayout);
+    await call("carrier-files/layout/arrival", { on: true });
+  };
+  const file = async (name) => (await read("carrier-files")).files.find((row) => row.name === name);
+  const batches = async () =>
+    (await list("carrierchanges")).sort((a, b) => a.data.name.localeCompare(b.data.name));
+  /** What the page does with "Record": one request per file, oldest first. */
+  const recordAll = async (choose = () => true) => {
+    const total = { requests: 0, recorded: 0, failed: [] };
+    for (const batch of await batches()) {
+      const rows = batch.data.rows.flatMap((row, index) =>
+        row.recordable && row.status === "exception" && choose(row) ? [{ index, note: `Carrier file ${batch.data.name}` }] : []);
+      if (!rows.length) continue;
+      const result = await call(`carrier-files/${batch.data.sha256}/record`, { version: batch.version, rows });
+      total.requests++;
+      total.recorded += result.recorded.length;
+      total.failed.push(...result.failed);
+      assert.equal(result.more, false);
+    }
+    return total;
+  };
+  const states = async () => {
+    const counts = {};
+    for (const { data } of await batches())
+      for (const { status } of data.rows) counts[status] = (counts[status] ?? 0) + 1;
+    return counts;
+  };
+  const history = async (record) => (await f.repository.recordHistory("fixture", record.kind, record.id)).at(-1);
+  return { ...f, call, read, upload, save, add, list, rules, onArrival, file, batches, recordAll, states, history };
+}
+
+/** 120 transactions: 97 agree with the book, 23 need a person. */
+async function night(f) {
+  const renewed = [], endorsed = [], cancelled = [], restored = [];
+  for (const n of range(40, (n) => n)) renewed.push(await f.add(code("REN", n)));
+  for (const n of range(45, (n) => n)) endorsed.push(await f.add(code("END", n)));
+  for (const n of range(8, (n) => n)) cancelled.push(await f.add(code("CAN", n)));
+  for (const n of range(4, (n) => n)) {
+    const policy = await f.add(code("RST", n));
+    restored.push((await f.save("policies", "policy.cancel", { effectiveDate: "2026-05-01", sourceReference: "C" }, policy))[0]);
+  }
+  for (const n of range(4, (n) => n)) await f.add(code("GEN", n), { line: "General liability" });
+  const items = [
+    ...range(40, (n) => ({ type: "REN", number: code("REN", n), date: end, end: after, premium: 104_000, reference: code("R", n) })),
+    ...range(45, (n) => ({ type: "END", number: code("END", n), date: "2026-06-01", delta: n % 2 ? 2_500 : -2_500, reference: code("E", n) })),
+    ...range(8, (n) => ({ type: "CAN", number: code("CAN", n), date: "2026-06-15", reference: code("C", n) })),
+    ...range(4, (n) => ({ type: "RST", number: code("RST", n), date: "2026-05-01", reference: code("S", n) })),
+    // Exceptions: no such policy, another line, a type this layout doesn't read, a blank amount.
+    ...range(6, (n) => ({ type: "END", number: code("NONE", n), date: "2026-06-01", delta: 100, reference: code("N", n) })),
+    ...range(4, (n) => ({ type: "END", number: code("GEN", n), date: "2026-06-01", delta: 100, reference: code("G", n) })),
+    ...range(9, (n) => ({ type: "BIL", number: code("END", n), date: "2026-06-01", reference: code("B", n) })),
+    ...range(4, (n) => ({ type: "END", number: code("END", n + 10), date: "2026-07-01", reference: code("M", n) })),
+  ];
+  assert.equal(items.length, 120);
+  // Carriers send a night in no particular order.
+  return { file: download(items.sort((a, b) => a.reference.slice(-2).localeCompare(b.reference.slice(-2)))), renewed, endorsed, cancelled, restored };
+}
+const layoutWith = { ...sampleLayout, fields: { ...sampleLayout.fields, kind: { ...sampleLayout.fields.kind, map: { ...sampleLayout.fields.kind.map, RST: "reinstatement" } } } };
+
+test("120 transactions are read and checked on arrival, and 97 that agree are recorded in three requests", { timeout: 300_000 }, async (t) => {
+  const f = await office(t);
+  const { file, renewed, endorsed, cancelled, restored } = await night(f);
+  await f.call("carrier-files/layout", layoutWith);
+  await f.call("carrier-files/layout/arrival", { on: true });
+  const sha256 = await f.upload(file, "Night-1.al3");
+  // A slow store may leave files for the scheduled run. Go on until all are checked.
+  const run = scheduled(f);
+  while ((await run("fixture", Date.now() + 60_000)).more);
+  const received = await f.file("Night-1.al3");
+  assert.deepEqual(
+    [received.reading.changes, received.reading.unread, received.reading.files.length, received.reading.checked],
+    [107, 13, 3, 3],
+  );
+  // Without a rule nothing changed on a policy.
+  assert.deepEqual(await f.states(), { exception: 107 });
+  assert.equal((await f.repository.get("fixture", "policies", endorsed[0].id)).version, endorsed[0].version);
+  // What can't be read waits for someone to look at the original.
+  let open = await f.read("carrier-files/open");
+  assert.deepEqual([open.waiting.length, open.unread.map((row) => [row.name, row.unread])], [0, [["Night-1.al3", 13]]]);
+
+  const done = await f.recordAll();
+  assert.deepEqual([done.requests, done.recorded, done.failed], [3, 97, []]);
+  assert.deepEqual(await f.states(), { matched: 97, exception: 10 });
+  const now = (record) => f.repository.get("fixture", "policies", record.id);
+  assert.deepEqual(
+    await Promise.all(endorsed.slice(0, 2).map(async (p) => (await now(p)).data.premiumCents)),
+    [97_500, 102_500],
+  );
+  assert.deepEqual(
+    [(await now(cancelled[0])).data.status, (await now(cancelled[0])).data.cancellationDate, (await now(restored[0])).data.status],
+    ["cancelled", "2026-06-15", "active"],
+  );
+  const next = (await f.list("policies")).filter((p) => p.data.previousPolicyId === renewed[0].id);
+  assert.deepEqual(
+    next.map(({ data, revision }) => [data.status, data.number, data.expirationDate, data.premiumCents, data.sourceReference, revision]),
+    [["active", "REN-000", after, 104_000, "R-000", 1]],
+  );
+  // Each is one ordinary save by the person who recorded it.
+  const entry = await f.history(endorsed[0]);
+  assert.deepEqual([entry.action, entry.actorId, entry.details.sourceReference], ["policy.endorse", "member-1", "E-000"]);
+  assert.match(entry.reason, /^Carrier file Read-/);
+  const [first] = await f.batches();
+  const marked = first.data.rows.filter((row) => row.recording);
+  assert.ok(marked.length);
+  assert.ok(marked.every((row) => row.status === "matched" && row.recording.by === "member-1" && !row.recording.rule));
+
+  // Marking the original reviewed closes what couldn't be read.
+  await f.call(`carrier-files/${sha256}/review`, {});
+  open = await f.read("carrier-files/open");
+  assert.deepEqual([open.waiting, open.unread], [[], []]);
+  // The same file again adds nothing.
+  await f.upload(file, "Night-1-again.al3");
+  assert.equal((await f.batches()).length, 3);
+});
+
+function scheduled(f) {
+  // What the scheduled run does, with the same stores as the server.
+  return downloadRun({
+    repository: () => f.repository, files: f.files, carrierFiles: { store: f.carrierStore },
+    members: async () => [{ id: "member-1", role: "member", active: true, name: "Fixture Producer", email: "staff@example.test" }],
+  });
+}
+
+test("rules record only the types a manager chose, only where nothing is in doubt, and never name a person", { timeout: 120_000 }, async (t) => {
+  const f = await office(t);
+  await f.onArrival();
+  await f.rules({ endorsement: "record", renewal: "record", cancellation: "record" });
+  const [plain, renewing, refund, doubtful, twice] = [
+    await f.add("AUTO-1"), await f.add("AUTO-2"), await f.add("AUTO-3"), await f.add("AUTO-4", { line: "General liability" }), await f.add("AUTO-5"),
+  ];
+  const excessive = await f.add("AUTO-7");
+  const ended = (await f.save("policies", "policy.cancel", { effectiveDate: "2026-05-01", sourceReference: "C" }, await f.add("AUTO-6")))[0];
+  await f.upload(download([
+    { type: "END", number: "AUTO-1", date: "2026-06-01", delta: 5_000, reference: "E-1" },
+    { type: "REN", number: "AUTO-2", date: end, end: after, premium: 130_000, reference: "R-2" },
+    // Dated in the next term, which exists only once the renewal above is recorded.
+    { type: "END", number: "AUTO-2", date: "2027-03-01", delta: 1_000, reference: "E-2" },
+    { type: "CAN", number: "AUTO-3", date: "2026-06-15", delta: -20_000, reference: "C-3" },
+    { type: "END", number: "AUTO-4", date: "2026-06-01", delta: 5_000, reference: "E-4" },
+    // Two changes of one policy in one night.
+    { type: "END", number: "AUTO-5", date: "2026-06-01", delta: 5_000, reference: "E-5" },
+    { type: "CAN", number: "AUTO-5", date: "2026-06-20", reference: "C-5" },
+    { type: "CAN", number: "AUTO-7", date: "2026-06-20", delta: -9_000_000, reference: "C-7" },
+  ]), "Night-2.al3");
+  const [batch] = await f.batches();
+  assert.deepEqual(batch.data.rows.map(({ fact, status, recording }) => [fact.reference, status, recording?.rule ?? false]), [
+    ["E-1", "matched", true], ["R-2", "matched", true], ["E-2", "scheduled", true],
+    ["C-3", "matched", true], ["E-4", "exception", false],
+    ["E-5", "matched", true], ["C-5", "matched", true],
+    // More than the term premium can't come back, so a person looks at it.
+    ["C-7", "exception", false],
+  ]);
+  const now = (record) => f.repository.get("fixture", "policies", record.id);
+  assert.equal((await now(plain)).data.premiumCents, 105_000);
+  assert.deepEqual([(await now(twice)).data.premiumCents, (await now(twice)).data.status], [105_000, "cancelled"]);
+  assert.match((await now(twice)).data.cancellationReason, /row 7\. Recorded by the agency's rule for cancellations\.$/);
+  assert.deepEqual([(await now(refund)).data.status, (await now(refund)).data.returnPremiumCents], ["cancelled", 20_000]);
+  for (const untouched of [excessive, doubtful, ended]) assert.equal((await now(untouched)).version, untouched.version);
+  const entry = await f.history(plain);
+  assert.deepEqual([entry.actorId, entry.actorName], ["ams_downloads", "Download rules"]);
+  // A steep renewal is recorded and still waits for a conversation with the client.
+  const [next] = (await f.list("policies")).filter((p) => p.data.previousPolicyId === renewing.id);
+  assert.deepEqual([next.data.status, next.data.premiumCents], ["active", 130_000]);
+
+  // With the rules off again, the next night only waits.
+  await f.rules({});
+  await f.upload(download([{ type: "END", number: "AUTO-1", date: "2026-07-01", delta: 5_000, reference: "E-9" }]), "Night-3.al3");
+  assert.equal((await now(plain)).data.premiumCents, 105_000);
+  // Saving the agency's profile without mentioning the rules keeps them.
+  await f.rules({ renewal: "record" });
+  await f.rules();
+  assert.deepEqual((await f.repository.get("fixture", "workspace", "agency")).data.downloadRules, { renewal: "record" });
+});
+
+test("one change that can't be recorded never holds up the others, and a repeated request saves nothing twice", { timeout: 120_000 }, async (t) => {
+  const f = await office(t);
+  await f.onArrival();
+  const [one, two, three] = [await f.add("MAN-1"), await f.add("MAN-2"), await f.add("MAN-3")];
+  const sha = await f.upload(download([
+    { type: "END", number: "MAN-1", date: "2026-06-01", delta: 100, reference: "E-1" },
+    { type: "END", number: "MAN-2", date: "2026-06-01", delta: 200, reference: "E-2" },
+    { type: "END", number: "MAN-1", date: "2026-06-05", delta: 300, reference: "E-3" },
+    { type: "END", number: "MAN-3", date: "2026-06-05", delta: 400, reference: "E-4" },
+    { type: "END", number: "MAN-0", date: "2026-06-05", delta: 500, reference: "E-5" },
+  ]), "Night-4.al3");
+  const [batch] = await f.batches();
+  // Someone enters the second change by hand, and corrects the fourth policy, meanwhile.
+  await f.save("policies", "policy.endorse", { effectiveDate: "2026-06-01", sourceReference: "E-2", premiumDeltaCents: 200 }, two);
+  await f.save("policies", "policy.correct", { feeCents: 1_000 }, three);
+  const request = { version: batch.version, rows: [0, 1, 2, 3, 4].map((index) => ({ index, note: `Row ${index + 1}` })) };
+  const path = `carrier-files/${batch.data.sha256}/record`;
+  const result = await f.call(path, request);
+  assert.deepEqual(result.recorded, [0, 1, 2, 3]);
+  assert.deepEqual(result.failed, [{ index: 4, message: "No policy with this number." }]);
+  assert.deepEqual(result.batch.data.rows.map((row) => row.status), ["matched", "matched", "matched", "matched", "exception"]);
+  // Only what was recorded from the file says so.
+  assert.deepEqual(result.batch.data.rows.map((row) => Boolean(row.recording)), [true, false, true, true, false]);
+  const now = async (record) => (await f.repository.get("fixture", "policies", record.id)).data.premiumCents;
+  assert.deepEqual([await now(one), await now(two), await now(three)], [100_400, 100_200, 100_400]);
+  const refused = await f.call(path, request, { status: 409 });
+  assert.equal(refused.error, "stale_record");
+  assert.deepEqual([await now(one), await now(two)], [100_400, 100_200]);
+
+  // The same request again, when only its answer was lost, finds the changes recorded.
+  const repeated = await f.call(path, { ...request, rows: request.rows.slice(0, 4) });
+  assert.deepEqual([repeated.recorded, repeated.failed, repeated.batch.version], [[0, 1, 2, 3], [], result.batch.version]);
+  assert.deepEqual(
+    repeated.records.filter((r) => r.kind === "policies").map((r) => r.data.premiumCents).sort(),
+    [100_200, 100_400, 100_400],
+  );
+  assert.deepEqual([await now(one), await now(two)], [100_400, 100_200]);
+  // Later work on a policy is no new question about the file it was recorded from.
+  const latest = await f.repository.get("fixture", "policies", three.id);
+  await f.save("policies", "policy.endorse", { effectiveDate: "2026-06-05", sourceReference: "HAND", premiumDeltaCents: 1 }, latest);
+  const [checked] = await f.save("carrierchanges", "carrier.reconcile", { sha256: batch.data.sha256 }, result.batch);
+  assert.deepEqual(checked.data.rows.map((row) => row.status), ["matched", "matched", "matched", "matched", "exception"]);
+
+  await f.call(path, { ...request, version: checked.version, rows: [{ index: 9, note: "x" }] }, { status: 400 });
+  await f.call(path, { ...request, rows: [] }, { status: 400 });
+  await f.call(path, { ...request, rows: [request.rows[0], request.rows[0]] }, { status: 400 });
+  assert.equal((await fetch(f.url + path, { method: "POST", headers: { role: "member", "content-type": "application/json" }, body: JSON.stringify(request) })).status, 403);
+  assert.equal((await fetch(f.url + `carrier-files/${sha}/record`, { method: "POST", headers: { ...manager, "content-type": "application/json" }, body: JSON.stringify(request) })).status, 404);
+});
+
+test("a long or partly wrong change file is split and read row by row, and none is forgotten however many follow", { timeout: 120_000 }, async (t) => {
+  const f = await office(t);
+  for (const n of range(3, (n) => n)) await f.add(code("CSV", n));
+  const row = (number, amount = "10.00") => [number, carrier, line, "endorsement", "2026-06-01", `REF-${number}`, amount].join(",");
+  const rows = range(changeLimit + 7, (n) => row(code("CSV", n)));
+  rows[1] = row("CSV-001", "ten dollars");
+  rows[4] = `${row("CSV-004")},one column too many`;
+  rows[5] = `"CSV-005,${carrier}`;
+  // A spreadsheet may put quotes around the column names.
+  const header = changeHeader.split(",").map((name) => `"${name}"`).join(",");
+  const odd = Buffer.concat([Buffer.from([header, ...rows, "CSV-Q"].join("\n")), Buffer.from([0xff]), Buffer.from(row("X").slice(1) + "\n")]);
+  const sha256 = await f.upload(odd, "Weekly.changes.csv");
+  const files = (await f.read("carrier-files")).files;
+  const original = files.find((file) => file.sha256 === sha256);
+  assert.deepEqual([original.reading.split, original.reading.files.length], [true, 2]);
+  const parts = original.reading.files.map((id) => files.find((file) => file.sha256 === id));
+  assert.deepEqual(parts.map(({ name, unread }) => [name, unread]), [
+    ["Weekly-rows-1-50.changes.csv", 3], ["Weekly-rows-51-58.changes.csv", 1],
+  ]);
+  const check = async (id, status = 200) =>
+    (await f.post("commands", { id: randomUUID(), kind: "carrierchanges", action: "carrier.reconcile", data: { sha256: id } }, status, manager));
+  assert.match((await check(sha256, 422)).message, /split into 2 files/);
+  const [batch] = (await check(parts[0].sha256)).records;
+  assert.equal(batch.data.rows.length, 47);
+  assert.deepEqual(batch.data.unread.map(({ line, number }) => [line, number]), [[2, "CSV-001"], [5, "CSV-004"], [6, "CSV-005"]]);
+  // Each row still says where it is in the file.
+  assert.deepEqual(batch.data.rows.slice(0, 5).map((r) => r.line ?? null), [null, 3, 4, 7, 8]);
+  assert.deepEqual(batch.data.rows.slice(0, 2).map((r) => r.recordable ?? false), [true, true]);
+
+  // 60 later deliveries don't push the unchecked part out of sight.
+  for (const n of range(60, (n) => n)) await f.upload(Buffer.from(`%PDF-1.4 fictional ${n}`), `Notice-${n}.pdf`);
+  const open = await f.read("carrier-files/open");
+  assert.deepEqual(open.waiting.map((file) => file.sha256), [parts[1].sha256]);
+  assert.equal((await f.read("session")).carrierChangesWaiting, 1);
+  assert.equal(fileHash(odd), sha256);
+});
+
+test("a paired sender's change file follows the rules, a file uploaded by hand waits, and the scheduled run finishes what was cut off", { timeout: 120_000 }, async (t) => {
+  const f = await office(t);
+  for (const n of range(4, (n) => n)) await f.add(code("SND", n));
+  const now = async (n) =>
+    (await f.list("policies")).find((p) => p.data.number === code("SND", n)).data.premiumCents;
+  const file = (n, reference) =>
+    Buffer.from([changeHeader, [code("SND", n), carrier, line, "endorsement", "2026-06-01", reference, "10.00"].join(",")].join("\n"));
+  const { key } = await f.call("carrier-files/key", {}, { status: 201 });
+  const send = async (body, name) => {
+    const response = await fetch(f.url.replace(/ams\/$/, "carrier-files"), {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/octet-stream", "x-file-name": name, "x-file-sha256": fileHash(body) },
+      body,
+    });
+    assert.equal(response.status, 200);
+  };
+  // No rule: it waits for a person, whoever sent it.
+  await send(file(0, "A"), "First.changes.csv");
+  assert.deepEqual((await f.read("carrier-files/open")).waiting.map((row) => row.name), ["First.changes.csv"]);
+  await f.rules({ endorsement: "record" });
+  await send(file(1, "B"), "Second.changes.csv");
+  assert.equal(await now(1), 101_000);
+  // A file someone uploads by hand is that person's to check.
+  await f.upload(file(2, "C"), "Third.changes.csv");
+  assert.equal(await now(2), 100_000);
+  assert.deepEqual((await f.read("carrier-files/open")).waiting.map((row) => row.name), ["First.changes.csv", "Third.changes.csv"]);
+
+  // The server stopped after the receipt. The next scheduled run goes on, once.
+  const cut = file(3, "D");
+  const sha256 = fileHash(cut);
+  await f.files.put(`ams-documents/fixture/carrier-files/${sha256}`, cut, "application/octet-stream");
+  await f.carrierStore.put("fixture", {
+    sha256, name: "Fourth.changes.csv", bytes: cut.length, source: "connector", pending: "check",
+    receivedAt: new Date().toISOString(), receivedBy: "member-1", reviewedAt: null, reviewedBy: null,
+  });
+  const run = scheduled(f);
+  assert.deepEqual(await run("fixture", Date.now() - 1), { checked: 0, recorded: 0, more: true });
+  assert.deepEqual(await run("fixture", Date.now() + 60_000), { checked: 1, recorded: 1, more: false });
+  assert.deepEqual(await run("fixture", Date.now() + 60_000), { checked: 0, recorded: 0, more: false });
+  assert.deepEqual([await now(0), await now(2), await now(3)], [100_000, 100_000, 101_000]);
+  assert.equal(await now(1), 101_000);
+});

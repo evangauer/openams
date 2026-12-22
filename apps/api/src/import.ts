@@ -4,13 +4,24 @@ import {
   AmsPolicySchema,
   AMS_DATA_SCHEMAS,
   AmsImportOriginSchema,
-  AmsListSchema,
+  amsCanWrite,
   type AmsActor,
+  type AmsMember,
   type AmsRecord,
-  type AmsPage,
 } from "@openams/contracts";
-import { AmsError, digest, type AmsRepository } from "./repository.js";
-import { AmsService, parseAms } from "./service.js";
+import {
+  accountKey,
+  AmsError,
+  digest,
+  importKey,
+  numberLink,
+  repeatableId,
+  type AmsRepository,
+} from "./repository.js";
+import { AmsService, IMPORT_SET, parseAms } from "./service.js";
+
+/** Leaves room to answer before the web app stops waiting (60 seconds). */
+const APPLY_TIME_MS = 40_000;
 
 export const AmsImportSchema = z
   .object({
@@ -24,8 +35,17 @@ export const AmsImportSchema = z
       "tasks",
     ]),
     rows: z.array(z.record(z.string(), z.unknown())).min(1).max(250),
+    /** Each row's number in the file it came from, when these are part of a larger one. */
+    lines: z.array(z.number().int().min(2).max(1_000_000)).max(250).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ rows, lines }) =>
+      !lines ||
+      (lines.length === rows.length &&
+        lines.every((line, index) => !index || line > lines[index - 1])),
+    { path: ["lines"], message: "Give each row its own number, in order." },
+  );
 export type AmsImport = z.infer<typeof AmsImportSchema>;
 export interface AmsImportRow {
   line: number;
@@ -45,38 +65,91 @@ export interface AmsImportPlan {
   errors: number;
   premiumCents: number;
 }
-async function all(
+const wanted = (rows: AmsImport["rows"], field: string) => [
+  ...new Set(
+    rows.flatMap((row) => {
+      const value = row[field];
+      return typeof value === "string" && value.trim() ? [value.trim()] : [];
+    }),
+  ),
+];
+/**
+ * What these rows can meet in the agency, found by the keys and links it is saved
+ * under. The size of the book makes no difference.
+ */
+async function saved(
   repository: AmsRepository,
   tenant: string,
-  kind: AmsImport["kind"],
+  { source, kind, rows }: AmsImport,
 ) {
-  const records: AmsRecord[] = [];
-  let cursor: string | null = null;
-  do {
-    const page: AmsPage<AmsRecord> = await repository.list(
-      tenant,
-      kind,
-      AmsListSchema.parse({
-        limit: 100,
-        includeArchived: "true",
-        ...(cursor ? { cursor } : {}),
+  const accounts = new Map<string, AmsRecord<"accounts">>();
+  const attributed = new Map<string, AmsRecord>();
+  await repository.transact(tenant, async (tx) => {
+    accounts.clear();
+    attributed.clear();
+    await Promise.all([
+      ...wanted(
+        rows,
+        kind === "accounts" ? "externalId" : "accountExternalId",
+      ).map(async (externalId) => {
+        const id = await tx.keyOwner(accountKey({ source, externalId }));
+        const account = id ? await tx.get("accounts", id) : null;
+        // An account keeps the key of an id it was corrected from.
+        if (
+          account?.data.externalId === externalId &&
+          account.data.source.toLowerCase() === source.toLowerCase()
+        )
+          accounts.set(externalId, account);
       }),
-    );
-    records.push(...page.items);
-    cursor = page.nextCursor;
-    if (records.length > 50_000)
-      throw new AmsError(
-        413,
-        "migration_too_large",
-        "Use the managed migration process for books larger than 50,000 records.",
-      );
-  } while (cursor);
-  return records;
+      ...(["accounts", "policies"].includes(kind)
+        ? []
+        : wanted(rows, "externalId")
+      ).map(async (externalId) => {
+        const id = await tx.keyOwner(importKey(kind, { source, externalId }));
+        const record = id ? await tx.get(kind, id) : null;
+        if (record) attributed.set(externalId, record);
+      }),
+    ]);
+  });
+  const numbers =
+    kind === "policies"
+      ? wanted(rows, "number")
+      : ["notes", "tasks"].includes(kind)
+        ? wanted(rows, "policyNumber")
+        : [];
+  const terms = new Map<string, AmsRecord<"policies">>();
+  if (numbers.length)
+    for (const policy of await repository.linked(
+      tenant,
+      "policies",
+      numbers.map(numberLink),
+    )) {
+      const { accountId, carrier, number, effectiveDate } = policy.data;
+      const key = termOf(accountId, carrier, number, effectiveDate);
+      // A voided term stays on record beside the one that replaced it.
+      if (!terms.has(key) || terms.get(key)!.archivedAt) terms.set(key, policy);
+    }
+  return { accounts, attributed, terms };
 }
+const termOf = (
+  accountId: string,
+  carrier: unknown,
+  number: unknown,
+  effectiveDate: unknown,
+) =>
+  JSON.stringify([
+    accountId,
+    String(carrier).toLowerCase(),
+    String(number).toLowerCase(),
+    effectiveDate,
+  ]);
+/** The agency's team, to resolve owner emails. Without it, emails are refused. */
+export type ImportTeam = () => Promise<AmsMember[]>;
 export async function planImport(
   actor: AmsActor,
   input: unknown,
   repository: AmsRepository,
+  team?: ImportTeam,
 ): Promise<AmsImportPlan> {
   if (!["admin", "manager"].includes(actor.role))
     throw new AmsError(
@@ -85,20 +158,45 @@ export async function planImport(
       "An agency administrator or manager must review imports.",
     );
   const request = parseAms(AmsImportSchema, input);
-  const accounts = await all(repository, actor.tenantId, "accounts");
-  const policies = ["policies", "notes", "tasks"].includes(request.kind)
-    ? await all(repository, actor.tenantId, "policies")
-    : [];
-  const related = !["accounts", "policies"].includes(request.kind)
-    ? await all(repository, actor.tenantId, request.kind)
-    : [];
+  const { accounts, attributed, terms } = await saved(
+    repository,
+    actor.tenantId,
+    request,
+  );
   const seen = new Set<string>();
+  // An owner is named by the email they sign in to OpenAMS with. A previous
+  // system's user ID is not an agency identity and is never accepted.
+  const emails = request.rows.some(
+    (row) => row.serviceOwnerEmail || row.producerEmail,
+  );
+  const members = emails && team ? await team() : null;
+  const owner = (email: unknown, role: string) => {
+    if (email === undefined || email === "") return null;
+    if (!members)
+      throw new Error(
+        "Team emails are resolved by the running workspace. Leave the owner columns out of this check.",
+      );
+    const wanted = typeof email === "string" ? email.trim().toLowerCase() : "";
+    const found = members.filter(
+      (m) =>
+        m.active &&
+        amsCanWrite(m.role, "accounts") &&
+        m.email.toLowerCase() === wanted,
+    );
+    // Never repeat a cell in a diagnostic.
+    if (found.length !== 1)
+      throw new Error(
+        `The ${role} email matches no active team member. Invite them in Settings first, or leave it blank and assign the team after import.`,
+      );
+    return found[0].id;
+  };
   const rows: AmsImportRow[] = request.rows.map((raw, index) => {
-    const line = index + 2;
+    const line = request.lines?.[index] ?? index + 2;
     try {
       if (request.kind === "accounts") {
+        const { serviceOwnerEmail, producerEmail, ...fields } = raw;
         const data = parseAms(AmsAccountSchema, {
-          ...raw,
+          ...fields,
           source: request.source,
         });
         if (!data.externalId)
@@ -113,6 +211,8 @@ export async function planImport(
           );
         if (data.email && !z.string().email().safeParse(data.email).success)
           throw new Error("Correct the email address.");
+        data.serviceOwnerId = owner(serviceOwnerEmail, "service owner");
+        data.producerId = owner(producerEmail, "producer");
         if (data.status === "archived")
           throw new Error(
             "Import active, inactive or prospect relationships; archival requires a separate reviewed action.",
@@ -121,13 +221,7 @@ export async function planImport(
         if (seen.has(identity))
           throw new Error("Duplicate external ID inside this file.");
         seen.add(identity);
-        const found = accounts.find((record) => {
-          const account = record.data as AmsRecord<"accounts">["data"];
-          return (
-            account.source.toLowerCase() === request.source.toLowerCase() &&
-            account.externalId === identity
-          );
-        });
+        const found = accounts.get(identity);
         return {
           line,
           identity,
@@ -144,13 +238,7 @@ export async function planImport(
         throw new Error(
           "Supply accountExternalId to match an imported account.",
         );
-      const account = accounts.find((record) => {
-        const data = record.data as AmsRecord<"accounts">["data"];
-        return (
-          data.source.toLowerCase() === request.source.toLowerCase() &&
-          data.externalId === accountExternalId
-        );
-      });
+      const account = accounts.get(accountExternalId.trim());
       if (!account || account.archivedAt)
         throw new Error(
           "Import the active account from this source before its related records.",
@@ -194,19 +282,10 @@ export async function planImport(
             throw new Error(
               "Supply policyNumber, policyCarrier and policyEffectiveDate together to link a policy term.",
             );
-          const policy = policies.find((record) => {
-            const data = record.data as AmsRecord<"policies">["data"];
-            return (
-              !record.archivedAt &&
-              data.accountId === account.id &&
-              data.number.toLowerCase() ===
-                String(policyNumber).toLowerCase() &&
-              data.carrier.toLowerCase() ===
-                String(policyCarrier).toLowerCase() &&
-              data.effectiveDate === policyEffectiveDate
-            );
-          });
-          if (!policy)
+          const policy = terms.get(
+            termOf(account.id, policyCarrier, policyNumber, policyEffectiveDate),
+          );
+          if (!policy || policy.archivedAt)
             throw new Error(
               "Import the matching policy term before linking this activity.",
             );
@@ -231,14 +310,7 @@ export async function planImport(
           throw new Error(
             "Import open tasks without external user IDs. Assign an active agency owner after review; preserve completed activity as source-attributed notes.",
           );
-        const found = related.find((record) => {
-          const prior = (record.data as Record<string, unknown>)
-            .importOrigin as z.infer<typeof AmsImportOriginSchema> | null;
-          return (
-            prior?.source.toLowerCase() === request.source.toLowerCase() &&
-            prior.externalId === origin.externalId
-          );
-        });
+        const found = attributed.get(origin.externalId);
         if (
           found &&
           (found.data as Record<string, unknown>).accountId !== account.id
@@ -257,8 +329,9 @@ export async function planImport(
           data,
         };
       }
+      const { producerEmail, ...term } = values;
       const data = parseAms(AmsPolicySchema, {
-        ...values,
+        ...term,
         accountId: account.id,
       });
       if (
@@ -275,20 +348,15 @@ export async function planImport(
         throw new Error(
           "Link agency team members, carrier connections and exposures after import.",
         );
+      data.producerId = owner(producerEmail, "producer");
       const identity = `${accountExternalId}:${data.carrier.toLowerCase()}:${data.number.toLowerCase()}:${data.effectiveDate}`;
       if (seen.has(identity))
         throw new Error("Duplicate policy term inside this file.");
       seen.add(identity);
-      const found = policies.find((record) => {
-        const p = record.data as AmsRecord<"policies">["data"];
-        return (
-          p.accountId === account.id &&
-          p.number.toLowerCase() === data.number.toLowerCase() &&
-          p.carrier.toLowerCase() === data.carrier.toLowerCase() &&
-          p.effectiveDate === data.effectiveDate
-        );
-      });
-      if (found && (found.data as AmsRecord<"policies">["data"]).premiumCents !== data.premiumCents)
+      const found = terms.get(
+        termOf(account.id, data.carrier, data.number, data.effectiveDate),
+      );
+      if (found && found.data.premiumCents !== data.premiumCents)
         throw new Error(
           "The matching policy term has a different premium. Compare the source and stored term before retrying. The stored term will be preserved.",
         );
@@ -334,18 +402,15 @@ export async function planImport(
       .reduce((sum, r) => sum + Number(r.data?.premiumCents || 0), 0),
   };
 }
-function rowCommandId(fingerprint: string, index: number) {
-  const hex = digest({ fingerprint, index });
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
 export async function applyImport(
   actor: AmsActor,
   input: unknown,
   repository: AmsRepository,
   service: AmsService,
   expectedFingerprint: unknown,
+  team?: ImportTeam,
 ) {
-  const plan = await planImport(actor, input, repository);
+  const plan = await planImport(actor, input, repository, team);
   if (plan.fingerprint !== expectedFingerprint)
     throw new AmsError(
       409,
@@ -364,47 +429,82 @@ export async function applyImport(
     recordId?: string;
     message: string;
   }[] = [];
-  for (const row of plan.rows) {
-    if (row.status === "existing") {
+  const waiting: AmsImportRow[] = [];
+  for (const row of plan.rows)
+    if (row.status === "ready") waiting.push(row);
+    else
       outcomes.push({
         line: row.line,
         status: "existing",
         recordId: row.recordId,
         message: row.message,
       });
-      continue;
-    }
-    try {
-      const command = {
-        id: rowCommandId(plan.fingerprint, row.line),
+  const save = async (rows: AmsImportRow[]) => {
+    const results = await service.saveImport(
+      actor,
+      rows.map((row) => ({
+        id: repeatableId({ fingerprint: plan.fingerprint, index: row.line }),
         kind: plan.kind,
         action: "create" as const,
         data: row.data!,
         reason: `Reviewed ${plan.source} import; CSV row ${row.line}; batch ${plan.fingerprint.slice(0, 12)}`,
-      };
-      const result = ["accounts", "policies"].includes(plan.kind)
-        ? await service.execute(actor, command)
-        : await service.createImportedRecord(actor, command);
+      })),
+    );
+    results.forEach((result, index) =>
       outcomes.push({
-        line: row.line,
+        line: rows[index].line,
         status: "created",
         recordId: result.records[0].id,
         message: result.replayed
           ? "Recovered prior successful import."
           : "Imported.",
-      });
-    } catch (error) {
+      }),
+    );
+  };
+  // A refusal says the rows can't be saved. Anything else leaves the result unknown.
+  const refused = (error: unknown): error is AmsError =>
+    error instanceof AmsError && error.status < 500;
+  const failed = (rows: AmsImportRow[], error: unknown) =>
+    rows.forEach((row) =>
       outcomes.push({
         line: row.line,
         status: "error",
-        message:
-          error instanceof AmsError
-            ? error.message
-            : "The result is unconfirmed. Retry this exact file to reconcile it safely.",
-      });
+        message: refused(error)
+          ? error.message
+          : "The result is unconfirmed. Retry this exact file to reconcile it safely.",
+      }),
+    );
+  const deadline = Date.now() + APPLY_TIME_MS;
+  let stopped = false;
+  while (waiting.length && !stopped) {
+    if (Date.now() > deadline) {
+      stopped = true;
       break;
     }
+    const rows = waiting.splice(0, IMPORT_SET);
+    try {
+      await save(rows);
+    } catch (error) {
+      if (!refused(error)) {
+        failed(rows, error);
+        stopped = true;
+      } else if (rows.length === 1) failed(rows, error);
+      // Nothing in the set was saved. One row at a time finds the one at fault.
+      else
+        for (const [index, row] of rows.entries())
+          try {
+            await save([row]);
+          } catch (error) {
+            if (refused(error)) failed([row], error);
+            else {
+              failed(rows.slice(index), error);
+              stopped = true;
+              break;
+            }
+          }
+    }
   }
+  outcomes.sort((a, b) => a.line - b.line);
   return {
     fingerprint: plan.fingerprint,
     outcomes,
@@ -413,6 +513,8 @@ export async function applyImport(
     created: outcomes.filter((r) => r.status === "created").length,
     existing: outcomes.filter((r) => r.status === "existing").length,
     errors: outcomes.filter((r) => r.status === "error").length,
+    /** It ended before every row had an answer. The same rows can be sent again. */
+    stopped,
     complete:
       outcomes.length === plan.rows.length &&
       !outcomes.some((r) => r.status === "error"),

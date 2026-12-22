@@ -189,7 +189,26 @@ const actor = {
 };
 
 const repository = new SqliteAmsRepository(":memory:");
-const service = new AmsService({ repository, members: async () => [] });
+// Owner columns name the people who sign in to the agency's workspace, which
+// this offline check cannot see. A well-formed email stands in for a team
+// member here; the workspace matches it to the real team when the file is imported.
+const standIns = new Map();
+const team = async () => [...standIns.values()];
+const standIn = (rows) => {
+  for (const row of rows)
+    for (const email of [row.serviceOwnerEmail, row.producerEmail]) {
+      const key = typeof email === "string" ? email.trim().toLowerCase() : "";
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(key) || standIns.has(key)) continue;
+      standIns.set(key, {
+        id: `offline_member_${standIns.size + 1}`,
+        name: "Team member",
+        email: key,
+        role: "manager",
+        active: true,
+      });
+    }
+};
+const service = new AmsService({ repository, members: team });
 const preparedBatches = new Map();
 const fileReports = [];
 
@@ -233,7 +252,8 @@ try {
 
     for (const batchText of batchTexts) {
       const batchRows = parseImportCsv(batchText, kind);
-      const plan = await planImport(actor, { source, kind, rows: batchRows }, repository);
+      standIn(batchRows);
+      const plan = await planImport(actor, { source, kind, rows: batchRows }, repository, team);
       const validSlice = [];
 
       for (let i = 0; i < plan.rows.length; i++) {
@@ -261,8 +281,8 @@ try {
       if (validSlice.length) {
         const reviewed = validSlice.length === batchRows.length
           ? plan
-          : await planImport(actor, { source, kind, rows: validSlice }, repository);
-        const applied = await applyImport(actor, { source, kind, rows: validSlice }, repository, service, reviewed.fingerprint);
+          : await planImport(actor, { source, kind, rows: validSlice }, repository, team);
+        const applied = await applyImport(actor, { source, kind, rows: validSlice }, repository, service, reviewed.fingerprint, team);
         if (!applied.complete || applied.created !== validSlice.length) {
           throw new Error("The offline import rehearsal did not complete.");
         }
@@ -329,6 +349,8 @@ const summary = {
   totalReady,
   totalErrors,
   ...(values["split-dir"] !== undefined ? { batchesWritten } : {}),
+  // A count only. The addresses themselves are never printed.
+  teamEmails: standIns.size,
   reconciliation,
   files: fileReports,
 };
@@ -361,6 +383,10 @@ if (values.json) {
     const format = (n) => money ? "$" + (n / 100).toFixed(2) : String(n);
     console.log(`${matches ? "MATCH" : "MISMATCH"}  ${money ? "premium" : metric}: source ${format(expected)}, ready ${format(actual)}`);
   }
+  if (standIns.size)
+    console.log(
+      `NOTE  ${standIns.size} team email${standIns.size === 1 ? " is" : "s are"} named as owners. This check cannot see your team: each must match an active team member's sign-in email when the file is imported.`,
+    );
   if (values["split-dir"] !== undefined && !batchesWritten) {
     console.log("\nNo batch files were written because validation errors remain.");
   }

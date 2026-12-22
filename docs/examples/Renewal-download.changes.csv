@@ -1,0 +1,4 @@
+policy_number,carrier,line,transaction_type,effective_date,reference,premium_delta,expiration_date,term_premium,prior_policy_number
+GL-3310,Evergreen Fixture,General liability,renewal,2027-02-01,REN-3310-27,,2028-02-01,2475.00,
+GL-3310,Evergreen Fixture,General liability,endorsement,2026-06-15,END-41,85.00,,,
+BA-7702,Evergreen Fixture,Business auto,cancellation,2026-09-30,CAN-58,,,,

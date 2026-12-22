@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { CalendarClock, ChevronRight, Search } from "lucide-react";
+import { marketingPath } from "./renewal-model";
 import { dateLabel, today, type Book, type AgencySession } from "./model";
 import {
   serviceBook,
@@ -38,10 +39,16 @@ export function MyServiceReviews({
         </button>
       </div>
       <div className="agency-work-list">
-        {rows.slice(0, 5).map(({ term, title, due }, i) => (
+        {rows.slice(0, 5).map(({ term, title, due, renewalId }, i) => (
           <button
             key={i}
-            onClick={() => navigate(servicingPath(term.policy.id))}
+            onClick={() =>
+              navigate(
+                renewalId
+                  ? marketingPath(renewalId)
+                  : servicingPath(term.policy.id),
+              )
+            }
           >
             <CalendarClock size={16} />
             <div>
@@ -189,8 +196,14 @@ export function ServiceQueue({
                 <ChevronRight size={16} />
               </button>
             ))
-          : work.map(({ term, title, detail, ownerId, due }, i) => (
-              <button key={i} className="sr-row" onClick={() => show(term)}>
+          : work.map(({ term, title, detail, ownerId, due, renewalId }, i) => (
+              <button
+                key={i}
+                className="sr-row"
+                onClick={() =>
+                  renewalId ? navigate(marketingPath(renewalId)) : show(term)
+                }
+              >
                 <span>
                   <strong>{term.account.data.name}</strong>
                   <small>

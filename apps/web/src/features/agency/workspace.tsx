@@ -3,13 +3,23 @@
 import type { PreviewApp } from "@/lib/server/preview-pages";
 import type { ConnectedApp } from "@/lib/connected-apps";
 import dynamic from "next/dynamic";
-import { isRenewalClosed } from "@openams/contracts";
+import {
+  amsCanRead,
+  commissionRemaining,
+  invoiceDue,
+  isRenewalClosed,
+  listedItems,
+  paymentTrust,
+} from "@openams/contracts";
+import { exportRows } from "./csv-export";
+import { canViewRenewalReport } from "./renewal-report-model";
 import { marketingPath } from "./renewal-model";
 import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
 import { MyBindingReviews, Opportunities } from "./opportunities";
 import { MyMarketFollowUps } from "./market-queue";
-import { DetailValue, RecordRevisions } from "./record-revisions";
+import { shareOf } from "./producer-model";
+import { DetailValue, detailLabel, RecordRevisions } from "./record-revisions";
 import { AgencyAvatar } from "./agency-switcher";
 import { ConnectedAppPage } from "./connected-app-page";
 import { AppPreview, FeaturePreview, OpenAmsPreview, ToolPreview } from "./feature-preview";
@@ -44,6 +54,7 @@ import {
   History,
   Home,
   Inbox,
+  NotebookText,
   Landmark,
   Layers3,
   Loader2,
@@ -81,18 +92,26 @@ import {
   CertificateServicing,
   CertificateTemplates,
 } from "./certificates";
-import { PolicyHistory } from "./policy-history";
-import { StatementImport, StatementReview } from "./statements";
+import { PolicyHistory, PolicyRenewal } from "./policy-history";
+import { interestRequest } from "./contents-model";
+import { ContentsView } from "./policy-contents";
+import { StatementImport } from "./statements";
+import { StatementReview } from "./statement-review";
 import { CarrierFiles } from "./carrier-files";
 import { AccessKeys } from "./access-keys";
-import { ImportDialog } from "./import-dialog";
 import { TaskFollowUp, ReminderQueue } from "./task-follow-up";
 import { CorrespondenceDetail } from "./account-correspondence";
+import { EmailComposer } from "./email-composer";
+import type { EmailStart } from "./email-model";
 import { MailboxInbox } from "./mailbox-inbox";
 import { AccountWorkspace } from "./account-workspace";
 import { AccountDirectory } from "./account-directory";
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
 import { matchingAccountIds } from "./account-model";
+import { AccountHistory, HistoryProvider, useAccountHistory } from "./history";
+import { HistoryList, useMentions } from "./history-list";
+import { HistoryResults } from "./history-results";
+import { useRowWindow } from "./row-window";
 import { AccountDraftProvider } from "./account-drafts";
 import { AgencyProfileForm, workspaceRecord } from "./agency-profile";
 import { AgencyEditor, type EditIntent } from "./editor";
@@ -116,7 +135,9 @@ import {
 } from "./themes/portal-parts";
 import { appIcon } from "./app-icon";
 import { BrandNav, BrandSchemePicker, BrandSidebarSettings, type NavItem } from "./themes/brand-parts";
-import { actionLabels } from "./fields";
+import { actionLabel, actionLabels } from "./fields";
+import type { PaymentStart } from "./payment-dialog";
+import { FinancialTabs } from "./financial-tabs";
 import {
   AgencyRequestError,
   dateLabel,
@@ -125,6 +146,7 @@ import {
   money,
   readBook,
   readArchived,
+  isHistoryKind,
   recordAccount,
   recordTitle,
   request,
@@ -184,6 +206,43 @@ const CarrierChanges = dynamic(() =>
 const DownloadReconciliation = dynamic(() =>
   import("./download-reconciliation").then((m) => m.DownloadReconciliation),
 );
+const ImportDialog = dynamic(() =>
+  import("./import-dialog").then((m) => m.ImportDialog),
+);
+const MigrationReport = dynamic(() =>
+  import("./migration-report").then((m) => m.MigrationReport),
+);
+const AgencyBillReport = dynamic(() =>
+  import("./agency-bill-report").then((m) => m.AgencyBillReport),
+);
+const Financials = dynamic(() =>
+  import("./financials").then((m) => m.Financials),
+);
+const ProducerPay = dynamic(() =>
+  import("./producer-pay").then((m) => m.ProducerPay),
+);
+const ProducerReport = dynamic(() =>
+  import("./producer-pay").then((m) => m.ProducerReport),
+);
+const Books = dynamic(() => import("./books").then((m) => m.Books));
+const PaymentDialog = dynamic(() =>
+  import("./payment-dialog").then((m) => m.PaymentDialog),
+);
+const TransferDialog = dynamic(() =>
+  import("./payment-dialog").then((m) => m.TransferDialog),
+);
+const Carriers = dynamic(() =>
+  import("./carriers").then((m) => m.Carriers),
+);
+const PipelineReport = dynamic(() =>
+  import("./pipeline-report").then((m) => m.PipelineReport),
+);
+const RenewalReport = dynamic(() =>
+  import("./renewal-report").then((m) => m.RenewalReport),
+);
+const RenewalIntake = dynamic(() =>
+  import("./renewal-intake").then((m) => m.RenewalIntake),
+);
 const RenewalMarketing = dynamic(() =>
   import("./renewal-marketing").then((m) => m.RenewalMarketing),
 );
@@ -203,8 +262,10 @@ const nav: { view: View; label: string; icon: typeof Home }[] = [
   { view: "home", label: "My day", icon: Home },
   { view: "accounts", label: "Accounts", icon: UsersRound },
   { view: "inbox", label: "Incoming mail", icon: Inbox },
+  { view: "notes", label: "Notes & email", icon: NotebookText },
   { view: "forms", label: "Forms", icon: ClipboardPen },
   { view: "opportunities", label: "Opportunities", icon: BriefcaseBusiness },
+  { view: "carriers", label: "Carriers & markets", icon: Building2 },
   { view: "renewals", label: "Renewals", icon: RefreshCw },
   { view: "tasks", label: "Tasks", icon: CheckCheck },
   { view: "services", label: "Service requests", icon: ClipboardList },
@@ -375,6 +436,10 @@ export function FreeAgencyWorkspace({
   );
 }
 
+/** Read and searched together, on one page. */
+const searchKinds: AmsKind[] = ["notes", "correspondence"];
+/** The same search moves between these pages. */
+const searchTabs: AmsKind[] = [...searchKinds, "documents"];
 const financeKinds: AmsKind[] = [
   "commissions",
   "statements",
@@ -382,6 +447,8 @@ const financeKinds: AmsKind[] = [
   "payments",
   "journals",
 ];
+const isFinancial = (kind: AmsKind | null) =>
+  Boolean(kind && financeKinds.includes(kind));
 const accountKinds: AmsKind[] = [
   "policies",
   "policychanges",
@@ -427,13 +494,35 @@ const accountName = (book: Book, id: string | null) => {
 };
 const statusOf = (record: AmsRecord, timeZone = "UTC") =>
   record.archivedAt
-    ? "archived"
+    ? record.kind === "policies"
+      ? "voided"
+      : "archived"
     : record.kind === "policies"
       ? amsPolicyStatusAt(
           record.data as AmsRecord<"policies">["data"],
           today(timeZone),
         )
       : String(dataOf(record).status || dataOf(record).stage || "");
+/** What a posted invoice or return still has open with each party. */
+function leftToSettle(invoice: AmsRecord<"invoices">) {
+  const due = invoiceDue(invoice.data);
+  const back = invoice.data.type === "return";
+  const open = [
+    [due.client, back ? "owed to the client" : "owed by the client"],
+    [due.carrier, back ? "to come back from the carrier" : "owed to the carrier"],
+    [due.tax, back ? "tax to come back" : "owed in taxes"],
+    [due.operating, back ? "in commission given back" : "for operating"],
+  ].filter(([cents]) => cents) as [number, string][];
+  return open.length
+    ? open
+        .map(([cents, words]) =>
+          cents < 0
+            ? `${money(-cents)} overpaid by the client`
+            : `${money(cents)} ${words}`,
+        )
+        .join(" · ")
+    : "Fully settled.";
+}
 const sum = (records: AmsRecord[], key: string) =>
   records.reduce(
     (total, record) => total + Number(dataOf(record)[key] || 0),
@@ -474,6 +563,7 @@ export function AgencyWorkspace({
     "certificatetemplates",
     "formsubmissions",
     "settings",
+    "correspondence",
     ...financeKinds,
   ].includes(path as View)
     ? (path as View)
@@ -484,6 +574,7 @@ export function AgencyWorkspace({
   const visibleNavigation = nav.filter(
                 (item) =>
                   (item.view !== "financials" || session?.readableKinds.includes("invoices")) &&
+                  (item.view !== "notes" || searchKinds.some((kind) => session?.readableKinds.includes(kind))) &&
                   (item.view !== "inbox" || Boolean(session?.mailboxReviewEnabled && session.writableKinds.includes("correspondence"))) &&
                   (item.view !== "forms" || Boolean(session?.formsEnabled)) &&
                   (item.view !== "portal" || Boolean(session?.portalEnabled)),
@@ -535,9 +626,18 @@ export function AgencyWorkspace({
   const [statementImport, setStatementImport] = useState(false);
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
+  const [said, setSaid] = useState("");
   const [status, setStatus] = useState("all");
   const theme = useAgencyTheme();
-  const [intent, setIntent] = useState<EditIntent | null>(null);
+  const [intent, openEditor] = useState<EditIntent | null>(null);
+  const [payment, setPayment] = useState<PaymentStart | null>(null);
+  const [transferring, setTransferring] = useState(false);
+  /** Opens the form for an action. A payment has a screen of its own. */
+  function setIntent(next: EditIntent | null) {
+    if (next?.action === "payment.record" && next.record?.kind === "invoices")
+      setPayment({ invoice: next.record as AmsRecord<"invoices"> });
+    else openEditor(next);
+  }
   const [selected, setSelected] = useState<AmsRecord | null>(null);
   const [message, setMessage] = useState("");
   const [demoBusy, setDemoBusy] = useState(false);
@@ -551,7 +651,7 @@ export function AgencyWorkspace({
   const demoFlight = useRef(false);
   const controller = useRef<AbortController | null>(null);
   const portalView = view === "portal";
-  const refresh = useCallback(() => {
+  const refresh = useCallback((onLoaded?: (book: Book) => void) => {
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
@@ -567,6 +667,7 @@ export function AgencyWorkspace({
         setBookReady(!portalView);
         setLogin(false);
         setError("");
+        onLoaded?.(nextBook);
       })
       .catch((failure: unknown) => {
         if (abort.signal.aborted) return;
@@ -595,11 +696,9 @@ export function AgencyWorkspace({
       ? accountKinds.includes(accountTab as AmsKind)
         ? (accountTab as AmsKind)
         : "policies"
-      : view === "financials"
-        ? "commissions"
-        : view in titles
-          ? (view as AmsKind)
-          : null;
+      : view in titles
+        ? (view as AmsKind)
+        : null;
   const writable =
     activeKind &&
     session?.writableKinds.includes(activeKind) &&
@@ -610,21 +709,31 @@ export function AgencyWorkspace({
       "reminders",
       "correspondence",
       "workspace",
+      "producerpay",
+      "accounting",
     ].includes(activeKind);
+  // The whole agency's notes, email, files or reminders: read a page at a time.
+  const paged = Boolean(activeKind && isHistoryKind(activeKind) && !accountId);
   useEffect(() => {
-    if (status !== "archived" || !activeKind) return;
+    if (status !== "archived" || !activeKind || paged) return;
     const abort = new AbortController();
-    readArchived(activeKind, abort.signal)
+    readArchived(activeKind, abort.signal, accountId || undefined)
       .then((rows) => setArchived(rows))
       .catch((e) => {
         if (!abort.signal.aborted) setError(e.message);
       });
     return () => abort.abort();
-  }, [activeKind, status]);
+  }, [activeKind, status, paged, accountId]);
+  const mentions = useMentions(
+    activeKind === "accounts" && status !== "archived" ? query : "",
+    session?.readableKinds || [],
+  );
   const matchingAccounts =
     activeKind === "accounts" && query.trim()
       ? matchingAccountIds(book, query, session?.readableKinds || [])
       : null;
+  for (const id of mentions?.ids || [])
+    matchingAccounts?.add(canonicalAccountId(book, id)!);
   const records = (
     activeKind
       ? status === "archived"
@@ -651,6 +760,39 @@ export function AgencyWorkspace({
           ?.toLowerCase()
           .includes(query.toLowerCase())),
   );
+  const newRecord = activeKind && writable && (
+    <button
+      className="agency-button primary"
+      onClick={() =>
+        activeKind === "statements"
+          ? setStatementImport(true)
+          : setIntent({ kind: activeKind, accountId })
+      }
+    >
+      <Plus size={16} />
+      {activeKind === "statements"
+        ? "Import statement"
+        : activeKind === "documents"
+          ? "Upload document"
+          : `New ${singular[activeKind]}`}
+    </button>
+  );
+  /** Brings the counts of waiting carrier files up to date without loading the book. */
+  const recount = useCallback(() => {
+    request<AgencySession>("session")
+      .then((next) =>
+        setSession((previous) =>
+          previous?.actor.tenantId === next.actor.tenantId
+            ? {
+                ...previous,
+                carrierChangesWaiting: next.carrierChangesWaiting,
+                carrierDocumentsWaiting: next.carrierDocumentsWaiting,
+              }
+            : previous,
+        ),
+      )
+      .catch(() => {});
+  }, []);
   function navigate(next: string) {
     setQuery("");
     setStatus("all");
@@ -739,6 +881,7 @@ export function AgencyWorkspace({
       });
       setSession(null);
       setBook({});
+      setSaid("");
       setSelected(null);
       setIntent(null);
       setLoading(true);
@@ -766,6 +909,7 @@ export function AgencyWorkspace({
       });
       setSession(null);
       setBook({});
+      setSaid("");
       setSelected(null);
       setIntent(null);
       setResetDemo(false);
@@ -955,6 +1099,7 @@ export function AgencyWorkspace({
       hosted={Boolean(hosted)}
       onResume={() => void refresh()}
     >
+      <HistoryProvider book={book} setBook={setBook} session={session}>
       <div
         className="agency-app"
         data-brand="openams"
@@ -1005,7 +1150,7 @@ export function AgencyWorkspace({
             <BrandNav
               items={sidebarChoices}
               isCurrent={(target) => activePreview ? false : activeApp ? target === `app/${activeApp.id}` :
-                view === target || (target === "financials" && financeKinds.includes(view as AmsKind))}
+                view === target || (target === "notes" && view === "correspondence") || (target === "financials" && financeKinds.includes(view as AmsKind))}
               navigate={navigate}
               taskCount={
                 (book.tasks || []).filter(
@@ -1021,6 +1166,7 @@ export function AgencyWorkspace({
                     key={target}
                     aria-current={
                       (activePreview ? false : activeApp ? target === `app/${activeApp.id}` : view === target ||
+                        (target === "notes" && view === "correspondence") ||
                         (target === "financials" && financeKinds.includes(view as AmsKind)))
                         ? "page"
                         : undefined
@@ -1250,11 +1396,13 @@ export function AgencyWorkspace({
               session.carrierFilesEnabled ? (
               <CarrierChanges
                 key={routePath}
+                left={recount}
                 book={book}
                 session={session}
                 saved={saved}
                 navigate={navigate}
                 open={openRecord}
+                refresh={refresh}
                 target={accountTab}
                 file={termId}
               />
@@ -1271,6 +1419,9 @@ export function AgencyWorkspace({
                 target={accountTab}
                 file={termId}
               />
+            ) : view === "renewals" && accountId === "intake" ? (
+              <RenewalIntake key={routePath} kind={accountTab} id={termId}
+                session={session} book={book} open={openRecord} saved={saved} navigate={navigate} />
             ) : view === "renewals" && accountId === "marketing" ? (
               <RenewalMarketing
                 key={routePath}
@@ -1297,13 +1448,88 @@ export function AgencyWorkspace({
             ) : view === "opportunities" ? (
               <Opportunities key={routePath} book={book} session={session} saved={saved}
                 navigate={navigate} open={openRecord} route={accountId} sourceId={accountTab} />
+            ) : view === "carriers" ? (
+              <Carriers key={accountId || "list"} book={book} session={session} saved={saved}
+                route={accountId} navigate={navigate} edit={setIntent} />
             ) : view === "inbox" ? (
               <MailboxInbox
                 session={session}
                 book={book}
-                refreshBook={() => void refresh()}
+                refreshBook={(id) => void refresh(() => {
+                  if (!id) return;
+                  void request<{ record: AmsRecord }>(`records/correspondence/${encodeURIComponent(id)}`)
+                    .then(({ record }) => {
+                      if (getHash().startsWith("#inbox")) openRecord(record);
+                    })
+                    .catch(() => setMessage("Email filed. Open its account to read it."));
+                })}
+                routeRenewal={session.writableKinds.includes("renewals")
+                  ? id => navigate("renewals/intake/mail/" + id) : undefined}
                 openAccount={(id) => navigate(`accounts/${id}`)}
               />
+            ) : view === "reports" && accountId === "migration" && ["admin", "manager"].includes(session.actor.role) ? (
+              <MigrationReport key={session.actor.tenantId} book={book} session={session} navigate={navigate} openRecord={setSelected} saved={saved} />
+            ) : view === "reports" && accountId === "agency-bill" && amsCanRead(session.actor.role, "journals") ? (
+              <AgencyBillReport book={book} session={session} navigate={navigate} openRecord={openRecord} />
+            ) : view === "reports" && accountId === "renewals" && canViewRenewalReport(session) ? (
+              <RenewalReport book={book} session={session} navigate={navigate} />
+            ) : view === "reports" && accountId === "pipeline" && book.opportunities ? (
+              <PipelineReport book={book} session={session} navigate={navigate} />
+            ) : view === "financials" &&
+              accountId === "producers" &&
+              session.readableKinds.includes("producerpay") ? (
+              <>
+                <PageHeader
+                  eyebrow="AGENCY FINANCIALS"
+                  title="Producer pay"
+                  description="What each producer has earned, their statements and their rates."
+                />
+                <FinancialTabs current="financials/producers" navigate={navigate} />
+                <ProducerPay
+                  book={book}
+                  session={session}
+                  navigate={navigate}
+                  open={openRecord}
+                  saved={saved}
+                  route={[accountTab, termId].filter(Boolean)}
+                />
+              </>
+            ) : view === "financials" &&
+              accountId === "books" &&
+              session.readableKinds.includes("accounting") ? (
+              <>
+                <PageHeader
+                  eyebrow="AGENCY FINANCIALS"
+                  title="Books"
+                  description="A month at a time: check it against the bank, close it and take it to QuickBooks."
+                />
+                <FinancialTabs current="financials/books" navigate={navigate} />
+                <Books
+                  book={book}
+                  session={session}
+                  navigate={navigate}
+                  open={openRecord}
+                  saved={saved}
+                />
+              </>
+            ) : view === "financials" && session.readableKinds.includes("invoices") ? (
+              <>
+                <PageHeader
+                  eyebrow="AGENCY FINANCIALS"
+                  title="Financials"
+                  description="What to bill, collect, pay and move, from everything recorded here."
+                />
+                <FinancialTabs current="financials" navigate={navigate} />
+                <Financials
+                  book={book}
+                  session={session}
+                  navigate={navigate}
+                  open={openRecord}
+                  edit={setIntent}
+                  pay={setPayment}
+                  transfer={() => setTransferring(true)}
+                />
+              </>
             ) : view === "reports" ? (
               <Reports book={book} session={session} navigate={navigate} />
             ) : view === "audit" ? (
@@ -1324,7 +1550,8 @@ export function AgencyWorkspace({
               />
             ) : view === "portal" && session.portalEnabled ? (
               <PortalTeam
-                key={[session.actor.tenantId, session.actor.userId, accountId].join("/")}
+                key={[session.actor.tenantId, session.actor.userId, routePath].join("/")}
+                requestId={accountId === "inbox" ? accountTab : undefined}
                 role={session.actor.role}
                 route={accountId || ""}
                 navigate={navigate}
@@ -1410,16 +1637,17 @@ export function AgencyWorkspace({
                           )
                           .map((kind) => (
                             <option key={kind} value={kind}>
-                              {titles[kind]} ·{" "}
-                              {
-                                (book[kind] || []).filter((record) =>
-                                  sameAccount(
-                                    book,
-                                    recordAccount(record),
-                                    accountId,
-                                  ),
-                                ).length
-                              }
+                              {titles[kind]}
+                              {!isHistoryKind(kind) &&
+                                ` · ${
+                                  (book[kind] || []).filter((record) =>
+                                    sameAccount(
+                                      book,
+                                      recordAccount(record),
+                                      accountId,
+                                    ),
+                                  ).length
+                                }`}
                             </option>
                           ))}
                       </select>
@@ -1433,11 +1661,11 @@ export function AgencyWorkspace({
                         : "AGENCY WORKSPACE"
                     }
                     title={
-                      view === "financials"
-                        ? "Financials"
-                        : activeKind
-                          ? titles[activeKind]
-                          : ""
+                      searchKinds.includes(activeKind!)
+                          ? "Notes & email"
+                          : activeKind
+                            ? titles[activeKind]
+                            : ""
                     }
                     description={
                       activeKind === "renewals"
@@ -1448,6 +1676,8 @@ export function AgencyWorkspace({
                             ? "Distinct policy terms, carrier evidence, and a durable transaction history."
                             : activeKind === "invoices"
                               ? "Agency-bill invoicing and a traceable record of receipts and remittances."
+                              : searchKinds.includes(activeKind!)
+                              ? "Search what was said, across every account."
                               : `Manage your agency’s ${activeKind ? titles[activeKind].toLowerCase() : ""}.`
                     }
                   >
@@ -1480,18 +1710,23 @@ export function AgencyWorkspace({
                     )}
                   </PageHeader>
                 )}
-                {financeKinds.includes(activeKind!) && !accountId && (
-                  <div className="agency-tabs" aria-label="Financial sections">
-                    {financeKinds.map((kind) => (
-                      <button
-                        key={kind}
-                        aria-current={activeKind === kind ? "page" : undefined}
-                        onClick={() => navigate(kind)}
-                      >
-                        {titles[kind]}
-                      </button>
-                    ))}
-                  </div>
+                {searchTabs.includes(activeKind!) && !accountId && (
+                  <nav className="agency-tabs" aria-label="Notes, email and documents">
+                    {searchTabs
+                      .filter((kind) => session.readableKinds.includes(kind))
+                      .map((kind) => (
+                        <button
+                          key={kind}
+                          aria-current={activeKind === kind ? "page" : undefined}
+                          onClick={() => navigate(kind)}
+                        >
+                          {kind === "correspondence" ? "Filed email" : titles[kind]}
+                        </button>
+                      ))}
+                  </nav>
+                )}
+                {isFinancial(activeKind) && !accountId && (
+                  <FinancialTabs current={activeKind!} navigate={navigate} />
                 )}
                 {[
                   "certificates",
@@ -1526,8 +1761,56 @@ export function AgencyWorkspace({
                     saved={saved}
                   />
                 )}
-                {activeKind && activeKind !== "certificatetemplates" && (
-                  <>
+                {activeKind && paged && (
+                  <HistoryList
+                    // One search box, so a search carries from notes to email to documents.
+                    key={searchTabs.includes(activeKind) ? "said" : activeKind}
+                    text={said}
+                    setText={setSaid}
+                    kind={activeKind}
+                    book={book}
+                    status={status}
+                    setStatus={setStatus}
+                    exportRecords={(rows) => downloadCsv(rows, book)}
+                    openAccount={openRecord}
+                    table={(rows, count, search, texts) => searchKinds.includes(activeKind) ||
+                      (activeKind === "documents" && search) ? (
+                      <HistoryResults
+                        records={rows as AmsRecord<"notes" | "correspondence" | "documents">[]}
+                        count={count}
+                        search={search}
+                        texts={texts}
+                        book={book}
+                        session={session}
+                        open={openRecord}
+                      />
+                    ) : (
+                      <RecordsTable
+                        kind={activeKind}
+                        records={rows}
+                        count={count}
+                        book={book}
+                        session={session}
+                        open={openRecord}
+                      />
+                    )}
+                  >
+                    {activeKind === "documents" && session.carrierFilesEnabled && (
+                      <CarrierFiles
+                        key={session.actor.tenantId}
+                        session={session}
+                        policies={book.policies}
+                        changes={navigate}
+                        reconcile={(hash) => navigate("documents/reconcile/file/" + hash)}
+                      />
+                    )}
+                    {newRecord}
+                  </HistoryList>
+                )}
+                {activeKind && !paged && activeKind !== "certificatetemplates" && (
+                  <AccountHistory
+                    accountId={isHistoryKind(activeKind) ? accountId : null}
+                  >
                     <div className="agency-table-toolbar">
                       <PortalStatusTabs
                         kind={activeKind}
@@ -1570,15 +1853,6 @@ export function AgencyWorkspace({
                           ))}
                       </select>
                       <div className="agency-toolbar-spacer" />
-                      {activeKind === "documents" && !accountId && session.carrierFilesEnabled && (
-                        <CarrierFiles
-                          key={session.actor.tenantId}
-                          session={session}
-                          policies={book.policies}
-                          changes={navigate}
-                          reconcile={(hash) => navigate("documents/reconcile/file/" + hash)}
-                        />
-                      )}
                       <button
                         className="agency-button quiet"
                         onClick={() => downloadCsv(records, book)}
@@ -1586,24 +1860,15 @@ export function AgencyWorkspace({
                         <ArrowDownToLine size={15} />
                         Export view
                       </button>
-                      {writable && (
-                        <button
-                          className="agency-button primary"
-                          onClick={() =>
-                            activeKind === "statements"
-                              ? setStatementImport(true)
-                              : setIntent({ kind: activeKind, accountId })
-                          }
-                        >
-                          <Plus size={16} />
-                          {activeKind === "statements"
-                            ? "Import statement"
-                            : activeKind === "documents"
-                              ? "Upload document"
-                              : `New ${singular[activeKind]}`}
-                        </button>
-                      )}
+                      {newRecord}
                     </div>
+                    {mentions && mentions.ids.size > 0 && (
+                      <p className="agency-history-status">
+                        Includes accounts whose notes, email or files mention
+                        this
+                        {mentions.partial && ", from the newest matches only"}.
+                      </p>
+                    )}
                     {activeKind === "accounts" && !accountId ? (
                       <AccountDirectory
                         saved={saved}
@@ -1621,7 +1886,7 @@ export function AgencyWorkspace({
                         open={openRecord}
                       />
                     )}
-                  </>
+                  </AccountHistory>
                 )}
               </>
             )}
@@ -1658,8 +1923,29 @@ export function AgencyWorkspace({
         )}
         {importing && (
           <ImportDialog
+            key={session.actor.tenantId}
+            book={bookReady && !loading ? book : null}
+            session={session}
             close={() => setImporting(false)}
             done={() => void refresh()}
+            saved={saved}
+          />
+        )}
+        {payment && (
+          <PaymentDialog
+            start={payment}
+            book={book}
+            session={session}
+            saved={saved}
+            close={() => setPayment(null)}
+          />
+        )}
+        {transferring && (
+          <TransferDialog
+            book={book}
+            session={session}
+            saved={saved}
+            close={() => setTransferring(false)}
           />
         )}
         {intent && (
@@ -1712,6 +1998,7 @@ export function AgencyWorkspace({
           </DialogContent>
         </Dialog>
       )}
+      </HistoryProvider>
     </WorkspaceProviders>
   );
 }
@@ -1877,11 +2164,18 @@ function HomeView({
     const change = r.data as AmsRecord<"policychanges">["data"];
     return change.status === "scheduled" && change.change.effectiveDate <= date;
   });
-  const tasks = (book.tasks || []).filter(
-    (r) => statusOf(r, session?.timeZone) !== "done",
-  );
   const renewals = (book.renewals || []).filter(
     (r) => !isRenewalClosed(statusOf(r, session?.timeZone)),
+  );
+  // An open renewal already carries its review follow-up; list that work once.
+  const reviewTasks = new Set(
+    (renewals as AmsRecord<"renewals">[]).map(
+      (r) => r.data.premiumReview?.taskId,
+    ),
+  );
+  const tasks = (book.tasks || []).filter(
+    (r) =>
+      statusOf(r, session?.timeZone) !== "done" && !reviewTasks.has(r.id),
   );
   const overdue = tasks.filter((r) => String(dataOf(r).dueDate) < date);
   const owned = tasks.filter((r) => dataOf(r).ownerId === session.actor.userId);
@@ -1944,6 +2238,36 @@ function HomeView({
       )}
       {(session.carrierFilesEnabled || session.carrierAssignmentsEnabled) && (
         <ExceptionHome book={book} session={session} open={open} navigate={navigate} />
+      )}
+      {!!session.carrierKeysPaused && (
+        <div className="agency-alert" role="alert">
+          {session.carrierKeysPaused === 1
+            ? "A carrier file key is paused and is refusing files."
+            : `${session.carrierKeysPaused} carrier file keys are paused and are refusing files.`}{" "}
+          Open Carrier files in Documents to see why and replace{" "}
+          {session.carrierKeysPaused === 1 ? "it" : "them"}.
+          <button onClick={() => navigate("documents")}>Open Documents</button>
+        </div>
+      )}
+      {!!session.carrierChangesWaiting && (
+        <div className="agency-alert" role="status">
+          {session.carrierChangesWaiting === 1
+            ? "1 carrier change file is waiting to be checked against the policies."
+            : `${session.carrierChangesWaiting} carrier change files are waiting to be checked against the policies.`}{" "}
+          <button onClick={() => navigate("documents/changes")}>
+            Open Policy changes
+          </button>
+        </div>
+      )}
+      {!!session.carrierDocumentsWaiting && (
+        <div className="agency-alert" role="status">
+          {session.carrierDocumentsWaiting === 1
+            ? "1 document from a carrier is waiting to be filed to its policy."
+            : `${session.carrierDocumentsWaiting} documents from carriers are waiting to be filed to their policies.`}{" "}
+          <button onClick={() => navigate("documents/changes")}>
+            File documents
+          </button>
+        </div>
       )}
       <MyServiceReviews book={book} session={session} navigate={navigate} />
       <MyBindingReviews book={book} session={session} navigate={navigate} />
@@ -2132,22 +2456,26 @@ function Empty({ title, detail }: { title: string; detail: string }) {
 function RecordsTable({
   kind,
   records,
+  count,
   book,
   session,
   open,
 }: {
   kind: AmsKind;
   records: AmsRecord[];
+  /** Says what the rows are when they are not every match. */
+  count?: string;
   book: Book;
   session: AgencySession;
   open: (record: AmsRecord) => void;
 }) {
   const finance = financeKinds.includes(kind);
+  const rows = useRowWindow(records);
   return (
     <section className="agency-records">
       <div className="agency-table-count">
-        {records.length}{" "}
-        {records.length === 1 ? singular[kind] : titles[kind].toLowerCase()}
+        {count ??
+          `${records.length} ${records.length === 1 ? singular[kind] : titles[kind].toLowerCase()}`}
       </div>
       {records.length ? (
         <div className="agency-table-scroll">
@@ -2185,7 +2513,7 @@ function RecordsTable({
               </tr>
             </thead>
             <tbody>
-              {records.map((record) => {
+              {rows.shown.map((record) => {
                 const d = dataOf(record);
                 const account = findAccount(book, recordAccount(record));
                 const owner = session.members.find(
@@ -2195,7 +2523,8 @@ function RecordsTable({
                 );
                 const amount =
                   kind === "invoices"
-                    ? (d.lines as { amountCents: number }[]).reduce(
+                    ? (d.type === "return" ? -1 : 1) *
+                      (d.lines as { amountCents: number }[]).reduce(
                         (s, l) => s + l.amountCents,
                         0,
                       )
@@ -2207,7 +2536,7 @@ function RecordsTable({
                       : kind === "commissions"
                         ? Number(d.expectedCents)
                         : kind === "payments"
-                          ? Number(d.amountCents)
+                          ? paymentTrust(d as AmsRecord<"payments">["data"])
                           : kind === "journals"
                             ? (d.entries as { debitCents: number }[]).reduce(
                                 (s, e) => s + e.debitCents,
@@ -2233,7 +2562,13 @@ function RecordsTable({
                               d.line ||
                                 d.industry ||
                                 d.nextAction ||
-                                d.type ||
+                                (kind === "invoices"
+                                  ? d.type === "return"
+                                    ? "Return"
+                                    : ""
+                                  : kind === "payments"
+                                    ? human(String(d.kind))
+                                    : d.type) ||
                                 d.category ||
                                 (kind === "notes" ? d.category : "") ||
                                 "",
@@ -2286,7 +2621,13 @@ function RecordsTable({
                             d.transactionDate ||
                             d.statementDate ||
                             d.date ||
-                            record.updatedAt,
+                            (kind === "notes"
+                              ? d.occurredAt
+                              : kind === "correspondence"
+                                ? d.messageAt || record.createdAt
+                                : kind === "documents"
+                                  ? record.createdAt
+                                  : record.updatedAt),
                         )
                       )}
                     </td>
@@ -2307,6 +2648,7 @@ function RecordsTable({
               })}
             </tbody>
           </table>
+          {rows.more}
         </div>
       ) : (
         <Empty
@@ -2321,19 +2663,27 @@ function recordActions(
   record: AmsRecord,
   session: AgencySession,
 ): AmsCommand["action"][] {
-  if (record.archivedAt) return ["restore"];
+  // A policy is only ever archived by voiding it. It is added again, not restored.
+  if (record.archivedAt) return record.kind === "policies" ? [] : ["restore"];
   const status = statusOf(record, session?.timeZone);
   switch (record.kind) {
     case "policies": {
       const policy = record as AmsRecord<"policies">;
-      if (policy.data.status === "draft") return ["policy.issue"];
-      if (policy.data.status === "cancelled") return ["policy.reinstate"];
+      const fixes: AmsCommand["action"][] = [
+        ...(policy.data.status === "draft" ? [] : ["policy.correct" as const]),
+        ...(["admin", "manager"].includes(session.actor.role)
+          ? ["policy.void" as const]
+          : []),
+      ];
+      if (policy.data.status === "draft") return ["policy.issue", ...fixes];
+      if (policy.data.status === "cancelled")
+        return ["policy.reinstate", "policy.returnPremium", ...fixes];
       const notice: AmsCommand["action"] = policy.data.nonrenewal
         ? "policy.withdrawNonrenewal"
         : "policy.nonrenew";
       return status === "active" || status === "scheduled"
-        ? ["policy.endorse", "policy.renew", "policy.cancel", notice]
-        : ["policy.renew", notice];
+        ? ["policy.endorse", "policy.renew", "policy.cancel", notice, ...fixes]
+        : ["policy.renew", notice, ...fixes];
     }
     case "policychanges":
       return status === "scheduled"
@@ -2359,7 +2709,7 @@ function recordActions(
       return status === "draft"
         ? ["invoice.post"]
         : status === "posted"
-          ? ["payment.record", "invoice.void"]
+          ? ["payment.record", "invoice.allocate", "invoice.void"]
           : [];
     case "payments":
       return status === "posted" && !dataOf(record).reversedPaymentId
@@ -2367,10 +2717,23 @@ function recordActions(
         : [];
     case "commissions":
       return status === "reconciled"
-        ? ["commission.allocate", "commission.adjust"]
-        : ["commission.receive", "commission.allocate", "commission.adjust"];
+        ? [
+            "commission.allocate",
+            "commission.adjust",
+            ...(dataOf(record).differenceCents
+              ? ["commission.settle" as const]
+              : []),
+          ]
+        : [
+            "commission.receive",
+            "commission.settle",
+            "commission.allocate",
+            "commission.adjust",
+          ];
     case "journals":
-      return dataOf(record).sourceKind === "commissions" &&
+      return ["commissions", "statements"].includes(
+        String(dataOf(record).sourceKind),
+      ) &&
         !dataOf(record).reversalOf
         ? ["journal.reverseCommission"]
         : [];
@@ -2378,6 +2741,14 @@ function recordActions(
       return [];
   }
 }
+/** Amounts that say nothing until there is one. */
+const quietZeros = [
+  "differenceCents",
+  "producerPaidCents",
+  "producerShareBps",
+  "taxPaidCents",
+  "transferredCents",
+];
 function editable(record: AmsRecord, session: AgencySession) {
   if (record.archivedAt) return false;
   const status = statusOf(record, session?.timeZone);
@@ -2389,6 +2760,8 @@ function editable(record: AmsRecord, session: AgencySession) {
       "payments",
       "journals",
       "statements",
+      "producerpay",
+      "accounting",
       "policychanges",
       "reminders",
       "correspondence",
@@ -2427,7 +2800,10 @@ function RecordDetail({
   saved: (records: AmsRecord[]) => void;
   open: (record: AmsRecord) => void;
 }) {
+  // Names the files and messages this record links to.
+  useAccountHistory(recordAccount(record));
   const [preparing, setPreparing] = useState(false);
+  const [email, setEmail] = useState<EmailStart | null>(null);
   const returnFocus = useRef<HTMLElement | null>(
     typeof document === "undefined"
       ? null
@@ -2439,6 +2815,8 @@ function RecordDetail({
   );
   const archivedAccount =
     record.kind !== "accounts" && relatedAccount?.archivedAt;
+  const task = record.kind === "tasks" ? (record as AmsRecord<"tasks">).data : undefined;
+  const reviewTask = task?.renewalReview ? task : undefined;
   const tracked = record.kind === "services" && !!dataOf(record).postBind;
   const downloadDeal =
     record.kind === "policies" &&
@@ -2452,6 +2830,18 @@ function RecordDetail({
       link.policyVersion !== record.version ||
       downloadDeal.data.binding?.applicant !==
         (relatedAccount?.data.legalName || relatedAccount?.data.name));
+  const emailAbout: EmailStart | null =
+    !session.outgoingMailEnabled || !relatedAccount || archivedAccount || record.archivedAt
+      ? null
+      : record.kind === "policies"
+        ? { policyId: record.id }
+        : record.kind === "documents"
+          ? { documentId: record.id, policyId: (record as AmsRecord<"documents">).data.policyId ?? undefined }
+          : record.kind === "correspondence"
+            ? { replyTo: record as AmsRecord<"correspondence"> }
+            : record.kind === "contacts" && (record as AmsRecord<"contacts">).data.email
+              ? { to: (record as AmsRecord<"contacts">).data.email }
+              : null;
   const renewalOrigin =
     record.kind === "policies" &&
     (book.renewals as AmsRecord<"renewals">[] | undefined)?.find(
@@ -2459,7 +2849,7 @@ function RecordDetail({
         !r.archivedAt && r.data.marketing?.some((m) => m.draftId === record.id),
     );
   const writable =
-    session.writableKinds.includes(record.kind) && !archivedAccount && !tracked;
+    session.writableKinds.includes(record.kind) && !archivedAccount && !tracked && !reviewTask;
   const d = dataOf(record);
   const actions = writable
     ? recordActions(record, session).filter(
@@ -2473,7 +2863,24 @@ function RecordDetail({
             )),
       )
     : [];
-  const shown = Object.entries(d).filter(
+  const policy =
+    record.kind === "policies" ? (record as AmsRecord<"policies">) : undefined;
+  const covered = policy
+    ? listedItems(
+        policy.data.exposureIds,
+        (book.exposures || []) as AmsRecord<"exposures">[],
+      )
+    : [];
+  // The share a producer earns here, from their rate unless one was set.
+  const share =
+    record.kind === "commissions" || record.kind === "invoices"
+      ? shareOf(book, record as AmsRecord<"commissions"> | AmsRecord<"invoices">)
+      : undefined;
+  const shown = Object.entries(
+    share
+      ? { ...d, producerId: share.producerId, producerShareBps: share.shareBps }
+      : d,
+  ).filter(
     ([key, value]) =>
       record.kind !== "correspondence" &&
       ![
@@ -2483,6 +2890,9 @@ function RecordDetail({
         "policySnapshots",
         "postBind",
         "marketing",
+        "findings",
+        "premiumReview",
+        "renewalReview",
         "reinstatements",
         "preparation",
         "baseVersion",
@@ -2500,9 +2910,18 @@ function RecordDetail({
         "serviceId",
         "previousCertificateId",
         "reissueReason",
+        "movement",
+        "movementId",
+        "rowId",
+        "producerShareFixed",
+        // Shown as what the policy covers.
+        ...(record.kind === "policies"
+          ? ["coverages", "exposureIds", "interests", "forms"]
+          : []),
       ].includes(key) &&
       value !== null &&
       value !== "" &&
+      !(value === 0 && quietZeros.includes(key)) &&
       (!Array.isArray(value) || value.length),
   );
   // A follow-up task leads back to the record that opened it.
@@ -2546,6 +2965,12 @@ function RecordDetail({
             its records. Saved history and documents remain available.
           </p>
         )}
+        {record.kind === "policies" && record.archivedAt && (
+          <p className="agency-form-note">
+            Voided {dateLabel(record.archivedAt)} as entered in error. It is not
+            in your book or reports. The reason is in the change history.
+          </p>
+        )}
         {downloadDeal && !archivedAccount && (
           <p className="agency-form-note">
             {issueHeld && d.status === "draft"
@@ -2564,6 +2989,23 @@ function RecordDetail({
                 Open download review
               </button>
             )}
+          </p>
+        )}
+        {record.kind === "payments" && !!d.movement && (
+          <p className="agency-form-note">
+            Part {(record as AmsRecord<"payments">).data.movement!.part} of{" "}
+            {(record as AmsRecord<"payments">).data.movement!.parts} of one{" "}
+            {money(
+              Math.abs(
+                (record as AmsRecord<"payments">).data.movement!.netCents,
+              ),
+            )}{" "}
+            bank movement. Reversing it takes back every part.
+          </p>
+        )}
+        {record.kind === "invoices" && d.status === "posted" && (
+          <p className="agency-form-note">
+            {leftToSettle(record as AmsRecord<"invoices">)}
           </p>
         )}
         <PortalRenewalStepper record={record} />
@@ -2604,6 +3046,18 @@ function RecordDetail({
             </a>
           </p>
         )}
+        {email && relatedAccount && (
+          <AccountHistory accountId={relatedAccount.id}>
+          <EmailComposer
+            start={email}
+            account={relatedAccount}
+            book={book}
+            session={session}
+            saved={saved}
+            close={() => setEmail(null)}
+          />
+          </AccountHistory>
+        )}
         {preparing && record.kind === "certificates" && (
           <CertificatePreparation
             timeZone={session.timeZone}
@@ -2614,9 +3068,8 @@ function RecordDetail({
             saved={saved}
           />
         )}
-        {record.kind === "policies" && (
+        {record.kind === "policies" && Boolean(d.cancellationDate || d.nonrenewal) && (
           <p className="agency-form-note">
-            Current term status: {human(statusOf(record, session?.timeZone))}.{" "}
             {d.cancellationDate
               ? `Cancellation recorded for ${dateLabel(d.cancellationDate)}. `
               : ""}
@@ -2625,10 +3078,24 @@ function RecordDetail({
               : ""}
           </p>
         )}
+        {record.kind === "policies" && !record.archivedAt && (
+          <PolicyRenewal
+            policy={record as AmsRecord<"policies">}
+            book={book}
+            day={today(session.timeZone)}
+            navigate={navigate}
+          />
+        )}
         {record.kind === "policies" && (
           <PolicyHistory policy={record as AmsRecord<"policies">} />
         )}
-        {record.kind === "tasks" && (
+        {reviewTask?.renewalId && (
+          <button className="agency-button primary"
+            onClick={() => navigate(marketingPath(reviewTask.renewalId!, reviewTask.policyId ?? undefined))}>
+            Open renewal review
+          </button>
+        )}
+        {record.kind === "tasks" && !reviewTask && (
           <TaskFollowUp
             key={record.id}
             task={record as AmsRecord<"tasks">}
@@ -2637,6 +3104,14 @@ function RecordDetail({
             saved={saved}
           />
         )}
+        {record.kind === "correspondence" && !archivedAccount && !record.archivedAt &&
+          session.writableKinds.includes("renewals") && (
+            <div className="agency-detail-actions">
+              <button className="agency-button" onClick={() => navigate("renewals/intake/mail/" + record.id)}>
+                Route to renewal
+              </button>
+            </div>
+          )}
         {record.kind === "correspondence" && (
           <CorrespondenceDetail
             record={record as AmsRecord<"correspondence">}
@@ -2645,6 +3120,11 @@ function RecordDetail({
         )}
 
         <div className="agency-detail-actions">
+          {emailAbout && (
+            <button className="agency-button" onClick={() => setEmail(emailAbout)}>
+              {record.kind === "correspondence" ? "Reply" : "Write email"}
+            </button>
+          )}
           {renewalOrigin && !archivedAccount && (
             <button
               className="agency-button"
@@ -2749,11 +3229,15 @@ function RecordDetail({
                           )?.version,
                         },
                       }
-                    : {}),
+                    : action === "commission.settle"
+                      ? { initial: { accepted: d.status !== "reconciled" } }
+                      : {}),
                 })
               }
             >
-              {actionLabels[action]}
+              {actionLabel(action, {
+                accepted: d.status !== "reconciled",
+              })}
             </button>
           ))}
           {record.kind === "documents" && (
@@ -2764,6 +3248,16 @@ function RecordDetail({
             >
               <ArrowDownToLine size={16} />
               Download original
+            </a>
+          )}
+          {record.kind === "documents" && d.mediaType === "image/heic" && (
+            <a
+              className="agency-button"
+              href={`/api/agency/documents/${record.id}/content?as=jpeg`}
+              download
+            >
+              <ArrowDownToLine size={16} />
+              Download as JPEG
             </a>
           )}
           {writable &&
@@ -2804,27 +3298,48 @@ function RecordDetail({
               record={record as AmsRecord<"statements">}
               book={book}
               canWrite={writable}
+              day={today(session.timeZone)}
               saved={saved}
-              post={() =>
-                edit({ kind: "statements", record, action: "statement.post" })
+            />
+          )}
+          {policy && (
+            <ContentsView
+              contents={policy.data}
+              items={covered}
+              open={(item) => open(item as AmsRecord)}
+              certificate={
+                session.writableKinds.includes("certificates") &&
+                !archivedAccount &&
+                !record.archivedAt &&
+                d.status !== "draft"
+                  ? (interest) =>
+                      edit({
+                        kind: "certificates",
+                        accountId:
+                          canonicalAccountId(book, policy.data.accountId) ||
+                          undefined,
+                        initial: {
+                          ...interestRequest(policy, interest, covered),
+                          requestedDate: today(session.timeZone),
+                        },
+                      })
+                  : undefined
               }
             />
           )}
           <dl>
             {shown.map(([key, value]) => (
               <div key={key}>
-                <dt>
-                  {human(
-                    key
-                      .replace(/Cents$/, "")
-                      .replace(/Bps$/, " rate")
-                      .replace(/Ids?$/, ""),
-                  )}
-                </dt>
+                <dt>{detailLabel(key)}</dt>
                 <dd>
                   <DetailValue
                     field={key}
-                    value={value}
+                    value={
+                      // A policy's saved status says how it was issued; its dates say where it stands today.
+                      record.kind === "policies" && key === "status"
+                        ? statusOf(record, session.timeZone)
+                        : value
+                    }
                     book={book}
                     session={session}
                   />
@@ -2961,16 +3476,11 @@ function Reports({
   const ar = (book.invoices || []).filter(
     (r) => statusOf(r, session?.timeZone) === "posted",
   );
-  const outstanding = ar.reduce(
-    (total, r) =>
-      total +
-      (r.data as AmsRecord<"invoices">["data"]).lines.reduce(
-        (s, l) => s + l.amountCents,
-        0,
-      ) -
-      Number(dataOf(r).paidCents),
-    0,
-  );
+  // What clients owe, less what they are owed on returns.
+  const outstanding = ar.reduce((total, r) => {
+    const { data } = r as AmsRecord<"invoices">;
+    return total + (data.type === "return" ? -1 : 1) * invoiceDue(data).client;
+  }, 0);
   const renewed = (book.renewals || []).filter(
     (r) => statusOf(r, session?.timeZone) === "renewed",
   ).length;
@@ -2985,8 +3495,31 @@ function Reports({
       <PageHeader
         eyebrow="YOUR BOOK, IN FOCUS"
         title="Agency reports"
-        description="Calculated from saved agency records. Active status reflects recorded carrier activity; review effective dates when assessing coverage."
-      />
+        description="Active status reflects recorded carrier activity. Review effective dates when assessing coverage."
+      >
+        <div className="agency-report-actions">
+          {["admin", "manager"].includes(session.actor.role) && (
+            <button className="agency-button" onClick={() => navigate("reports/migration")}>
+              Migration reconciliation <ArrowRight size={16} />
+            </button>
+          )}
+          {book.journals && amsCanRead(session.actor.role, "journals") && (
+            <button className="agency-button" onClick={() => navigate("reports/agency-bill")}>
+              Agency-bill reconciliation <ArrowRight size={16} />
+            </button>
+          )}
+          {book.opportunities && (
+            <button className="agency-button" onClick={() => navigate("reports/pipeline")}>
+              Pipeline report <ArrowRight size={16} />
+            </button>
+          )}
+          {canViewRenewalReport(session) && (
+            <button className="agency-button primary" onClick={() => navigate("reports/renewals")}>
+              Renewal operations <ArrowRight size={16} />
+            </button>
+          )}
+        </div>
+      </PageHeader>
       <div className="agency-metrics">
         <button onClick={() => navigate("policies")}>
           <span>Active-term premium</span>
@@ -3015,7 +3548,7 @@ function Reports({
             <strong className="agency-money-metric">
               {money(outstanding)}
             </strong>
-            <small>Posted invoices less recorded receipts</small>
+            <small>Posted invoices and returns less recorded payments</small>
           </button>
         )}
         {book.commissions && (
@@ -3023,8 +3556,10 @@ function Reports({
             <span>Unreconciled direct-bill commission</span>
             <strong className="agency-money-metric">
               {money(
-                sum(book.commissions, "expectedCents") -
-                  sum(book.commissions, "receivedCents"),
+                (book.commissions as AmsRecord<"commissions">[]).reduce(
+                  (total, r) => total + commissionRemaining(r.data),
+                  0,
+                ),
               )}
             </strong>
             <small>Expected less recorded commission</small>
@@ -3041,7 +3576,7 @@ function Reports({
             </button>
           </div>
           <div className="agency-table-scroll">
-            <table>
+            <table data-narrow="columns">
               <thead>
                 <tr>
                   <th>Account</th>
@@ -3086,14 +3621,14 @@ function Reports({
             </table>
           </div>
           <p className="agency-form-note">
-            This ledger covers transactions recorded here. Bank reconciliation,
-            opening balances, producer settlements, and period close remain
-            prerequisites for replacing agency accounting.
+            This ledger covers transactions recorded here. It has no opening
+            balances and no other agency expenses. Close a month and export it to
+            QuickBooks under Financials, Books.
           </p>
         </section>
       )}
       {book.commissions && (
-        <ProducerReport records={book.commissions} session={session} />
+        <ProducerReport book={book} session={session} navigate={navigate} />
       )}
       <section className="agency-panel agency-report-quality">
         <h2>Book quality</h2>
@@ -3184,10 +3719,15 @@ function Settings({
           interrupted batches safe to retry.
         </p>
         {["admin", "manager"].includes(session.actor.role) && (
-          <button className="agency-button" onClick={openImport}>
-            <Plus size={16} />
-            Import agency records
-          </button>
+          <div className="agency-report-actions">
+            <button className="agency-button" onClick={openImport}>
+              <Plus size={16} />
+              Import agency records
+            </button>
+            <button className="agency-button" onClick={() => navigate("reports/migration")}>
+              Migration reconciliation <ArrowRight size={16} />
+            </button>
+          </div>
         )}
         <h2>Your records belong to you</h2>
         <p>
@@ -3219,22 +3759,15 @@ function Settings({
         )}
         <h2>Replacement readiness</h2>
         <p>
-          Core records and the workflows shown here are implemented. Direct
-          carrier connections, native licensed certificate forms, mailbox synchronization,
-          migration reconciliation, full agency accounting, and recovery
-          operations need completion and an agency pilot before cutover.
+          Before cutover, compare source files with saved records, check your
+          export and rehearse recovery. Pilot mailbox continuity, carrier
+          downloads, licensed forms and accounting with the people who use them.
         </p>
       </section>
     </>
   );
 }
 function downloadCsv(records: AmsRecord[], book: Book) {
-  const escape = (value: unknown) => {
-    let text =
-      typeof value === "object" ? JSON.stringify(value) : String(value ?? "");
-    if (/^[=+@\-\t\r]/.test(text)) text = `'${text}`;
-    return `"${text.replaceAll('"', '""')}"`;
-  };
   const keys = [
     ...new Set(records.flatMap((record) => Object.keys(record.data))),
   ].filter((key) => !["storageKey", "policySnapshots"].includes(key));
@@ -3247,75 +3780,5 @@ function downloadCsv(records: AmsRecord[], book: Book) {
       ...keys.map((key) => dataOf(record)[key]),
     ]),
   ];
-  const url = URL.createObjectURL(
-    new Blob(
-      ["\uFEFF" + rows.map((row) => row.map(escape).join(",")).join("\r\n")],
-      { type: "text/csv;charset=utf-8" },
-    ),
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `agency-${records[0]?.kind || "records"}-${today()}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function ProducerReport({
-  records,
-  session,
-}: {
-  records: AmsRecord[];
-  session: AgencySession;
-}) {
-  const totals = new Map<
-    string,
-    { expected: number; received: number; share: number }
-  >();
-  for (const record of records) {
-    const data = record.data as AmsRecord<"commissions">["data"];
-    const id = data.producerId || "unassigned";
-    const row = totals.get(id) || { expected: 0, received: 0, share: 0 };
-    row.expected += data.expectedCents;
-    row.received += data.receivedCents;
-    row.share += amsBasisPoints(data.receivedCents, data.producerShareBps);
-    totals.set(id, row);
-  }
-  return (
-    <section className="agency-panel agency-producer-report">
-      <div className="agency-section-heading">
-        <h2>Producer commission allocation</h2>
-        <small>All recorded transactions</small>
-      </div>
-      <div className="agency-table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Producer</th>
-              <th>Expected agency commission</th>
-              <th>Received agency commission</th>
-              <th>Calculated producer share</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...totals].map(([id, row]) => (
-              <tr key={id}>
-                <td>
-                  {session.members.find((member) => member.id === id)?.name ||
-                    "Unassigned"}
-                </td>
-                <td>{money(row.expected)}</td>
-                <td>{money(row.received)}</td>
-                <td>{money(row.share)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="agency-form-note">
-        Calculated from recorded receipts and each transaction’s saved producer
-        share. Returns reduce the allocation. This report does not record a
-        producer payout.
-      </p>
-    </section>
-  );
+  exportRows(rows, `agency-${records[0]?.kind || "records"}-${today()}.csv`);
 }

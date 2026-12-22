@@ -410,6 +410,9 @@ export function Comparison({
               <li key={label}>
                 <small>{label}</small>
                 <strong>{row.number ?? "Manual review"}</strong>
+                {row.lost && row.lost !== display?.issue && (
+                  <small className="carrier-discrepancy">{row.lost}</small>
+                )}
                 {row.canCompare && (
                   <div
                     className="carrier-term-fields"

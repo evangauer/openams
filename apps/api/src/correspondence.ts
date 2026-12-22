@@ -38,9 +38,12 @@ export async function fileOriginalEmail(input: {
   source?: {
     provider: "gmail" | "microsoft365";
     connectionId: string;
-    messageId: string;
+    /** Null when the provider returns no identifier for a sent message. */
+    messageId: string | null;
     direction: "inbound" | "outbound" | "unknown";
   };
+  /** Sent from the record: these attachments are already documents, so none are copied. */
+  attachedDocumentIds?: string[];
 }) {
   const { actor, accountId, repository, filing } = input;
   if (!amsCanWrite(actor.role, "correspondence"))
@@ -105,7 +108,8 @@ export async function fileOriginalEmail(input: {
     bytes: Buffer;
   }> = [{ metadata: original, bytes: input.bytes }];
   const unextractedAttachments: string[] = [];
-  for (const [index, attachment] of mail.attachments.entries()) {
+  const extract = input.attachedDocumentIds ? [] : mail.attachments;
+  for (const [index, attachment] of extract.entries()) {
     const filename = (attachment.filename || `attachment-${index + 1}`).slice(
       0,
       200,
@@ -172,7 +176,10 @@ export async function fileOriginalEmail(input: {
     sourceConnectionId: input.source?.connectionId ?? null,
     sha256: original.sha256,
     originalDocumentId: documents[0]!.id,
-    documentIds: documents.map((d) => d.id),
+    documentIds: [
+      ...documents.map((d) => d.id),
+      ...(input.attachedDocumentIds ?? []),
+    ],
     attachmentCount: mail.attachments.length,
     unextractedAttachments,
   };

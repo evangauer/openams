@@ -35,11 +35,15 @@ the browser validates the same way on the server.
   storage, team membership and the agency calendar are injected, so self-hosted,
   Cloud and local evaluation differ only in the dependencies they pass.
 - **`import.ts`**, **`correspondence.ts`**, **`task-follow-up.ts`**: CSV migration with a
-  dry run, filing original emails with attachments, and durable reminders.
+  dry run, saved in sets of up to 50 rows, filing original emails with attachments, and durable reminders.
 - **`mailboxes.ts`**, **`mailbox-providers.ts`**, **`mailbox-store.ts`**: optional
   read-only Gmail and Microsoft 365 ingestion, durable sync checkpoints and a
   staff-reviewed queue. Encrypted grants and unfiled originals are separate from
   ordinary agency records. See [Incoming mail](mailboxes.md) for setup and limits.
+- **`outgoing-mail.ts`**, **`mailbox-send.ts`**, **`mailbox-authorization.ts`**: email
+  written on a record and sent from its author's own mailbox under a separate
+  permission. The exact message is saved before the provider is contacted and is
+  never resent automatically. See [Email from the record](outgoing-email.md).
 - **`chat.ts`**, **`firebase/firestore-chat.ts`**: team and direct conversations
   using local SQLite or hosted Firestore. Shared routes check active agency
   membership and direct-message participants. Immutable messages, retry receipts,
@@ -92,7 +96,7 @@ original or the detailed review. Ordinary issuance and win commands enforce
 current clearance for linked records. Reviewing a download never writes a
 policy or changes the file-level receipt.
 
-[Change reconciliation](carrier-files.md#reconcile-endorsements-and-cancellations)
+[Change reconciliation](carrier-files.md#check-and-record-policy-changes)
 runs one `carrier.reconcile` command per selected file. The server reads
 the stored change file and any paired original within the agency. It compares
 policy terms, cancellations, reinstatements, scheduled endorsements and
@@ -100,8 +104,61 @@ applied endorsement history. An agency audit sequence check rejects competing
 writes during the scan. The transaction reserves exact events and any paired
 AL3 positions, then saves a manager-only `carrierchanges` revision. The
 ordinary audit entry excludes the file digest, change details and review notes.
-Upload keys cannot run a reconciliation. The source, policy and file-level
+Upload keys cannot run a reconciliation, apart from the arrival check and
+the agency's download rules described below. The source, policy and file-level
 review status are independent of the reconciliation.
+
+A reconciliation never writes a policy. When a row's policy is found and
+nothing is recorded for the change, the server marks the row `recordable`.
+`POST /ams/carrier-files/{sha256}/record` with `{ version, rows: [{ index, note }] }`
+records chosen rows of one checked file. The server runs one ordinary `policy.endorse`,
+`policy.cancel`, `policy.reinstate`, `policy.renew` or `policy.issue` command per row with
+the row's values, then one `carrier.reconcile` that links the rows to the recorded events.
+Those commands keep their own validation, audit entries and expected commission, and
+one that is refused doesn't stop the others. Command IDs are derived from the file, row and
+values, so a repeated request finds what was saved. The answer lists what was recorded and
+what was not, and `more` when time ran out.
+
+A [download layout](carrier-files.md#read-changes-from-a-download) is agency
+data, stored with the carrier inbox and readable only by managers and
+administrators. `GET /ams/carrier-files/{sha256}/read` verifies the stored
+original and returns each transaction's change, or the reasons it could not
+be read. It writes nothing. The web app saves the result as a paired change
+file through the ordinary inbox upload, so a layout reading enters review the
+same way a hand-prepared file does. The repository contains no layout for
+any real file format. Its sample uses invented positions.
+
+When a manager sets `onArrival` on the saved layout
+(`POST /ams/carrier-files/layout/arrival`), the upload handler reads each new
+download after its receipt is stored, or after a direct delivery is
+confirmed. It writes the same change files with source `reader` and the
+download's digest as `origin`, then runs the ordinary `carrier.reconcile`
+command for each as the manager the upload acts for, and records the counts
+on the download's receipt. What is still to be checked is marked on each receipt before the
+work starts, so the scheduled run goes on with whatever a restart or a full night cut off. A failed reading or check never fails the
+receipt. An upload key still cannot run a reconciliation of its own: only a
+file the server wrote from a manager-approved layout is checked, and only
+while the setting is on. Neither step writes a policy. Replacing or removing
+the layout clears the setting.
+
+`downloadRules` in the workspace profile lists the change types a manager lets the server
+record by itself. After an arrival check, the server records the rows those types allow
+through the same path as the endpoint above, under the actor `ams_downloads`, and only rows
+with nothing in doubt. A changed profile that leaves `downloadRules` out keeps them.
+
+A PDF is marked for filing when it arrives. The server reads its text in the same limited
+worker that reads account documents and keeps possible policy numbers, dates and a category
+on the receipt, never the text. The web app matches them with the policies it has loaded.
+`POST /ams/carrier-files/file` with `{ files: [{ sha256, policyId, category }] }` files up to
+100 documents a person chose. Each is one ordinary document `create` command that points to
+the stored original, with an ID derived from the file and the policy, so repeating it files
+nothing twice. `GET /ams/carrier-files/{sha256}/found` reads one document that has not been
+read.
+
+New business in a change file is matched by number only. The server never
+creates a policy from a file. When no policy has the number, it marks the row
+`creatable`, and the web app lets a manager choose an account and send the
+ordinary `policy.add` command.
 
 [Download exceptions](carrier-files.md#manage-download-exceptions) use a
 restricted `carrierwork` record keyed by source kind, review ID and row.
@@ -120,4 +177,4 @@ overdue status from the agency calendar without a scheduled job.
 - Outbound invitation email (invitations are recorded; the inviter tells the person)
 - PostgreSQL storage with row-level security
 - Licensed certificate forms. The [certificate workflow](certificates.md) and [application workflow](application-forms.md) use separate libraries of authorized PDFs. OpenAMS does not ship ACORD assets.
-- Outbound email, direct carrier downloads, payments
+- Text messages, scheduled or bulk email, direct carrier downloads, payments

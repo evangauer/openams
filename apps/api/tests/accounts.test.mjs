@@ -313,8 +313,8 @@ for (const adapter of ["sqlite"]) {
   });
   test(`${adapter}: retained policy identities support certificates, scheduled evidence and renewal outcomes`, async (t) => {
     const f = await fixture(t, adapter);
-    const primary = await f.create("accounts", { name: "Primary insured" });
-    const retained = await f.create("accounts", { name: "Original insured" });
+    const primary = await f.create("accounts", { name: "Primary insured", status: "active" });
+    const retained = await f.create("accounts", { name: "Original insured", status: "active" });
     const foreign = await f.create("accounts", { name: "Other insured" });
     let policy = await f.create("policies", {
       accountId: retained.id,

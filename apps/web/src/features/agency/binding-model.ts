@@ -4,6 +4,7 @@ import {
   outstandingRequirements,
   type AmsBinding,
   type AmsBindingAction,
+  type AmsIssuedPolicy,
 } from "@openams/contracts";
 import { dateLabel, type AmsRecord, type Book } from "./model";
 import type { Opportunity } from "./opportunity-model";
@@ -66,6 +67,8 @@ export function bindingCommand(
   form: FormData,
   conditions: AmsBinding["conditions"],
   policies: AmsRecord<"policies">[],
+  /** The issued policy, when it is entered here instead of picked. */
+  issued?: AmsIssuedPolicy,
 ) {
   const get = (key: string) => String(form.get(key) || "");
   const confirmed = form.has("confirmed");
@@ -118,8 +121,12 @@ export function bindingCommand(
       const policyId = get("policyId");
       return {
         type,
-        policyId,
-        policyVersion: policies.find((p) => p.id === policyId)?.version,
+        ...(issued
+          ? { issued }
+          : {
+              policyId,
+              policyVersion: policies.find((p) => p.id === policyId)?.version,
+            }),
         reviewed: confirmed,
         review: get("review"),
         resolution: get("resolution"),

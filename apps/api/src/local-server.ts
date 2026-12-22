@@ -1,3 +1,4 @@
+import { downloadRun } from "./carrier-arrivals.js";
 import { SqliteCarrierStore } from "./carrier-store.js";
 import { SqliteAccessKeyStore } from "./access-key-store.js";
 import express from "express";
@@ -11,6 +12,8 @@ import type { AmsActor, AmsMember, AmsRole } from "@openams/contracts";
 import { createAmsRouter } from "./routes.js";
 import { SqliteAmsRepository } from "./sqlite-repository.js";
 import { LocalAmsFiles } from "./files.js";
+import { readWaitingDocuments } from "./document-text.js";
+import { recognizeWaitingScans } from "./scan-reader.js";
 import { AmsService } from "./service.js";
 import { AmsError } from "./repository.js";
 import {
@@ -23,6 +26,7 @@ import {
 import { directConversation, SqliteAmsChat } from "./chat.js";
 import { DemoSandboxes } from "./demo-sandboxes.js";
 import { SqliteMailboxStore } from "./mailbox-store.js";
+import { Mailboxes } from "./mailboxes.js";
 import { mailboxRuntime } from "./mailbox-oauth.js";
 import { FORM_PENDING_PREFIX, SqliteFormLinks } from "./form-links.js";
 
@@ -56,6 +60,8 @@ const roles: AmsRole[] = ["admin", "manager", "member", "accountant", "viewer"];
 if (roles.some((role) => !tokens[role] || tokens[role].length < 40))
   throw new Error("Local development tokens are missing.");
 await mkdir(directory, { recursive: true, mode: 0o700 });
+// Hosted previews are small and open to visitors, so they don't recognize scans.
+const scanText = !hostedPreview && process.env.AMS_SCAN_TEXT !== "0";
 const repository = new SqliteAmsRepository(join(directory, "agency.sqlite"));
 const members: AmsMember[] = roles.map((role) => ({
   id: `local_${role}`,
@@ -186,10 +192,20 @@ if (sandboxes)
       )
       .catch(next);
   });
+const mailboxOptions = sandboxes
+  ? undefined
+  : {
+      store: new SqliteMailboxStore(repository),
+      ...mailboxRuntime(),
+      scheduled: !hostedPreview && process.env.AMS_MAILBOX_AUTO_SYNC === "1",
+    };
+const carrierFiles = hostedPreview
+  ? undefined
+  : { store: new SqliteCarrierStore(repository) };
 app.use(
   createAmsRouter({
     portal,
-    ...(!hostedPreview ? { carrierFiles: { store: new SqliteCarrierStore(repository) } } : {}),
+    carrierFiles,
     // No access keys where anyone can walk in: the preview and the public demo.
     ...(!hostedPreview ? { accessKeys: { store: new SqliteAccessKeyStore(repository) } } : {}),
     authenticate: (request, response, next) => {
@@ -252,20 +268,14 @@ app.use(
     enabled: async () => true,
     repository: () => repository,
     files,
+    scanText,
     members: async (tenantId) =>
       tenantId === "local_agency" ? members : demoMembers,
     chat,
     // Files a client attaches wait beside the documents folder until the form is sent.
     forms: { links: formLinks, pending: files, publishing: !publicDemo },
     // The public demo connects to no mailbox.
-    ...(sandboxes
-      ? {}
-      : {
-          mailboxes: {
-            store: new SqliteMailboxStore(repository),
-            ...mailboxRuntime(),
-          },
-        }),
+    mailboxes: mailboxOptions,
     demo: {
       info: demoInfo,
       start: async (input) => {
@@ -313,14 +323,41 @@ const reminderService = new AmsService({
     tenantId === "local_agency" ? members : demoMembers,
   timeZone: async () => process.env.AMS_LOCAL_TIME_ZONE || "America/Chicago",
 });
+if (mailboxOptions?.scheduled) {
+  const worker = new Mailboxes({
+    ...mailboxOptions,
+    repository,
+    files,
+    service: () => reminderService,
+    members: async () => members,
+    allowedSchedule: (tenant) => tenant === "local_agency",
+  });
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      await worker.runDue(async () => {}, 45_000);
+    } catch {
+      console.error(
+        "Automatic mailbox sync interrupted. Retrying on the next check.",
+      );
+    } finally {
+      busy = false;
+    }
+  };
+  setInterval(tick, 60_000).unref();
+  void tick();
+}
+const activeTenants = () =>
+  sandboxes
+    ? sandboxes.tenants()
+    : ["local_agency", ...(demo.info() ? [demo.info()!.tenantId] : [])];
 let reminderRun: Promise<unknown> | null = null;
 const runReminders = () => {
   if (reminderRun) return;
   reminderRun = Promise.all(
-    (sandboxes
-      ? sandboxes.tenants()
-      : ["local_agency", ...(demo.info() ? [demo.info()!.tenantId] : [])]
-    ).map((tenantId) => reminderService.processDueReminders(tenantId)),
+    activeTenants().map((tenantId) => reminderService.processDueReminders(tenantId)),
   )
     .catch(() => {
       console.error(
@@ -333,6 +370,72 @@ const runReminders = () => {
 };
 const reminderTimer = setInterval(runReminders, 10_000);
 reminderTimer.unref();
+let stopping = false;
+// Downloads the agency asked OpenAMS to check or record by itself.
+const proceed = downloadRun({
+  repository: () => repository,
+  files,
+  members: async () => members,
+  timeZone: async () => process.env.AMS_LOCAL_TIME_ZONE || "America/Chicago",
+  carrierFiles,
+});
+let downloading: Promise<unknown> | null = null;
+const runDownloads = () => {
+  if (downloading || stopping || !proceed) return;
+  downloading = proceed("local_agency", Date.now() + 30_000)
+    .catch(() =>
+      console.error("Carrier downloads were interrupted; they will be retried."),
+    )
+    .finally(() => {
+      downloading = null;
+    });
+};
+const downloadTimer = setInterval(runDownloads, 10_000);
+downloadTimer.unref();
+// The text inside filed PDFs is read for search, one file at a time.
+let documentRun: Promise<unknown> | null = null;
+let scanRun: Promise<unknown> | null = null;
+const readDocuments = () => {
+  if (documentRun || stopping) return;
+  documentRun = (async () => {
+    for (const tenantId of activeTenants())
+      await readWaitingDocuments({
+        repository,
+        files,
+        tenantId,
+        deadline: Date.now() + 30_000,
+        stopped: () => stopping,
+      });
+  })()
+    .catch(() =>
+      console.error("Reading filed PDFs for search failed; it will be retried."),
+    )
+    .finally(() => {
+      documentRun = null;
+    });
+};
+// Recognizing scans is slow, so it runs beside reading and never holds it up.
+const readScans = () => {
+  if (scanRun || stopping || !scanText) return;
+  scanRun = (async () => {
+    for (const tenantId of activeTenants())
+      await recognizeWaitingScans({
+        repository,
+        files,
+        tenantId,
+        deadline: Date.now() + 60_000,
+        limit: 1,
+        stopped: () => stopping,
+      });
+  })()
+    .catch(() => console.error("Recognizing scans failed; it will be retried."))
+    .finally(() => {
+      scanRun = null;
+    });
+};
+setInterval(readScans, 5_000).unref();
+setInterval(readDocuments, 5_000).unref();
+readDocuments();
 // Files attached to a form that was never sent are deleted after two days.
 const sweepUploads = () =>
   files
@@ -358,9 +461,14 @@ const server = app.listen(
 );
 for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.on(signal, () => {
+    stopping = true;
     clearInterval(reminderTimer);
+    clearInterval(downloadTimer);
     server.close(async () => {
       await reminderRun;
+      await downloading;
+      await documentRun;
+      await scanRun;
       repository.close();
       process.exit(0);
     });

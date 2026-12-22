@@ -341,3 +341,22 @@ html[data-theme] .agency-dialog.mailbox-dialog > .ui-dialog-header {
     padding: 20px;
   }
 }
+.mailbox-schedule {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  border-block: 1px solid var(--agency-line, #dde4df);
+  padding-block: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.mailbox-schedule summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.mailbox-schedule details p {
+  margin: 8px 0;
+}
+.mailbox-queue .mailbox-actions {
+  margin-bottom: 12px;
+}

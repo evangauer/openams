@@ -1,10 +1,19 @@
 import { DatabaseSync } from "node:sqlite";
 import {
+  documentTextInfo,
+  isReadable,
+  READABLE,
+  type DocumentText,
+} from "./document-text.js";
+import {
   AmsAccountSchema,
   AmsCertificateSchema,
   AmsPolicySchema,
   AmsTaskSchema,
+  POLICY_NUMBER_SEPARATORS,
+  searchWords,
   type AmsAudit,
+  type AmsDocumentTextInfo,
   type AmsKind,
   type AmsPage,
   type AmsRecord,
@@ -17,10 +26,13 @@ import {
   encodeCursor,
   listFingerprint,
   matches,
+  recentAt,
   revisionKey,
   type AmsReceipt,
   type AmsRepository,
   type AmsTransaction,
+  type LinkedKind,
+  type RecordLink,
 } from "./repository.js";
 
 function hydrate<K extends AmsKind>(value: string): AmsRecord<K> {
@@ -37,6 +49,36 @@ function hydrate<K extends AmsKind>(value: string): AmsRecord<K> {
     record.data = AmsTaskSchema.parse(record.data) as AmsRecord<K>["data"];
   return record;
 }
+const ACCOUNT = "json_extract(value,'$.data.accountId')";
+/** recentAt() in SQL. */
+const RECENT =
+  "coalesce(CASE kind WHEN 'notes' THEN json_extract(value,'$.data.occurredAt') WHEN 'correspondence' THEN json_extract(value,'$.data.messageAt') END,json_extract(value,'$.createdAt'))";
+const ARCHIVED = "json_extract(value,'$.archivedAt')";
+const STATUS = `CASE WHEN ${ARCHIVED} IS NOT NULL THEN 'archived' ELSE coalesce(json_extract(value,'$.data.status'),json_extract(value,'$.data.stage'),'') END`;
+const READ = `json_extract(value,'$.data.mediaType') IN (${READABLE.map((type) => `'${type}'`).join(",")})`;
+/** policyNumberKey() in SQL. */
+const NUMBER_KEY = [...POLICY_NUMBER_SEPARATORS].reduce(
+  (sql, char) => `replace(${sql},'${char}','')`,
+  "upper(json_extract(value,'$.data.number'))",
+);
+/** recordLinks() in SQL: the kind each link is on, and the indexed value to look up. */
+const LINKS = {
+  number: { kind: "policies", value: NUMBER_KEY },
+  previous: {
+    kind: "policies",
+    value: "json_extract(value,'$.data.previousPolicyId')",
+  },
+  expires: {
+    kind: "policies",
+    value: "json_extract(value,'$.data.expirationDate')",
+  },
+  policy: {
+    kind: "policychanges",
+    value: "json_extract(value,'$.data.policyId')",
+  },
+} as const;
+/** Most records one list request checks before returning a cursor. */
+const LIST_SCAN_LIMIT = 1000;
 /** Durable isolated-development adapter. Never selected by production's repository factory. */
 export class SqliteAmsRepository implements AmsRepository {
   private db: DatabaseSync;
@@ -51,11 +93,82 @@ export class SqliteAmsRepository implements AmsRepository {
     this.db.exec(
       "CREATE INDEX IF NOT EXISTS ams_reminders_due ON ams_records(tenant, json_extract(value,'$.data.queueKey')) WHERE kind='reminders'",
     );
+    // Expression indexes: SQLite builds them from the stored records when an existing
+    // file is opened, so there is nothing to backfill.
+    this.db.exec(`CREATE INDEX IF NOT EXISTS ams_records_account ON ams_records(tenant,kind,${ACCOUNT},id);
+      CREATE INDEX IF NOT EXISTS ams_records_recent ON ams_records(tenant,kind,${RECENT},id);
+      CREATE INDEX IF NOT EXISTS ams_records_status ON ams_records(tenant,kind,${STATUS},${RECENT},id);
+      CREATE INDEX IF NOT EXISTS ams_audit_account ON ams_audit(tenant,json_extract(value,'$.accountId'),sequence);
+      CREATE INDEX IF NOT EXISTS ams_audit_accounts ON ams_audit(tenant,sequence) WHERE json_extract(value,'$.accountIds') IS NOT NULL;`);
+    for (const [name, { kind, value }] of Object.entries(LINKS))
+      this.db.exec(
+        `CREATE INDEX IF NOT EXISTS ams_link_${name} ON ams_records(tenant,${value}) WHERE kind='${kind}'`,
+      );
+    this.indexAuditRecords();
+    // Read from the files themselves (document-text.ts). A PDF or picture
+    // without a row is waiting.
+    // `value` is the DocumentText without its text. An earlier layout is read again.
+    const layout = this.db.prepare("PRAGMA table_info(ams_document_text)").all();
+    if (layout.length && !layout.some((column) => column.name === "scan_at"))
+      this.db.exec("DROP TABLE ams_document_text");
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS ams_document_text(tenant TEXT NOT NULL,id TEXT NOT NULL,state TEXT NOT NULL,value TEXT NOT NULL,text TEXT NOT NULL,attempts INTEGER NOT NULL,retry_at TEXT,scan_at TEXT,PRIMARY KEY(tenant,id))",
+    );
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS ams_document_scans ON ams_document_text(tenant,scan_at) WHERE scan_at IS NOT NULL",
+    );
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS ams_account_epochs(tenant TEXT NOT NULL,id TEXT NOT NULL,epoch INTEGER NOT NULL,PRIMARY KEY(tenant,id))",
     );
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS ams_keys(tenant TEXT NOT NULL,key TEXT NOT NULL,record_id TEXT NOT NULL,PRIMARY KEY(tenant,key))",
+    );
+  }
+  /** Which change-log entries saved a record. The trigger keeps it once it exists. */
+  private indexAuditRecords() {
+    if (
+      this.db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='ams_audit_records_add'",
+        )
+        .get()
+    )
+      return;
+    const rows = (audit: string, from = "") =>
+      `INSERT OR IGNORE INTO ams_audit_records SELECT ${audit}.tenant,json_extract(r.value,'$.kind')||'/'||json_extract(r.value,'$.id'),${audit}.sequence FROM ${from}json_each(${audit}.value,'$.records') r`;
+    this.db.exec(`BEGIN IMMEDIATE;
+      CREATE TABLE IF NOT EXISTS ams_audit_records(tenant TEXT NOT NULL,record TEXT NOT NULL,sequence INTEGER NOT NULL,PRIMARY KEY(tenant,record,sequence)) WITHOUT ROWID;
+      ${rows("ams_audit", "ams_audit,")};
+      CREATE TRIGGER IF NOT EXISTS ams_audit_records_add AFTER INSERT ON ams_audit BEGIN ${rows("NEW")}; END;
+      COMMIT;`);
+  }
+  linked<K extends LinkedKind>(tenant: string, kind: K, links: RecordLink[]) {
+    return this.serial(() => {
+      const found = new Map<string, AmsRecord<K>>();
+      for (const link of new Set(links)) {
+        const at = link.indexOf(":");
+        const field = LINKS[link.slice(0, at) as keyof typeof LINKS];
+        if (field.kind !== kind) continue;
+        for (const row of this.db
+          .prepare(
+            `SELECT value FROM ams_records WHERE tenant=? AND kind='${field.kind}' AND ${field.value}=?`,
+          )
+          .iterate(tenant, link.slice(at + 1))) {
+          const record: AmsRecord<K> = hydrate<K>(String(row.value));
+          found.set(record.id, record);
+        }
+      }
+      return [...found.values()];
+    });
+  }
+  recordHistory(tenant: string, kind: AmsKind, id: string) {
+    return this.serial(() =>
+      this.db
+        .prepare(
+          "SELECT a.value FROM ams_audit_records r JOIN ams_audit a ON a.tenant=r.tenant AND a.sequence=r.sequence WHERE r.tenant=? AND r.record=? ORDER BY r.sequence",
+        )
+        .all(tenant, `${kind}/${id}`)
+        .map((row) => JSON.parse(String(row.value)) as AmsAudit),
     );
   }
   async dueReminders(tenant: string, date: string, limit = 100) {
@@ -95,26 +208,171 @@ export class SqliteAmsRepository implements AmsRepository {
   ): Promise<AmsPage<AmsRecord<K>>> {
     return this.serial(() => {
       const fingerprint = listFingerprint(tenant, kind, options);
-      const after = decodeCursor(options.cursor, fingerprint) ?? "";
+      const after = decodeCursor(options.cursor, fingerprint);
+      const recent = options.order === "recent";
+      const inside = kind === "documents" && options.search ? options.search : null;
+      // SQL narrows to candidates through an index; matches() below decides.
+      const where = ["tenant=?", "kind=?"];
+      const values: (string | number)[] = [tenant, kind];
+      const accounts =
+        options.accountIds ?? (options.accountId ? [options.accountId] : null);
+      if (accounts) {
+        where.push(
+          `${kind === "accounts" ? "id" : ACCOUNT} IN (${accounts.map(() => "?").join(",") || "NULL"})`,
+        );
+        values.push(...accounts);
+      }
+            if (options.includeArchived === "only") where.push(`${STATUS}='archived'`);
+      else if (options.status && options.includeArchived === "false") {
+        where.push(`${STATUS}=?`);
+        values.push(options.status);
+      } else if (options.includeArchived === "false")
+        where.push(`${ARCHIVED} IS NULL`);
+      const unsearched =
+        inside && !after ? this.unsearched(where, values) : undefined;
+      for (const word of searchWords(options.search ?? ""))
+        // LIKE ignores case for ASCII only; other words are left to matches().
+        if (/^[a-z0-9]+$/.test(word)) {
+          where.push(
+            inside
+              ? "(value LIKE ? OR EXISTS(SELECT 1 FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id AND t.text LIKE ?))"
+              : "value LIKE ?",
+          );
+          values.push(...Array(inside ? 2 : 1).fill(`%${word}%`));
+        }
+      if (after && recent) {
+        where.push(`(${RECENT},id) < (?,?)`);
+        values.push(after.at ?? "", after.id);
+      } else if (after) {
+        where.push("id>?");
+        values.push(after.id);
+      }
       const rows = this.db
         .prepare(
-          "SELECT id,value FROM ams_records WHERE tenant=? AND kind=? AND id>? ORDER BY id LIMIT 1001",
+          `SELECT id,value FROM ams_records WHERE ${where.join(" AND ")} ORDER BY ${recent ? `${RECENT} DESC,id DESC` : "id"} LIMIT ${LIST_SCAN_LIMIT + 1}`,
         )
-        .all(tenant, kind, after);
+        .iterate(...values);
       const items: AmsRecord<K>[] = [];
-      let last: string | null = null;
-      for (const row of rows.slice(0, 1000)) {
-        last = String(row.id);
-        const record = hydrate<K>(String(row.value));
-        if (matches(record, options)) items.push(record);
-        if (items.length === options.limit)
-          return { items, nextCursor: encodeCursor(last, fingerprint) };
-      }
-      return {
+      let last: AmsRecord<K> | null = null;
+      const texts: Record<string, AmsDocumentTextInfo> = {};
+      let scanned = 0;
+      const page = (nextCursor: string | null): AmsPage<AmsRecord<K>> => ({
         items,
-        nextCursor:
-          rows.length > 1000 && last ? encodeCursor(last, fingerprint) : null,
-      };
+        nextCursor,
+        ...(inside ? { texts } : {}),
+        ...(unsearched ? { unsearched } : {}),
+      });
+      const next = () =>
+        last &&
+        encodeCursor(
+          { id: last.id, ...(recent ? { at: recentAt(last) } : {}) },
+          fingerprint,
+        );
+      for (const row of rows) {
+        // Another row exists past a full page or a finished scan.
+        if (items.length === options.limit || scanned === LIST_SCAN_LIMIT)
+          return page(next());
+        scanned += 1;
+        const record: AmsRecord<K> = hydrate<K>(String(row.value));
+        last = record;
+        const text = inside && isReadable(record) ? this.text(tenant, record.id) : null;
+        if (!matches(record, options, text?.text)) continue;
+        items.push(record);
+        if (inside && isReadable(record))
+          texts[record.id] = documentTextInfo(text, inside);
+      }
+      return page(null);
+    });
+  }
+  private text(tenant: string, id: string) {
+    const row = this.db
+      .prepare(
+        "SELECT value,text FROM ams_document_text WHERE tenant=? AND id=? AND state<>'waiting'",
+      )
+      .get(tenant, id);
+    return row
+      ? ({ ...JSON.parse(String(row.value)), text: String(row.text) } as DocumentText)
+      : null;
+  }
+  /** How many of the files a search covers it can't look inside, or not fully. */
+  private unsearched(where: string[], values: (string | number)[]) {
+    const counts = { waiting: 0, scans: 0, pictures: 0, incomplete: 0 };
+    for (const row of this.db
+      .prepare(
+        `SELECT coalesce((SELECT CASE WHEN scan_at IS NULL THEN state ELSE 'scan' END FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id),'waiting') AS state,count(*) AS n FROM ams_records WHERE ${where.join(" AND ")} AND ${READ} GROUP BY 1`,
+      )
+      .all(...values))
+      if (row.state === "waiting") counts.waiting += Number(row.n);
+      else if (row.state === "scan") counts.scans += Number(row.n);
+      else if (row.state === "no_words") counts.pictures += Number(row.n);
+      else if (row.state !== "read") counts.incomplete += Number(row.n);
+    return counts;
+  }
+  documentsToRead(tenant: string, now: string, limit: number) {
+    return this.serial(() =>
+      this.db
+        .prepare(
+          `SELECT value,(SELECT attempts FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id) AS attempts FROM ams_records WHERE tenant=? AND kind='documents' AND NOT EXISTS(SELECT 1 FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id AND (t.retry_at IS NULL OR t.retry_at>?)) AND ${READ} ORDER BY ${RECENT},id LIMIT ?`,
+        )
+        .all(tenant, now, limit)
+        .map((row) => ({
+          document: hydrate<"documents">(String(row.value)),
+          attempts: Number(row.attempts ?? 0),
+        })),
+    );
+  }
+  saveDocumentText(
+    tenant: string,
+    id: string,
+    value: DocumentText | { attempts: number; retryAt: string },
+  ) {
+    return "retryAt" in value
+      ? this.keepText(tenant, id, ["waiting", "{}", "", value.attempts, value.retryAt, null])
+      : this.saveScanText(tenant, id, value, {
+          attempts: 0,
+          retryAt: new Date().toISOString(),
+        });
+  }
+  saveScanText(
+    tenant: string,
+    id: string,
+    { text, ...value }: DocumentText,
+    next: { attempts: number; retryAt: string },
+  ) {
+    const scanAt = value.scan.pending.length ? next.retryAt : null;
+    return this.keepText(tenant, id, [
+      value.state,
+      JSON.stringify(value),
+      text,
+      scanAt ? next.attempts : 0,
+      null,
+      scanAt,
+    ]);
+  }
+  scansToRead(tenant: string, now: string, limit: number) {
+    return this.serial(() =>
+      this.db
+        .prepare(
+          "SELECT id,attempts FROM ams_document_text WHERE tenant=? AND scan_at<=? ORDER BY scan_at,id LIMIT ?",
+        )
+        .all(tenant, now, limit)
+        .flatMap((row) => {
+          const document = this.read(tenant, "documents", String(row.id));
+          const text = this.text(tenant, String(row.id));
+          return document && text
+            ? [{ document, text, attempts: Number(row.attempts) }]
+            : [];
+        }),
+    );
+  }
+  private keepText(tenant: string, id: string, row: (string | number | null)[]) {
+    return this.serial(() => {
+      // Only beside a record that still exists: a demo agency may be gone by now.
+      this.db
+        .prepare(
+          "INSERT OR REPLACE INTO ams_document_text SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM ams_records WHERE tenant=? AND kind='documents' AND id=?)",
+        )
+        .run(tenant, id, ...row, tenant, id);
     });
   }
   history(
@@ -124,11 +382,21 @@ export class SqliteAmsRepository implements AmsRepository {
     limit = 50,
   ): Promise<AmsPage<AmsAudit>> {
     return this.serial(() => {
+      const scope = accountId === undefined ? [] : [accountId].flat();
       const rows = this.db
         .prepare(
-          "SELECT sequence,value FROM ams_audit WHERE tenant=? AND sequence<? ORDER BY sequence DESC LIMIT 501",
+          `SELECT sequence,value FROM ams_audit WHERE tenant=? AND sequence<? ${
+            scope.length
+              ? // Entries about several accounts are few; auditMatchesAccount checks them.
+                `AND sequence IN (SELECT sequence FROM ams_audit WHERE tenant=? AND json_extract(value,'$.accountId') IN (${scope.map(() => "?").join(",")}) UNION ALL SELECT sequence FROM ams_audit WHERE tenant=? AND json_extract(value,'$.accountIds') IS NOT NULL)`
+              : ""
+          } ORDER BY sequence DESC LIMIT 501`,
         )
-        .all(tenant, before);
+        .all(
+          tenant,
+          before,
+          ...(scope.length ? [tenant, ...scope, tenant] : []),
+        );
       const items: AmsAudit[] = [];
       let last: number | null = null;
       for (const row of rows.slice(0, 500)) {
@@ -170,6 +438,12 @@ export class SqliteAmsRepository implements AmsRepository {
               .get(tenant, id)?.epoch ?? 0,
           );
         const result = await action({
+          portalRequest: async (id) => {
+            const row = this.db
+              .prepare("SELECT value FROM ams_portal WHERE tenant=? AND bucket='requests' AND id=?")
+              .get(tenant, id);
+            return row ? JSON.parse(String(row.value)) : null;
+          },
           accountEpoch: async (id) => epoch(id),
           advanceAccountEpoch: async (id) => {
             const next = epoch(id) + 1;
@@ -241,6 +515,13 @@ export class SqliteAmsRepository implements AmsRepository {
             this.db
               .prepare(
                 "INSERT INTO ams_keys VALUES(?,?,?) ON CONFLICT(tenant,key) DO NOTHING",
+              )
+              .run(tenant, key, recordId);
+          },
+          release: async (key, recordId) => {
+            this.db
+              .prepare(
+                "DELETE FROM ams_keys WHERE tenant=? AND key=? AND record_id=?",
               )
               .run(tenant, key, recordId);
           },

@@ -379,7 +379,9 @@ export function CorrespondenceDetail({
       )}
       <p className="account-detail-note">
         Filed {dateLabel(d.filedAt)} ·{" "}
-        {d.source === "gmail"
+        {d.sourceConnectionId?.startsWith("sender_")
+          ? `Sent from OpenAMS through ${d.source === "gmail" ? "Gmail" : "Microsoft 365"}`
+          : d.source === "gmail"
             ? "Original imported from Gmail"
           : d.source === "microsoft365"
             ? "Original imported from Microsoft 365"

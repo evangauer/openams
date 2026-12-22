@@ -3,8 +3,15 @@ import { useState } from "react";
 import type { ChangeInput } from "@openams/contracts";
 import type { OpportunityProps } from "./opportunities";
 import { dateLabel, human, money, today } from "./model";
-import { changePath, type Entry } from "./carrier-change-model";
+import {
+  canCreate,
+  changePath,
+  recordPlan,
+  type Entry,
+} from "./carrier-change-model";
+import { ChangeCreate } from "./change-create";
 import { Original } from "./change-source";
+import { ChangeRecord } from "./change-record";
 export type Decision = NonNullable<ChangeInput["decision"]>;
 export type Run = (decision?: Decision) => void;
 const titles = {
@@ -145,8 +152,21 @@ export function ChangeDetail({
   const difference =
     event && event.delta !== null && fact.delta !== null
       ? fact.delta - event.delta
-      : null;
-  const manager = props.session.members.find((m) => m.id === review?.by)?.name;
+      : event?.premium != null && fact.premium != null
+        ? fact.premium - event.premium
+        : null;
+  const name = (id?: string) =>
+    props.session.members.find((m) => m.id === id)?.name;
+  const manager = name(review?.by);
+  const day = today(props.session.timeZone);
+  const plan = run && !historical ? recordPlan(entry, day) : null;
+  const renewed =
+    event?.termId &&
+    ((props.book.policies || []) as Entry["term"][]).find(
+      (p) => p?.id === event.termId,
+    );
+  const fresh = fact.kind === "new_business";
+  const renewal = fact.kind === "renewal" || fresh;
   const values = [
     ...(row.policyCarrier !== undefined
       ? [["Carrier", fact.carrier, row.policyCarrier || "Not recorded"]]
@@ -154,17 +174,43 @@ export function ChangeDetail({
     ...(row.policyLine !== undefined
       ? [["Line", fact.line, row.policyLine || "Not recorded"]]
       : []),
-    ["Reference", fact.reference, event?.reference],
+    ...(renewal
+      ? [
+          ...(fact.priorNumber
+            ? [["Expiring number", fact.priorNumber, term?.data.number]]
+            : []),
+          [fresh ? "Policy number" : "Renewal number", fact.number, event?.number],
+        ]
+      : [["Reference", fact.reference, event?.reference]]),
     [
-      "Effective date",
+      renewal ? "Term starts" : "Effective date",
       dateLabel(fact.effectiveDate),
       event && dateLabel(event.effectiveDate),
     ],
-    [
-      "Premium change",
-      fact.delta == null ? "Not supplied" : money(fact.delta),
-      event && (event.delta === null ? "Not recorded" : money(event.delta)),
-    ],
+    ...(renewal
+      ? [
+          [
+            "Term ends",
+            fact.expirationDate ? dateLabel(fact.expirationDate) : "Not supplied",
+            event?.expirationDate && dateLabel(event.expirationDate),
+          ],
+          [
+            "Term premium",
+            fact.premium == null ? "Not supplied" : money(fact.premium),
+            event?.premium == null ? undefined : money(event.premium),
+          ],
+          ...(term && !fresh
+            ? [["Expiring premium", "—", money(term.data.premiumCents)]]
+            : []),
+        ]
+      : [
+          [
+            "Premium change",
+            fact.delta == null ? "Not supplied" : money(fact.delta),
+            event &&
+              (event.delta === null ? "Not recorded" : money(event.delta)),
+          ],
+        ]),
   ];
   return (
     <section
@@ -182,7 +228,15 @@ export function ChangeDetail({
                 className="agency-button"
                 onClick={() => props.open(term)}
               >
-                Open policy
+                {renewal && !fresh ? "Open expiring policy" : "Open policy"}
+              </button>
+            )}
+            {renewed && !fresh && (
+              <button
+                className="agency-button"
+                onClick={() => props.open(renewed)}
+              >
+                Open renewal term
               </button>
             )}
             {schedule && (
@@ -249,9 +303,18 @@ export function ChangeDetail({
         </div>
       )}
       <p>
-        <bdi>{batch.data.name}</bdi> · Row {index + 1} · Checked{" "}
+        <bdi>{batch.data.name}</bdi> · Row {row.line ?? index + 1} · Checked{" "}
         {dateLabel(batch.updatedAt)}
       </p>
+      {row.recording && (
+        <p>
+          Recorded on the policy from this file{" "}
+          {row.recording.rule
+            ? "by your agency's rule, without a person's review"
+            : `by ${name(row.recording.by) || "a former team member"}`}{" "}
+          on {dateLabel(row.recording.at)}.
+        </p>
+      )}
       {fact.source && (
         <div className="dr-actions">
           <small>
@@ -279,11 +342,32 @@ export function ChangeDetail({
           <p className="dr-text">{review.note}</p>
         </div>
       )}
+      {plan && run && (
+        <ChangeRecord
+          book={props.book}
+          key={"record-" + entry.key}
+          entry={entry}
+          plan={plan}
+          saved={props.saved}
+          locked={locked}
+        />
+      )}
+      {run && !historical && canCreate(entry) && (
+        <ChangeCreate
+          members={props.session.members}
+          key={"create-" + batch.version}
+          entry={entry}
+          book={props.book}
+          saved={props.saved}
+          recheck={() => run()}
+          locked={locked}
+        />
+      )}
       {run && !historical && (
         <DecisionForm
-          key={batch.version}
+          key={"decide-" + batch.version}
           entry={entry}
-          day={today(props.session.timeZone)}
+          day={day}
           run={run}
           locked={locked}
         />

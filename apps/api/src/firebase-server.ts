@@ -26,6 +26,7 @@ import { FirestorePortalUploads } from "./firebase/portal-uploads.js";
 import { portalDeadline } from "./portal-deadline.js";
 import { AmsService } from "./service.js";
 import { FirestoreMailboxStore } from "./mailbox-store.js";
+import { Mailboxes } from "./mailboxes.js";
 import { mailboxRuntime } from "./mailbox-oauth.js";
 import { AmsError } from "./repository.js";
 import { FirestoreAmsRepository } from "./firebase/firestore-repository.js";
@@ -73,8 +74,11 @@ import {
   chargeAgencyWrite,
   firestoreCounters,
 } from "./firebase/agency-limits.js";
+import { downloadRun } from "./carrier-arrivals.js";
 import {
   createSchedulerAuthorization,
+  readDocumentsForAllAgencies,
+  runDownloadsForAllAgencies,
   runRemindersForAllAgencies,
 } from "./firebase/scheduler.js";
 
@@ -132,6 +136,8 @@ const appCheck = appCheckRequired ? getAppCheck(firebase) : undefined;
 // Per-agency protective limits (docs/limits.md). Counters live in identity_limits and are
 // never readable through any API.
 const agencyLimits = agencyLimitsFromEnv();
+// Recognizing scans needs memory a small instance may not have (docs/large-agencies.md).
+const scanText = process.env.AMS_SCAN_TEXT === "1";
 const counters = firestoreCounters(db);
 const repository = new FirestoreAmsRepository(db);
 const files = new CloudStorageAmsFiles(bucket, {
@@ -143,6 +149,14 @@ const files = new CloudStorageAmsFiles(bucket, {
 const members = firestoreMembers(db);
 const timeZone = firestoreTimeZone(db);
 const service = () => new AmsService({ repository, members, timeZone });
+const carrierStore = new FirestoreCarrierStore(db);
+const proceed = downloadRun({
+  repository: () => repository,
+  files,
+  members,
+  timeZone,
+  carrierFiles: { store: carrierStore },
+})!;
 
 const app = express();
 app.disable("x-powered-by");
@@ -166,7 +180,36 @@ app.post(
   async (_request, response, next) => {
     try {
       response.setHeader("Cache-Control", "no-store");
-      response.json(await runRemindersForAllAgencies({ db, service }));
+      const started = Date.now();
+      const reminders = await runRemindersForAllAgencies({ db, service });
+      // Downloads and then reading files use what is left of the first 150 seconds:
+      // Cloud Scheduler waits three minutes by default. Their failure must not look like a
+      // failed reminder run.
+      const downloads = await runDownloadsForAllAgencies({
+        db,
+        proceed,
+        deadline: started + 120_000,
+      }).catch(() => {
+        console.error("Carrier downloads were interrupted; the next run goes on.");
+        return { checked: 0, recorded: 0 };
+      });
+      const documents = await readDocumentsForAllAgencies({
+        db,
+        repository,
+        files,
+        deadline: started + 150_000,
+        scans: scanText,
+      }).catch(() => {
+        console.error("Reading filed PDFs for search failed; the next run retries.");
+        return { read: 0, pages: 0 };
+      });
+      response.json({
+        ...reminders,
+        downloadsChecked: downloads.checked,
+        changesRecorded: downloads.recorded,
+        documentsRead: documents.read,
+        pagesRecognized: documents.pages,
+      });
     } catch (error) {
       next(error);
     }
@@ -514,19 +557,62 @@ const authenticateWithLimit = rateLimitedAuthenticate(
 );
 const tenantOf = (response: express.Response) =>
   (response.locals.amsActor as AmsActor | undefined)?.tenantId;
-const agencyRequests = agencyRequestLimit(
-  tenantOf,
-  agencyRequestBuckets(agencyLimits),
-);
+const agencyBuckets = agencyRequestBuckets(agencyLimits);
+const agencyRequests = agencyRequestLimit(tenantOf, agencyBuckets);
 const writeQuota = new AgencyWriteQuota({
   store: counters,
   limit: agencyLimits.writesPerDay,
 });
 const agencyWrites = agencyWriteLimit(tenantOf, writeQuota);
+const mailboxOptions = {
+  store: new FirestoreMailboxStore(db),
+  ...mailboxRuntime(),
+  scheduled:
+    process.env.AMS_MAILBOX_AUTO_SYNC === "1" &&
+    Boolean(appOrigin && process.env.AMS_SCHEDULER_SERVICE_ACCOUNT),
+};
+if (mailboxOptions.scheduled) {
+  const worker = new Mailboxes({
+    ...mailboxOptions,
+    repository,
+    files,
+    members,
+    service,
+  });
+  app.post(
+    "/internal/mailboxes/run",
+    rateLimit(requestLimitOptions(20)),
+    createSchedulerAuthorization({
+      serviceAccount: process.env.AMS_SCHEDULER_SERVICE_ACCOUNT,
+      audience: appOrigin + "/api/internal/mailboxes",
+    }),
+    async (_request, response, next) => {
+      response.setHeader("Cache-Control", "no-store");
+      try {
+        await worker.runDue(async (tenant) => {
+          if (!agencyBuckets.take(tenant))
+            throw new AmsError(429, "rate_limited", "Try again later.");
+          await accessControl.admit(tenant, true);
+          await chargeAgencyWrite(writeQuota, tenant);
+        });
+        response.status(204).end();
+      } catch {
+        next(
+          new AmsError(
+            503,
+            "mailbox_worker_interrupted",
+            "Mailbox checks were interrupted.",
+          ),
+        );
+      }
+    },
+  );
+}
 app.use(
   createAmsRouter({
+    scanText,
     carrierFiles: {
-      store: new FirestoreCarrierStore(db),
+      store: carrierStore,
       issuer: firestoreMember(db),
       guard: inSequence(agencyRequests, accessControl.gate, agencyWrites),
     },
@@ -587,7 +673,7 @@ app.use(
         ((await accessControl.access(agencyId))?.state ?? "active") ===
         "active",
     },
-    mailboxes: { store: new FirestoreMailboxStore(db), ...mailboxRuntime() },
+    mailboxes: mailboxOptions,
     workspaceName: firestoreWorkspaceName(db),
     timeZone,
   }),

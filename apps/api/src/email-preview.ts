@@ -4,8 +4,8 @@ const MAX_HTML = 2_000_000;
 const MAX_PREVIEW = 20_000;
 const OMITTED = "[Additional content omitted]";
 
-/** Plain text only. Original MIME bytes remain the authoritative source. */
-export function emailPreview(mail: { text?: string; html?: string | false }) {
+/** Everything an email says, as plain text. */
+export function emailText(mail: { text?: string; html?: string | false }) {
   let text = mail.text?.trim() ? mail.text : "";
   let shortened = false;
   // Some multipart HTML-only messages have no generated `mail.text`, even
@@ -32,9 +32,14 @@ export function emailPreview(mail: { text?: string; html?: string | false }) {
     } catch {
       // Preview conversion must not discard the original or its attachments.
       // The UI directs staff to the original whenever no preview is available.
-      return { body: "", bodyTruncated: false };
+      return { text: "", shortened: false };
     }
   }
+  return { text, shortened };
+}
+/** Plain text only. Original MIME bytes remain the authoritative source. */
+export function emailPreview(mail: Parameters<typeof emailText>[0]) {
+  const { text, shortened } = emailText(mail);
   return {
     body: text.slice(0, MAX_PREVIEW).replace(/[\uD800-\uDBFF]$/, ""),
     bodyTruncated: shortened || text.length > MAX_PREVIEW,

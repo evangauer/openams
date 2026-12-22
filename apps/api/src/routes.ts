@@ -1,6 +1,10 @@
+import { withoutRecognition } from "./document-text.js";
+import { documentCopy } from "./document-copy.js";
+import { randomUUID } from "node:crypto";
 import { mountSubmissionRoutes } from "./submission-routes.js";
 import { mountApplicationTemplates } from "./application-templates.js";
-import { mountCarrierFiles, canManageFiles, downloadNumber, changeFile } from "./carrier-files.js";
+import { downloadRun } from "./carrier-arrivals.js";
+import { mountCarrierFiles, canManageFiles, downloadNumber, changeFile, pausedCarrierKeys, waitingFiles } from "./carrier-files.js";
 import { myCarrierWork } from "./carrier-work.js";
 import type { CarrierStore } from "./carrier-store.js";
 import type { AccessKeyStore } from "./access-key-store.js";
@@ -35,9 +39,14 @@ import {
   type AmsRecord,
   type AmsPage,
 } from "@openams/contracts";
-import { accountScope, AmsError, type AmsRepository } from "./repository.js";
+import {
+  accountScope,
+  AmsError,
+  matches,
+  type AmsRepository,
+} from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
-import { fileHash, verifiedFile, type AmsFiles } from "./files.js";
+import { fileHash, requestFile, verifiedFile, type AmsFiles } from "./files.js";
 import { EmailFilingInput, fileOriginalEmail } from "./correspondence.js";
 import { applyImport, planImport } from "./import.js";
 import type { AmsDemoInfo } from "./local-demo.js";
@@ -47,6 +56,9 @@ import type { MailboxStore } from "./mailbox-store.js";
 import type { MailboxVault } from "./mailbox-credentials.js";
 import type { MailboxOAuth } from "./mailbox-oauth.js";
 import { mountMailboxRoutes } from "./mailbox-routes.js";
+import { authorizationPurpose } from "./mailbox-authorization.js";
+import { OutgoingMail } from "./outgoing-mail.js";
+import { mountOutgoingMailRoutes } from "./outgoing-mail-routes.js";
 import { mountFormRoutes, type AmsFormsDependency } from "./form-routes.js";
 
 export interface AmsRouterDependencies {
@@ -58,6 +70,8 @@ export interface AmsRouterDependencies {
   enabled: (tenantId: string) => Promise<boolean>;
   repository: () => AmsRepository;
   files: AmsFiles;
+  /** Whether this deployment recognizes text in scans (docs/large-agencies.md). */
+  scanText?: boolean;
   members: (tenantId: string) => Promise<AmsMember[]>;
   workspaceName: (tenantId: string) => Promise<string>;
   certificateTemplates?: (tenantId: string) => Promise<string[]>;
@@ -83,9 +97,12 @@ export interface AmsRouterDependencies {
     admit?: (actor: AmsActor, write: boolean) => Promise<void>;
   };
   mailboxes?: {
+    scheduled?: boolean;
     store: MailboxStore;
     vault?: MailboxVault;
     oauth?: MailboxOAuth;
+    /** People may send from their own mailbox (AMS_MAILBOX_SEND=1). Drafts need no setting. */
+    sending?: boolean;
   };
   /** Hosted forms: public intake forms and their submissions. Without it the workspace hides them. */
   forms?: AmsFormsDependency;
@@ -149,9 +166,16 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
     };
   const carrierWorkEnabled = (tenant: string) =>
     Boolean(deps.carrierFiles && !deps.demo?.info(tenant));
+  const portalEnabled = (actor: AmsActor) =>
+    Boolean(
+      deps.portal &&
+      (!deps.portal.hosted || deps.portal.hosted.enabled(actor.tenantId)) &&
+      ["admin", "manager", "member"].includes(actor.role),
+    );
   const service = () =>
     new AmsService({
       carrierWorkEnabled,
+      portalEnabled,
       changeFile: (actor, sha256) => changeFile(deps, actor, sha256),
       downloadNumber: (actor, input) => downloadNumber(deps, actor, input),
       repository: deps.repository(),
@@ -159,20 +183,39 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       certificateTemplates: deps.certificateTemplates,
       timeZone: deps.timeZone,
     });
-  mountCarrierFiles(router, deps, handle);
+  // A download read on arrival is checked with the ordinary command, as the
+  // manager the upload acts for.
+  mountCarrierFiles(router, deps, handle, service);
   mountAccessKeys(router, deps, handle);
-  if (deps.mailboxes)
+  if (deps.mailboxes) {
+    const outgoing = new OutgoingMail({
+      ...deps.mailboxes,
+      allowedSend: (tenant) => !deps.demo?.info(tenant),
+      repository: deps.repository(),
+      files: deps.files,
+      service,
+      members: deps.members,
+    });
+    mountOutgoingMailRoutes(router, outgoing, handle);
     mountMailboxRoutes(
       router,
       new Mailboxes({
         ...deps.mailboxes,
+        allowedSchedule: (tenant) => !deps.demo?.info(tenant),
         repository: deps.repository(),
         files: deps.files,
         service,
         members: deps.members,
       }),
       handle,
+      {
+        purpose: (actor, query) =>
+          authorizationPurpose(deps.mailboxes!.store, actor, query),
+        complete: (actor, provider, query) =>
+          outgoing.complete(actor, provider, query),
+      },
     );
+  }
   mountCertificateRoutes(router, deps, handle, service);
   if (deps.portal) mountPortalTeamRoutes(router, deps.portal, deps.actor);
   mountApplicationTemplates(router, deps, handle, service);
@@ -201,8 +244,20 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         }
         const { processed, conflicts, more } =
           await service().processDueReminders(tenantId);
+        const downloads = await downloadRun(deps)?.(
+          tenantId,
+          Date.now() + 30_000,
+        );
         response.setHeader("Cache-Control", "no-store");
-        response.json({ processed, conflicts, more });
+        response.json({
+          processed,
+          conflicts,
+          more: more || Boolean(downloads?.more),
+          ...(downloads && {
+            downloadsChecked: downloads.checked,
+            changesRecorded: downloads.recorded,
+          }),
+        });
       } catch (error) {
         next(error);
       }
@@ -233,11 +288,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       ]);
       response.json({
         actor,
-        portalEnabled: Boolean(
-          deps.portal &&
-          (!deps.portal.hosted || deps.portal.hosted.enabled(actor.tenantId)) &&
-          ["admin", "manager", "member"].includes(actor.role),
-        ),
+        portalEnabled: portalEnabled(actor),
         ...(sessionSecondsLeft === undefined ? {} : { sessionSecondsLeft }),
         members,
         workspaceName: setup?.data.name ?? workspaceName,
@@ -249,8 +300,15 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         chatEnabled: Boolean(deps.chat),
         carrierAssignmentsEnabled: actor.role === "member" && carrierWorkEnabled(actor.tenantId),
         carrierFilesEnabled: canManageFiles(deps, actor),
+        carrierKeysPaused: canManageFiles(deps, actor)
+          ? await pausedCarrierKeys(deps, actor.tenantId)
+          : 0,
+        // Only those that wait for a person. OpenAMS checks the others itself.
+        ...(await waitingFiles(deps, actor)),
         accessKeysEnabled: canManageKeys(deps, actor),
         mailboxReviewEnabled: Boolean(deps.mailboxes),
+        outgoingMailEnabled:
+          Boolean(deps.mailboxes) && amsCanWrite(actor.role, "correspondence"),
         formsEnabled: Boolean(deps.forms),
         formPublishingEnabled: Boolean(
           deps.forms && deps.forms.publishing !== false,
@@ -319,12 +377,10 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           "permission_denied",
           "Your role cannot file correspondence.",
         );
-      if (!Buffer.isBuffer(request.body))
-        throw new AmsError(
-          415,
-          "binary_required",
-          "Upload the original .eml as application/octet-stream.",
-        );
+      const bytes = requestFile(
+        request,
+        "Upload the original .eml as application/octet-stream.",
+      );
       const accountId = parseAms(AmsId, request.params.id);
       const filing = parseAms(EmailFilingInput, {
         ...request.query,
@@ -345,7 +401,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         accountId,
         filing,
         filename,
-        bytes: request.body,
+        bytes,
         repository: deps.repository(),
         files: deps.files,
         service: service(),
@@ -371,7 +427,20 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           "permission_denied",
           "Your role cannot read these records.",
         );
-      const options = parseAms(AmsListSchema, request.query);
+      const { ids, ...options } = parseAms(AmsListSchema, request.query);
+      if (ids) {
+        const found = await Promise.all(
+          [...new Set(ids.split(","))].map((id) =>
+            deps.repository().get(actor.tenantId, kind, id),
+          ),
+        );
+        // Ids that are missing here are left out, like any other record not found.
+        response.json({
+          items: found.filter((record) => record && matches(record, options)),
+          nextCursor: null,
+        });
+        return;
+      }
       const accountIds = options.accountId
         ? await accountScope(
             deps.repository(),
@@ -379,12 +448,11 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
             options.accountId,
           )
         : undefined;
-      response.json(
-        await deps.repository().list(actor.tenantId, kind, {
-          ...options,
-          ...(accountIds ? { accountIds } : {}),
-        }),
-      );
+      const page = await deps.repository().list(actor.tenantId, kind, {
+        ...options,
+        ...(accountIds ? { accountIds } : {}),
+      });
+      response.json(deps.scanText ? page : withoutRecognition(page));
     }),
   );
   router.get(
@@ -518,7 +586,9 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
     handle(async (request, response, actor) => {
       response.json(
         await guardedImport(actor, () =>
-          planImport(actor, request.body, deps.repository()),
+          planImport(actor, request.body, deps.repository(), () =>
+            deps.members(actor.tenantId),
+          ),
         ),
       );
     }),
@@ -543,6 +613,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
             deps.repository(),
             service(),
             body.fingerprint,
+            () => deps.members(actor.tenantId),
           ),
         ),
       );
@@ -589,12 +660,10 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           .strict(),
         request.query,
       );
-      if (!Buffer.isBuffer(request.body))
-        throw new AmsError(
-          415,
-          "binary_required",
-          "Upload the file as application/octet-stream.",
-        );
+      const bytes = requestFile(
+        request,
+        "Upload the file as application/octet-stream.",
+      );
       let filename: string;
       try {
         filename = decodeURIComponent(request.header("x-file-name") ?? "");
@@ -623,11 +692,11 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
               "Related documents and policies must belong to this account.",
             );
         }
-      const metadata = verifiedFile(filename, request.body);
+      const metadata = verifiedFile(filename, bytes);
       const key = `ams-documents/${actor.tenantId}/${input.commandId}/${metadata.sha256}`;
       // An immutable content-addressed object may remain after a failed metadata transaction.
       // It is never listed/downloadable without authorized metadata; retries reuse the bytes.
-      await deps.files.put(key, request.body, metadata.mediaType);
+      await deps.files.put(key, bytes, metadata.mediaType);
       const result = await service().createDocument(actor, {
         id: input.commandId,
         action: "create",
@@ -679,14 +748,16 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           "document_integrity_failure",
           "The stored file does not match its recorded fingerprint.",
         );
-      response.setHeader("Content-Type", document.data.mediaType);
-      response.setHeader("Content-Length", bytes.length);
+      // Windows, and most carriers, can't open an iPhone photo as it was taken.
+      const copy = await documentCopy(document.data, bytes, request.query.as);
+      response.setHeader("Content-Type", copy.mediaType);
+      response.setHeader("Content-Length", copy.bytes.length);
       response.setHeader("X-Content-Type-Options", "nosniff");
       response.setHeader(
         "Content-Disposition",
-        `attachment; filename*=UTF-8''${encodeURIComponent(document.data.name).replace(/'/g, "%27")}`,
+        `attachment; filename*=UTF-8''${encodeURIComponent(copy.name).replace(/'/g, "%27")}`,
       );
-      response.send(bytes);
+      response.send(copy.bytes);
     }),
   );
   router.get(
@@ -698,8 +769,8 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           "manager_required",
           "An administrator or manager must export the full workspace.",
         );
-      // One export per agency at a time, and a few per process: an export holds the
-      // agency's records in memory until it is sent.
+      // One export per agency at a time, and a few per process: an export reads every
+      // record. It sends them a page at a time, so its size does not matter to memory.
       if (exportsRunning.has(actor.tenantId))
         throw new AmsError(
           409,
@@ -714,41 +785,63 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         );
       exportsRunning.add(actor.tenantId);
       try {
-        const records: AmsRecord[] = [];
         const startedAt = new Date().toISOString();
+        const send = async (text: string) => {
+          if (response.destroyed) throw new Error("The export was cancelled.");
+          if (!response.write(text))
+            await new Promise<void>((resolve) => {
+              const done = () => {
+                response.off("drain", done).off("close", done);
+                resolve();
+              };
+              response.on("drain", done).on("close", done);
+            });
+        };
+        let first = true;
         for (const kind of AMS_KINDS) {
           let cursor: string | null = null;
           do {
             const page: AmsPage<AmsRecord> = await deps
               .repository()
               .list(actor.tenantId, kind, {
-                limit: 100,
+                limit: 500,
                 includeArchived: "true",
                 ...(cursor ? { cursor } : {}),
               });
-            records.push(...page.items);
-            cursor = page.nextCursor;
-            if (records.length > 50_000)
-              throw new AmsError(
-                413,
-                "export_too_large",
-                "Use a managed database export for workspaces above 50,000 records.",
+            // Headers wait for the first page, so a refusal is still a plain error.
+            if (!response.headersSent) {
+              response.setHeader("Content-Type", "application/json; charset=utf-8");
+              response.setHeader(
+                "Content-Disposition",
+                'attachment; filename="agency-records.json"',
               );
+              await send(
+                `${JSON.stringify({
+                  schemaVersion: 1,
+                  workspaceId: actor.tenantId,
+                  startedAt,
+                  consistency:
+                    "Versioned record export; not a point-in-time database backup. Original file bytes are downloaded separately.",
+                }).slice(0, -1)},"records":[`,
+              );
+            }
+            if (page.items.length)
+              await send(
+                (first ? "" : ",") +
+                  page.items.map((record) => JSON.stringify(record)).join(","),
+              );
+            first &&= !page.items.length;
+            cursor = page.nextCursor;
           } while (cursor);
         }
-        response.setHeader(
-          "Content-Disposition",
-          'attachment; filename="agency-records.json"',
+        response.end(
+          `],"finishedAt":${JSON.stringify(new Date().toISOString())}}`,
         );
-        response.json({
-          schemaVersion: 1,
-          workspaceId: actor.tenantId,
-          startedAt,
-          finishedAt: new Date().toISOString(),
-          consistency:
-            "Versioned record export; not a point-in-time database backup. Original file bytes are downloaded separately.",
-          records,
-        });
+      } catch (error) {
+        // Once records are on their way, cut the connection: the download then fails
+        // instead of leaving a shorter file that looks complete.
+        if (!response.headersSent) throw error;
+        response.destroy();
       } finally {
         exportsRunning.delete(actor.tenantId);
       }

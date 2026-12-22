@@ -47,6 +47,10 @@ record type and the rows. `apply_import` takes the same three things and that
 fingerprint, checks the rows again, and refuses if they differ from what was validated or
 if any row has an error.
 
+A row that is refused while it is being saved is reported with its reason, and the rest
+of the batch is still imported. If the result says `stopped`, some rows have no sure
+answer yet. Send the same call again: rows already saved are kept.
+
 That is a check that the rows did not change. It is not a check that a person approved.
 A program holding a write key can call `validate_import` and `apply_import` one after the
 other with nobody looking. The review between the two calls is a procedure, and it is
@@ -61,8 +65,8 @@ yours to keep:
 - Revoke the write key when the import is finished.
 
 An import through a key follows the same rules as one in the browser: rows already
-imported are kept and never updated, policies arrive as drafts, and a policy row must
-state its premium. An explicit `0` is a valid premium; a missing one is refused.
+imported are kept and never updated, policies arrive as drafts, an owner email must
+match an active team member, and a policy row must state its premium. An explicit `0` is a valid premium; a missing one is refused.
 
 ## Create a key
 
@@ -233,11 +237,12 @@ it from `.mcp.json`; keep the key in an environment variable rather than in the 
 | `describe_kind` | Read | The fields of one record type as JSON Schema. |
 | `list_records` | Read | Records of one type, a page at a time, filtered by text, account, status or owner. |
 | `get_record` | Read | One record, with the version needed to change it. |
+| `pipeline_report` | Read | New-business results for a period, as in **Reports → Pipeline report**: hit ratio, wins and losses by producer, source, line, loss reason and carrier, and lost business by next expiration. |
 | `validate_import` | Read | A dry run of up to 250 rows: which are ready, already exist or have errors. Saves nothing. |
 | `apply_import` | Write | Imports exactly the rows the dry run checked. Rows already imported are kept. |
 | `create_record` | Write | Creates one account, contact, exposure, policy (as a draft), opportunity, task or note. |
 | `update_record` | Write | Changes fields of one of those records. Needs the record's current version, so it never overwrites someone else's change. |
-| `record_action` | Write | Completes or reopens a task, records an opportunity as won or lost, or archives or restores a record. |
+| `record_action` | Write | Completes or reopens a task, records an opportunity as won or lost (a loss can name its main reason), or archives or restores a record. |
 
 The tools run the same code as the workspace, with the same role checks and the same
 rules. A tool that is refused says why in words the assistant can pass on. Write tools
@@ -253,7 +258,8 @@ that were validated, not to a person's approval
 
 ### What is not here
 
-A key can read every record type its creator can, and add and change accounts, contacts,
+A key can read every record type its creator can, including the
+[carrier and market directory](carriers-and-markets.md), and add and change accounts, contacts,
 exposures, draft policies, opportunities, tasks and notes. The rest stays in the
 workspace, where a person reviews it:
 

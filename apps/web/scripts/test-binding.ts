@@ -5,6 +5,7 @@ import {
   bindingDraft,
   issuedComparison,
   type AmsBinding,
+  AmsIssuedPolicySchema,
   type AmsRecord,
 } from "@openams/contracts";
 import {
@@ -214,5 +215,23 @@ assert.equal(
   AmsBindingActionSchema.safeParse(bindingCommand("reconcile", form, [], []))
     .success,
   false,
+);
+// An issued policy entered at the last step goes instead of a picked one.
+const issued = AmsIssuedPolicySchema.parse({
+  number: "FX-1",
+  line: "Equipment",
+  carrier: "Example East",
+  effectiveDate: "2027-02-01",
+  expirationDate: "2028-02-01",
+  premiumCents: 100000,
+  sourceReference: "Declarations page",
+});
+const added = AmsBindingActionSchema.parse(
+  bindingCommand("reconcile", form, [], [policy], issued),
+);
+assert.equal(added.type, "reconcile");
+assert.deepEqual(
+  [added.issued?.number, added.policyId, added.policyVersion],
+  ["FX-1", undefined, undefined],
 );
 console.log("Binding queue, request privacy and issued review passed.");

@@ -444,12 +444,19 @@ test("renewal prep takes the expiration from the current term and creates one re
   await check(f.start(review), "servicing_state");
   const other = await f.policy();
   await check(
-    f.send(command(r, "update", { policyIds: [other.id] })),
-    "invalid_servicing",
+    f.start({ ...review, alsoPolicyIds: [other.id] }),
+    "servicing_state",
   );
   const expanded = await f.send(
     command(r, "update", { policyIds: [f.p.id, other.id] }),
   );
   assert.equal(expanded.records[0].data.policyIds.length, 2);
+  await check(
+    f.send(command(expanded.records[0], "update", { findings: [{ policyId: f.p.id, nextPolicyId: null, review: true, text: "Mine" }] })),
+    "server_owned_field",
+  );
+  // A policy taken off a renewal can be planned on its own.
+  await f.send(command(expanded.records[0], "update", { policyIds: [other.id] }));
+  assert.notEqual((await f.start(review)).id, r.id);
   assert.deepEqual(await f.get(f.p), f.p);
 });

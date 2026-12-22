@@ -110,10 +110,14 @@ test("local recovery retains unfiled mailbox originals, deduplicates shared byte
     remoteId: "agency@example.test",
     createdAt: at,
     createdBy: "owner",
-    state: "choose_folder",
+    state: "connected",
     credentials,
-    folder: null,
-    cursor: null,
+    folder: { id: "Inbox", name: "Inbox", since: at, consentAt: at, consentBy: "owner" },
+    automation: {
+      enabledAt: at, enabledBy: "owner", dueAt: at, lastRunAt: null,
+      failures: 0, rescanning: false, pauseReason: null,
+    },
+    cursor: { provider: "gmail", phase: "history", anchor: "200" },
     hasMore: false,
     pending: null,
     lease: null,
@@ -183,6 +187,10 @@ test("local recovery retains unfiled mailbox originals, deduplicates shared byte
   );
   t.after(() => restoredRepository.close());
   const restored = new SqliteMailboxStore(restoredRepository);
+  const recovered = await restored.get("agency", "connections", "connection1");
+  assert.equal(recovered.automation, null);
+  assert.deepEqual(recovered.cursor, connection.cursor);
+  assert.deepEqual((await store.get("agency", "connections", "connection1")).automation, connection.automation);
   const restoredMessage = await restored.get("agency", "messages", "incoming1");
   assert.deepEqual(
     await new LocalAmsFiles(join(restoredPath, "files")).get(

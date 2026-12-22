@@ -84,11 +84,11 @@
   padding: 12px 14px;
   font-size: 13px;
 }
-.sp-disclosure summary {
+.sp-disclosure > summary {
   cursor: pointer;
   font-weight: 500;
 }
-.sp-disclosure[open] summary {
+.sp-disclosure[open] > summary {
   margin-bottom: 12px;
 }
 .sp-separator {
@@ -361,6 +361,17 @@
 .af-row .agency-field,
 .af-find .agency-field {
   min-width: 0;
+}
+.af-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.af-source select {
+  flex: 1 1 130px;
+}
+.af-source select:nth-child(2):not(:last-child) {
+  flex: 0 1 74px;
 }
 .af-row .af-bar {
   margin: 0 0 5px;

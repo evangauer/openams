@@ -67,7 +67,7 @@ the agency reads every submission the same way. The rules are one set of functio
 `packages/contracts/src/forms.ts` (`amsFormTyped`, `amsFormStored`, `amsFormValueText`)
 used by the page, the server and the workspace.
 
-Uploads: PDF, JPG, PNG, DOCX, XLSX or CSV, up to 10 MB each, five per question and ten per
+Uploads: PDF, JPG, PNG, HEIC, DOCX, XLSX or CSV, up to 10 MB each, five per question and ten per
 submission. Each file's type is checked against its contents.
 
 Two things the page is careful about:

@@ -7,7 +7,8 @@ import {
   type AmsMember,
   type AmsPostBind,
 } from "@openams/contracts";
-import { money, type AmsRecord, type Book } from "./model";
+import { coverageText } from "./contents-model";
+import { dateLabel, money, type AmsRecord, type Book } from "./model";
 
 export type Term = AmsRecord<"policies">;
 export type Request = AmsRecord<"services">;
@@ -58,6 +59,7 @@ export type ServiceRow = {
   ownerId?: string;
   due: string;
   kind: "handoff" | "request" | "renewal";
+  renewalId?: string;
 };
 
 export function deliveryHolds(r: Work, items: Work[]) {
@@ -175,8 +177,7 @@ export function serviceBook(
         kind: "handoff",
       });
     }
-    if (!term.eligible) continue;
-    if (!term.renewals.length && (win || requests.length)) {
+    if (term.eligible && !term.renewals.length && (win || requests.length)) {
       const due = reviewDate(p);
       rows.push({
         term,
@@ -193,6 +194,7 @@ export function serviceBook(
       rows.push({
         term,
         title: r.data.title,
+        renewalId: r.id,
         detail: r.data.nextAction || "Review expiring terms",
         due: r.data.followUpDate || r.data.expirationDate,
         ownerId: r.data.ownerId || undefined,
@@ -208,6 +210,26 @@ export function serviceBook(
         a.term.account.data.name.localeCompare(b.term.account.data.name),
     ),
   };
+}
+
+/** The client's other current policies that expire the same day and have no renewal yet. */
+export function expiringTogether(book: Book, { policy, account }: ServiceTerm, day: string) {
+  const accounts = [account.id, ...account.data.consolidatedAccountIds];
+  const taken = new Set(
+    ((book.renewals || []) as Renewal[])
+      .filter((r) => !r.archivedAt)
+      .flatMap((r) => r.data.policyIds),
+  );
+  return ((book.policies || []) as Term[]).filter(
+    (p) =>
+      p.id !== policy.id &&
+      !p.archivedAt &&
+      p.data.expirationDate === policy.data.expirationDate &&
+      accounts.includes(p.data.accountId) &&
+      p.data.status === "active" &&
+      ["scheduled", "active"].includes(amsPolicyStatusAt(p.data, day)) &&
+      !taken.has(p.id),
+  );
 }
 
 export function renewalBrief(book: Book, term: ServiceTerm) {
@@ -228,22 +250,14 @@ export function renewalBrief(book: Book, term: ServiceTerm) {
   );
   const lines = [
     `${p.line} · ${p.number} · ${p.carrier} · expires ${p.expirationDate}`,
-    `Premium ${money(p.premiumCents)} · ${p.exposureIds.length} linked exposures · ${p.coverages.length} coverage entries`,
+    `Premium ${money(p.premiumCents)} · ${p.exposureIds.length} vehicles, people or property · ${p.coverages.length} coverage entries`,
     `Claims on file ${claims.length} (${claims.filter((c) => c.data.status !== "closed").length} not closed) · Open service items ${open.length} · Scheduled changes ${changes.length}`,
     ...(p.nonrenewal
       ? [`Nonrenewal notice dated ${p.nonrenewal.noticeDate}`]
       : []),
     ...p.coverages
       .slice(0, 5)
-      .map((c) =>
-        [
-          c.name,
-          c.limit && `limit ${c.limit}`,
-          c.deductible && `deductible ${c.deductible}`,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-      ),
+      .map((c) => coverageText({ ...c, notes: "" }, book)),
     ...(p.coverages.length > 5
       ? [
           `Review ${p.coverages.length - 5} more coverage entries on the policy.`,
@@ -315,6 +329,7 @@ export function servicingData(
       return {
         type: mode,
         ...assignment,
+        alsoPolicyIds: f.getAll("alsoPolicyIds").map(String),
         nextAction: read("nextAction"),
         notes: read("notes"),
       };
@@ -373,11 +388,11 @@ export function serviceDraft(term: ServiceTerm, item: Work) {
   const name = term.account.data.legalName || term.account.data.name;
   const subject = `${p.line} policy ${p.number} with ${p.carrier} for ${name}`;
   if (request && !issuance)
-    return `Please review the following change to ${subject}, requested for ${request.effectiveDate}.\n\n${item.data.description}\n\nPlease confirm the effective date, wording, premium impact and any outstanding requirements in writing.`;
+    return `Please review the following change to ${subject}, requested for ${dateLabel(request.effectiveDate)}.\n\n${item.data.description}\n\nPlease confirm the effective date, wording, premium impact and any outstanding requirements in writing.`;
   return [
     issuance
-      ? `Please review the endorsement effective ${issuance.effectiveDate} for ${subject}.`
-      : `Please review the policy documents for ${subject}. The policy term runs from ${p.effectiveDate} to ${p.expirationDate}.`,
+      ? `Please review the endorsement effective ${dateLabel(issuance.effectiveDate)} for ${subject}.`
+      : `Please review the policy documents for ${subject}. The policy term runs from ${dateLabel(p.effectiveDate)} to ${dateLabel(p.expirationDate)}.`,
     "Please review the named insured, dates, limits, deductibles and exclusions. Contact us with any questions or corrections.",
   ].join("\n\n");
 }

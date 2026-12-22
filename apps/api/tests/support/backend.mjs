@@ -73,6 +73,18 @@ export function openFiles(dir) {
     firebase.storage.bucket(rootFor(dir).replaceAll("_", "-")),
   );
 }
+/** Firestore for a store that names its own collections, apart from other tests' data. */
+export function isolatedFirestore(location) {
+  const root = firebase.firestore.collection("tests").doc(rootFor(location));
+  return new Proxy(firebase.firestore, {
+    get: (target, name) =>
+      name === "collection"
+        ? (path) => root.collection(path)
+        : typeof target[name] === "function"
+          ? target[name].bind(target)
+          : target[name],
+  });
+}
 /** Where unsent form uploads wait: the same folder locally, its own prefix in Cloud Storage. */
 export function openPendingFiles(dir) {
   if (backend === "sqlite") return new LocalAmsFiles(dir);

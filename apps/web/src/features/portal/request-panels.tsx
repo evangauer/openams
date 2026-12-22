@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Download,
@@ -27,6 +27,7 @@ import {
   type PortalUpload,
   type RequestKind,
 } from "./api";
+import { DOCUMENT_TYPES, isHeicName, useFileTypes } from "../photo-types";
 import { Drawer, Status } from "./primitives";
 
 /** A chosen file keeps one upload ID, so trying again never files it twice. */
@@ -68,6 +69,7 @@ function FilePicker({
   disabled: boolean;
   note: string;
 }) {
+  const fileTypes = useFileTypes(DOCUMENT_TYPES);
   return (
     <div className="cp-attach">
       {files.map(({ id, file }) => (
@@ -91,7 +93,7 @@ function FilePicker({
           {files.length ? "Attach another" : "Attach a file"}
           <input
             type="file"
-            accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.eml,.docx,.xlsx"
+            accept={fileTypes}
             disabled={disabled}
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -391,6 +393,7 @@ export function RequestConversation({
   onSaved,
   refresh,
   refreshError,
+  routeRenewal,
   attachmentDraft,
 }: {
   request: PortalRequest;
@@ -402,6 +405,7 @@ export function RequestConversation({
   /** Reloads the conversation in place. */
   refresh?: () => Promise<unknown>;
   refreshError?: string;
+  routeRenewal?: () => void;
   attachmentDraft?: AttachmentDraft;
 }) {
   const [body, setBody] = useState("");
@@ -530,6 +534,16 @@ export function RequestConversation({
         <div className="cp-request-meta">
           <Status status={request.status} team={team} />
           <span>#{request.id.slice(0, 8)}</span>
+          {team && routeRenewal && !data.portal?.readOnly && (
+            <button
+              type="button"
+              className="cp-text-button"
+              disabled={busy || editing || !!files.length || !!body}
+              onClick={routeRenewal}
+            >
+              Route to renewal
+            </button>
+          )}
         </div>
         {policy && (
           <p className="cp-request-policy">
@@ -562,24 +576,39 @@ export function RequestConversation({
                 </div>
                 <p>{m.body}</p>
                 {m.attachments?.map((file) => (
-                  <button
-                    type="button"
-                    className="cp-attachment"
-                    key={file.id}
-                    aria-label={`Download ${file.name}`}
-                    onClick={() =>
-                      void download(file.id, team, file.name).catch(
-                        (e: Error) => setError(e.message),
-                      )
-                    }
-                  >
-                    <FileText size={17} />
-                    <span>{file.name}</span>
-                    <small>
-                      {Math.max(1, Math.round(file.bytes / 1024))} KB
-                    </small>
-                    <Download size={16} />
-                  </button>
+                  <Fragment key={file.id}>
+                    <button
+                      type="button"
+                      className="cp-attachment"
+                      aria-label={`Download ${file.name}`}
+                      onClick={() =>
+                        void download(file.id, team, file.name).catch(
+                          (e: Error) => setError(e.message),
+                        )
+                      }
+                    >
+                      <FileText size={17} />
+                      <span>{file.name}</span>
+                      <small>
+                        {Math.max(1, Math.round(file.bytes / 1024))} KB
+                      </small>
+                      <Download size={16} />
+                    </button>
+                    {isHeicName(file.name) && (
+                      <button
+                        type="button"
+                        className="cp-text-button cp-jpeg"
+                        aria-label={`Download ${file.name} as JPEG`}
+                        onClick={() =>
+                          void download(file.id, team, file.name, true).catch(
+                            (e: Error) => setError(e.message),
+                          )
+                        }
+                      >
+                        Download as JPEG
+                      </button>
+                    )}
+                  </Fragment>
                 ))}
                 <time>
                   {new Date(m.at).toLocaleString("en-US", {

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
+import { HEIC, isHeic } from "./heic.js";
 import { AmsError } from "./repository.js";
 
 export interface AmsFiles {
@@ -15,6 +16,21 @@ export interface AmsFiles {
 }
 export const fileHash = (bytes: Buffer) =>
   createHash("sha256").update(bytes).digest("hex");
+/**
+ * The raw bytes a request carries. Everything that reads an uploaded file starts here:
+ * a body of any other type, such as a list, could pass for one further on.
+ */
+export function requestFile(
+  request: { body?: unknown },
+  message: string,
+  status = 415,
+  code = "binary_required",
+): Buffer {
+  const { body } = request;
+  if (Array.isArray(body) || !Buffer.isBuffer(body))
+    throw new AmsError(status, code, message);
+  return body;
+}
 export function verifiedFile(
   name: string,
   bytes: Buffer,
@@ -41,6 +57,8 @@ export function verifiedFile(
     png: "image/png",
     jpg: "image/jpeg",
     jpeg: "image/jpeg",
+    heic: HEIC,
+    heif: HEIC,
     txt: "text/plain",
     csv: "text/csv",
     eml: "message/rfc822",
@@ -52,7 +70,7 @@ export function verifiedFile(
     throw new AmsError(
       415,
       "unsupported_file",
-      "Use PDF, PNG, JPEG, TXT, CSV, EML, DOCX or XLSX.",
+      "Use PDF, PNG, JPEG, HEIC, TXT, CSV, EML, DOCX or XLSX.",
     );
   if (
     extension === "pdf" &&
@@ -77,6 +95,8 @@ export function verifiedFile(
       "invalid_image",
       "The JPEG file header is invalid.",
     );
+  if (mediaType === HEIC && !isHeic(bytes))
+    throw new AmsError(415, "invalid_image", "This file is not a HEIC photo.");
   if (
     (extension === "docx" || extension === "xlsx") &&
     !bytes.subarray(0, 2).equals(Buffer.from("PK"))

@@ -126,10 +126,25 @@ try {
   for (const file of [
     new File([bytes], "bad.xml"),
     new File([], "empty.al3"),
-    new File([bytes.slice(0, -1)], "short.dat"),
-    new File([bytes.replace("TEST-001", "TEST-ö01")], "nonascii.001"),
+    new File(["not a download"], "words.al3"),
   ])
     await assert.rejects(compareOnDevice(file, { policies: [] }));
+  // A file that is cut short or damaged is read as far as it can be, and says where
+  // it could not. It can't pass a check against an independent list.
+  for (const [file, position] of [
+    [new File([bytes.slice(0, -1)], "short.dat"), "2/2"],
+    [new File([bytes.replace("TEST-001", "TEST-ö01")], "nonascii.001"), "1/1"],
+  ] as const) {
+    const { rows } = await compareOnDevice(file, { policies: snapshot });
+    assert.deepEqual(
+      rows.filter((row) => row.lost).map((row) => row.message + "/" + row.transaction),
+      [position],
+    );
+    await assert.rejects(
+      compareOnDevice(file, { terms: csv(terms), expected: csv(expected) }),
+      /can't be read/,
+    );
+  }
   assert.equal(requests, 0);
   console.log(
     "Local AL3 checks passed for in-memory policies, CSV expectations, term identity, digests, malformed files and no fetch.",

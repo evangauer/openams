@@ -2,11 +2,16 @@
 
 import { useEffect, useState } from "react";
 import type { Al3Preview } from "@openams/contracts/al3-preview";
-import { changeLimit, type ChangeFact } from "@openams/contracts";
+import {
+  changeLimit,
+  type ChangeFact,
+  type UnreadChange,
+} from "@openams/contracts";
 import { Download, FileCheck2 } from "lucide-react";
 import { downloadOriginal, saveCarrierFile } from "./carrier-files";
 import { changePath, entryCsv, pairedTemplate } from "./carrier-change-model";
 import { dateLabel, human, money, request } from "./model";
+import { LayoutReader } from "./layout-reader";
 
 export const message = (e: unknown) =>
   e instanceof Error ? e.message : "Refresh and try again.";
@@ -32,7 +37,10 @@ export function Original({ name, sha256 }: { name: string; sha256: string }) {
   );
 }
 
-type Source = ({ facts: ChangeFact[] } | Al3Preview) & { name: string };
+type Source = (
+  | { facts: ChangeFact[]; lines?: number[]; unread?: UnreadChange[] }
+  | Al3Preview
+) & { name: string };
 function PairedEntry({
   data,
   hash,
@@ -44,6 +52,10 @@ function PairedEntry({
 }) {
   const [selected, choose] = useState("");
   const [kind, setKind] = useState("");
+  // Neither record carries a premium, so the amount is advice only.
+  const optional = kind === "cancellation" || kind === "reinstatement";
+  // A renewal and new business describe a whole term.
+  const term = kind === "renewal" || kind === "new_business";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const supported = data.rows.filter((r) => r.number);
@@ -70,11 +82,12 @@ function PairedEntry({
   }
   return (
     <>
-      <h2>Pair a change with this AL3 original</h2>
+      <LayoutReader hash={hash} navigate={navigate} />
+      <h2>Enter a change by hand</h2>
       <p>
-        The reader supplies the transaction position and number. Enter the other
-        fields from the original or prepare a change file for the whole batch.
-        Verify the insured separately.
+        Without a layout, OpenAMS supplies only the transaction position and
+        number. Enter the other fields from the original or prepare a change
+        file for the whole batch. Verify the insured separately.
       </p>
       <div className="dr-between">
         <span>
@@ -146,12 +159,23 @@ function PairedEntry({
                 <option value="">Choose type</option>
                 <option value="endorsement">Endorsement</option>
                 <option value="cancellation">Cancellation</option>
+                <option value="reinstatement">Reinstatement</option>
+                <option value="new_business">New business</option>
+                <option value="renewal">Renewal</option>
               </select>
             </label>
             <label className="agency-field">
-              <span>Effective date</span>
+              <span>
+                {term ? "Term starts" : "Effective date"}
+              </span>
               <input required type="date" name="date" />
             </label>
+            {term && (
+              <label className="agency-field">
+                <span>Term ends</span>
+                <input required type="date" name="end" />
+              </label>
+            )}
             {["carrier", "line", "reference"].map((name) => (
               <label key={name} className="agency-field">
                 <span>
@@ -160,19 +184,42 @@ function PairedEntry({
                 <input name={name} required maxLength={150} />
               </label>
             ))}
-            <label className="agency-field">
-              <span>
-                Premium change ($){kind === "cancellation" ? " · Optional" : ""}
-              </span>
-              <input
-                key={kind}
-                type="number"
-                step="0.01"
-                name="amount"
-                required={kind !== "cancellation"}
-                placeholder="Use a minus sign for a credit"
-              />
-            </label>
+            {term ? (
+              <>
+                <label className="agency-field">
+                  <span>Term premium ($)</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    name="premium"
+                    required
+                    placeholder="Full premium for the term"
+                  />
+                </label>
+                {kind === "renewal" && (
+                  <label className="agency-field">
+                    <span>Expiring policy number · Only if it changed</span>
+                    <input name="prior" maxLength={150} />
+                  </label>
+                )}
+              </>
+            ) : (
+              <label className="agency-field">
+                <span>
+                  Premium change ($)
+                  {optional ? " · Optional" : ""}
+                </span>
+                <input
+                  key={kind}
+                  type="number"
+                  step="0.01"
+                  name="amount"
+                  required={!optional}
+                  placeholder="Use a minus sign for a credit"
+                />
+              </label>
+            )}
           </fieldset>
           <label className="dr-check">
             <input type="checkbox" required disabled={busy} />I checked the
@@ -260,14 +307,27 @@ export function ChangeSource({
               className="agency-button primary"
               onClick={run}
             >
-              Run reconciliation
+              Check against the policies
             </button>
           </div>
           <p>
-            OpenAMS will save matches and flag exceptions against recorded
-            policy events. Policy terms, coverage, commissions and receipt
-            status stay unchanged.
+            OpenAMS will save matches and flag exceptions against the policies.
+            The check changes nothing. A change that is not on its policy yet
+            can be recorded after you review it.
           </p>
+          {!!data.unread?.length && (
+            <div className="dr-alert">
+              <strong>
+                {data.unread.length} not read. The others can be checked without{" "}
+                {data.unread.length === 1 ? "it" : "them"}.
+              </strong>
+              {data.unread.map(({ line, number, problem }) => (
+                <div key={line}>
+                  Row {line} · {number && <bdi>{number}</bdi>} {problem}
+                </div>
+              ))}
+            </div>
+          )}
           {data.facts[0].source && (
             <p className="dr-alert">
               Paired with AL3 · {data.facts[0].source.sha256.slice(0, 12)}. The
@@ -289,7 +349,11 @@ export function ChangeSource({
               <span>
                 {dateLabel(fact.effectiveDate)}
                 <small>
-                  {fact.delta !== null ? money(fact.delta) : "No amount"}
+                  {fact.premium !== undefined
+                    ? money(fact.premium) + " term premium"
+                    : fact.delta !== null
+                      ? money(fact.delta)
+                      : "No amount"}
                 </small>
               </span>
             </div>

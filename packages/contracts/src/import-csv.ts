@@ -83,6 +83,9 @@ const accountHeaders = [
   "city",
   "state",
   "zip",
+  // Optional. The OpenAMS sign-in emails of the account's team.
+  "service_owner_email",
+  "producer_email",
 ];
 const policyHeaders = [
   "account_external_id",
@@ -96,6 +99,8 @@ const policyHeaders = [
   "tax",
   "fee",
   "commission_rate",
+  // Optional. The OpenAMS sign-in email of the term's producer.
+  "producer_email",
 ];
 
 export const importHeaders: Record<ImportKind, readonly string[]> = {
@@ -127,10 +132,10 @@ export const requiredImportHeaders: Record<ImportKind, readonly string[]> = {
 export const importTemplates: Record<ImportKind, string> = {
   accounts:
     accountHeaders.join(",") +
-    "\nexample-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215\n",
+    "\nexample-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215,,\n",
   policies:
     policyHeaders.join(",") +
-    "\nexample-001,EXAMPLE-GL-001,General liability,Example Mutual,2026-01-01,2027-01-01,direct,12500,0,0,15\n",
+    "\nexample-001,EXAMPLE-GL-001,General liability,Example Mutual,2026-01-01,2027-01-01,direct,12500,0,0,15,\n",
   contacts:
     contactHeaders.join(",") +
     "\ncontact-001,example-001,2025-01-10T15:00:00Z,Previous team,Jordan Example,Office manager,jordan@example.test,555-0101,,true,100 Example Way,Columbus,OH,43215,Primary renewal contact\n",
@@ -144,6 +149,136 @@ export const importTemplates: Record<ImportKind, string> = {
     taskHeaders.join(",") +
     "\ntask-001,example-001,2026-11-01T15:00:00Z,Previous team,,,,Request updated payroll,Confirm figures with office manager,2026-12-01,normal\n",
 };
+
+/**
+ * One data row as the import receives it, from its cells by template header. Throws the
+ * rule a cell breaks, never the cell.
+ */
+export function parseImportRow(
+  kind: ImportKind,
+  r: Readonly<Record<string, string>>,
+): Record<string, unknown> {
+  if (kind === "accounts")
+    return {
+      externalId: r.external_id,
+      name: r.name,
+      legalName: r.legal_name || "",
+      dba: r.dba || "",
+      status: r.status || "prospect",
+      industry: r.industry || "",
+      naics: r.naics || "",
+      email: r.email || "",
+      phone: r.phone || "",
+      website: r.website || "",
+      address: {
+        line1: r.address || "",
+        city: r.city || "",
+        state: r.state || "",
+        postalCode: r.zip || "",
+        country: "US",
+      },
+      // Only when supplied, so a file without these columns reads as before.
+      ...(r.service_owner_email && {
+        serviceOwnerEmail: r.service_owner_email,
+      }),
+      ...(r.producer_email && { producerEmail: r.producer_email }),
+    };
+  if (kind !== "policies") {
+    const common = {
+      externalId: r.external_id,
+      accountExternalId: r.account_external_id,
+      sourceCreatedAt: r.source_created_at || null,
+      sourceAuthor: r.source_author || "",
+    };
+    const address = {
+      line1: r.address || "",
+      city: r.city || "",
+      state: r.state || "",
+      postalCode: r.zip || "",
+      country: "US",
+    };
+    const policy = {
+      policyNumber: r.policy_number || "",
+      policyCarrier: r.policy_carrier || "",
+      policyEffectiveDate: r.policy_effective_date || "",
+    };
+    if (kind === "contacts") {
+      if (r.primary && !["true", "false"].includes(r.primary.toLowerCase()))
+        throw new Error("primary must be true or false.");
+      return {
+        ...common,
+        name: r.name,
+        title: r.title || "",
+        email: r.email || "",
+        phone: r.phone || "",
+        mobile: r.mobile || "",
+        primary: r.primary?.toLowerCase() === "true",
+        address,
+        notes: r.notes || "",
+      };
+    }
+    if (kind === "exposures") {
+      let values: unknown;
+      try {
+        values = JSON.parse(r.values_json || "{}");
+      } catch {
+        throw new Error("values_json must contain a valid JSON object.");
+      }
+      if (!values || typeof values !== "object" || Array.isArray(values))
+        throw new Error("values_json must contain a JSON object.");
+      return {
+        ...common,
+        kind: r.kind,
+        name: r.name,
+        address,
+        description: r.description || "",
+        values,
+      };
+    }
+    if (kind === "notes")
+      return {
+        ...common,
+        ...policy,
+        body: r.body,
+        category: r.category || "note",
+        occurredAt: r.occurred_at,
+      };
+    return {
+      ...common,
+      ...policy,
+      title: r.title,
+      description: r.description || "",
+      dueDate: r.due_date,
+      priority: r.priority || "normal",
+    };
+  }
+  const decimal = (key: string) => {
+    if (key === "premium" && !r[key])
+      throw new Error(
+        "premium is required. Enter 0 only for a zero-premium term.",
+      );
+    const raw = r[key] || "0";
+    if (!/^-?\d+(\.\d{1,2})?$/.test(raw))
+      throw new Error(
+        `${key} must be a plain number with at most two decimal places, without currency symbols.`,
+      );
+    return Math.round(Number(raw) * 100);
+  };
+  return {
+    accountExternalId: r.account_external_id,
+    number: r.policy_number,
+    line: r.line,
+    carrier: r.carrier,
+    effectiveDate: r.effective_date,
+    expirationDate: r.expiration_date,
+    billing: r.billing || "direct",
+    premiumCents: decimal("premium"),
+    taxCents: decimal("tax"),
+    feeCents: decimal("fee"),
+    commissionBps: decimal("commission_rate"),
+    ...(r.producer_email && { producerEmail: r.producer_email }),
+  };
+}
 
 export function parseImportCsv(
   text: string,
@@ -184,127 +319,14 @@ export function parseImportCsv(
       throw new Error(
         `Row ${index + 2} has ${values.length} fields; expected ${headers.length}.`,
       );
-    const r = Object.fromEntries(
-      headers.map((header, i) => [header, values[i]]),
-    );
-    if (kind === "accounts")
-      return {
-        externalId: r.external_id,
-        name: r.name,
-        legalName: r.legal_name || "",
-        dba: r.dba || "",
-        status: r.status || "prospect",
-        industry: r.industry || "",
-        naics: r.naics || "",
-        email: r.email || "",
-        phone: r.phone || "",
-        website: r.website || "",
-        address: {
-          line1: r.address || "",
-          city: r.city || "",
-          state: r.state || "",
-          postalCode: r.zip || "",
-          country: "US",
-        },
-      };
-    if (kind !== "policies") {
-      const common = {
-        externalId: r.external_id,
-        accountExternalId: r.account_external_id,
-        sourceCreatedAt: r.source_created_at || null,
-        sourceAuthor: r.source_author || "",
-      };
-      const address = {
-        line1: r.address || "",
-        city: r.city || "",
-        state: r.state || "",
-        postalCode: r.zip || "",
-        country: "US",
-      };
-      const policy = {
-        policyNumber: r.policy_number || "",
-        policyCarrier: r.policy_carrier || "",
-        policyEffectiveDate: r.policy_effective_date || "",
-      };
-      if (kind === "contacts") {
-        if (r.primary && !["true", "false"].includes(r.primary.toLowerCase()))
-          throw new Error(`Row ${index + 2}: primary must be true or false.`);
-        return {
-          ...common,
-          name: r.name,
-          title: r.title || "",
-          email: r.email || "",
-          phone: r.phone || "",
-          mobile: r.mobile || "",
-          primary: r.primary?.toLowerCase() === "true",
-          address,
-          notes: r.notes || "",
-        };
-      }
-      if (kind === "exposures") {
-        let values: unknown;
-        try {
-          values = JSON.parse(r.values_json || "{}");
-        } catch {
-          throw new Error(
-            `Row ${index + 2}: values_json must contain a valid JSON object.`,
-          );
-        }
-        if (!values || typeof values !== "object" || Array.isArray(values))
-          throw new Error(
-            `Row ${index + 2}: values_json must contain a JSON object.`,
-          );
-        return {
-          ...common,
-          kind: r.kind,
-          name: r.name,
-          address,
-          description: r.description || "",
-          values,
-        };
-      }
-      if (kind === "notes")
-        return {
-          ...common,
-          ...policy,
-          body: r.body,
-          category: r.category || "note",
-          occurredAt: r.occurred_at,
-        };
-      return {
-        ...common,
-        ...policy,
-        title: r.title,
-        description: r.description || "",
-        dueDate: r.due_date,
-        priority: r.priority || "normal",
-      };
+    try {
+      return parseImportRow(
+        kind,
+        Object.fromEntries(headers.map((header, i) => [header, values[i]])),
+      );
+    } catch (error) {
+      throw new Error(`Row ${index + 2}: ${(error as Error).message}`);
     }
-    const decimal = (key: string) => {
-      if (key === "premium" && !r[key])
-        throw new Error(
-          `Row ${index + 2}: premium is required. Enter 0 only for a zero-premium term.`,
-        );
-      const raw = r[key] || "0";
-      if (!/^-?\d+(\.\d{1,2})?$/.test(raw))
-        throw new Error(
-          `Row ${index + 2}: ${key} must be a plain number with at most two decimal places, without currency symbols.`,
-        );
-      return Math.round(Number(raw) * 100);
-    };
-    return {
-      accountExternalId: r.account_external_id,
-      number: r.policy_number,
-      line: r.line,
-      carrier: r.carrier,
-      effectiveDate: r.effective_date,
-      expirationDate: r.expiration_date,
-      billing: r.billing || "direct",
-      premiumCents: decimal("premium"),
-      taxCents: decimal("tax"),
-      feeCents: decimal("fee"),
-      commissionBps: decimal("commission_rate"),
-    };
   });
 }
 

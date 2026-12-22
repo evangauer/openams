@@ -298,6 +298,12 @@
   gap: 20px;
   margin-bottom: 29px;
 }
+.agency-page-header:has(.agency-report-actions),
+.agency-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
 .agency-overline {
   font-size: 10px;
   font-weight: 600;
@@ -591,6 +597,16 @@
   overflow-x: auto;
   position: relative;
 }
+.agency-history-status {
+  margin: 0;
+  padding: 12px 2px;
+  font-size: 12px;
+  color: #6c7863;
+}
+.agency-history-more {
+  margin: 14px auto;
+  display: flex;
+}
 .agency-app table {
   border-collapse: collapse;
   width: 100%;
@@ -859,32 +875,6 @@
 .agency-edit-row select {
   width: 100px;
 }
-.agency-coverage-editor .agency-edit-row {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 28px;
-  align-items: end;
-  margin-bottom: 14px;
-}
-.agency-coverage-field {
-  display: grid;
-  min-width: 0;
-  gap: 5px;
-}
-.agency-coverage-field > span {
-  font-size: 12px;
-}
-.agency-coverage-field input {
-  width: 100%;
-  min-width: 0;
-}
-@media (max-width: 600px) {
-  .agency-coverage-editor .agency-edit-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px;
-  }
-  .agency-coverage-field:first-child {
-    grid-column: 1 / -1;
-  }
-}
 .agency-form-note {
   font-size: 11px;
   color: #6e7967;
@@ -926,6 +916,9 @@
   padding: 14px 20px;
   border-top: 1px solid var(--agency-line);
   border-bottom: 1px solid var(--agency-line);
+}
+.agency-detail-actions:empty {
+  display: none;
 }
 .agency-detail-body {
   padding: 20px;
@@ -1567,6 +1560,14 @@
 .agency-certificate-dialog {
   max-width: 900px;
 }
+.agency-certificate-dialog .agency-editor-scroll > :is(ul, a, p:not([class])),
+.agency-certificate-fields > :is(.agency-field, p:not([class])) {
+  margin: 0 28px 16px;
+}
+.agency-certificate-dialog .agency-editor-scroll > ul {
+  padding: 0;
+  list-style: none;
+}
 
 .agency-certificate-fields h3 {
   padding: 0 20px;
@@ -1575,11 +1576,12 @@
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  padding: 16px 20px;
-  font-size: 12px;
+  padding: 0 28px 20px;
+  font-size: 14px;
   line-height: 1.6;
 }
 .agency-certificate-dialog .agency-checkbox input {
+  flex: none;
   margin-top: 4px;
 }
 
@@ -1742,6 +1744,17 @@
 .carrier-inbox details {
   border-top: 1px solid var(--agency-line);
 }
+.carrier-inbox .carrier-paused {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 7px;
+  border-left: 3px solid #9e803f;
+  background: #fff4de;
+  color: #5c4a1f;
+}
+.carrier-inbox .carrier-paused p {
+  margin: 6px 0 10px;
+}
 .carrier-inbox .carrier-info {
   flex: 1 1 230px;
   min-width: 0;
@@ -1872,3 +1885,11 @@
 .connector-command code { flex: 1 1 290px; font-size: 12px; user-select: all; }
 .connector-receipt { color: #245b4b; gap: 4px; }
 .connector-setup .agency-button { white-space: normal; }
+
+.direct-delivery .agency-field { flex: 1 1 160px; min-width: 0; }
+.direct-delivery .agency-field input { min-width: 0; width: 100%; }
+.direct-delivery .carrier-row { align-items: end; }
+.direct-delivery h3 { margin: 18px 0 0; font-size: 15px; }
+.direct-delivery .carrier-info { align-self: center; }
+.direct-delivery .carrier-info strong { display: block; }
+.direct-delivery .carrier-info small { margin-top: 4px; }

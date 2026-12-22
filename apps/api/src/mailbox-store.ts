@@ -45,6 +45,19 @@ export const MailboxConnectionSchema = z
       })
       .strict()
       .nullable(),
+    automation: z
+      .object({
+        enabledBy: AmsId,
+        enabledAt: at,
+        dueAt: at.nullable(),
+        lastRunAt: at.nullable(),
+        failures: z.number().int().min(0).max(5),
+        rescanning: z.boolean(),
+        pauseReason: z.string().max(500).nullable(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
     lease: z.object({ id: z.string().uuid(), until: at }).strict().nullable(),
     lastAttemptAt: at.nullable(),
     lastSyncedAt: at.nullable(),
@@ -119,9 +132,19 @@ export const MailboxEventSchema = z
       "folder_selected",
       "disconnected",
       "sync_reset",
+      "schedule_enabled",
+      "schedule_paused",
+      "rescan_started",
+      "sync_recovered",
       "message_filed",
       "message_dismissed",
       "message_retried",
+      "sender_connected",
+      "sender_disconnected",
+      "email_sent",
+      "email_refused",
+      "email_unconfirmed",
+      "email_resolved",
     ]),
     detail: z.string().max(1000),
   })
@@ -134,12 +157,98 @@ export const MailboxAuthorizationSchema = z
     actorId: AmsId,
     createdAt: at,
     expiresAt: at,
+    /** Absent on authorizations started before sending existed: those are read. */
+    purpose: z.enum(["read", "send"]).optional(),
     verifier: z.string().max(2000),
     consumed: z.boolean(),
   })
   .strict();
 export type MailboxAuthorization = z.infer<typeof MailboxAuthorizationSchema>;
+/** One person's own mailbox, authorized for sending only. */
+export const MailSenderSchema = z
+  .object({
+    ...base,
+    userId: AmsId,
+    provider: z.enum(["gmail", "microsoft365"]),
+    address: z.string().email().max(320),
+    remoteId,
+    state: z.enum(["connected", "disconnected"]),
+    credentials: z.string().max(64_000).nullable(),
+    signature: z.string().max(2000),
+    connectedAt: at,
+  })
+  .strict();
+export type MailSender = z.infer<typeof MailSenderSchema>;
+const address = z.string().email().max(320);
+export const OutgoingMessageSchema = z
+  .object({
+    ...base,
+    authorId: AmsId,
+    accountId: AmsId,
+    policyId: AmsId.nullable(),
+    replyToId: AmsId.nullable(),
+    to: z.array(address).max(20),
+    cc: z.array(address).max(20),
+    subject: z.string().max(500),
+    body: z.string().max(20_000),
+    documentIds: z.array(AmsId).max(20),
+    followUpDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .nullable(),
+    createdAt: at,
+    updatedAt: at,
+    status: z.enum(["draft", "sending", "uncertain", "sent", "discarded"]),
+    /** False once nothing is left for the author to do. */
+    open: z.boolean(),
+    /** The exact bytes handed to the provider. Kept before sending, never rebuilt. */
+    attempt: z
+      .object({
+        senderId: AmsId,
+        provider: z.enum(["gmail", "microsoft365"]),
+        from: address,
+        at,
+        until: at,
+        original: z
+          .object({
+            storageKey: z.string().max(1024),
+            sha256: z.string().regex(/^[a-f0-9]{64}$/),
+            bytes: z
+              .number()
+              .int()
+              .min(1)
+              .max(20 * 1024 * 1024),
+          })
+          .strict(),
+        filingId: z.string().uuid(),
+        followUpId: z.string().uuid(),
+      })
+      .strict()
+      .nullable(),
+    providerMessageId: remoteId.nullable(),
+    sentConfirmedBy: z.enum(["provider", "author"]).nullable(),
+    correspondenceId: AmsId.nullable(),
+    followUpTaskId: AmsId.nullable(),
+    error,
+  })
+  .strict();
+export type OutgoingMessage = z.infer<typeof OutgoingMessageSchema>;
+export const EmailTemplateSchema = z
+  .object({
+    ...base,
+    name: z.string().trim().min(1).max(120),
+    subject: z.string().max(500),
+    body: z.string().max(20_000),
+    open: z.boolean(),
+    updatedBy: AmsId,
+    updatedAt: at,
+  })
+  .strict();
+export type EmailTemplate = z.infer<typeof EmailTemplateSchema>;
 export type MailboxEntities = {
+  senders: MailSender;
+  outgoing: OutgoingMessage;
+  templates: EmailTemplate;
   connections: MailboxConnection;
   messages: MailboxMessage;
   events: MailboxEvent;
@@ -155,12 +264,16 @@ type Change = {
   };
 }[Kind];
 export type MailboxPage = {
+  /** The group to page within: a connection, or the author for outgoing email. */
   connectionId?: string;
   status?: MailboxMessage["status"];
   cursor?: string;
   limit?: number;
 };
+export type MailboxJob = { tenant: string; id: string; revision: number };
 export interface MailboxStore {
+  /** Internal scheduler only. No caller supplies a tenant or connection ID. */
+  due(now: string): AsyncIterable<MailboxJob>;
   get<K extends Kind>(
     tenantId: string,
     kind: K,
@@ -183,7 +296,11 @@ const schemas = {
   messages: MailboxMessageSchema,
   events: MailboxEventSchema,
   authorizations: MailboxAuthorizationSchema,
+  senders: MailSenderSchema,
+  outgoing: OutgoingMessageSchema,
+  templates: EmailTemplateSchema,
 };
+const finishable = (kind: Kind) => kind === "outgoing" || kind === "templates";
 const conflict = () =>
   new AmsError(
     409,
@@ -228,18 +345,27 @@ function prepared(tenant: string, changes: Change[]) {
     const prefix =
       change.kind === "messages"
         ? `${(value as MailboxMessage).status}:`
-        : "all:";
+        : finishable(change.kind)
+          ? (value as OutgoingMessage | EmailTemplate).open
+            ? "open:"
+            : "closed:"
+          : "all:";
     const sort =
       change.kind === "messages"
         ? `${(value as MailboxMessage).queuedAt}:${value.id}`
         : change.kind === "events"
           ? `${(value as MailboxEvent).at}:${value.id}`
-          : value.id;
+          : change.kind === "outgoing"
+            ? `${(value as OutgoingMessage).createdAt}:${value.id}`
+            : value.id;
     const queueKey = `${prefix}${sort}`;
-    const connectionQueueKey =
-      change.kind === "connections" || change.kind === "authorizations"
-        ? queueKey
-        : `${(value as MailboxMessage | MailboxEvent).connectionId}:${queueKey}`;
+    const group =
+      change.kind === "messages" || change.kind === "events"
+        ? (value as MailboxMessage | MailboxEvent).connectionId
+        : change.kind === "outgoing"
+          ? (value as OutgoingMessage).authorId
+          : null;
+    const connectionQueueKey = group ? `${group}:${queueKey}` : queueKey;
     return { ...change, value, json, queueKey, connectionQueueKey };
   });
 }
@@ -255,16 +381,15 @@ function paging(tenant: string, kind: Kind, input: MailboxPage = {}) {
     .strict()
     .parse(input);
   if (
-    ((kind === "connections" || kind === "authorizations") &&
-      (page.connectionId || page.status)) ||
-    (kind === "events" && page.status)
+    (!["messages", "events", "outgoing"].includes(kind) && page.connectionId) ||
+    (kind !== "messages" && page.status)
   )
     throw new AmsError(
       400,
       "invalid_mailbox_filter",
       "Invalid mailbox filter.",
     );
-  const prefix = `${page.connectionId ? `${page.connectionId}:` : ""}${kind === "messages" ? `${page.status ?? "review"}:` : "all:"}`;
+  const prefix = `${page.connectionId ? `${page.connectionId}:` : ""}${kind === "messages" ? `${page.status ?? "review"}:` : finishable(kind) ? "open:" : "all:"}`;
   const fingerprint = digest({ tenant, kind, prefix });
   let after: string | null = null;
   if (page.cursor) {
@@ -318,7 +443,10 @@ function result<K extends Kind>(
 /** Shares the agency SQLite queue/file, so ordinary local backups retain mailbox state. */
 export class SqliteMailboxStore implements MailboxStore {
   private ready: Promise<void>;
-  constructor(private database: SqliteExclusive) {
+  constructor(
+    private database: SqliteExclusive,
+    private workerTenant = "local_agency",
+  ) {
     this.ready = database.exclusive((db) => {
       db.exec(`
       CREATE TABLE IF NOT EXISTS ams_mailbox(tenant TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,value TEXT NOT NULL,queue_key TEXT NOT NULL,connection_queue_key TEXT NOT NULL,PRIMARY KEY(tenant,kind,id));
@@ -329,6 +457,25 @@ export class SqliteMailboxStore implements MailboxStore {
   }
   private run<T>(work: (db: DatabaseSync) => T) {
     return this.ready.then(() => this.database.exclusive(work));
+  }
+  async *due(now: string) {
+    yield* await this.run((db) =>
+      db
+        .prepare(
+          `
+      SELECT id, json_extract(value,'$.revision') AS revision,
+        max(json_extract(value,'$.automation.dueAt'),coalesce(json_extract(value,'$.lease.until'),''),coalesce(json_extract(value,'$.nextAttemptAt'),'')) AS due
+      FROM ams_mailbox WHERE tenant=? AND kind='connections' AND due<=?
+      ORDER BY due,id LIMIT 20
+    `,
+        )
+        .all(this.workerTenant, now)
+        .map((row) => ({
+          tenant: this.workerTenant,
+          id: String(row.id),
+          revision: Number(row.revision),
+        })),
+    );
   }
   async get<K extends Kind>(
     tenant: string,
@@ -436,6 +583,35 @@ export class FirestoreMailboxStore implements MailboxStore {
       .doc(tenant)
       .collection(`mailbox_${kind}`);
   }
+  // The private work index carries no message contents, cursor or credentials.
+  // Recheck consent and revision on the actual tenant connection before any IO.
+  private jobs() {
+    return this.db.collection(this.root + "_mailbox_due");
+  }
+  async *due(now: string) {
+    const page = await this.jobs()
+      .where("dueAt", "<=", now)
+      .orderBy("dueAt")
+      .limit(20)
+      .get();
+    for (const doc of page.docs) {
+      const { tenant, id, revision } = doc.data();
+      identity(tenant, "connections", id);
+      if (doc.id !== digest([tenant, id])) continue;
+      // Move skipped and inaccessible entries behind other work. A connection
+      // commit supersedes this reservation, even if this worker crashes.
+      try {
+        await doc.ref.update(
+          { dueAt: new Date(Date.parse(now) + 300_000).toISOString() },
+          { lastUpdateTime: doc.updateTime },
+        );
+        yield { tenant, id, revision };
+      } catch (error) {
+        if (![5, 9].includes((error as { code?: number }).code ?? -1))
+          throw error;
+      }
+    }
+  }
   async get<K extends Kind>(
     tenant: string,
     kind: K,
@@ -493,12 +669,27 @@ export class FirestoreMailboxStore implements MailboxStore {
         throw conflict();
       for (const [i, change] of batch.entries())
         if (storedRevision(i) !== change.expectedRevision) throw conflict();
-      for (const [i, change] of batch.entries())
+      for (const [i, change] of batch.entries()) {
         tx.set(refs[i]!, {
           value: change.json,
           queueKey: change.queueKey,
           connectionQueueKey: change.connectionQueueKey,
         });
+        if (change.kind === "connections") {
+          const c = change.value as MailboxConnection;
+          const ref = this.jobs().doc(digest([tenant, c.id]));
+          if (c.automation?.dueAt) {
+            const dueAt = [
+              c.automation.dueAt,
+              c.lease?.until ?? "",
+              c.nextAttemptAt ?? "",
+            ]
+              .sort()
+              .at(-1)!;
+            tx.set(ref, { tenant, id: c.id, revision: c.revision, dueAt });
+          } else tx.delete(ref);
+        }
+      }
     });
   }
 }

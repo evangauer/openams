@@ -1,13 +1,11 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Bell, CalendarClock, Check, RefreshCw } from "lucide-react";
-import {
-  AmsTaskFollowUpSchema,
-  type AmsPage,
-} from "@openams/contracts";
+import { AmsTaskFollowUpSchema } from "@openams/contracts";
 import { useAccountCommand } from "./account-command";
 import {
   dateLabel,
+  readAll,
   request,
   today,
   type AgencySession,
@@ -245,21 +243,21 @@ export function ReminderQueue({
   const manager = ["admin", "manager"].includes(session.actor.role);
   const load = useCallback(
     async (signal?: AbortSignal) => {
-      const all: AmsRecord<"reminders">[] = [];
-      let cursor: string | null = null;
-      do {
-        const page: AmsPage<AmsRecord<"reminders">> = await request(
-          `records/reminders?limit=100${accountId ? `&accountId=${encodeURIComponent(accountId)}` : ""}${!team || !manager ? `&ownerId=${encodeURIComponent(session.actor.userId)}` : ""}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
-          { signal },
-        );
-        all.push(...page.items);
-        cursor = page.nextCursor;
-        if (all.length > 10_000)
-          throw new Error(
-            "The reminder history exceeds the current interactive limit.",
-          );
-      } while (cursor);
-      return all;
+      const filters: Record<string, string> = {
+        ...(accountId ? { accountId } : {}),
+        ...(!team || !manager ? { ownerId: session.actor.userId } : {}),
+      };
+      // Only what is still waiting: dismissed reminders build up for years.
+      const live = await Promise.all(
+        ["ready", "blocked", "scheduled"].map((status) =>
+          readAll(
+            "reminders",
+            { ...filters, status },
+            signal ?? new AbortController().signal,
+          ),
+        ),
+      );
+      return live.flat() as AmsRecord<"reminders">[];
     },
     [accountId, team, manager, session.actor.userId],
   );

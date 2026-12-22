@@ -10,12 +10,32 @@ export * from "./forms.js";
 export * from "./form-catalog.js";
 export * from "./portal.js";
 export type { AmsMailboxProvider, AmsMailboxMessageStatus, AmsMailboxError, AmsMailbox, AmsIncomingMessage, AmsMailboxList, AmsMailboxFolderPage } from "./mailbox.js";
+export * from "./outgoing-mail.js";
 
 export * from "./csv.js";
 export * from "./carrier-work.js";
 import { carrierWork } from "./carrier-work.js";
 export * from "./carrier-changes.js";
-import { carrierBatch } from "./carrier-changes.js";
+export * from "./carrier-recording.js";
+export * from "./carrier-documents.js";
+export * from "./al3-layout.js";
+export * from "./pipeline-report.js";
+export * from "./carriers.js";
+export * from "./policy-identity.js";
+export * from "./accounting.js";
+import {
+  AMS_INTEREST_TYPES,
+  contentsProblem,
+  type AmsInterestType,
+} from "./policy-contents.js";
+export * from "./policy-contents.js";
+import { isCertificateSource } from "./form-sources.js";
+export * from "./form-sources.js";
+import type { SearchSegment } from "./search.js";
+export * from "./search.js";
+import { AmsCarrierSchema } from "./carriers.js";
+import { transactionLimit } from "./al3-reader.js";
+import { carrierBatch, downloadRules } from "./carrier-changes.js";
 
 export const AMS_SCHEMA_VERSION = 1;
 export const AmsTimeZone = z
@@ -262,14 +282,64 @@ export const AmsExposureSchema = z
     (value) => Object.keys(value.values).length <= 50,
     "At most 50 exposure facts.",
   );
+/** The policy's items a coverage or interest is for. Missing: the whole policy. */
+const appliesTo = z.array(AmsId).min(1).max(200).optional();
 export const AmsCoverageSchema = z
   .object({
     name: AmsText,
     limit: optionalText,
     deductible: optionalText,
     notes: z.string().max(2000).default(""),
+    /** Its part of the term premium, where the carrier itemizes it. */
+    premiumCents: AmsCents.optional(),
+    exposureIds: appliesTo,
   })
   .strict();
+/** Someone besides the insured with an interest in the policy or something on it. */
+export const AmsPolicyInterestSchema = z
+  .object({
+    id: AmsId,
+    type: z.enum(
+      Object.keys(AMS_INTEREST_TYPES) as [
+        AmsInterestType,
+        ...AmsInterestType[],
+      ],
+    ),
+    name: AmsText,
+    address: AmsAddressSchema.prefault({}),
+    email: z
+      .union([z.string().trim().email().max(254), z.literal("")])
+      .default(""),
+    /** Their loan, lease or contract number. */
+    reference: optionalText,
+    exposureIds: appliesTo,
+  })
+  .strict();
+/** A form or endorsement the carrier lists as part of the policy. */
+export const AmsPolicyFormSchema = z
+  .object({
+    number: AmsText,
+    edition: z.string().trim().max(40).default(""),
+    title: optionalText,
+  })
+  .strict();
+/** One thing or person saved together with the policy that lists it. */
+export const AmsPolicyItemSchema = z
+  .object({
+    id: AmsId,
+    /** The version being changed. Missing: the item is new. */
+    expectedVersion: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+    kind: AmsExposureSchema.shape.kind,
+    name: AmsExposureSchema.shape.name,
+    address: AmsExposureSchema.shape.address,
+    description: AmsExposureSchema.shape.description,
+    values: AmsExposureSchema.shape.values,
+  })
+  .strict();
+export type AmsPolicyItem = z.infer<typeof AmsPolicyItemSchema>;
 /** Carrier-confirmed reinstatement; retains the preceding cancellation evidence. */
 export const AmsReinstatementSchema = z
   .object({
@@ -282,8 +352,17 @@ export const AmsReinstatementSchema = z
     reason: AmsText,
     recordedAt: z.string().datetime(),
     recordedBy: AmsId,
+    /** What the cancelled term's return premium was, before it was put back. */
+    returnPremiumCents: AmsCents.optional(),
   })
   .strict();
+const checkContents = (
+  value: Parameters<typeof contentsProblem>[0],
+  ctx: z.RefinementCtx,
+) => {
+  const message = contentsProblem(value);
+  if (message) ctx.addIssue({ code: "custom", message });
+};
 export const AmsPolicySchema = z
   .object({
     accountId: AmsId,
@@ -309,8 +388,12 @@ export const AmsPolicySchema = z
     sourceReference: optionalText,
     coverages: z.array(AmsCoverageSchema).max(100).default([]),
     exposureIds: z.array(AmsId).max(200).default([]),
+    interests: z.array(AmsPolicyInterestSchema).max(100).optional(),
+    forms: z.array(AmsPolicyFormSchema).max(200).optional(),
     cancellationDate: AmsDate.nullable().default(null),
     cancellationReason: optionalText,
+    /** Premium the carrier gives back for a cancelled term. Absent until it is known. */
+    returnPremiumCents: AmsCents.optional(),
     reinstatements: z.array(AmsReinstatementSchema).max(100).default([]),
     nonrenewal: z
       .object({
@@ -328,6 +411,7 @@ export const AmsPolicySchema = z
     (value) => value.expirationDate > value.effectiveDate,
     "Expiration must follow the effective date.",
   )
+  .superRefine(checkContents)
   .refine(
     (value) =>
       value.reinstatements.every(
@@ -342,6 +426,38 @@ export const AmsPolicySchema = z
       ),
     "Reinstatements must follow their cancellations, remain within the term, and retain their order.",
   );
+const issuedPolicy = AmsPolicySchema.shape;
+/**
+ * A policy the carrier has already issued, recorded in one step. Its account, producer
+ * and the term it renews come from where it is recorded when they are known there.
+ */
+export const AmsIssuedPolicySchema = z
+  .object({
+    number: issuedPolicy.number,
+    line: issuedPolicy.line,
+    carrier: issuedPolicy.carrier,
+    carrierId: issuedPolicy.carrierId,
+    carrierNaic: issuedPolicy.carrierNaic,
+    mga: issuedPolicy.mga,
+    effectiveDate: issuedPolicy.effectiveDate,
+    expirationDate: issuedPolicy.expirationDate,
+    billing: issuedPolicy.billing,
+    premiumCents: issuedPolicy.premiumCents,
+    taxCents: issuedPolicy.taxCents,
+    feeCents: issuedPolicy.feeCents,
+    commissionBps: issuedPolicy.commissionBps,
+    producerId: issuedPolicy.producerId,
+    coverages: issuedPolicy.coverages,
+    exposureIds: issuedPolicy.exposureIds,
+    interests: issuedPolicy.interests,
+    forms: issuedPolicy.forms,
+    notes: issuedPolicy.notes,
+    sourceDocumentId: issuedPolicy.sourceDocumentId,
+    /** Where the carrier's confirmation is: declarations, a binder or an email. */
+    sourceReference: AmsText,
+  })
+  .strict();
+export type AmsIssuedPolicy = z.infer<typeof AmsIssuedPolicySchema>;
 /** Recorded status as of a calendar date; does not determine carrier coverage. */
 export function amsPolicyStatusAt(
   policy: z.infer<typeof AmsPolicySchema>,
@@ -369,7 +485,11 @@ export const AmsEndorsementChangeSchema = z
   .object({
     effectiveDate: AmsDate,
     premiumDeltaCents: AmsSignedCents,
+    // Each list replaces the policy's own. Missing: that one stays as it is.
     coverages: z.array(AmsCoverageSchema).max(100).optional(),
+    exposureIds: z.array(AmsId).max(200).optional(),
+    interests: issuedPolicy.interests,
+    forms: issuedPolicy.forms,
     sourceReference: AmsText,
     sourceDocumentId: AmsId.nullable().optional(),
     notes: z.string().max(10000).optional(),
@@ -396,6 +516,22 @@ export const AMS_OPEN_OPPORTUNITY_STAGES = [
   "quoted",
   "presented",
 ] as const;
+/** Why new business was lost, for reporting. The written reason stays on the record. */
+export const AMS_LOSS_REASONS = {
+  price: "Price",
+  coverage: "Coverage or terms",
+  incumbent: "Stayed with current agent or carrier",
+  service: "Service or relationship",
+  no_market: "No market would quote",
+  no_response: "Client stopped responding",
+  timing: "Timing",
+  not_pursued: "Agency chose not to pursue",
+  other: "Other",
+} as const;
+export const AmsLossReasonSchema = z.enum(
+  Object.keys(AMS_LOSS_REASONS) as [AmsLossReason, ...AmsLossReason[]],
+);
+export type AmsLossReason = keyof typeof AMS_LOSS_REASONS;
 export const AmsOpportunityFollowUpSchema = z.discriminatedUnion("mode", [
   z
     .object({
@@ -574,6 +710,16 @@ export const AmsSubmissionPreparationSchema = z
     operations: note,
     answerKeys: z.array(AmsId).max(60).default([]),
     requirements: z.array(AmsSubmissionRequirementSchema).max(40).default([]),
+    /** What to cover. A renewal without it asks for what the expiring policy covers. */
+    contents: z
+      .object({
+        coverages: issuedPolicy.coverages,
+        exposureIds: issuedPolicy.exposureIds,
+        interests: z.array(AmsPolicyInterestSchema).max(100).default([]),
+      })
+      .strict()
+      .superRefine(checkContents)
+      .optional(),
   })
   .strict();
 export type AmsSubmissionPreparation = z.infer<
@@ -646,7 +792,8 @@ export interface AmsSubmissionPreview {
   year: number;
   market: string;
   sections: { heading: string; fields: { label: string; value: string }[] }[];
-  attachments: { name: string; bytes: number }[];
+  /** jpegOf: the packet holds a JPEG copy of this HEIC photo. `bytes` is the photo's size. */
+  attachments: { name: string; bytes: number; jpegOf?: string }[];
   options: { carrier: string; premiumCents: number; terms: string }[];
   currentPremiumCents: number | null;
   notice: string;
@@ -748,13 +895,22 @@ export const AmsBindingActionSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("reconcile"),
-      policyId: AmsId,
-      policyVersion: submissionVersion,
+      policyId: AmsId.optional(),
+      policyVersion: submissionVersion.optional(),
+      /** The issued policy, when it is not in OpenAMS yet. */
+      issued: AmsIssuedPolicySchema.optional(),
       reviewed: z.literal(true),
       review: bindingText,
       resolution: z.string().trim().max(2000),
     })
-    .strict(),
+    .strict()
+    .refine(
+      (value) =>
+        value.issued
+          ? !value.policyId && !value.policyVersion
+          : value.policyId && value.policyVersion,
+      "Choose the issued term, or enter it.",
+    ),
   z
     .object({
       type: z.literal("stop"),
@@ -765,6 +921,16 @@ export const AmsBindingActionSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 export type AmsBindingAction = z.infer<typeof AmsBindingActionSchema>;
+/** A won opportunity and the policy it became, recorded together. */
+export const AmsSaleSchema = z
+  .object({
+    /** The quote the client took, when it was tracked here. */
+    marketId: AmsId.nullable().default(null),
+    policy: AmsIssuedPolicySchema,
+    confirmed: z.literal(true),
+  })
+  .strict();
+export type AmsSale = z.input<typeof AmsSaleSchema>;
 
 // Only the number and transaction position are read from the supported AL3
 // layout. Everything else is an explicit transcription from the original.
@@ -783,8 +949,8 @@ export const AmsDownloadFactsSchema = z
 export type AmsDownloadFacts = z.infer<typeof AmsDownloadFactsSchema>;
 const downloadSource = {
   sha256: submissionVersion,
-  message: z.number().int().min(1).max(250),
-  transaction: z.number().int().min(1).max(250),
+  message: z.number().int().min(1).max(transactionLimit),
+  transaction: z.number().int().min(1).max(transactionLimit),
 };
 const downloadDecision = {
   policyId: AmsId,
@@ -1011,6 +1177,7 @@ export const AmsOpportunitySchema = z
     markets: z.array(AmsMarketSubmissionSchema).max(30).default([]),
     policyId: reference,
     outcomeReason: z.string().trim().max(2000).default(""),
+    lossReason: AmsLossReasonSchema.nullable().default(null),
     closedAt: z.string().datetime().nullable().default(null),
     followUpTaskId: reference,
     followUp: AmsOpportunityFollowUpSchema.nullable().default(null),
@@ -1065,8 +1232,114 @@ export const AmsOpportunitySchema = z
       });
   });
 
+export const DEFAULT_RENEWAL_INCREASE_BPS = 1500;
+/** How long before a policy expires its renewal opens by itself, unless an agency changes it. */
+export const DEFAULT_RENEWAL_LEAD_DAYS = 90;
+/** The day a policy's renewal opens by itself, or null when the agency opens its own. */
+export const renewalOpensOn = (expirationDate: string, leadDays: number) =>
+  leadDays
+    ? new Date(Date.parse(`${expirationDate}T00:00:00Z`) - leadDays * 86_400_000)
+        .toISOString()
+        .slice(0, 10)
+    : null;
+const renewalOffer = z.object({
+  policyId: AmsId,
+  policyVersion: AmsText,
+  premiumCents: AmsCents.nullable(),
+  effectiveDate: AmsDate.nullable(),
+  expirationDate: AmsDate.nullable(),
+  coverage: z.enum(["unknown", "matches", "changed"]),
+  reference: AmsText,
+  document: z.object({ id: AmsId, version: AmsText }).strict().nullable(),
+  quote: z.object({ marketId: AmsId, version: AmsText }).strict().optional(),
+}).strict();
+export type RenewalOffer = z.infer<typeof renewalOffer>;
+const reviewAssignment = z.object({
+  ownerId: AmsId,
+  dueDate: AmsDate,
+  nextAction: AmsText,
+}).strict();
+const intakeSource = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("mail"), id: AmsId, version: AmsText }).strict(),
+  z.object({ kind: z.literal("portal"), id: AmsId, version: z.number().int().positive() }).strict(),
+]);
+export type RenewalIntakeSource = z.infer<typeof intakeSource>;
+const intakeLink = z.object({
+  source: intakeSource,
+  policyId: AmsId,
+  clientMessageId: AmsId.optional(),
+  // A manager's record that a conversation staff can no longer open was dealt with.
+  // It covers one latest client message; a later reply needs review again.
+  reconciled: z.object({
+    at: z.string().datetime(),
+    by: AmsId,
+    clientMessageId: AmsId.nullable(),
+  }).strict().optional(),
+}).strict();
+export type RenewalIntakeLink = z.infer<typeof intakeLink>;
+export const AmsPremiumReviewSchema = z.discriminatedUnion("type", [
+  reviewAssignment.extend({
+    type: z.literal("intake"),
+    source: intakeSource,
+    policyId: AmsId,
+    policyVersion: AmsText,
+  }),
+  reviewAssignment.extend({ type: z.literal("receive"), offer: renewalOffer }),
+  reviewAssignment.extend({ type: z.literal("assign") }),
+  z.object({ type: z.literal("accept") }).strict(),
+  z.object({ type: z.literal("wait"), nextAction: AmsText, dueDate: AmsDate }).strict(),
+  z.object({ type: z.literal("resolve"), nextAction: AmsText, dueDate: AmsDate }).strict(),
+  z.object({ type: z.literal("reconcile") }).strict(),
+]);
+export type PremiumReviewInput = z.infer<typeof AmsPremiumReviewSchema>;
+const premiumReview = z.object({
+  taskId: AmsId,
+  status: z.enum(["assigned", "accepted", "waiting", "reviewed"]),
+  offers: z.array(renewalOffer).max(100),
+  intake: z.array(intakeLink).max(100).optional(),
+  history: z.array(z.object({
+    type: z.enum(["intake", "receive", "duplicate", "assign", "accept", "wait", "resolve", "reconcile"]),
+    source: intakeSource.optional(),
+    at: z.string().datetime(),
+    by: AmsId,
+    ownerId: AmsId,
+    reason: AmsText,
+    dueDate: AmsDate,
+    nextAction: AmsText,
+  }).strict()).min(1).max(20),
+}).strict();
+
+const renewalAnswer = z.enum(["unknown", "yes", "no"]);
+const renewalCheckIn = z.object({
+  sideMessage: renewalAnswer,
+  spreadsheet: renewalAnswer,
+  previousSystem: renewalAnswer,
+  reason: z.string().trim().max(500),
+}).strict();
+export const AmsRenewalCheckInSchema = renewalCheckIn.refine(
+  (input) => (input.previousSystem === "yes") === Boolean(input.reason),
+  "Give a reason only when the previous system was needed.",
+);
+/** What OpenAMS noted about one policy on a renewal by itself. */
+const renewalFinding = z
+  .object({
+    policyId: AmsId,
+    /** The term that follows it, once issued. */
+    nextPolicyId: reference,
+    /** A person has to look at it before the renewal is finished. */
+    review: z.boolean(),
+    text: AmsText,
+  })
+  .strict();
 export const AmsRenewalSchema = z
   .object({
+    findings: z.array(renewalFinding).max(100).optional(),
+    // Missing times on existing cases are unknown. Null means still unassigned.
+    firstAssignedAt: z.string().datetime().nullable().optional(),
+    firstOverdueDate: AmsDate.optional(),
+    closedAt: z.string().datetime().optional(),
+    checkIn: renewalCheckIn.extend({ by: AmsId, at: z.string().datetime() }).optional(),
+    premiumReview: premiumReview.optional(),
     marketing: z.array(renewalPlacement).min(1).max(100).optional(),
     accountId: AmsId,
     title: AmsText,
@@ -1174,6 +1447,7 @@ export const AmsCorrespondenceSchema = z
   .strict();
 export const AmsTaskSchema = z
   .object({
+    renewalReview: z.literal(true).optional(),
     importOrigin,
     accountId: reference,
     policyId: reference,
@@ -1282,6 +1556,8 @@ export const AmsPolicyServiceSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("renewal"),
       ...serviceAssignment,
+      /** The account's other policies expiring the same day that this review covers. */
+      alsoPolicyIds: z.array(AmsId).max(99).default([]),
       nextAction: AmsText,
       notes: note,
     })
@@ -1490,6 +1766,13 @@ export const AmsCertificateHolderSchema = z
     notes: note,
   })
   .strict();
+/** What fills each field of a certificate form, in the order of its fields. */
+export const AmsCertificateMappingSchema = z
+  .array(
+    z.string().max(80).refine(isCertificateSource, "Choose a listed source."),
+  )
+  .min(1)
+  .max(150);
 export const AmsCertificateTemplateSchema = z
   .object({
     name: AmsText,
@@ -1520,6 +1803,8 @@ export const AmsCertificateTemplateSchema = z
       )
       .min(1)
       .max(150),
+    /** Missing: only the field names OpenAMS knows are filled. */
+    mapping: AmsCertificateMappingSchema.optional(),
     revokedAt: z.string().datetime().nullable().default(null),
     revocationReason: optionalText,
   })
@@ -1592,22 +1877,54 @@ export const AmsInvoiceLineSchema = z
     amountCents: AmsCents,
   })
   .strict();
+const shareBps = z.number().int().min(0).max(10000);
+/** Zero follows the producer's rate, unless producerShareFixed says it was set here. */
+const producerShare = shareBps.default(0);
+/**
+ * What an agency-billed client owes for a policy, or gets back. A return is an invoice
+ * the other way round: its amounts are positive and its money runs from the carrier to
+ * the client. Every amount settled so far is in the invoice's own direction.
+ */
 export const AmsInvoiceSchema = z
   .object({
     accountId: AmsId,
     policyId: AmsId,
+    type: z.enum(["invoice", "return"]).default("invoice"),
     number: AmsText,
     issueDate: AmsDate,
     dueDate: AmsDate,
     lines: z.array(AmsInvoiceLineSchema).min(1).max(100),
     commissionCents: AmsCents.default(0),
     status: z.enum(["draft", "posted", "void"]).default("draft"),
+    /** The date it entered the ledger. */
+    postingDate: AmsDate.nullable().default(null),
+    /** Received from the client. On a return: given back to them. */
     paidCents: AmsCents.default(0),
+    /** Paid to the carrier. On a return: received from it. */
     carrierPaidCents: AmsCents.default(0),
+    taxPaidCents: AmsCents.default(0),
+    /** Commission and fees moved from trust to operating. On a return: moved back. */
+    transferredCents: AmsCents.default(0),
+    producerId: reference,
+    producerShareBps: producerShare,
+    producerShareFixed: z.literal(true).optional(),
+    /** Producer share already on a producer statement. */
+    producerPaidCents: AmsSignedCents.default(0),
     postedAt: z.string().datetime().nullable().default(null),
     notes: note,
   })
   .strict();
+export const AMS_PAYMENT_KINDS = [
+  "receipt",
+  "refund",
+  "carrier_payment",
+  "carrier_return",
+  "tax_payment",
+  "tax_return",
+  "transfer",
+  "transfer_return",
+] as const;
+export type AmsPaymentKind = (typeof AMS_PAYMENT_KINDS)[number];
 export const AmsPaymentSchema = z
   .object({
     accountId: AmsId,
@@ -1616,7 +1933,18 @@ export const AmsPaymentSchema = z
     date: AmsDate,
     method: z.enum(["check", "ach", "card", "wire", "other"]),
     reference: AmsText,
-    kind: z.enum(["receipt", "carrier_payment", "refund"]),
+    kind: z.enum(AMS_PAYMENT_KINDS),
+    /** One bank movement can settle several invoices. Each part is numbered from 1. */
+    movement: z
+      .object({
+        id: AmsId,
+        part: z.number().int().min(1).max(50),
+        parts: z.number().int().min(2).max(50),
+        /** Into trust, or out of it when negative. */
+        netCents: AmsSignedCents,
+      })
+      .strict()
+      .optional(),
     reversedPaymentId: reference,
     status: z.enum(["posted", "reversed"]).default("posted"),
     notes: note,
@@ -1638,6 +1966,9 @@ export const AmsCommissionSchema = z
     premiumCents: AmsSignedCents,
     expectedCents: AmsSignedCents,
     receivedCents: AmsSignedCents.default(0),
+    /** What the agency accepted the carrier pays more, or less, than expected. */
+    differenceCents: AmsSignedCents.default(0),
+    differenceReason: optionalText,
     hasReceipts: z.boolean().default(false),
     status: z
       .enum(["expected", "partial", "reconciled", "exception"])
@@ -1646,7 +1977,10 @@ export const AmsCommissionSchema = z
     sourceReference: optionalText,
     statementReference: optionalText,
     producerId: reference,
-    producerShareBps: z.number().int().min(0).max(10000).default(0),
+    producerShareBps: producerShare,
+    producerShareFixed: z.literal(true).optional(),
+    /** Producer share already on a producer statement. */
+    producerPaidCents: AmsSignedCents.default(0),
     notes: note,
   })
   .strict();
@@ -1669,10 +2003,18 @@ export const AmsStatementRowSchema = z
       .regex(/^[a-f0-9]{64}$/)
       .nullable()
       .default(null),
+    /** The carrier's amount is accepted as final, whatever was expected. */
+    accepted: z.literal(true).optional(),
+    /** Commission on a policy that is not in the agency's records. */
+    withoutPolicy: z.literal(true).optional(),
     status: z.enum(["unmatched", "matched", "posted"]).default("unmatched"),
     postedAt: z.string().datetime().nullable().default(null),
   })
   .strict();
+/** The most rows one statement record holds. A longer file is saved as several. */
+export const STATEMENT_ROWS = 200;
+/** The most rows matched or posted together. */
+export const STATEMENT_SET = 50;
 export const AmsStatementSchema = z
   .object({
     carrier: AmsText,
@@ -1681,7 +2023,7 @@ export const AmsStatementSchema = z
     status: z.enum(["review", "partial", "posted"]).default("review"),
     sourceName: optionalText,
     sourceSha256: z.string().regex(/^[a-f0-9]{64}$/),
-    rows: z.array(AmsStatementRowSchema).min(1).max(50),
+    rows: z.array(AmsStatementRowSchema).min(1).max(STATEMENT_ROWS),
     notes: note,
   })
   .strict()
@@ -1699,7 +2041,10 @@ export const AmsLedgerAccountSchema = z.enum([
   "operating_cash",
   "commission_income",
   "fee_income",
+  "producer_expense",
+  "producer_payable",
 ]);
+export type AmsLedgerAccount = z.infer<typeof AmsLedgerAccountSchema>;
 export const AmsJournalSchema = z
   .object({
     date: AmsDate,
@@ -1708,6 +2053,10 @@ export const AmsJournalSchema = z
     policyId: reference,
     sourceKind: AmsText,
     sourceId: AmsId,
+    /** Postings that reached the bank as one amount, such as the rows of a statement. */
+    movementId: AmsId.optional(),
+    /** The statement row this posting came from. */
+    rowId: AmsId.optional(),
     reversalOf: reference,
     entries: z
       .array(
@@ -1735,11 +2084,114 @@ export const AmsJournalSchema = z
     "Every posting must balance and each entry must have one positive side.",
   );
 
+/** The most lines one producer statement holds. */
+export const PRODUCER_LINES = 100;
+/** What a producer is paid for: their share of commission the agency has received. */
+export const AmsProducerPaySchema = z
+  .object({
+    producerId: AmsId,
+    /** As the producer was called then. They may have left since. */
+    producerName: AmsText,
+    number: AmsText,
+    /** Money received up to this day is on it. */
+    through: AmsDate,
+    /** The date it entered the ledger. */
+    date: AmsDate,
+    lines: z
+      .array(
+        z
+          .object({
+            kind: z.enum(["commissions", "invoices"]),
+            recordId: AmsId,
+            accountId: AmsId,
+            policyId: AmsId,
+            description: AmsText,
+            /** Commission the agency has received, and the producer's share of it. */
+            commissionCents: AmsSignedCents,
+            shareBps,
+            /** The producer's share so far, less what earlier statements paid. */
+            amountCents: AmsSignedCents,
+            /** The share was set on the transaction before this statement. */
+            fixed: z.literal(true).optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(PRODUCER_LINES),
+    totalCents: AmsCents,
+    status: z.enum(["approved", "paid", "void"]).default("approved"),
+    paidDate: AmsDate.nullable().default(null),
+    method: z.enum(["check", "ach", "wire", "payroll", "other"]).nullable().default(null),
+    reference: optionalText,
+    notes: note,
+  })
+  .strict();
+
+export const AmsProducerRateSchema = z
+  .object({
+    producerId: AmsId,
+    /** For policy terms that start on or after this day. null: any term. */
+    from: AmsDate.nullable().default(null),
+    newShareBps: shareBps,
+    renewalShareBps: shareBps,
+  })
+  .strict();
+const ledgerName = z.string().trim().min(1).max(100);
+/** The agency's accounting setup: producer rates, closed months and exports. One record. */
+export const AmsAccountingSchema = z
+  .object({
+    producers: z.array(AmsProducerRateSchema).max(300).default([]),
+    /** What the agency's accounting software calls each ledger account. */
+    accountNames: z
+      .partialRecord(AmsLedgerAccountSchema, ledgerName)
+      .default({}),
+    /** Nothing can be posted on or before this day. */
+    closedThrough: AmsDate.nullable().default(null),
+    closes: z
+      .array(
+        z
+          .object({
+            action: z.enum(["close", "reopen"]),
+            /** Closed through this day afterwards. null: nothing is closed. */
+            through: AmsDate.nullable(),
+            by: AmsId,
+            at: z.string().datetime(),
+            reason: optionalText,
+          })
+          .strict(),
+      )
+      .max(200)
+      .default([]),
+    /** What was taken to other software, so a later change to those days shows. */
+    exports: z
+      .array(
+        z
+          .object({
+            format: z.enum(["quickbooks_online", "quickbooks_desktop"]),
+            from: AmsDate,
+            through: AmsDate,
+            entries: z.number().int().min(1),
+            debitCents: AmsCents,
+            by: AmsId,
+            at: z.string().datetime(),
+          })
+          .strict(),
+      )
+      .max(200)
+      .default([]),
+  })
+  .strict();
+
 /** Agency setup is operational configuration, not cutover approval. */
 export const AmsWorkspaceProfileSchema = z
   .object({
     name: AmsText,
     timeZone: AmsTimeZone,
+    renewalIncreaseBps: z.number().int().min(0).max(100_000).optional(),
+    /** 0: the agency opens each renewal itself. */
+    renewalLeadDays: z.number().int().min(0).max(365).optional(),
+    /** What OpenAMS records by itself from a download. Nothing unless a manager says so. */
+    downloadRules: downloadRules.optional(),
     email: z.union([z.literal(""), z.string().email().max(254)]).default(""),
     phone: optionalText,
     billingMode: z.enum(["direct", "mixed", "agency"]).default("direct"),
@@ -1806,6 +2258,7 @@ export const AMS_KINDS = [
   "carrierchanges",
   "downloadreviews",
   "marketactivities",
+  "carriers",
   "renewals",
   "tasks",
   "notes",
@@ -1823,6 +2276,8 @@ export const AMS_KINDS = [
   "commissions",
   "journals",
   "statements",
+  "producerpay",
+  "accounting",
   "suggestions",
   "forms",
   "formsubmissions",
@@ -1841,6 +2296,7 @@ export const AMS_DATA_SCHEMAS = {
   carrierchanges: carrierBatch,
   downloadreviews: downloadReview,
   marketactivities: AmsMarketActivitySchema,
+  carriers: AmsCarrierSchema,
   renewals: AmsRenewalSchema,
   tasks: AmsTaskSchema,
   notes: AmsNoteSchema,
@@ -1858,6 +2314,8 @@ export const AMS_DATA_SCHEMAS = {
   commissions: AmsCommissionSchema,
   journals: AmsJournalSchema,
   statements: AmsStatementSchema,
+  producerpay: AmsProducerPaySchema,
+  accounting: AmsAccountingSchema,
   suggestions: AmsSuggestionSchema,
   forms: AmsFormSchema,
   formsubmissions: AmsFormSubmissionSchema,
@@ -1906,7 +2364,63 @@ export interface AmsActor {
 export interface AmsPage<T> {
   items: T[];
   nextCursor: string | null;
+  /** Newest first was asked for, but this agency's history is not indexed yet. */
+  unordered?: true;
+  /** A document search: what is known about the text inside each file found, by id. */
+  texts?: Record<string, AmsDocumentTextInfo>;
+  /** A document search's first page: files it could not look inside, or not fully. */
+  unsearched?: {
+    waiting: number;
+    /** Scans and photos still to be recognized. Missing where recognition is off. */
+    scans?: number;
+    /** Photos in which no words were made out. */
+    pictures?: number;
+    incomplete: number;
+  };
 }
+/**
+ * partial: pages without readable text, or a file too long to keep whole.
+ * no_text: usually a scan. no_words: a photo in which none were made out.
+ * locked: needs a password.
+ */
+export type AmsDocumentTextState =
+  | "waiting"
+  | "read"
+  | "partial"
+  | "no_text"
+  | "no_words"
+  | "locked"
+  | "failed";
+export interface AmsSearchPassage {
+  /** A PDF's page. Other files have none: this is then only a position. */
+  page: number;
+  /** The Excel sheet it is on. */
+  sheet?: string;
+  parts: SearchSegment[];
+  /** Recognized from a picture of the page, so it can have mistakes. */
+  recognized?: true;
+}
+export interface AmsDocumentTextInfo {
+  state: AmsDocumentTextState;
+  pages: number;
+  readPages: number;
+  /** Pages still to be recognized from their picture. */
+  pendingPages?: number;
+  recognizedPages?: number;
+  /** Where the search matched inside the file. Without one, its name matched. */
+  passage?: AmsSearchPassage;
+}
+/**
+ * Records that build up for as long as an agency works: its history. No screen loads
+ * them all. They are read for one account, or a page at a time.
+ */
+export const AMS_HISTORY_KINDS = [
+  "notes",
+  "correspondence",
+  "documents",
+  "reminders",
+  "marketactivities",
+] as const satisfies readonly AmsKind[];
 export interface AmsCommandResult {
   records: AmsRecord[];
   audit: AmsAudit;
@@ -1925,12 +2439,17 @@ export const AmsCommandSchema = z
       "account.bulkAssign",
       "account.consolidate",
       "account.undoConsolidation",
+      "policy.add",
       "policy.issue",
+      "policy.issueMany",
       "policy.service",
       "service.progress",
       "policy.endorse",
       "policy.cancel",
+      "policy.returnPremium",
       "policy.reinstate",
+      "policy.correct",
+      "policy.void",
       "policy.renew",
       "policy.nonrenew",
       "policyChange.apply",
@@ -1945,9 +2464,13 @@ export const AmsCommandSchema = z
       "opportunity.download",
       "opportunity.binding",
       "opportunity.close",
+      "opportunity.sell",
       "opportunity.reschedule",
+      "renewal.open",
       "renewal.close",
       "renewal.market",
+      "renewal.review",
+      "renewal.checkIn",
       "task.followUp",
       "reminder.deliver",
       "reminder.dismiss",
@@ -1964,13 +2487,24 @@ export const AmsCommandSchema = z
       "certificate.reissue",
       "template.revoke",
       "template.approve",
+      "template.map",
       "invoice.post",
       "invoice.void",
       "payment.record",
+      "payment.recordMany",
       "payment.reverse",
       "commission.receive",
       "commission.allocate",
       "commission.adjust",
+      "commission.settle",
+      "invoice.allocate",
+      "producerpay.approve",
+      "producerpay.pay",
+      "producerpay.void",
+      "accounting.configure",
+      "accounting.close",
+      "accounting.reopen",
+      "accounting.export",
       "journal.reverseCommission",
       "statement.match",
       "statement.post",
@@ -1990,6 +2524,8 @@ export const AmsCommandSchema = z
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
     data: z.record(z.string(), z.unknown()).default({}),
+    /** Vehicles, people and property saved with the policy or opportunity listing them. */
+    items: z.array(AmsPolicyItemSchema).min(1).max(100).optional(),
     reason: z.string().trim().max(2000).default(""),
   })
   .strict();
@@ -2001,8 +2537,18 @@ export const AmsListSchema = z
     ownerId: AmsId.optional(),
     query: z.string().trim().max(200).optional(),
     cursor: z.string().max(500).optional(),
-    limit: z.coerce.number().int().min(1).max(100).default(50),
-    includeArchived: z.enum(["true", "false"]).default("false"),
+    limit: z.coerce.number().int().min(1).max(500).default(50),
+    /** "only" lists just the archived records. */
+    includeArchived: z.enum(["true", "false", "only"]).default("false"),
+    /** Every word must begin a word in the record's text. Served from an index. */
+    search: z.string().trim().max(200).optional(),
+    /** "recent": newest first, by when a note or email happened. Otherwise by id. */
+    order: z.enum(["recent"]).optional(),
+    /** Read these records instead of listing: up to 100 ids, separated by commas. */
+    ids: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,128}(,[A-Za-z0-9_-]{1,128}){0,99}$/)
+      .optional(),
   })
   .strict();
 export type AmsList = z.infer<typeof AmsListSchema>;
@@ -2012,6 +2558,8 @@ export const AMS_FINANCIAL_KINDS: readonly AmsKind[] = [
   "commissions",
   "journals",
   "statements",
+  "producerpay",
+  "accounting",
 ];
 export function amsCanWrite(role: AmsRole, kind: AmsKind) {
   if (kind === "downloadreviews" || kind === "carrierchanges" || kind === "carrierwork") return false;
@@ -2114,3 +2662,4 @@ export interface AmsChatHistory {
   read: number;
 }
 export const amsChatDirectThread = (memberId: string) => `direct:${memberId}`;
+export type { CarrierFeed, CarrierDelivery, CarrierDeliveryPage, CarrierKeyPause } from "./carrier-delivery.js";

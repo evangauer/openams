@@ -10,10 +10,10 @@ export const dynamic = "force-dynamic";
 const id = "[A-Za-z0-9_-]{1,128}";
 const chatThread = `chat/(team|direct/${id})`;
 const readPath = new RegExp(
-  `^(access-keys|carrier-work|carrier-files(/${id}/(content|preview|changes))?|(certificate|application)-templates/${id}/content|certificates/${id}/email-draft|session|audit|export|records/${id}(/${id}(/revisions/[1-9][0-9]*)?)?|documents/${id}/content|${chatThread}/messages|mailboxes|mailboxes/messages|mailboxes/messages/${id}(/original)?|mailboxes/${id}/events|form-submissions/${id}/files/[a-z][a-z0-9_]{0,39}|forms/address)$`,
+  `^(access-keys|carrier-work|carrier-files(/direct|/layout|/open|/${id}/(content|preview|changes|read|found))?|(certificate|application)-templates/${id}/content|certificates/${id}/email-draft|session|audit|export|records/${id}(/${id}(/revisions/[1-9][0-9]*)?)?|documents/${id}/content|${chatThread}/messages|mailboxes|mailboxes/messages|mailboxes/messages/${id}(/original)?|mailboxes/${id}/events|outgoing-mail(/${id}/draft)?|form-submissions/${id}/files/[a-z][a-z0-9_]{0,39}|forms/address)$`,
 );
 const writePath = new RegExp(
-  `^(access-keys(/${id}/revoke)?|carrier-files(/(key|revoke|${id}/(review|preview)))?|(certificate|application)-templates|certificates/${id}/prepare|opportunities/${id}/(review|prepare)|commands|import/(validate|apply)|accounts/${id}/(documents|emails)|reminders/process|demo/start|chat/pulse|${chatThread}/(messages|read|reactions)|mailboxes/connect|mailboxes/authorize/(gmail|microsoft365)|mailboxes/${id}/(folders|select-folder|sync|disconnect|reset)|mailboxes/messages/${id}/(file|dismiss|retry)|forms/${id}/publish|forms/address)$`,
+  `^(access-keys(/${id}/revoke)?|carrier-files(/(key|revoke|file|layout(/(arrival|remove))?|direct(/(revoke|check|replace))?|${id}/(review|preview|record)))?|(certificate|application)-templates|certificates/${id}/prepare|opportunities/${id}/(review|prepare)|commands|import/(validate|apply)|accounts/${id}/(documents|emails)|reminders/process|demo/start|chat/pulse|${chatThread}/(messages|read|reactions)|outgoing-mail(/(connect|templates(/${id}/remove)?|senders/${id}/(signature|disconnect)|${id}/(send|resolve|file|discard)))?|mailboxes/connect|mailboxes/authorize/(gmail|microsoft365)|mailboxes/${id}/(folders|select-folder|sync|schedule|disconnect|reset)|mailboxes/messages/${id}/(file|dismiss|retry)|forms/${id}/publish|forms/address)$`,
 );
 async function proxy(
   request: Request,
@@ -169,7 +169,8 @@ async function proxy(
         body: body as BodyInit | undefined,
         cache: "no-store",
         redirect: "error",
-        signal: AbortSignal.timeout(60_000),
+        // An export streams every record the agency has.
+        signal: AbortSignal.timeout(path === "export" ? 600_000 : 60_000),
       },
     );
     const output = new Headers({

@@ -12,6 +12,16 @@ import {
   type Book,
 } from "./model";
 
+/** A saved field's name as people read it. */
+export const detailLabel = (key: string) =>
+  key === "exposureIds"
+    ? "What and who it covers"
+    : human(
+        key
+          .replace(/Cents$/, "")
+          .replace(/Bps$/, " rate")
+          .replace(/Ids?$/, ""),
+      );
 export function DetailValue({
   field,
   value,
@@ -53,10 +63,10 @@ export function DetailValue({
     return (
       <span className="agency-nested-values">
         {Object.entries(value)
-          .filter(([, v]) => v !== "" && v !== null)
+          .filter(([key, v]) => key !== "id" && v !== "" && v !== null)
           .map(([key, v]) => (
             <span key={key}>
-              <small>{human(key.replace(/Cents$/, ""))}</small>
+              <small>{detailLabel(key)}</small>
               <DetailValue
                 field={key}
                 value={v}
@@ -68,9 +78,15 @@ export function DetailValue({
       </span>
     );
   return typeof value === "string"
-    ? ["status", "stage", "billing", "priority", "kind", "method"].includes(
-        field,
-      )
+    ? [
+        "status",
+        "stage",
+        "billing",
+        "priority",
+        "kind",
+        "method",
+        "type",
+      ].includes(field)
       ? human(value)
       : value
     : String(value ?? "—");

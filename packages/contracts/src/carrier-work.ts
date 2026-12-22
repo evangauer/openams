@@ -36,6 +36,7 @@ export const carrierWork = z
       "cancellation",
       "new_business",
       "renewal",
+      "reinstatement",
     ]),
     // Only a verified link to an existing account can be used for a staff assignment.
     link: z.object({ accountId: id, policyId: id }).strict().nullable(),

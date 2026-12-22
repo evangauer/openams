@@ -46,7 +46,13 @@ import {
 } from "./account-model";
 import { AccountWorkflowLauncher } from "./account-workflows";
 import { AccountProfile } from "./account-profile";
+import { AccountHistory, useAccountHistory } from "./history";
+import { historyFilters, readSome } from "./history-list";
+import { Parts } from "./history-results";
+import { passagePlace, searchedInside } from "./file-text";
 import { AccountCorrespondence } from "./account-correspondence";
+import { EmailComposer, UnfinishedEmail } from "./email-composer";
+import type { EmailStart } from "./email-model";
 import { ReminderQueue } from "./task-follow-up";
 import { Opportunities } from "./opportunities";
 import { useAccountCommand } from "./account-command";
@@ -132,6 +138,7 @@ export function AccountWorkspace({
     () => accountBook(book, account.id, session.readableKinds),
     [book, account.id, session.readableKinds],
   );
+  const history = useAccountHistory(account.id);
   const date = today(session.timeZone);
   const attention = accountAttention(scoped, date);
   const summary = accountSummary(scoped, date);
@@ -164,6 +171,9 @@ export function AccountWorkspace({
     setBrowsing(true);
   };
   const d = account.data;
+  const [email, setEmail] = useState<EmailStart | null>(null);
+  const [emailVersion, setEmailVersion] = useState(0);
+  const canEmail = session.outgoingMailEnabled && !account.archivedAt;
   const website = accountWebsiteHref(d.website);
   const [tab, setTab] = useState<AccountTab>("overview");
   const showTab = (next: AccountTab) => {
@@ -200,7 +210,7 @@ export function AccountWorkspace({
           {
             id: "files" as const,
             label: "Files",
-            count: scoped.documents?.length || 0,
+            count: history.ready ? scoped.documents?.length || 0 : undefined,
           },
         ]
       : []),
@@ -364,6 +374,12 @@ export function AccountWorkspace({
           </p>
         </div>
         <div className="account-heading-actions">
+          {canEmail && (
+            <button className="agency-button quiet" onClick={() => setEmail({})}>
+              <Mail size={15} />
+              Write email
+            </button>
+          )}
           {session.writableKinds.includes("accounts") && (
             <button
               className="agency-button quiet"
@@ -525,8 +541,33 @@ export function AccountWorkspace({
         aria-labelledby={`account-tab-${tab}`}
         className="account-tab-panel"
       >
+        {canEmail && (
+          <UnfinishedEmail
+            account={account}
+            version={emailVersion}
+            open={(draft) => setEmail({ draft })}
+            saved={saved}
+          />
+        )}
+        {email && (
+          <AccountHistory accountId={account.id}>
+          <EmailComposer
+            start={email}
+            account={account}
+            book={book}
+            session={session}
+            saved={saved}
+            close={() => {
+              setEmail(null);
+              setEmailVersion((n) => n + 1);
+            }}
+          />
+          </AccountHistory>
+        )}
         {searching ? (
+          <AccountHistory accountId={account.id}>
           <AccountSearch
+            accountId={account.id}
             archive={archive}
             key={`${query}:${kind}`}
             book={scoped}
@@ -537,6 +578,7 @@ export function AccountWorkspace({
             open={open}
             date={date}
           />
+          </AccountHistory>
         ) : tab === "overview" ? (
           <div className="account-layout">
             <div className="account-main-column">
@@ -673,13 +715,15 @@ export function AccountWorkspace({
               saved={saved}
               open={open}
             />
-            <AccountCorrespondence
-              account={account}
-              book={book}
-              session={session}
-              saved={saved}
-              open={open}
-            />
+            <AccountHistory accountId={account.id}>
+              <AccountCorrespondence
+                account={account}
+                book={book}
+                session={session}
+                saved={saved}
+                open={open}
+              />
+            </AccountHistory>
             <ReminderQueue
               accountId={account.id}
               book={book}
@@ -690,6 +734,7 @@ export function AccountWorkspace({
           </div>
         ) : tab === "files" ? (
           <div className="account-single-column">
+            <AccountHistory accountId={account.id}>
             {session.readableKinds.includes("documents") && (
               <Files
                 records={(scoped.documents || []) as AmsRecord<"documents">[]}
@@ -702,6 +747,7 @@ export function AccountWorkspace({
                 }
               />
             )}
+            </AccountHistory>
           </div>
         ) : (
           <div className="account-layout">
@@ -812,6 +858,7 @@ function AttentionList({
           {items.slice(0, visible).map((item) => (
             <li key={`${item.record.kind}:${item.record.id}`}>
               {item.record.kind === "tasks" &&
+              !(item.record as AmsRecord<"tasks">).data.renewalReview &&
               session.writableKinds.includes("tasks") ? (
                 <TaskComplete
                   task={item.record as AmsRecord<"tasks">}
@@ -1047,7 +1094,7 @@ function Coverage({
           role="region"
           aria-label="Policy coverage table"
         >
-          <table className="account-coverage-table">
+          <table className="account-coverage-table" data-narrow="stack">
             <thead>
               <tr>
                 <th>Coverage / policy #</th>
@@ -1069,7 +1116,7 @@ function Coverage({
                       <small>{record.data.number}</small>
                     </button>
                   </td>
-                  <td>
+                  <td data-label="Carrier">
                     {record.data.carrier}
                     <small>
                       {record.data.billing === "direct"
@@ -1077,14 +1124,14 @@ function Coverage({
                         : "Agency bill"}
                     </small>
                   </td>
-                  <td>
+                  <td data-label="Term">
                     {dateLabel(record.data.effectiveDate)}
                     <small>to {dateLabel(record.data.expirationDate)}</small>
                   </td>
-                  <td className="account-money">
+                  <td className="account-money" data-label="Term premium">
                     {money(record.data.premiumCents)}
                   </td>
-                  <td>
+                  <td data-label="Status">
                     <AccountBadge value={accountStatus(record, date)} />
                     {record.data.nonrenewal && (
                       <small className="account-policy-warning">
@@ -1557,7 +1604,11 @@ function AccountActivity({
                 archive: "Record archived",
                 restore: "Record restored",
                 "policy.issue": "Policy issued",
+                "policy.issueMany": "Policy issued with other imported terms",
                 "policy.endorse": "Endorsement recorded",
+                "policy.correct": "Policy details corrected",
+                "policy.void": "Policy voided as entered in error",
+                "renewal.review": "Renewal review updated",
                 "task.complete": "Task completed",
                 "task.reopen": "Task reopened",
                 "task.followUp": "Follow-ups updated",
@@ -1691,7 +1742,35 @@ function RelatedSummary({
     </div>
   );
 }
+/** This account's files that match a search, with the passage inside each. */
+function useFileMatches(accountId: string, query: string, wanted: boolean) {
+  const search = wanted ? query.trim() : "";
+  const key = `${accountId} ${search}`;
+  const [found, setFound] = useState<
+    ({ key: string } & Partial<Awaited<ReturnType<typeof readSome>>>) | null
+  >(null);
+  useEffect(() => {
+    if (!search) return;
+    const abort = new AbortController();
+    const timer = setTimeout(() => {
+      readSome("documents", { accountId, ...historyFilters(search, "all") }, 100, null, abort.signal)
+        .then((page) => {
+          if (!abort.signal.aborted) setFound({ key, ...page });
+        })
+        .catch(() => {
+          // No items: the search says that files were not looked in.
+          if (!abort.signal.aborted) setFound({ key });
+        });
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [accountId, search, key]);
+  return { looking: Boolean(search) && found?.key !== key, ...(found?.key === key ? found : {}) };
+}
 function AccountSearch({
+  accountId,
   archive,
   book,
   query,
@@ -1701,6 +1780,7 @@ function AccountSearch({
   open,
   date,
 }: {
+  accountId: string;
   archive: Props["archive"];
   book: Book;
   query: string;
@@ -1710,7 +1790,18 @@ function AccountSearch({
   open: Props["open"];
   date: string;
 }) {
-  const records = searchAccount(book, query, kind);
+  const named = searchAccount(book, query, kind);
+  // The text inside files is not in the browser: the server finds those.
+  const inside = useFileMatches(
+    accountId,
+    query,
+    kinds.includes("documents") && (kind === "all" || kind === "documents"),
+  );
+  const listed = new Set(named.map((record) => record.id));
+  const records = [
+    ...named,
+    ...(inside.items || []).filter((record) => !listed.has(record.id)),
+  ];
   const [visible, setVisible] = useState(20);
   return (
     <Section
@@ -1749,6 +1840,13 @@ function AccountSearch({
                         "",
                     )}
                   </small>
+                  {inside.texts?.[record.id]?.passage && (
+                    <small className="account-result-passage">
+                      {passagePlace(inside.texts[record.id].passage!, dataOf(record).mediaType)}
+                      {inside.texts[record.id].passage!.recognized && ", may contain mistakes"}:{" "}
+                      <Parts parts={inside.texts[record.id].passage!.parts} />
+                    </small>
+                  )}
                 </span>
                 <AccountBadge value={accountStatus(record, date)} />
                 <ArrowRight size={15} />
@@ -1756,7 +1854,7 @@ function AccountSearch({
             </li>
           ))}
         </ul>
-      ) : (
+      ) : inside.looking ? null : (
         <Empty>
           {query
             ? "No matching records in this account. Try a name, policy number, carrier, or phrase."
@@ -1764,6 +1862,15 @@ function AccountSearch({
         </Empty>
       )}
       <More total={records.length} visible={visible} setVisible={setVisible} />
+      {(inside.looking || inside.key) && (
+        <p role="status" className="agency-history-status account-search-coverage">
+          {inside.looking
+            ? "Looking inside this account’s files…"
+            : inside.items
+              ? searchedInside(inside)
+              : "The text inside this account’s files couldn’t be searched. Try the search again."}
+        </p>
+      )}
       {kind !== "all" && (
         <div className="account-section-footer">
           <button className="account-text-button" onClick={() => archive(kind)}>

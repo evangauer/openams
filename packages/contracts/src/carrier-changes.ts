@@ -1,14 +1,23 @@
 import { z } from "zod";
-import { readCsvRows } from "./csv.js";
+import { transactionLimit } from "./al3-reader.js";
+import { readCsvRows, utf8ByteLength } from "./csv.js";
 
 // The normalized columns are independent of the optional AL3 number hint.
 // An accompanying AL3 file can only corroborate its own position and number.
 export const changeHeader =
   "policy_number,carrier,line,transaction_type,effective_date,reference,premium_delta";
-export const pairedHeader = changeHeader + ",source_sha256,message,transaction";
+const sourceColumns = ",source_sha256,message,transaction";
+export const pairedHeader = changeHeader + sourceColumns;
+// A renewal needs the new term's end and full premium. Files without renewals
+// keep the shorter header.
+export const termHeader =
+  changeHeader + ",expiration_date,term_premium,prior_policy_number";
+export const pairedTermHeader = termHeader + sourceColumns;
+/** Changes checked and saved together. A longer file is split when it is received. */
 export const changeLimit = 50;
+export const changeFileBytes = 200_000;
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
-const position = z.number().int().min(1).max(250);
+const position = z.number().int().min(1).max(transactionLimit);
 const currency = z.number().int().min(-100_000_000_000).max(100_000_000_000);
 const label = z
   .string()
@@ -16,7 +25,31 @@ const label = z
   .min(1)
   .max(150)
   .regex(/^[^\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]+$/u);
-const kind = z.enum(["endorsement", "cancellation"]);
+export const changeKinds = [
+  "endorsement",
+  "cancellation",
+  "renewal",
+  "reinstatement",
+  "new_business",
+] as const;
+/** Changes that describe a whole term: its end and its full premium. */
+export const isTerm = (kind: string) =>
+  kind === "renewal" || kind === "new_business";
+const kind = z.enum(changeKinds);
+export type ChangeKind = z.infer<typeof kind>;
+/** By type of change: "record" saves one that agrees with its policy without asking. */
+const rule = z.enum(["review", "record"]).optional();
+export const downloadRules = z
+  .object({
+    endorsement: rule,
+    cancellation: rule,
+    renewal: rule,
+    reinstatement: rule,
+    new_business: rule,
+  })
+  .strict();
+export type DownloadRules = z.infer<typeof downloadRules>;
+const premium = z.number().int().min(0).max(100_000_000_000);
 const fact = z
   .object({
     number: label,
@@ -26,12 +59,18 @@ const fact = z
     effectiveDate: z.iso.date(),
     reference: label,
     delta: currency.nullable(),
+    // Renewals and new business: the term's end and its full premium. For a
+    // renewal whose number changed, also the number of the expiring term.
+    expirationDate: z.iso.date().optional(),
+    premium: premium.optional(),
+    priorNumber: label.optional(),
     source: z
       .object({ sha256: hash, message: position, transaction: position })
       .strict()
       .optional(),
   })
   .strict();
+export const changeFact = fact;
 export type ChangeFact = z.infer<typeof fact>;
 const event = z
   .object({
@@ -45,10 +84,17 @@ const event = z
       "withdrawn",
       "cancelled",
       "reinstated",
+      "issued",
+      "draft",
     ]),
     revision: z.number().int().positive().optional(),
     scheduleId: z.string().optional(),
     reinstatedOn: z.iso.date().optional(),
+    // The recorded renewal term.
+    termId: z.string().optional(),
+    number: z.string().max(500).optional(),
+    expirationDate: z.iso.date().optional(),
+    premium: premium.optional(),
   })
   .strict();
 export type ChangeEvent = z.infer<typeof event>;
@@ -71,6 +117,17 @@ export type ChangeInput = z.infer<typeof reconcileChangesInput>;
 const result = z
   .object({
     fact,
+    /** Its row in the file, when rows before it could not be read. */
+    line: z.number().int().positive().optional(),
+    /** Set when OpenAMS recorded the change from this row, for a person or by a rule. */
+    recording: z
+      .object({
+        by: z.string(),
+        at: z.iso.datetime(),
+        rule: z.literal(true).optional(),
+      })
+      .strict()
+      .optional(),
     duplicate: z.literal(true).optional(),
     matchedPolicyId: z.string().optional(),
     policyId: z.string().optional(),
@@ -79,6 +136,12 @@ const result = z
     policyLine: z.string().max(500).optional(),
     accountId: z.string().optional(),
     recorded: event.optional(),
+    // The policy matched and nothing is recorded for this change yet, so a
+    // reviewer may record it on the policy from this row.
+    recordable: z.literal(true).optional(),
+    // New business with no policy under its number. A reviewer may add the
+    // policy to an account they choose. The file never chooses the insured.
+    creatable: z.literal(true).optional(),
     issues: z.array(z.string()),
     status: z.enum([
       "matched",
@@ -94,66 +157,103 @@ const result = z
   })
   .strict();
 export type ChangeResult = z.infer<typeof result>;
+const unreadRow = z
+  .object({
+    line: z.number().int().positive(),
+    /** What the row gives as its policy number. */
+    number: z.string().max(150),
+    problem: z.string().max(300),
+  })
+  .strict();
+export type UnreadChange = z.infer<typeof unreadRow>;
 export const carrierBatch = z
   .object({
     sha256: hash,
     name: z.string().min(1).max(255),
     rows: z.array(result).min(1).max(changeLimit),
+    /** Rows left out of the check because they could not be read. */
+    unread: z.array(unreadRow).max(changeLimit).optional(),
   })
   .strict();
 export type CarrierBatch = z.infer<typeof carrierBatch>;
 
-export function parseChanges(text: string): ChangeFact[] {
-  const [header, ...rows] = readCsvRows(text);
-  const paired = header?.join(",") === pairedHeader;
-  const fields = (paired ? pairedHeader : changeHeader).split(",");
-  if (
-    !header ||
-    fields.length !== header.length ||
-    fields.some((f, i) => header[i] !== f)
-  )
+const headers = [changeHeader, pairedHeader, termHeader, pairedTermHeader];
+export type ChangeFileRow =
+  | { line: number; fact: ChangeFact; problem?: undefined }
+  | (UnreadChange & { fact?: undefined });
+/** No value holds a line break, so one badly quoted row can't swallow the next. */
+const linesOf = (text: string) =>
+  text
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .filter((line) => /[^,"\s]/.test(line));
+
+/** A spreadsheet may put quotes around the column names. */
+const columnsOf = (header: string) => {
+  try {
+    return readCsvRows(header)[0] ?? [];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Reads a change file row by row. A row with a problem is returned with it, and the
+ * others are read as usual. Only a file that isn't a change file is refused.
+ */
+export function readChangeFile(text: string): ChangeFileRow[] {
+  if (utf8ByteLength(text) > changeFileBytes)
+    throw new Error("Use a change file up to 200 KB.");
+  const [header = "", ...lines] = linesOf(text);
+  const layout = headers.find((h) => h === columnsOf(header).join(","));
+  if (!layout)
     throw new Error(
       "Use the change file template with the exact column order.",
     );
-  if (!rows.length || rows.length > changeLimit)
-    throw new Error(`Use 1 to ${changeLimit} changes per file.`);
+  if (!lines.length) throw new Error("The change file has no rows.");
+  const fields = layout.split(",");
+  const paired = layout.endsWith(sourceColumns);
+  const terms = layout.startsWith(termHeader);
   const seen = new Set<string>();
   let original: string | undefined;
-  return rows.map((row, index) => {
+  const read = (text: string): ChangeFact => {
     const problem = (message: string): never => {
-      throw new Error(`Change ${index + 1} · ${message}`);
+      throw new Error(message);
     };
+    if (text.includes("\uFFFD"))
+      problem("A character can't be read. Save the file as UTF-8.");
+    const [row = []] = readCsvRows(text);
     if (row.length !== fields.length) problem("Check the number of columns.");
-    const [
-      number,
-      carrier,
-      line,
-      kind,
-      effectiveDate,
-      reference,
-      money,
-      sha256,
-      m,
-      t,
-    ] = row;
+    const [number, carrier, line, kind, effectiveDate, reference, money] = row;
+    const [end = "", full = "", prior = ""] = terms ? row.slice(7, 10) : [];
+    const [sha256, m, t] = paired ? row.slice(-3) : [];
+    const renewal = isTerm(kind);
+    if (renewal && !terms)
+      problem("Use the renewal template for a renewal or new business.");
     if (!money && kind === "endorsement")
       problem("Enter the signed premium change, including zero.");
     if (money && !/^[+-]?\d{1,10}(?:\.\d{1,2})?$/.test(money))
       problem("Use a signed amount with at most two decimals.");
-    const [dollars, cents = ""] = money.replace(/^[+-]/, "").split(".");
-    const delta = money
-      ? (money.startsWith("-") ? -1 : 1) *
-        (Number(dollars) * 100 + Number(cents.padEnd(2, "0")))
-      : null;
-    if (paired) {
-      if (original && original !== sha256)
-        problem("Use one AL3 original per file.");
-      original = sha256;
-      if (!/^[1-9]\d{0,2}$/.test(m) || !/^[1-9]\d{0,2}$/.test(t))
-        problem("Enter a message and transaction starting at one.");
-      const key = m + "/" + t;
-      if (seen.has(key)) problem("Use each original transaction only once.");
-      seen.add(key);
+    const cents = (amount: string) => {
+      const [dollars, part = ""] = amount.replace(/^[+-]/, "").split(".");
+      return (
+        (amount.startsWith("-") ? -1 : 1) *
+        (Number(dollars) * 100 + Number(part.padEnd(2, "0")))
+      );
+    };
+    if (renewal) {
+      if (money)
+        problem("Leave the premium change blank and enter the term premium.");
+      if (!end || end <= effectiveDate)
+        problem("Enter the new term's expiration date after its start.");
+      if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(full))
+        problem("Enter the full term premium with at most two decimals.");
+      if (prior && kind !== "renewal")
+        problem("Leave the prior number blank for new business.");
+    } else if (end || full || prior) {
+      problem(
+        "Leave the expiration date, term premium and prior number blank unless the change is a renewal or new business.",
+      );
     }
     const parsed = fact.safeParse({
       number,
@@ -162,7 +262,12 @@ export function parseChanges(text: string): ChangeFact[] {
       kind,
       effectiveDate,
       reference,
-      delta,
+      delta: money ? cents(money) : null,
+      ...(renewal && {
+        expirationDate: end,
+        premium: cents(full),
+        ...(prior && prior !== number && { priorNumber: prior }),
+      }),
       ...(paired && {
         source: { sha256, message: Number(m), transaction: Number(t) },
       }),
@@ -171,6 +276,100 @@ export function parseChanges(text: string): ChangeFact[] {
       return problem(
         `Check ${parsed.error.issues[0]?.path.join(" ") || "the row"} against the template.`,
       );
+    if (paired) {
+      if (!/^[1-9]\d{0,4}$/.test(m) || !/^[1-9]\d{0,4}$/.test(t))
+        problem("Enter a message and transaction starting at one.");
+      if (original && original !== sha256)
+        problem("Use one AL3 original per file.");
+      const key = m + "/" + t;
+      if (seen.has(key)) problem("Use each original transaction only once.");
+      seen.add(key);
+      original = sha256;
+    }
     return parsed.data;
+  };
+  return lines.map((text, index) => {
+    const line = index + 1;
+    try {
+      return { line, fact: read(text) };
+    } catch (error) {
+      return {
+        line,
+        number: text
+          .split(",")[0]
+          .replace(/["\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\ufffd]/gu, "")
+          .trim()
+          .slice(0, 150),
+        problem: error instanceof Error ? error.message.slice(0, 300) : "Check this row.",
+      };
+    }
   });
+}
+/** Reads a change file of one batch in which every row must be right. */
+export function parseChanges(text: string): ChangeFact[] {
+  const rows = readChangeFile(text);
+  if (rows.length > changeLimit)
+    throw new Error(`Use 1 to ${changeLimit} changes per file.`);
+  return rows.map((row) => {
+    if (!row.fact) throw new Error(`Change ${row.line} · ${row.problem}`);
+    return row.fact;
+  });
+}
+/** A change file too long for one check, as files that each fit. Its rows stay as written. */
+export function splitChangeFile(text: string) {
+  const [header, ...lines] = linesOf(text);
+  const parts: { first: number; last: number; csv: string }[] = [];
+  if (lines.length > changeLimit)
+    for (let at = 0; at < lines.length; at += changeLimit) {
+      const part = lines.slice(at, at + changeLimit);
+      parts.push({
+        first: at + 1,
+        last: at + part.length,
+        csv: [header, ...part].join("\r\n") + "\r\n",
+      });
+    }
+  return parts;
+}
+
+const quote = (value: string) =>
+  /[",\r\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value;
+const dollars = (cents: number) =>
+  (cents < 0 ? "-" : "") +
+  Math.floor(Math.abs(cents) / 100) +
+  "." +
+  String(Math.abs(cents) % 100).padStart(2, "0");
+/** Writes changes as a change file that {@link parseChanges} reads back. */
+export function formatChanges(facts: ChangeFact[]): string {
+  if (!facts.length || facts.length > changeLimit)
+    throw new Error(`Use 1 to ${changeLimit} changes per file.`);
+  const paired = facts.every((f) => f.source);
+  if (!paired && facts.some((f) => f.source))
+    throw new Error("Pair every change with the original, or none.");
+  const terms = facts.some((f) => isTerm(f.kind));
+  const header =
+    (terms ? termHeader : changeHeader) + (paired ? sourceColumns : "");
+  const rows = facts.map((f) =>
+    [
+      f.number,
+      f.carrier,
+      f.line,
+      f.kind,
+      f.effectiveDate,
+      f.reference,
+      f.delta === null ? "" : dollars(f.delta),
+      ...(terms
+        ? [
+            f.expirationDate ?? "",
+            f.premium === undefined ? "" : dollars(f.premium),
+            f.priorNumber ?? "",
+          ]
+        : []),
+      ...(f.source
+        ? [f.source.sha256, String(f.source.message), String(f.source.transaction)]
+        : []),
+    ]
+      .map(quote)
+      .join(","),
+  );
+  return [header, ...rows].join("\r\n") + "\r\n";
 }
