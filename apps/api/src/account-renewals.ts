@@ -29,20 +29,18 @@ interface Read {
   /** Policies by the link they were looked up with. */
   terms: Map<RecordLink, Policy[]>;
 }
-interface Wanted {
+/** An account, and what to look its policies up with. */
+export interface Wanted {
   accountId: string;
   links?: RecordLink[];
 }
-/** A change needs an account that was not read, or that was saved since. */
-class ReadFirst extends Error implements Wanted {
-  constructor(
-    readonly accountId: string,
-    readonly links: RecordLink[] = [],
-  ) {
-    super("Read this account's renewals before the change.");
+/** A change needs accounts that were not read, or that were saved since. */
+class ReadFirst extends Error {
+  constructor(readonly wanted: Wanted[]) {
+    super("Read the renewals of these accounts before the change.");
   }
 }
-/** Above the accounts one change can name. Past the first ones, someone else saved. */
+/** A change needs a few. Past those, someone else keeps saving on its accounts. */
 const MOST_TURNS = 60;
 
 /**
@@ -210,30 +208,35 @@ export class AccountRenewals {
             "account_changed",
             "Something else on this account was saved at the same moment. Try again.",
           );
-        await this.read([error]);
+        await this.read(error.wanted);
       }
   }
 
-  /** Nothing read so far is out of date in this transaction, and this account was read. */
-  private async current(tx: AmsTransaction, accountId: string) {
+  /**
+   * All of this was read, and nothing read so far is out of date in this transaction. What
+   * is missing is asked for together, so a change about many accounts starts over only once.
+   */
+  async ready(tx: AmsTransaction, wanted: Wanted[]) {
+    const missing = wanted.filter(({ accountId, links = [] }) => {
+      const terms = this.accounts.get(accountId)?.terms;
+      return !terms || links.some((link) => !terms.has(link));
+    });
     await Promise.all(
-      [...this.accounts].map(async ([root, { epoch }]) => {
-        if ((await tx.accountEpoch(root)) !== epoch) throw new ReadFirst(root);
+      [...this.accounts].map(async ([accountId, { epoch }]) => {
+        if ((await tx.accountEpoch(accountId)) !== epoch) missing.push({ accountId });
       }),
     );
-    const account = this.accounts.get(accountId);
-    if (!account) throw new ReadFirst(accountId);
-    return account;
+    if (missing.length) throw new ReadFirst(missing);
   }
   /** The renewals of this primary account, archived ones included. */
   async renewals(tx: AmsTransaction, accountId: string) {
-    return (await this.current(tx, accountId)).renewals;
+    await this.ready(tx, [{ accountId }]);
+    return this.accounts.get(accountId)!.renewals;
   }
   /** Policies found by the links of one policy on this account, drafts included. */
   async terms(tx: AmsTransaction, accountId: string, links: RecordLink[]) {
-    const { terms } = await this.current(tx, accountId);
-    if (links.some((link) => !terms.has(link)))
-      throw new ReadFirst(accountId, links);
+    await this.ready(tx, [{ accountId, links }]);
+    const { terms } = this.accounts.get(accountId)!;
     return [...new Set(links.flatMap((link) => terms.get(link)!))];
   }
 }

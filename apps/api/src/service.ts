@@ -69,7 +69,6 @@ import {
   checkMapping,
   DEFAULT_RENEWAL_LEAD_DAYS,
   entriesFrom,
-  isNextTerm,
   unpricedCoverages,
   amsCanRead,
   amsCanWrite,
@@ -147,10 +146,12 @@ import {
 import { AccountRenewals, wantedFor } from "./account-renewals.js";
 import {
   followRenewals,
+  nextTermsOf,
   openRenewal,
   policiesToRenew,
   RENEWALS_CHECKED,
   takeOver,
+  unclearNext,
 } from "./renewal-opening.js";
 import {
   checkOpportunityEdit,
@@ -1511,16 +1512,18 @@ export class AmsService {
           account,
         );
       };
-      /** What follows from an issued term: commission, the client and its renewals. */
-      const issued = async (policy: AmsRecord<"policies">) => {
-        await expectedCommission(
-          policy,
-          policy.data.premiumCents,
-          policy.data.effectiveDate,
-          policy.data.previousPolicyId ? "renewal" : "new_business",
-        );
-        await welcomeClient(policy);
-        await followRenewals(renewals, policy);
+      /** What follows from issued terms: commission, the client and its renewals. */
+      const issued = async (...policies: AmsRecord<"policies">[]) => {
+        for (const policy of policies) {
+          await expectedCommission(
+            policy,
+            policy.data.premiumCents,
+            policy.data.effectiveDate,
+            policy.data.previousPolicyId ? "renewal" : "new_business",
+          );
+          await welcomeClient(policy);
+        }
+        await followRenewals(renewals, policies.map((policy) => ({ policy })));
       };
       /** Records a policy the carrier has already issued, in one step. */
       const addIssued = async (
@@ -2401,20 +2404,19 @@ export class AmsService {
           reason();
           // Correcting only a vehicle, person or property leaves the policy as it is.
           if (!records.length || Object.keys(command.data).length)
-            await followRenewals(
-              renewals,
-              await correctPolicy(correction, policy, command.data),
-              policy,
-              dependents?.automaticRenewals[0],
-            );
+            await followRenewals(renewals, [
+              {
+                policy: await correctPolicy(correction, policy, command.data),
+                before: policy,
+                left: dependents?.automaticRenewals[0],
+              },
+            ]);
         } else if (command.action === "policy.void") {
           parseAms(z.object({}).strict(), command.data);
           reason();
-          await followRenewals(
-            renewals,
-            await voidPolicy(correction, policy),
-            policy,
-          );
+          await followRenewals(renewals, [
+            { policy: await voidPolicy(correction, policy), before: policy },
+          ]);
         } else if (command.action === "policy.issue") {
           await issued(
             await issueDraft(
@@ -2490,7 +2492,7 @@ export class AmsService {
             );
           }
           // One of them may be the next term of another, so all are issued first.
-          for (const term of terms) await issued(term);
+          await issued(...terms);
         } else if (command.action === "policy.endorse") {
           if (policy.data.status !== "active")
             throw new AmsError(
@@ -2660,7 +2662,7 @@ export class AmsService {
             change.effectiveDate,
             "cancellation",
           );
-          await followRenewals(renewals, cancelled, policy);
+          await followRenewals(renewals, [{ policy: cancelled, before: policy }]);
         } else if (command.action === "policy.returnPremium") {
           if (policy.data.status !== "cancelled" || !policy.data.cancellationDate)
             throw new AmsError(
@@ -2782,7 +2784,7 @@ export class AmsService {
             change.effectiveDate,
             "adjustment",
           );
-          await followRenewals(renewals, reinstated, policy);
+          await followRenewals(renewals, [{ policy: reinstated, before: policy }]);
         } else if (
           command.action === "policy.nonrenew" ||
           command.action === "policy.withdrawNonrenewal"
@@ -2810,14 +2812,16 @@ export class AmsService {
                 "notice_exists",
                 "Withdraw the existing notice before recording a replacement.",
               );
-            await followRenewals(
-              renewals,
-              await save(
-                "policies",
-                { ...policy.data, nonrenewal: { ...notice, reason: reason() } },
-                policy,
-              ),
-            );
+            await followRenewals(renewals, [
+              {
+                policy: await save(
+                  "policies",
+                  { ...policy.data, nonrenewal: { ...notice, reason: reason() } },
+                  policy,
+                ),
+                before: policy,
+              },
+            ]);
           } else {
             parseAms(
               z.object({ sourceReference: text }).strict(),
@@ -2830,14 +2834,16 @@ export class AmsService {
                 "This term has no recorded nonrenewal notice.",
               );
             reason();
-            await followRenewals(
-              renewals,
-              await save(
-                "policies",
-                { ...policy.data, nonrenewal: null },
-                policy,
-              ),
-            );
+            await followRenewals(renewals, [
+              {
+                policy: await save(
+                  "policies",
+                  { ...policy.data, nonrenewal: null },
+                  policy,
+                ),
+                before: policy,
+              },
+            ]);
           }
         } else if (command.action === "policy.renew") {
           if (!["active", "expired"].includes(policy.data.status))
@@ -3413,47 +3419,45 @@ export class AmsService {
                 "account_mismatch",
                 "Replacement terms must belong to this account.",
               );
-          const expiring = await Promise.all(
-            [...new Set(renewal.data.policyIds)].map((id) =>
-              requireRecord("policies", id, true),
+          const expiring = await nextTermsOf(
+            renewals,
+            await Promise.all(
+              [...new Set(renewal.data.policyIds)].map((id) =>
+                requireRecord("policies", id, true),
+              ),
             ),
           );
-          const active = replacements.filter(
-            (policy) => policy.data.status === "active",
-          );
-          // A linked term says which policy it follows. Any other one stands for one policy.
-          const renewed = new Set<string>();
-          for (const linked of [true, false])
-            for (const next of active)
-              if (!!next.data.previousPolicyId === linked) {
-                const policy = expiring.find(
-                  (policy) => !renewed.has(policy.id) && isNextTerm(next, policy),
-                );
-                if (policy) renewed.add(policy.id);
-              }
-          const all = renewed.size === expiring.length;
-          if (outcome.stage === "renewed" && !all)
-            throw new AmsError(
-              422,
-              "replacement_required",
-              "Each expiring policy needs an active next term of its own: one linked to it, or one with its carrier, line and number that starts the day it ends." +
-                (expiring.length > 1
-                  ? " Choose partial when only some were renewed."
-                  : ""),
-            );
+          const chosen = expiring
+            .map(({ next }) =>
+              next.filter(
+                ({ id, data }) =>
+                  data.status === "active" &&
+                  outcome.replacementPolicyIds.includes(id),
+              ),
+            )
+            .filter((terms) => terms.length);
+          const all = chosen.length === expiring.length;
+          const unclear = expiring.find(({ contested }) => contested);
           if (
-            outcome.stage === "partial" &&
-            (!renewed.size ||
-              all ||
-              active.length < replacements.length ||
-              !active.every((next) =>
-                expiring.some((policy) => isNextTerm(next, policy)),
-              ))
+            outcome.stage === "renewed"
+              ? !all
+              : !chosen.length ||
+                all ||
+                // A next term belongs to one policy, so none of them is counted twice.
+                chosen.flat().length < outcome.replacementPolicyIds.length
           )
             throw new AmsError(
               422,
               "replacement_required",
-              "A partial renewal lists the active next terms of the policies that were renewed, and leaves out at least one that was not.",
+              unclear
+                ? unclearNext(unclear.policy)
+                : outcome.stage === "partial"
+                  ? "A partial renewal lists the active next terms of the policies that were renewed, and leaves out at least one that was not."
+                  : `Each expiring policy needs an active next term of its own: one linked to it, or one with its carrier, line and number that starts the day it ends.${
+                      expiring.length > 1
+                        ? " Choose partial when only some were renewed."
+                        : ""
+                    }`,
             );
         }
         await completeReviewTask(servicing, save, renewal);

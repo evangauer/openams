@@ -461,8 +461,11 @@ cases by all completed cases. Cases without linked marketing can still use
 **Close renewal**. It starts from the next terms on file: **Renewed** needs one for every
 policy, and **Partial** is for a client who kept some policies and not others. A next term
 needs no link to the policy when it [continues it](#renewals-that-open-by-themselves) under
-the same number, and it stands for one policy. Carrier decisions and issuance happen
-outside OpenAMS. The workflow records the evidence staff provide.
+the same number. It belongs to one policy: when it could follow two, void or correct the
+wrong one before you close the renewal of either as renewed. A next term that was not in
+force the day the policy ended is not chosen for you. The form says why, and you decide
+whether it counts. Carrier decisions and issuance happen outside OpenAMS. The workflow
+records the evidence staff provide.
 
 ## Try it locally
 
