@@ -458,6 +458,7 @@ export function MarketActivity({
       <DialogContent
         className="agency-dialog op-editor op-activity"
         showClose={!locked}
+        guard={false}
         onPointerDownOutside={(e) => e.preventDefault()}
       >
         <DialogHeader>

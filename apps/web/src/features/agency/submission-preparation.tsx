@@ -272,6 +272,7 @@ export function SubmissionPreparation({
       <DialogContent
         className="agency-dialog op-editor sp-dialog"
         showClose={!locked}
+        guard={false}
         onPointerDownOutside={(event) => event.preventDefault()}
       >
         <DialogHeader>

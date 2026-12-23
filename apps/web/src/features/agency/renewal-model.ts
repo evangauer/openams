@@ -1,6 +1,7 @@
 import {
   isRenewalClosed,
   isRenewalItem,
+  nextTerms,
   outstandingRequirements,
   type AmsMember,
   type AmsRenewalMarketing,
@@ -46,6 +47,19 @@ export type Case = {
   download?: Line;
   outcome?: "renewed" | "lost" | "partial";
 };
+/** The terms that follow a policy, a draft included. While there is one, no other is needed. */
+export function followingTerms(book: Book, policy: Policy): Policy[] {
+  const policies = (book.policies || []) as Policy[];
+  return [
+    ...nextTerms(policy, policies).filter((p) => p.data.status !== "cancelled"),
+    ...policies.filter(
+      ({ archivedAt, data }) =>
+        !archivedAt &&
+        data.status === "draft" &&
+        data.previousPolicyId === policy.id,
+    ),
+  ];
+}
 /** Open renewals that rely on a portal conversation held by this account. */
 export function portalRenewals(book: Book, accountId: string): Renewal[] {
   return ((book.renewals || []) as Renewal[]).filter(

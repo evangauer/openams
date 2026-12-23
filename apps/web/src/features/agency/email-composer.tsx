@@ -413,6 +413,7 @@ export function EmailComposer({
       <DialogContent
         className="agency-dialog account-profile-dialog agency-email-filing email-composer"
         data-brand="openams"
+        guard={false}
       >
         <DialogHeader>
           <DialogTitle>

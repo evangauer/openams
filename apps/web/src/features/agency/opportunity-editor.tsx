@@ -220,6 +220,7 @@ export function OpportunityEditor(props: Props) {
       <DialogContent
         className="agency-dialog op-editor"
         showClose={!locked}
+        guard={false}
         onPointerDownOutside={(e) => e.preventDefault()}
       >
         <DialogHeader>

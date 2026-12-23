@@ -33,7 +33,7 @@ import {
 } from "@/components/ui/dialog";
 import type { AmsAudit, AmsPage } from "@openams/contracts";
 import type { EditIntent } from "./editor";
-import { actionLabels } from "./fields";
+import { eventLabel } from "./fields";
 import {
   accountAttention,
   accountBook,
@@ -1596,35 +1596,10 @@ function AccountActivity({
             session.readableKinds.includes(event.records[0].kind)
               ? event.records[0]
               : null;
-          const eventLabel =
-            (
-              {
-                create: "Record added",
-                update: "Record updated",
-                archive: "Record archived",
-                restore: "Record restored",
-                "policy.issue": "Policy issued",
-                "policy.issueMany": "Policy issued with other imported terms",
-                "policy.endorse": "Endorsement recorded",
-                "policy.correct": "Policy details corrected",
-                "policy.void": "Policy voided as entered in error",
-                "renewal.review": "Renewal review updated",
-                "task.complete": "Task completed",
-                "task.reopen": "Task reopened",
-                "task.followUp": "Follow-ups updated",
-                "reminder.deliver": "Reminder processed",
-                "reminder.snooze": "Reminder snoozed",
-                "reminder.dismiss": "Reminder dismissed",
-                "reminder.retry": "Reminder retried",
-                "correspondence.file": "Email filed",
-                "service.complete": "Service request completed",
-              } as Record<string, string>
-            )[event.action] ||
-            actionLabels[event.action] ||
-            human(event.action);
+          const label = eventLabel(event.action);
           const title = note
             ? note.data.body
-            : `${historical ? eventLabel.replace(/^Record/, human(singular[historical.kind])) : eventLabel}${primary ? ` · ${recordTitle(primary)}` : ""}`;
+            : `${historical ? label.replace(/^Record/, human(singular[historical.kind])) : label}${primary ? ` · ${recordTitle(primary)}` : ""}`;
           return (
             <li key={event.id}>
               <span className="account-timeline-icon">

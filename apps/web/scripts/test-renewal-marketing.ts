@@ -11,6 +11,7 @@ import {
 import { accountAttention } from "../src/features/agency/account-model";
 import type { Book } from "../src/features/agency/model";
 import {
+  followingTerms,
   lossRunRequest,
   marketingData,
   marketingPath,
@@ -299,6 +300,28 @@ assert.deepEqual(AmsRenewalMarketingSchema.parse(finish()), {
     },
   ],
 });
+// A policy leads to the term that follows it, so nobody creates a second one.
+const later = (id: string, data: Partial<Policy["data"]> = {}, archivedAt: string | null = null) =>
+  ({
+    id,
+    archivedAt,
+    data: {
+      ...policy.data,
+      effectiveDate: "2027-04-01",
+      expirationDate: "2028-04-01",
+      previousPolicyId: policy.id,
+      ...data,
+    },
+  }) as Policy;
+const following = (...policies: Policy[]) =>
+  followingTerms({ policies: [policy, other, ...policies] } as Book, policy).map((p) => p.id);
+assert.deepEqual(following(), []);
+assert.deepEqual(following(later("draft", { status: "draft" })), ["draft"]);
+assert.deepEqual(following(later("issued")), ["issued"]);
+assert.deepEqual(following(later("moved here", { previousPolicyId: null })), ["moved here"]);
+assert.deepEqual(following(later("void", { status: "draft" }, at)), []);
+assert.deepEqual(following(later("ended", { status: "cancelled", cancellationDate: "2027-09-01" })), []);
+assert.deepEqual(following(later("another", { status: "draft", previousPolicyId: other.id })), []);
 console.log(
   "Renewal marketing queue, account links, quote changes, review and partial retention passed.",
 );

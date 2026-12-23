@@ -13,7 +13,7 @@ import {
 } from "@openams/contracts";
 import { exportRows } from "./csv-export";
 import { canViewRenewalReport, termsWithoutCase } from "./renewal-report-model";
-import { marketingPath } from "./renewal-model";
+import { followingTerms, marketingPath } from "./renewal-model";
 import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
 import { MyBindingReviews, Opportunities } from "./opportunities";
@@ -137,7 +137,7 @@ import {
 } from "./themes/portal-parts";
 import { appIcon } from "./app-icon";
 import { BrandNav, BrandSchemePicker, BrandSidebarSettings, type NavItem } from "./themes/brand-parts";
-import { actionLabel, actionLabels } from "./fields";
+import { actionLabel, eventLabel } from "./fields";
 import type { PaymentStart } from "./payment-dialog";
 import { FinancialTabs } from "./financial-tabs";
 import {
@@ -1375,6 +1375,17 @@ export function AgencyWorkspace({
               </section>
             ) : !portalView && !bookReady ? (
               loading && <p role="status">Opening agency records…</p>
+            ) : (view === "financials" || isFinancial(activeKind)) &&
+              !session.readableKinds.includes("invoices") ? (
+              <section>
+                <p role="alert">
+                  Your role doesn’t include financials. An administrator, a
+                  manager or an accountant can open this page.
+                </p>
+                <button className="agency-button" onClick={() => navigate("home")}>
+                  Back to My day
+                </button>
+              </section>
             ) : view === "home" ? (
               <HomeView
                 book={book}
@@ -2663,8 +2674,12 @@ function recordActions(
   record: AmsRecord,
   session: AgencySession,
 ): AmsCommand["action"][] {
-  // A policy is only ever archived by voiding it. It is added again, not restored.
-  if (record.archivedAt) return record.kind === "policies" ? [] : ["restore"];
+  // These are only ever archived by voiding or correcting what they belong to. They
+  // are added again, not restored.
+  if (record.archivedAt)
+    return ["policies", "invoices", "commissions"].includes(record.kind)
+      ? []
+      : ["restore"];
   const status = statusOf(record, session?.timeZone);
   switch (record.kind) {
     case "policies": {
@@ -2707,7 +2722,7 @@ function recordActions(
           : ["certificate.issue"];
     case "invoices":
       return status === "draft"
-        ? ["invoice.post"]
+        ? ["invoice.post", "invoice.void"]
         : status === "posted"
           ? ["payment.record", "invoice.allocate", "invoice.void"]
           : [];
@@ -2851,10 +2866,15 @@ function RecordDetail({
   const writable =
     session.writableKinds.includes(record.kind) && !archivedAccount && !tracked && !reviewTask;
   const d = dataOf(record);
+  const following =
+    record.kind === "policies" && !record.archivedAt
+      ? followingTerms(book, record as AmsRecord<"policies">)
+      : [];
   const actions = writable
     ? recordActions(record, session).filter(
         (action) =>
           (action !== "policy.issue" || !issueHeld) &&
+          (action !== "policy.renew" || !following.length) &&
           (action !== "restore" ||
             ["admin", "manager"].includes(session.actor.role)) &&
           (action !== "journal.reverseCommission" ||
@@ -3086,6 +3106,21 @@ function RecordDetail({
             navigate={navigate}
           />
         )}
+        {following.map((next) => (
+          <p className="agency-form-note" key={next.id}>
+            {next.data.status === "draft"
+              ? "The next term is a draft"
+              : "The next term is on file"}
+            , starting {dateLabel(next.data.effectiveDate)}.{" "}
+            <button
+              type="button"
+              className="account-text-button"
+              onClick={() => open(next)}
+            >
+              Open next term
+            </button>
+          </p>
+        ))}
         {record.kind === "policies" && (
           <PolicyHistory policy={record as AmsRecord<"policies">} />
         )}
@@ -3416,7 +3451,7 @@ function AuditView({ book }: { book: Book }) {
             </span>
             <div>
               <strong>
-                {actionLabels[event.action] || human(event.action)}{" "}
+                {eventLabel(event.action)}{" "}
                 <span>by {event.actorName}</span>
               </strong>
               <p>

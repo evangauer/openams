@@ -3,6 +3,7 @@
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import { useTyped } from "./typed";
 
 const cx = (...names: Array<string | false | null | undefined>) =>
   names.filter(Boolean).join(" ");
@@ -15,20 +16,29 @@ export function DialogContent({
   className,
   children,
   showClose = true,
+  guard = true,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
   showClose?: boolean;
+  /** Off for a dialog that asks in its own words, or whose text is only a search. */
+  guard?: boolean;
 }) {
+  const typed = useTyped(guard);
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="ui-dialog-overlay" />
       <DialogPrimitive.Content
         className={cx("ui-dialog-content", className)}
+        {...typed.content}
         {...props}
       >
         {children}
         {showClose && (
-          <DialogPrimitive.Close className="ui-dialog-close" aria-label="Close">
+          <DialogPrimitive.Close
+            className="ui-dialog-close"
+            aria-label="Close"
+            onClick={typed.ask}
+          >
             <X size={16} />
           </DialogPrimitive.Close>
         )}

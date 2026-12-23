@@ -259,7 +259,7 @@ export function CarrierFiles({
           {label}
         </button>
       </DialogTrigger>
-      <DialogContent className="agency-dialog">
+      <DialogContent className="agency-dialog" guard={false}>
         <DialogHeader>
           <DialogTitle>
             {direct

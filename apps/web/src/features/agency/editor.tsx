@@ -18,6 +18,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import {
+  amsCanWrite,
   amsPolicyStatusAt,
   AMS_DATA_SCHEMAS,
   AmsId,
@@ -284,6 +285,10 @@ export function AgencyEditor({
   );
   const upload = intent.kind === "documents";
   const adding = intent.kind === "policies" && action === "create";
+  // A draft invoice never reached the books, so voiding it needs no date.
+  const unposted =
+    action === "invoice.void" &&
+    (intent.record as AmsRecord<"invoices">).data.status === "draft";
   // Most policies are added once the carrier has issued them.
   const [issued, setIssued] = useState(adding);
   const specs = upload
@@ -321,7 +326,9 @@ export function AgencyEditor({
         )
       : action === "policy.correct"
         ? correctable(session.actor.role)
-        : actionFields[action] || [];
+        : unposted
+          ? []
+          : actionFields[action] || [];
   if (adding && issued) specs.push(...issuedEvidence);
   const has = (key: string) => specs.some((spec) => spec.key === key);
   const [values, setValues] = useState(() => {
@@ -727,6 +734,7 @@ export function AgencyEditor({
     return (
       <Field
         key={spec.key}
+        kind={intent.kind}
         spec={
           intent.kind === "accounts" &&
           spec.key === "name" &&
@@ -1105,7 +1113,9 @@ export function AgencyEditor({
             </fieldset>
             {lifecycle && (
               <p className="agency-form-note">
-                {actionNotes[action] ??
+                {(unposted
+                  ? "Takes this draft out of use and gives its number back. It was never posted, so your books don’t change."
+                  : actionNotes[action]) ??
                   (action.startsWith("policy.")
                     ? "Records carrier-confirmed activity. This action does not bind coverage or instruct a carrier."
                     : action.startsWith("payment.") ||
@@ -1359,6 +1369,7 @@ function AccountLookup({
 }
 
 function Field({
+  kind,
   spec,
   value,
   set,
@@ -1368,6 +1379,7 @@ function Field({
   quickDates,
   term,
 }: {
+  kind: AmsKind;
   spec: FieldSpec;
   value: unknown;
   set: (value: unknown) => void;
@@ -1406,7 +1418,14 @@ function Field({
   const options: PickerOption[] =
     type === "member"
       ? session.members
-          .filter((member) => member.active)
+          .filter(
+            (member) =>
+              member.active &&
+              // Work goes to someone who can do it.
+              (spec.key !== "ownerId" ||
+                member.id === value ||
+                amsCanWrite(member.role, kind)),
+          )
           .map((member) => ({
             id: member.id,
             label: member.name,
@@ -1729,11 +1748,12 @@ function Rows({
                 />
               </div>
             );
+            const name = human(key === "amountCents" ? "amount" : key);
             return (
               <input
                 key={key}
-                aria-label={`${human(key)} ${index + 1}`}
-                placeholder={human(key === "amountCents" ? "amount" : key)}
+                aria-label={`${name} ${index + 1}`}
+                placeholder={name}
                 required={key === "name" || key === "description"}
                 type={key === "amountCents" ? "number" : "text"}
                 min={key === "amountCents" ? 0 : undefined}

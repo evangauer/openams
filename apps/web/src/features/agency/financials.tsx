@@ -4,6 +4,7 @@ import { commissionRemaining } from "@openams/contracts";
 import { ArrowRight, Landmark, Plus } from "lucide-react";
 import {
   draftFor,
+  invoicesOf,
   toBill,
   trustSummary,
   type ToBill,
@@ -86,6 +87,9 @@ export function Financials({
   const expected = commissions.filter((record) =>
     commissionRemaining(record.data),
   );
+  const drafts = invoicesOf(book).filter(
+    (record) => record.data.status === "draft",
+  ).length;
   const waiting = ((book.statements || []) as AmsRecord<"statements">[])
     .flatMap((record) => record.data.rows)
     .filter((row) => row.status !== "posted");
@@ -206,6 +210,12 @@ export function Financials({
               before.
             </p>
           </div>
+          {!!drafts && (
+            <button onClick={() => navigate("invoices")}>
+              {drafts} {drafts === 1 ? "draft" : "drafts"} not posted{" "}
+              <ArrowRight size={14} />
+            </button>
+          )}
         </div>
         {bills.length ? (
           <div className="agency-table-scroll">
@@ -278,7 +288,9 @@ export function Financials({
           </div>
         ) : (
           <p className="agency-form-note fin-empty">
-            Every agency-billed term is invoiced.
+            {drafts
+              ? "Every agency-billed term has an invoice. A draft counts once it is posted."
+              : "Every agency-billed term is invoiced."}
           </p>
         )}
       </section>

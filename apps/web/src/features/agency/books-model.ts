@@ -24,7 +24,7 @@ export const PAYMENT_PARTS = 50;
 /** A term entered longer after it began was probably billed before it came here. */
 const BILLED_ELSEWHERE_DAYS = 45;
 
-const invoicesOf = (book: Book) =>
+export const invoicesOf = (book: Book) =>
   ((book.invoices || []) as Invoice[]).filter((invoice) => !invoice.archivedAt);
 const policyMap = (book: Book) =>
   new Map(((book.policies || []) as Policy[]).map((p) => [p.id, p]));
