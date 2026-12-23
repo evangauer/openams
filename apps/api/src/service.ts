@@ -135,6 +135,7 @@ import {
   correctPolicy,
   policyDependents,
   voidPolicy,
+  type PolicyDependents,
 } from "./policy-correction.js";
 import {
   currentContents,
@@ -791,15 +792,20 @@ export class AmsService {
         if (!page.nextCursor) break;
         cursor = page.nextCursor;
       }
-    const dependents =
-      (command.action === "policy.correct" || command.action === "policy.void") &&
-      command.recordId
-        ? await policyDependents(
-            this.deps.repository,
-            actor.tenantId,
-            command.recordId,
-          )
-        : undefined;
+    let dependents: PolicyDependents | undefined;
+    const readDependents = async () => {
+      if (
+        (command.action === "policy.correct" ||
+          command.action === "policy.void") &&
+        command.recordId
+      )
+        dependents = await policyDependents(
+          this.deps.repository,
+          actor.tenantId,
+          command.recordId,
+        );
+    };
+    await readDependents();
     const around =
       verified.around ??
       new AccountRenewals(this.deps.repository, actor.tenantId);
@@ -4619,8 +4625,9 @@ export class AmsService {
     };
     return together
       ? change(together.tx)
-      : around.settle(() =>
-          this.deps.repository.transact(actor.tenantId, change),
+      : around.settle(
+          () => this.deps.repository.transact(actor.tenantId, change),
+          readDependents,
         );
   }
   private requireInitialState(kind: AmsKind, data: Record<string, unknown>) {

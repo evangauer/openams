@@ -10,6 +10,7 @@ import {
   type AmsKind,
   type AmsRecord,
 } from "@openams/contracts";
+import { ReadFirst } from "./account-renewals.js";
 import {
   isAutomaticRenewal,
   withdrawPolicies,
@@ -177,17 +178,12 @@ interface Context {
 const manager = (actor: AmsActor) =>
   actor.role === "admin" || actor.role === "manager";
 
-/** Refuses when the account changed after its records were read for this change. */
+/** Starts over when the account was saved after its records were read for this change. */
 async function current({ tx, dependents }: Context) {
-  if (
-    !dependents ||
-    (await tx.accountEpoch(dependents.rootId)) !== dependents.epoch
-  )
-    throw new AmsError(
-      409,
-      "account_changed",
-      "Something else on this account was saved at the same moment. Try again.",
-    );
+  if (!dependents) throw new ReadFirst([]);
+  const { rootId, epoch } = dependents;
+  if ((await tx.accountEpoch(rootId)) !== epoch)
+    throw new ReadFirst([{ accountId: rootId }]);
   return dependents;
 }
 function free(dependents: PolicyDependents, what: string) {
