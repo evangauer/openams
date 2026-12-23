@@ -240,6 +240,13 @@ const termKey = (policy: AmsData<"policies">) =>
 const attributed: AmsKind[] = ["contacts", "exposures", "notes", "tasks"];
 const invoiceKey = (invoice: AmsData<"invoices">) =>
   `invoice:${invoice.number.toLowerCase()}`;
+/** What only one policy or invoice can have, until that one is corrected or put away. */
+const numberKey = (kind: AmsKind, data: unknown) =>
+  kind === "policies"
+    ? termKey(data as AmsData<"policies">)
+    : kind === "invoices"
+      ? invoiceKey(data as AmsData<"invoices">)
+      : null;
 /** The unique key an imported row claims when it is saved. */
 function importedKey({ kind, data }: AmsCommand) {
   if (kind === "accounts") return accountKey(data as AmsData<"accounts">);
@@ -1153,8 +1160,18 @@ export class AmsService {
               "Mark an insured entity inactive instead of deleting its identity.",
             );
         }
-        if (kind === "policies")
-          await tx.unique(termKey(data as AmsData<"policies">), id);
+        const number = numberKey(kind, data);
+        if (number) {
+          const owner = await tx.keyOwner(number);
+          const holder = owner && owner !== id ? await tx.get(kind, owner) : null;
+          // An earlier version left a draft every number it ever had.
+          if (
+            holder &&
+            (holder.archivedAt || numberKey(kind, holder.data) !== number)
+          )
+            await tx.release(number, holder.id);
+          await tx.unique(number, id);
+        }
         if (kind === "statements") {
           const statement = data as AmsData<"statements">;
           await tx.unique(
@@ -1162,8 +1179,6 @@ export class AmsService {
             id,
           );
         }
-        if (kind === "invoices")
-          await tx.unique(invoiceKey(data as AmsData<"invoices">), id);
         if (kind === "accounts" && values.externalId)
           await tx.unique(accountKey(data as AmsData<"accounts">), id);
         if (values.importOrigin) {
@@ -1364,15 +1379,9 @@ export class AmsService {
         await validate(kind, data, id, previous);
         // A corrected or voided term gives back what it was first entered as, and
         // a draft invoice its number.
-        if (previous && (kind === "policies" || kind === "invoices")) {
-          const keyOf = (value: unknown) =>
-            kind === "policies"
-              ? termKey(value as AmsData<"policies">)
-              : invoiceKey(value as AmsData<"invoices">);
-          const held = keyOf(previous.data);
-          if (options.archivedAt || held !== keyOf(data))
-            await tx.release(held, id);
-        }
+        const held = previous && numberKey(kind, previous.data);
+        if (held && (options.archivedAt || held !== numberKey(kind, data)))
+          await tx.release(held, id);
         const record = versioned({
           id,
           kind,

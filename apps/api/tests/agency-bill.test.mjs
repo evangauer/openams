@@ -331,6 +331,19 @@ test(`${backend}: a draft invoice is put away without touching the books, and it
   await b.run("accountant", "invoices", "invoice.void", {}, posted.records.find((r) => r.kind === "invoices"));
   assert.equal((await b.list("journals")).length, 2);
   await assert.rejects(draft(policy, "DR-INV-2"), code("duplicate_record"));
+  // An earlier version left a draft every number it ever had. Those are free as well.
+  const [away, renamed] = [await draft(policy, "DR-INV-6"), (await b.list("invoices")).find((r) => r.data.number === "DR-INV-1")];
+  await b.run("accountant", "invoices", "invoice.void", {}, away);
+  await b.repository.transact(b.tenantId, async (tx) => {
+    await tx.unique("invoice:dr-inv-6", away.id);
+    await tx.unique("invoice:dr-inv-7", renamed.id);
+  });
+  for (const number of ["DR-INV-6", "DR-INV-7"]) {
+    const free = await draft(policy, number);
+    await assert.rejects(draft(policy, number), code("duplicate_record"));
+    await b.run("accountant", "invoices", "invoice.void", {}, free);
+  }
+  await assert.rejects(draft(policy, "DR-INV-1"), code("duplicate_record"));
   // Without invoices the policy can be direct bill.
   await b.run("accountant", "invoices", "invoice.void", {}, (await b.list("invoices")).find((r) => r.data.number === "DR-INV-1"));
   const direct = await b.run("manager", "policies", "policy.correct", { billing: "direct" }, policy);
