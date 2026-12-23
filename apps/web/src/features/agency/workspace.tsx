@@ -12,7 +12,7 @@ import {
   paymentTrust,
 } from "@openams/contracts";
 import { exportRows } from "./csv-export";
-import { canViewRenewalReport } from "./renewal-report-model";
+import { canViewRenewalReport, termsWithoutCase } from "./renewal-report-model";
 import { marketingPath } from "./renewal-model";
 import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
@@ -1366,6 +1366,13 @@ export function AgencyWorkspace({
                 }}
                 onToast={setMessage}
               />
+            ) : portalView && !session.portalEnabled ? (
+              <section>
+                <p role="alert">The client portal is off for this agency, or your role does not include it.</p>
+                <button className="agency-button" onClick={() => navigate("home")}>
+                  Back to My day
+                </button>
+              </section>
             ) : !portalView && !bookReady ? (
               loading && <p role="status">Opening agency records…</p>
             ) : view === "home" ? (
@@ -1556,7 +1563,7 @@ export function AgencyWorkspace({
                 }
                 navigate={navigate}
               />
-            ) : view === "portal" && session.portalEnabled ? (
+            ) : view === "portal" ? (
               <PortalTeam
                 key={[session.actor.tenantId, session.actor.userId, routePath].join("/")}
                 requestId={accountId === "inbox" ? accountTab : undefined}
@@ -3642,16 +3649,15 @@ function Reports({
           }{" "}
           open renewals without a next action
         </p>
-        <p>
-          {
-            (book.policies || []).filter(
-              (r) =>
-                statusOf(r, session?.timeZone) === "active" &&
-                String(dataOf(r).expirationDate) < today(session.timeZone),
-            ).length
-          }{" "}
-          recorded active policies past their expiration date
-        </p>
+        {canViewRenewalReport(session) && (
+          <p>
+            {
+              termsWithoutCase(book, session, today(session.timeZone)).ended
+                .length
+            }{" "}
+            policies that ended in the last 90 days without a next term
+          </p>
+        )}
       </section>
     </>
   );

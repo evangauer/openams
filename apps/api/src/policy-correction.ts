@@ -310,18 +310,10 @@ export async function correctPolicy(
         "The policy has invoices. Void them before changing it to direct bill.",
       );
   }
-  // A renewal covers one account and expiration, so the policy looks for another one,
-  // unless a term linked to it renewed it.
+  // A renewal covers one account and expiration, so the policy looks for another one.
   if (changed.includes("accountId") || changed.includes("expirationDate"))
     for (const renewal of dependents.automaticRenewals)
-      if (
-        !renewal.data.findings?.some(
-          (f) =>
-            f.policyId === policy.id &&
-            dependents.successors.some((term) => term.id === f.nextPolicyId),
-        )
-      )
-        await withdrawPolicies(ctx.renewals, renewal, [policy.id]);
+      await withdrawPolicies(ctx.renewals, renewal, [policy.id]);
   const saved = await save("policies", next, policy);
   await correctCommission(ctx, dependents, before, saved);
   for (const invoice of dependents.draftInvoices) {

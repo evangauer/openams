@@ -1,84 +1,8 @@
 // One sale typed once: the issued policy, its commission, the client and its renewal.
 // Runs on both storage adapters.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { AmsService } from "../dist/service.js";
-import { openRepository } from "./support/backend.mjs";
-
-const tenant = "fictional-sales";
-const people = [
-  ["manager-1", "manager"], ["member-1", "member"], ["producer-1", "member"], ["books-1", "accountant"],
-].map(([id, role]) => ({ id, role, name: `Fictional ${id}`, email: `${id}@example.test`, active: true }));
-const as = (id) => ({ userId: id, tenantId: tenant, role: people.find((p) => p.id === id).role, name: `Fictional ${id}` });
-const issued = {
-  number: "HO-100", line: "Homeowners", carrier: "Evergreen Fixture", effectiveDate: "2026-07-01",
-  expirationDate: "2027-07-01", premiumCents: 180_000, commissionBps: 1500, sourceReference: "Declarations page",
-};
-
-async function office(t, day = "2026-06-15") {
-  const repository = openRepository(":memory:");
-  t.after(() => repository.close());
-  const clock = { day };
-  const open = () => new AmsService({
-    repository, members: async () => people, now: () => new Date(`${clock.day}T12:00:00Z`),
-  });
-  const service = open();
-  const run = async (kind, action, data = {}, previous, by = "member-1", reason = "Fictional reason") =>
-    (
-      await service.execute(as(by), {
-        id: randomUUID(), kind, action, data, reason,
-        ...(previous && { recordId: previous.id, expectedVersion: previous.version }),
-      })
-    ).records;
-  const pick = (records, kind) => records.find((r) => r.kind === kind);
-  const account = async (data = {}) => (await run("accounts", "create", { name: "Fictional Household", ...data }))[0];
-  const add = async (accountId, data = {}) => pick(await run("policies", "policy.add", { ...issued, accountId, ...data }), "policies");
-  const deal = async (accountId, data = {}) =>
-    (await run("opportunities", "create", {
-      accountId, title: "Home 2026", line: "Homeowners", targetYear: 2026, producerId: "producer-1", stage: "quoted",
-      markets: [{ id: "market-1", carrier: "Evergreen Fixture", status: "quoted", submittedOn: "2026-06-01", premiumCents: 180_000, reference: "Q-1", terms: "HO-3, $400,000 dwelling" }],
-      ...data,
-    }))[0];
-  const list = async (kind, includeArchived = "false") =>
-    (await repository.list(tenant, kind, { limit: 100, includeArchived })).items;
-  const get = (record) => repository.get(tenant, record.kind, record.id);
-  const lead = async (days) => {
-    const setup = await repository.get(tenant, "workspace", "agency");
-    return run("workspace", "workspace.configure", {
-      name: "Fictional Agency", timeZone: "UTC", renewalLeadDays: days, calendarAcknowledged: true,
-    }, setup ? { id: "agency", version: setup.version } : undefined, "manager-1");
-  };
-  return { repository, clock, open, service, run, pick, account, add, deal, list, get, lead };
-}
-const refused = (promise, code) => assert.rejects(promise, (error) => (assert.equal(error.code, code, error.message), true));
-/**
- * Runs `first`, and all of `second` just before its nth transaction, or after it when there
- * are fewer. Says whether there was an nth, so a test can go through all of them.
- */
-async function between(repository, n, first, second) {
-  const transact = repository.transact.bind(repository);
-  let at = 0;
-  let inside = false;
-  repository.transact = async (...args) => {
-    if (!inside && ++at === n) {
-      inside = true;
-      await second();
-      inside = false;
-    }
-    return transact(...args);
-  };
-  try {
-    await first();
-  } finally {
-    delete repository.transact;
-  }
-  if (at < n) await second();
-  return at >= n;
-}
-/** The day renewals of policies ending on this day of July 2027 open, 90 days before. */
-const opens = (day) => new Date(Date.UTC(2027, 6, day - 90)).toISOString().slice(0, 10);
-const july = (day) => `2027-07-${String(day).padStart(2, "0")}`;
+import { between, issued, july, office, opens, people, refused, tenant } from "./support/agency.mjs";
 
 test("a won quote becomes an issued policy, a client, expected commission and a renewal, in one save", async (t) => {
   const f = await office(t);

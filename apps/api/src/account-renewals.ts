@@ -42,7 +42,6 @@ class ReadFirst extends Error implements Wanted {
     super("Read this account's renewals before the change.");
   }
 }
-const ACCOUNTS_AT_ONCE = 30;
 /** Above the accounts one change can name. Past the first ones, someone else saved. */
 const MOST_TURNS = 60;
 
@@ -128,24 +127,13 @@ export class AccountRenewals {
     const all = [...asked.values()];
     const links = [...new Set(all.flatMap((one) => [...one.links]))];
     const accounts = all.flatMap(({ scope }) => scope);
-    const pages: Promise<Renewal[]>[] = [];
-    for (let at = 0; at < accounts.length; at += ACCOUNTS_AT_ONCE)
-      pages.push(
-        onAccounts(
-          repository,
-          tenant,
-          "renewals",
-          accounts.slice(at, at + ACCOUNTS_AT_ONCE),
-          "true",
-        ),
-      );
     const [terms, renewals] = await Promise.all([
       links.length ? repository.linked(tenant, "policies", links) : [],
-      Promise.all(pages),
+      onAccounts(repository, tenant, "renewals", accounts, "true"),
     ]);
     const found = byLink(terms);
     const listed = new Map<string, Renewal[]>();
-    for (const renewal of renewals.flat()) {
+    for (const renewal of renewals) {
       const same = listed.get(renewal.data.accountId);
       if (same) same.push(renewal);
       else listed.set(renewal.data.accountId, [renewal]);
@@ -237,10 +225,9 @@ export class AccountRenewals {
     if (!account) throw new ReadFirst(accountId);
     return account;
   }
-  /** The renewals of this primary account and of the others this change is about. */
+  /** The renewals of this primary account, archived ones included. */
   async renewals(tx: AmsTransaction, accountId: string) {
-    await this.current(tx, accountId);
-    return [...this.accounts.values()].flatMap(({ renewals }) => renewals);
+    return (await this.current(tx, accountId)).renewals;
   }
   /** Policies found by the links of one policy on this account, drafts included. */
   async terms(tx: AmsTransaction, accountId: string, links: RecordLink[]) {

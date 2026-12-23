@@ -357,24 +357,33 @@ get separate renewals.
   expiration (60 days for 90). One opened later than that is due a third of the way ahead,
   or today. If its owner has left the agency, the next change to its policies hands it on
   in the same order.
-- A policy that already has a renewal or a next term does not get another. Neither does
-  one whose renewal was archived. An issued policy is the next term when it was started
-  from the expiring one, or when it has the same client, carrier, line and number and
-  begins the day the other ends. A book moved here from another system often holds both
-  terms that way. A term that was voided, or cancelled from its first day, does not count.
+- A policy that already has a renewal does not get another, also when that renewal was
+  archived. Neither does one with a next term that is in force the day the policy ends.
+- An issued policy is the next term when it was started from the expiring one, or when it
+  has the same client, carrier, line and number and begins the day the other ends. A book
+  moved here from another system often holds both terms that way. If it could follow two
+  policies, for example because one was entered twice, it counts for neither until you
+  void or correct one of them. A term that was voided, or cancelled from its first day,
+  does not count.
 - Until someone works on it, it follows its policies. A policy added later joins it. A
   corrected date or account moves the policy to the renewal of that day and client. A
   cancelled or voided policy comes off, and a reinstatement puts it back. The last policy
   to come off archives the renewal. A nonrenewal notice changes its next step to finding a
   replacement, and names the policy.
+- OpenAMS looks once a day at every policy inside the window. An archived client gets no
+  renewals. Once the client is restored, theirs open by the next day.
 - When a next term is issued with the same carrier and line, on time, and below the
   agency's premium increase threshold, that policy is done. Once every policy on an
   untouched renewal is done, it is marked renewed. Its outcome lists each one and says
   that coverages were not compared. Any other change keeps it open, due today, with each
-  policy to review and the reason as its next action.
+  policy to review and the reason as its next action. So does a second next term for the
+  same policy.
 - A next term can fall away: it is voided, cancelled from its first day, or corrected so
-  that it no longer follows the policy. The renewal then says so and is due today. One that
-  OpenAMS had marked renewed opens again. One a person closed stays closed.
+  that it no longer follows the policy. It can also turn out not to have been in force the
+  day the policy ended. The renewal then says so and is due today. One that OpenAMS had
+  marked renewed opens again. One a person closed stays closed. A policy that has already
+  ended gets a renewal this way too, up to as many days after its end as renewals open
+  before it.
 - Once a person changes the next action, marketing, notes or stage, only people change it.
   A policy added after that gets another renewal, shared by any later ones.
 - To move a policy onto a renewal someone works on, edit that renewal and add it under

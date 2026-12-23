@@ -145,11 +145,10 @@ import {
 } from "./policy-items.js";
 import { AccountRenewals, wantedFor } from "./account-renewals.js";
 import {
-  finishWindow,
   followRenewals,
   openRenewal,
   policiesToRenew,
-  renewalWindow,
+  RENEWALS_CHECKED,
   takeOver,
 } from "./renewal-opening.js";
 import {
@@ -319,7 +318,7 @@ interface Verified {
 }
 export class AmsService {
   constructor(private deps: AmsServiceDependencies) {}
-  /** What each agency's renewals were last opened for, so a pass costs nothing twice a day. */
+  /** What each agency's renewals were last checked for, so another run that day costs nothing. */
   private renewalsOpened = new Map<string, string>();
   async execute(actor: AmsActor, input: unknown): Promise<AmsCommandResult> {
     return this.run(actor, input);
@@ -433,7 +432,7 @@ export class AmsService {
   }
   /**
    * Opens the renewals that have come close enough to their expiration, up to `limit`.
-   * Each day's expirations are looked at once: a policy recorded later opens its own.
+   * It looks once a day at everything that ends within the lead days.
    */
   private async openDueRenewals(
     tenantId: string,
@@ -443,57 +442,62 @@ export class AmsService {
     deadline: number,
   ) {
     const { repository } = this.deps;
-    const pass = `${today}/${lead}`;
-    if (this.renewalsOpened.get(tenantId) === pass)
+    const pass = `${today}_${lead}`;
+    if (!lead || this.renewalsOpened.get(tenantId) === pass)
       return { opened: [], more: false };
     if (Date.now() > deadline) return { opened: [], more: true };
+    const checked = await repository.transact(tenantId, (tx) =>
+      tx.keyOwner(RENEWALS_CHECKED),
+    );
     const opened: AmsRecord[] = [];
-    const window = await renewalWindow(repository, tenantId, today, lead);
-    if (window) {
-      const due = await policiesToRenew(
-        repository,
-        tenantId,
-        window.from,
-        window.through,
-      );
-      const batch = due.slice(0, limit);
-      const around = new AccountRenewals(repository, tenantId);
-      await around.read(batch.flat().map(wantedFor));
+    if (checked !== pass) {
+      const due = await policiesToRenew(repository, tenantId, today, lead);
       let changed = false;
-      for (const together of batch) {
-        if (Date.now() > deadline) return { opened, more: true };
-        try {
-          const [policy] = together;
-          const { records } = await this.run(
-            {
-              tenantId,
-              userId: "ams_scheduler",
-              name: "Automatic renewals",
-              role: "admin",
-            },
-            {
-              id: randomUUID(),
-              action: "renewal.open",
-              kind: "policies",
-              recordId: policy.id,
-              expectedVersion: policy.version,
-              data: { policyIds: together.map(({ id }) => id) },
-              reason: "",
-            },
-            { worker: true, around: around.only(policy.data.accountId) },
-          );
-          opened.push(...records);
-        } catch (error) {
-          if (!(error instanceof AmsError) || error.status >= 500) throw error;
-          // Someone saved the policy or its account meanwhile. The next pass looks again.
-          changed =
-            ["stale_record", "account_changed", "write_conflict"].includes(
-              error.code,
-            ) || changed;
+      for (let at = 0; at < due.length; at += limit) {
+        const batch = due.slice(at, at + limit);
+        const around = new AccountRenewals(repository, tenantId);
+        await around.read(batch.flat().map(wantedFor));
+        for (const together of batch) {
+          if (opened.length >= limit || Date.now() > deadline)
+            return { opened, more: true };
+          try {
+            const [policy] = together;
+            const { records } = await this.run(
+              {
+                tenantId,
+                userId: "ams_scheduler",
+                name: "Automatic renewals",
+                role: "admin",
+              },
+              {
+                id: randomUUID(),
+                action: "renewal.open",
+                kind: "policies",
+                recordId: policy.id,
+                expectedVersion: policy.version,
+                data: { policyIds: together.map(({ id }) => id) },
+                reason: "",
+              },
+              { worker: true, around: around.only(policy.data.accountId) },
+            );
+            opened.push(...records);
+          } catch (error) {
+            // One that can't be opened never holds up the others.
+            if (!(error instanceof AmsError) || error.status >= 500) throw error;
+            // Someone saved the policy or its account meanwhile. The next run looks again.
+            changed =
+              ["stale_record", "account_changed", "write_conflict"].includes(
+                error.code,
+              ) || changed;
+          }
         }
       }
-      if (due.length > limit || changed) return { opened, more: true };
-      await finishWindow(repository, tenantId, window);
+      if (changed) return { opened, more: true };
+      await repository.transact(tenantId, async (tx) => {
+        const earlier = await tx.keyOwner(RENEWALS_CHECKED);
+        if (earlier) await tx.release(RENEWALS_CHECKED, earlier);
+        await tx.unique(RENEWALS_CHECKED, pass);
+      });
     }
     this.renewalsOpened.set(tenantId, pass);
     return { opened, more: false };
@@ -2385,6 +2389,7 @@ export class AmsService {
               renewals,
               await correctPolicy(correction, policy, command.data),
               policy,
+              dependents?.automaticRenewals[0],
             );
         } else if (command.action === "policy.void") {
           parseAms(z.object({}).strict(), command.data);

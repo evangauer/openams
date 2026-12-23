@@ -1,5 +1,5 @@
 import { carrierKey } from "./carriers.js";
-import type { AmsData, AmsRecord } from "./index.js";
+import { amsPolicyStatusAt, type AmsData, type AmsRecord } from "./index.js";
 
 /*
  * How a policy number and a line of business are compared. Carriers, exports and
@@ -125,8 +125,8 @@ export function sharedNumber(
 
 type Term = Pick<AmsRecord<"policies">, "id" | "archivedAt" | "data">;
 /**
- * True when an issued term is the next one of another. It is linked to it or, without any
- * link, has the same account, carrier, line and number and begins the day the other ends:
+ * True when an issued term could be the next one of another. It is linked to it or, without
+ * any link, has the same account, carrier, line and number and begins the day the other ends:
  * a book moved here from another system holds both terms that way. A term cancelled from
  * its first day covered nothing, so it follows nothing.
  */
@@ -147,6 +147,36 @@ export function isNextTerm(next: Term, term: Term) {
     lineKey(data.line) === lineKey(term.data.line) &&
     !sharedNumber([term, next])
   );
+}
+/**
+ * The next terms of a policy: those linked to it or, without any, the one that can't be the
+ * next term of another policy instead. More than one needs a person. `onFile` holds at least
+ * the policies with its number and those linked to it. `known` is the next term it already
+ * had, which stays while it fits.
+ */
+export function nextTerms<T extends Term>(
+  term: Term,
+  onFile: readonly T[],
+  known?: string | null,
+): T[] {
+  const next = onFile.filter((one) => isNextTerm(one, term));
+  const linked = next.filter((one) => one.data.previousPolicyId);
+  if (linked.length || !next.length) return linked;
+  const kept = next.filter((one) => one.id === known);
+  if (kept.length) return kept;
+  const others = onFile.filter(
+    ({ id, archivedAt, data }) =>
+      id !== term.id && !archivedAt && ["active", "expired", "nonrenewed"].includes(data.status),
+  );
+  return next.filter((one) => !others.some((other) => isNextTerm(one, other)));
+}
+/** True when a next term is in force the day a policy ends. One can start late, or lapse then. */
+export const takesOver = (next: Term, term: Term) =>
+  amsPolicyStatusAt(next.data, term.data.expirationDate) === "active";
+/** True when a policy has one next term, and that takes over. Any other one needs a renewal. */
+export function isRenewed(term: Term, onFile: readonly Term[], known?: string | null) {
+  const [next, ...more] = nextTerms(term, onFile, known);
+  return !!next && !more.length && takesOver(next, term);
 }
 
 /** Details of an issued policy that anyone who works on policies can complete or correct. */
