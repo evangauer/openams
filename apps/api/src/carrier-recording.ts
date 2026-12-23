@@ -20,6 +20,14 @@ const isRecorded = (row: ChangeResult) =>
   row.status === "matched" || (!!row.recording && row.status === "scheduled");
 /** Rounds over one file. A row can wait for another of the same policy to be recorded. */
 const ROUNDS = 6;
+/**
+ * In the order they take effect, however the file lists them: an endorsement counts in the
+ * premium a renewal is compared with, and can't be added once a later cancellation is on.
+ */
+const inOrder = (rows: ChangeResult[]) =>
+  [...rows.entries()].sort(([, a], [, b]) =>
+    a.fact.effectiveDate.localeCompare(b.fact.effectiveDate),
+  );
 
 export interface Recorded {
   batch: Batch;
@@ -117,7 +125,7 @@ export async function recordChanges({
       // A policy changes once per round. The next check looks at what it says now.
       const changed = new Set<string>();
       let waiting = false;
-      for (const [index, row] of batch.data.rows.entries()) {
+      for (const [index, row] of inOrder(batch.data.rows)) {
         if ([recorded, settled, failed].some((done) => done.has(index))) continue;
         const reason = choose(row, index, batch.data.name);
         if (!reason) continue;
@@ -194,7 +202,9 @@ export async function recordChanges({
     batch,
     records: [...records.values()],
     recorded: [...recorded, ...settled].sort((a, b) => a - b),
-    failed: [...failed].map(([index, message]) => ({ index, message })),
+    failed: [...failed]
+      .sort(([a], [b]) => a - b)
+      .map(([index, message]) => ({ index, message })),
     more,
   };
 }

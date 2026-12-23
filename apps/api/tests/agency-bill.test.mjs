@@ -275,6 +275,68 @@ test(`${backend}: overpaid, repeated, refunded and wrongly placed payments are c
   assert.equal((await b.ledger()).carrier_payable, -1_700_00);
 });
 
+test(`${backend}: a draft invoice is put away without touching the books, and its number is free again`, async (t) => {
+  const b = await agencyBooks(t, "agency-bill-drafts");
+  const client = await b.account("Fictional Draft Works");
+  const { policy } = await b.policy(client, "DR-1", "agency", 100, 10);
+  const other = (await b.policy(client, "DR-2", "agency", 100, 10)).policy;
+  const draft = async (term, number) =>
+    (
+      await b.run("accountant", "invoices", "create", {
+        accountId: client.id,
+        policyId: term.id,
+        number,
+        issueDate: b.today,
+        dueDate: b.today,
+        commissionCents: 10_00,
+        lines: [{ type: "premium", description: "Premium", amountCents: 100_00 }],
+      })
+    ).records[0];
+  const mistake = await draft(policy, "DR-INV-1");
+  // A policy with invoices stays agency-billed. The message says to void them.
+  await assert.rejects(
+    b.run("manager", "policies", "policy.correct", { billing: "direct" }, policy),
+    code("policy_in_use"),
+  );
+  await assert.rejects(
+    b.run("accountant", "invoices", "invoice.void", {}, mistake, { reason: "" }),
+    code("reason_required"),
+  );
+  await assert.rejects(
+    b.run("pat", "invoices", "invoice.void", {}, mistake),
+    code("permission_denied"),
+  );
+  // Closed books don't matter: nothing is posted.
+  await b.run("accountant", "accounting", "accounting.close", { through: "2026-11-01" });
+  const { records } = await b.run("accountant", "invoices", "invoice.void", {}, mistake);
+  assert.deepEqual(records.map((r) => [r.kind, r.data.status, !!r.archivedAt]), [["invoices", "draft", true]]);
+  assert.deepEqual(await b.list("journals"), []);
+  assert.deepEqual(await b.list("invoices"), []);
+  await assert.rejects(
+    b.run("accountant", "invoices", "invoice.post", {}, records[0]),
+    code("not_found"),
+  );
+  // The number is free, whether the draft was voided, renumbered or went with its policy.
+  const again = await draft(other, "DR-INV-1");
+  await assert.rejects(draft(other, "dr-inv-1"), code("duplicate_record"));
+  const renumbered = (
+    await b.run("accountant", "invoices", "update", { number: "DR-INV-2" }, again)
+  ).records[0];
+  await b.run("manager", "policies", "policy.void", {}, other);
+  assert.ok((await b.get(renumbered)).archivedAt);
+  await draft(policy, "DR-INV-1");
+  const last = await draft(policy, "DR-INV-2");
+  // A posted invoice keeps its number, and voiding it is still a posting of its own.
+  const posted = await b.run("accountant", "invoices", "invoice.post", {}, last);
+  await b.run("accountant", "invoices", "invoice.void", {}, posted.records.find((r) => r.kind === "invoices"));
+  assert.equal((await b.list("journals")).length, 2);
+  await assert.rejects(draft(policy, "DR-INV-2"), code("duplicate_record"));
+  // Without invoices the policy can be direct bill.
+  await b.run("accountant", "invoices", "invoice.void", {}, (await b.list("invoices")).find((r) => r.data.number === "DR-INV-1"));
+  const direct = await b.run("manager", "policies", "policy.correct", { billing: "direct" }, policy);
+  assert.equal(direct.records.find((r) => r.kind === "policies").data.billing, "direct");
+});
+
 test(`${backend}: one client's money never settles another client's invoice`, async (t) => {
   const b = await agencyBooks(t, "agency-bill-clients");
   const billed = async (name, number) => {

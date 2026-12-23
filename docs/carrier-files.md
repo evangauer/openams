@@ -572,7 +572,8 @@ grouped by type.
 
 Tick the confirmation and choose **Record**. Every change is saved on its own policy, under
 your name, with a note that says which file and row it came from. A cancellation's note adds
-that the file gives no reason. The file is checked again in the same step, and what was
+that the file gives no reason. Changes in one file are saved in the order they take effect,
+however the file lists them. The file is checked again in the same step, and what was
 recorded turns **Matched**. A change that can't be saved is listed with the reason, and the
 others are saved.
 

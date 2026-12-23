@@ -107,6 +107,12 @@ export async function voidInvoice(
   input: unknown,
 ) {
   const { date = ctx.today } = parseAms(whichDate, input);
+  // A draft never reached the books. It is put away, and nothing is posted.
+  if (invoice.data.status === "draft") {
+    ctx.reason();
+    await ctx.save("invoices", invoice.data, invoice, { archivedAt: ctx.now });
+    return;
+  }
   if (invoice.data.status !== "posted" || !untouched(invoice))
     throw new AmsError(
       409,

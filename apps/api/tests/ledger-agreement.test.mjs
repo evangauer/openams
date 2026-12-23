@@ -111,7 +111,7 @@ function events(b, { chance, between, pick }, accounts) {
     },
     reversePayment: () =>
       on("payments", "payment.reverse", (p) => p.status === "posted" && !p.reversedPaymentId, () => ({ date: b.today })),
-    voidInvoice: () => on("invoices", "invoice.void", (i) => i.status === "posted"),
+    voidInvoice: () => on("invoices", "invoice.void", (i) => i.status !== "void"),
     receive: () =>
       on("commissions", "commission.receive", (c) => commissionRemaining(c), ({ data }) => ({
         amountCents: part(commissionRemaining(data)),

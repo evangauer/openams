@@ -203,12 +203,15 @@ test("rules record only the types a manager chose, only where nothing is in doub
     await f.add("AUTO-1"), await f.add("AUTO-2"), await f.add("AUTO-3"), await f.add("AUTO-4", { line: "General liability" }), await f.add("AUTO-5"),
   ];
   const excessive = await f.add("AUTO-7");
+  // It waits for the day it takes effect.
+  const starts = "2027-03-01";
+  const waits = new Date().toISOString().slice(0, 10) < starts;
   const ended = (await f.save("policies", "policy.cancel", { effectiveDate: "2026-05-01", sourceReference: "C" }, await f.add("AUTO-6")))[0];
   await f.upload(download([
     { type: "END", number: "AUTO-1", date: "2026-06-01", delta: 5_000, reference: "E-1" },
     { type: "REN", number: "AUTO-2", date: end, end: after, premium: 130_000, reference: "R-2" },
     // Dated in the next term, which exists only once the renewal above is recorded.
-    { type: "END", number: "AUTO-2", date: "2027-03-01", delta: 1_000, reference: "E-2" },
+    { type: "END", number: "AUTO-2", date: starts, delta: 1_000, reference: "E-2" },
     { type: "CAN", number: "AUTO-3", date: "2026-06-15", delta: -20_000, reference: "C-3" },
     { type: "END", number: "AUTO-4", date: "2026-06-01", delta: 5_000, reference: "E-4" },
     // Two changes of one policy in one night.
@@ -218,7 +221,7 @@ test("rules record only the types a manager chose, only where nothing is in doub
   ]), "Night-2.al3");
   const [batch] = await f.batches();
   assert.deepEqual(batch.data.rows.map(({ fact, status, recording }) => [fact.reference, status, recording?.rule ?? false]), [
-    ["E-1", "matched", true], ["R-2", "matched", true], ["E-2", "scheduled", true],
+    ["E-1", "matched", true], ["R-2", "matched", true], ["E-2", waits ? "scheduled" : "matched", true],
     ["C-3", "matched", true], ["E-4", "exception", false],
     ["E-5", "matched", true], ["C-5", "matched", true],
     // More than the term premium can't come back, so a person looks at it.
@@ -234,7 +237,7 @@ test("rules record only the types a manager chose, only where nothing is in doub
   assert.deepEqual([entry.actorId, entry.actorName], ["ams_downloads", "Download rules"]);
   // A steep renewal is recorded and still waits for a conversation with the client.
   const [next] = (await f.list("policies")).filter((p) => p.data.previousPolicyId === renewing.id);
-  assert.deepEqual([next.data.status, next.data.premiumCents], ["active", 130_000]);
+  assert.deepEqual([next.data.status, next.data.premiumCents], ["active", waits ? 130_000 : 131_000]);
 
   // With the rules off again, the next night only waits.
   await f.rules({});
@@ -294,6 +297,31 @@ test("one change that can't be recorded never holds up the others, and a repeate
   await f.call(path, { ...request, rows: [request.rows[0], request.rows[0]] }, { status: 400 });
   assert.equal((await fetch(f.url + path, { method: "POST", headers: { role: "member", "content-type": "application/json" }, body: JSON.stringify(request) })).status, 403);
   assert.equal((await fetch(f.url + `carrier-files/${sha}/record`, { method: "POST", headers: { ...manager, "content-type": "application/json" }, body: JSON.stringify(request) })).status, 404);
+});
+
+test("changes to one policy are recorded in the order they take effect, however the file lists them", { timeout: 120_000 }, async (t) => {
+  const f = await office(t);
+  await f.onArrival();
+  const [renewing, ending] = [await f.add("ORD-1"), await f.add("ORD-2")];
+  await f.upload(download([
+    { type: "REN", number: "ORD-1", date: end, end: after, premium: 120_000, reference: "R-1" },
+    { type: "CAN", number: "ORD-2", date: "2026-09-30", reference: "C-2" },
+    { type: "END", number: "ORD-1", date: "2026-06-15", delta: 10_000, reference: "E-1" },
+    { type: "END", number: "ORD-2", date: "2026-06-15", delta: 5_000, reference: "E-2" },
+  ]), "Night-5.al3");
+  const done = await f.recordAll();
+  // A cancelled policy takes no endorsement, so that one had to come first.
+  assert.deepEqual([done.recorded, done.failed], [4, []]);
+  const now = (record) => f.repository.get("fixture", "policies", record.id);
+  assert.deepEqual(
+    [(await now(ending)).data.status, (await now(ending)).data.cancellationDate, (await now(ending)).data.premiumCents],
+    ["cancelled", "2026-09-30", 105_000],
+  );
+  // The renewal is compared with the premium the policy ends with.
+  const next = (await f.list("policies")).find((p) => p.data.previousPolicyId === renewing.id);
+  const endorsed = await f.history(renewing);
+  assert.deepEqual([endorsed.action, (await now(renewing)).data.premiumCents, next.data.premiumCents], ["policy.endorse", 110_000, 120_000]);
+  assert.ok((await now(renewing)).updatedAt < next.createdAt);
 });
 
 test("a long or partly wrong change file is split and read row by row, and none is forgotten however many follow", { timeout: 120_000 }, async (t) => {

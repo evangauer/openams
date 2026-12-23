@@ -238,6 +238,8 @@ const termKey = (policy: AmsData<"policies">) =>
   `policy:${policy.accountId}:${policy.carrier.toLowerCase()}:${policy.number.toLowerCase()}:${policy.effectiveDate}`;
 /** Kinds whose imported records keep where they came from. */
 const attributed: AmsKind[] = ["contacts", "exposures", "notes", "tasks"];
+const invoiceKey = (invoice: AmsData<"invoices">) =>
+  `invoice:${invoice.number.toLowerCase()}`;
 /** The unique key an imported row claims when it is saved. */
 function importedKey({ kind, data }: AmsCommand) {
   if (kind === "accounts") return accountKey(data as AmsData<"accounts">);
@@ -1161,7 +1163,7 @@ export class AmsService {
           );
         }
         if (kind === "invoices")
-          await tx.unique(`invoice:${String(values.number).toLowerCase()}`, id);
+          await tx.unique(invoiceKey(data as AmsData<"invoices">), id);
         if (kind === "accounts" && values.externalId)
           await tx.unique(accountKey(data as AmsData<"accounts">), id);
         if (values.importOrigin) {
@@ -1360,10 +1362,15 @@ export class AmsService {
             );
         }
         await validate(kind, data, id, previous);
-        // A corrected or voided term gives back what it was first entered as.
-        if (kind === "policies" && previous) {
-          const held = termKey(previous.data as AmsData<"policies">);
-          if (options.archivedAt || held !== termKey(data as AmsData<"policies">))
+        // A corrected or voided term gives back what it was first entered as, and
+        // a draft invoice its number.
+        if (previous && (kind === "policies" || kind === "invoices")) {
+          const keyOf = (value: unknown) =>
+            kind === "policies"
+              ? termKey(value as AmsData<"policies">)
+              : invoiceKey(value as AmsData<"invoices">);
+          const held = keyOf(previous.data);
+          if (options.archivedAt || held !== keyOf(data))
             await tx.release(held, id);
         }
         const record = versioned({

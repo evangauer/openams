@@ -21,6 +21,7 @@ The client pays the agency, and the agency pays the carrier.
    under **Invoices** if it wasn't.
 2. **Post invoice** puts it in the ledger. The posting date starts as the invoice date.
    A posted invoice can't be edited: reverse its payments, void it and enter it again.
+   Voiding a draft posts nothing and gives its number back.
 3. **Record a payment** takes one check, deposit or withdrawal and everything it
    settled. Choose the client, the carrier or MGA, or the tax authority, then type the
    amount or tick the invoices. Up to 50 invoices fit in one entry.
