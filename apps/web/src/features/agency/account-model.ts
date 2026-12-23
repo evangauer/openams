@@ -1,5 +1,9 @@
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
-import { amsPolicyStatusAt, isRenewalClosed } from "@openams/contracts";
+import {
+  amsPolicyStatusAt,
+  isRenewalClosed,
+  isRenewalOf,
+} from "@openams/contracts";
 import {
   human,
   isHistoryKind,
@@ -95,13 +99,12 @@ export interface AccountAttention {
 
 export function accountAttention(book: Book, date: string): AccountAttention[] {
   const items: AccountAttention[] = [];
-  const renewalPolicyIds = new Set<string>();
+  const renewals = ((book.renewals || []) as AmsRecord<"renewals">[]).filter(
+    (record) => !record.archivedAt,
+  );
   const reviewTasks = new Set<string>();
-  for (const record of (book.renewals || []) as AmsRecord<"renewals">[]) {
+  for (const record of renewals) {
     const d = record.data;
-    if (record.archivedAt) continue;
-    // A completed case also supersedes the automatic 90-day planning prompt.
-    d.policyIds.forEach((id) => renewalPolicyIds.add(id));
     if (isRenewalClosed(d.stage)) continue;
     if (d.premiumReview) reviewTasks.add(d.premiumReview.taskId);
     items.push({
@@ -186,7 +189,8 @@ export function accountAttention(book: Book, date: string): AccountAttention[] {
     if (
       !cancellation &&
       !d.nonrenewal &&
-      (days > 90 || renewalPolicyIds.has(record.id))
+      // A completed case also supersedes the automatic 90-day planning prompt.
+      (days > 90 || renewals.some((renewal) => isRenewalOf(renewal, record)))
     )
       continue;
     items.push({

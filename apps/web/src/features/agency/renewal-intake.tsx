@@ -6,6 +6,7 @@ import {
   amsCanWrite,
   amsPolicyStatusAt,
   isRenewalClosed,
+  isRenewalOf,
   type PortalRequest,
   type PortalStaffPage,
   type RenewalIntakeLink,
@@ -196,7 +197,7 @@ function RouteSource({
   const closed = !!renewal && isRenewalClosed(renewal.data.stage);
   const canStart =
     policy &&
-    !cases.length &&
+    !cases.some((r) => isRenewalOf(r, policy)) &&
     policy.data.status === "active" &&
     ["active", "scheduled"].includes(amsPolicyStatusAt(policy.data, day));
   const members = session.members.filter(

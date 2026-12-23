@@ -1,5 +1,10 @@
 import { carrierKey } from "./carriers.js";
-import { amsPolicyStatusAt, type AmsData, type AmsRecord } from "./index.js";
+import {
+  amsPolicyStatusAt,
+  isRenewalClosed,
+  type AmsData,
+  type AmsRecord,
+} from "./index.js";
 
 /*
  * How a policy number and a line of business are compared. Carriers, exports and
@@ -124,6 +129,8 @@ export function sharedNumber(
 }
 
 type Term = Pick<AmsRecord<"policies">, "id" | "archivedAt" | "data">;
+/** Issued and not voided. */
+const isTerm = ({ archivedAt, data }: Term) => !archivedAt && data.status !== "draft";
 /**
  * True when an issued term could be the next one of another. It is linked to it or, without
  * any link, has the same account, carrier, line and number and begins the day the other ends:
@@ -134,8 +141,7 @@ export function isNextTerm(next: Term, term: Term) {
   const { data } = next;
   if (
     next.id === term.id ||
-    next.archivedAt ||
-    data.status === "draft" ||
+    !isTerm(next) ||
     (data.cancellationDate && data.cancellationDate <= data.effectiveDate)
   )
     return false;
@@ -150,17 +156,21 @@ export function isNextTerm(next: Term, term: Term) {
 }
 /**
  * The next terms of a policy: those linked to it or, without any, the one that can't be the
- * next term of another policy instead. More than one needs a person. `onFile` holds at least
- * the policies with its number and those linked to it. Nothing but what is on file decides,
- * so the order in which it got there never matters.
+ * next term of another policy instead. More than one needs a person. No term is ever the
+ * next one of two policies. `onFile` holds at least the policies with its number and those
+ * linked to it. Nothing but what is on file decides, so the order in which it got there
+ * never matters.
  */
 export function nextTerms<T extends Term>(term: Term, onFile: readonly T[]): T[] {
   const next = onFile.filter((one) => isNextTerm(one, term));
   const linked = next.filter((one) => one.data.previousPolicyId);
-  if (linked.length || !next.length) return linked;
+  if (linked.length || !isTerm(term)) return linked;
+  // A cancelled policy gives way to one that was not, and has no say about its next term.
   const others = onFile.filter(
-    ({ id, archivedAt, data }) =>
-      id !== term.id && !archivedAt && ["active", "expired", "nonrenewed"].includes(data.status),
+    (one) =>
+      one.id !== term.id &&
+      isTerm(one) &&
+      (one.data.status !== "cancelled" || term.data.status === "cancelled"),
   );
   return next.filter((one) => !others.some((other) => isNextTerm(one, other)));
 }
@@ -174,6 +184,24 @@ export const takesOver = (next: Term, term: Term) =>
 export function isRenewed(term: Term, onFile: readonly Term[]) {
   const [next, ...more] = nextTerms(term, onFile);
   return !!next && !more.length && takesOver(next, term);
+}
+
+/** Policies on one renewal end about the same time. */
+const MOST_DAYS_APART = 31;
+/**
+ * True when a renewal is about the end of this policy. One that was closed or archived may
+ * have been about a wrong date that was corrected since, or just before. The policy then
+ * still needs a renewal for the right one.
+ */
+export function isRenewalOf(
+  { data, archivedAt, updatedAt }: AmsRecord<"renewals">,
+  policy: AmsRecord<"policies">,
+) {
+  if (!data.policyIds.includes(policy.id)) return false;
+  const ended = isRenewalClosed(data.stage) ? (data.closedAt ?? updatedAt) : archivedAt;
+  const apart =
+    Math.abs(Date.parse(data.expirationDate) - Date.parse(policy.data.expirationDate)) / 86_400_000;
+  return !ended || !apart || (apart <= MOST_DAYS_APART && policy.updatedAt <= ended);
 }
 
 /** Details of an issued policy that anyone who works on policies can complete or correct. */

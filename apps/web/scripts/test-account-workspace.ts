@@ -188,6 +188,18 @@ assert.deepEqual(
   ["renewal", "open"],
   "A tracked renewal replaces the synthetic expiration reminder",
 );
+for (const [expirationDate, expected] of [
+  ["2026-12-15", ["open"]],
+  ["2025-12-15", ["open", "current"]],
+] as const) {
+  const [renewal] = withRenewal.renewals as AmsRecord<"renewals">[];
+  const closed = { ...renewal, data: { ...renewal.data, stage: "lost" as const, expirationDate } };
+  assert.deepEqual(
+    accountAttention({ ...withRenewal, renewals: [closed] }, "2026-11-06").map((item) => item.record.id),
+    expected,
+    "One that was closed counts for the end date it was about",
+  );
+}
 const notices: Book = {
   policies: [
     policy("notice", {

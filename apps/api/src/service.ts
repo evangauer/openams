@@ -69,6 +69,7 @@ import {
   checkMapping,
   DEFAULT_RENEWAL_LEAD_DAYS,
   entriesFrom,
+  isNextTerm,
   unpricedCoverages,
   amsCanRead,
   amsCanWrite,
@@ -149,6 +150,7 @@ import {
   nextTermsOf,
   openRenewal,
   policiesToRenew,
+  regroup,
   RENEWALS_CHECKED,
   takeOver,
   unclearNext,
@@ -2175,16 +2177,12 @@ export class AmsService {
             holderEmail: holder.data.email,
           };
         }
-        await save(command.kind, merged, original);
-        if (original.kind === "renewals" && Array.isArray(command.data.policyIds))
-          await takeOver(
+        const saved = await save(command.kind, merged, original);
+        if (original.kind === "renewals" && "policyIds" in command.data)
+          await regroup(
             renewals,
-            (merged as AmsData<"renewals">).accountId,
-            (merged as AmsData<"renewals">).policyIds.filter(
-              (id) =>
-                !(original as AmsRecord<"renewals">).data.policyIds.includes(id),
-            ),
-            original.id,
+            saved as AmsRecord<"renewals">,
+            original as AmsRecord<"renewals">,
           );
       } else if (
         (command.action === "archive" || command.action === "restore") &&
@@ -3427,38 +3425,42 @@ export class AmsService {
               ),
             ),
           );
-          const chosen = expiring
-            .map(({ next }) =>
-              next.filter(
-                ({ id, data }) =>
-                  data.status === "active" &&
-                  outcome.replacementPolicyIds.includes(id),
-              ),
-            )
-            .filter((terms) => terms.length);
-          const all = chosen.length === expiring.length;
-          const unclear = expiring.find(({ contested }) => contested);
-          if (
-            outcome.stage === "renewed"
-              ? !all
-              : !chosen.length ||
-                all ||
-                // A next term belongs to one policy, so none of them is counted twice.
-                chosen.flat().length < outcome.replacementPolicyIds.length
-          )
+          const { stage, replacementPolicyIds } = outcome;
+          // A next term belongs to one policy, so none of them counts for two.
+          const chosen = expiring.map(({ next }) =>
+            next.filter(
+              ({ id, data }) =>
+                data.status === "active" && replacementPolicyIds.includes(id),
+            ),
+          );
+          const other = replacements.find(
+            ({ id }) => !chosen.flat().some((next) => next.id === id),
+          );
+          const renewed = chosen.filter((terms) => terms.length).length;
+          const all = renewed === expiring.length;
+          if (other || (stage === "renewed" ? !all : all)) {
+            const unclear = expiring.find(
+              ({ policy, contested }) =>
+                contested && (!other || isNextTerm(other, policy)),
+            );
+            const rule =
+              "A next term is active and linked to the policy. If none is linked, it is the one with the same carrier, line and number that starts the day the policy ends.";
             throw new AmsError(
               422,
               "replacement_required",
               unclear
                 ? unclearNext(unclear.policy)
-                : outcome.stage === "partial"
-                  ? "A partial renewal lists the active next terms of the policies that were renewed, and leaves out at least one that was not."
-                  : `Each expiring policy needs an active next term of its own: one linked to it, or one with its carrier, line and number that starts the day it ends.${
-                      expiring.length > 1
-                        ? " Choose partial when only some were renewed."
-                        : ""
-                    }`,
+                : other
+                  ? `${other.data.number} is not the next term of a policy on this renewal. ${rule}`
+                  : stage === "partial"
+                    ? "Every policy on this renewal has a next term here, so choose renewed. Partial leaves out at least one that was not renewed."
+                    : `Each policy on this renewal needs a next term of its own. ${rule}${
+                        expiring.length > 1
+                          ? " Choose partial when only some were renewed."
+                          : ""
+                      }`,
             );
+          }
         }
         await completeReviewTask(servicing, save, renewal);
         await save(

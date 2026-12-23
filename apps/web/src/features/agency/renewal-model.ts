@@ -136,15 +136,21 @@ function outcomes({ policies = [] }: Book, { data }: Renewal) {
   return data.policyIds.flatMap((id) => {
     const policy = onFile.find((one) => one.id === id);
     if (!policy) return [];
-    const { number, expirationDate } = policy.data;
-    const next = nextTerms(policy, onFile).filter((p) => p.data.status === "active");
+    const { number, expirationDate, cancellationDate } = policy.data;
+    const all = nextTerms(policy, onFile);
+    const next = all.filter((p) => p.data.status === "active");
+    const unless = "Choose it only if you count the policy as renewed.";
     return {
       next: next.map((p) => p.id),
       note: isContested(policy, onFile)
         ? `The next term of ${number} could follow more than one policy. Check whether one was entered twice before you close this as renewed.`
-        : next.some((p) => !takesOver(p, policy))
-          ? `The next term of ${number} was not in force on ${dateLabel(expirationDate)}, the day the policy ended. Choose it only if you count the policy as renewed.`
-          : "",
+        : all.length > 1
+          ? `${number} has ${all.length} next terms on file. Choose what renewed it, and void a term that was entered by mistake.`
+          : next.some((p) => !takesOver(p, policy))
+            ? `The next term of ${number} was not in force on ${dateLabel(expirationDate)}, the day the policy ended. ${unless}`
+            : next.length && cancellationDate && cancellationDate < expirationDate
+              ? `${number} was cancelled on ${dateLabel(cancellationDate)}, before its next term began. ${unless}`
+              : "",
     };
   });
 }
@@ -165,6 +171,11 @@ export function renewalResult(book: Book, renewal: Renewal) {
 /** What a person should know before they say how a renewal ended. */
 export const closingNotes = (book: Book, renewal: Renewal) =>
   outcomes(book, renewal).flatMap(({ note }) => note || []);
+/** How many policies a closed renewal kept. One of them can have more than one next term. */
+export const retained = ({ record: { data }, lines }: Pick<Case, "record" | "lines">) =>
+  data.stage === "renewed"
+    ? lines.length
+    : Math.min(data.replacementPolicyIds.length, lines.length - 1);
 
 export function sourceWarning(d: Opportunity["data"], policy?: Policy) {
   if (!d.renewal || d.closedAt) return "";

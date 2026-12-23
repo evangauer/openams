@@ -427,7 +427,12 @@ test("a person closes a renewal with the next terms that belong to its policies,
 
   const policy = await f.add(client.id, { number: "UL-1" });
   const [own, late, foreign] = [await next("UL 1"), await next("UL1", { effectiveDate: "2027-07-02" }), await next("ZZ-1")];
-  for (const other of [late, foreign]) await no(close(policy, "renewed", other), "an active next term of its own");
+  const [draft] = await f.run("policies", "create", { ...issued, ...following, accountId: client.id, number: "ZZ-2", previousPolicyId: policy.id });
+  // Alone or next to the right one.
+  for (const other of [late, foreign, draft])
+    for (const terms of [[other], [own, other], [other, own]])
+      for (const stage of ["renewed", "partial"]) await no(close(policy, stage, ...terms), `${other.data.number} is not the next term of a policy on this renewal.`);
+  await no(close(policy, "partial", own), "so choose renewed");
   await enough(policy, "renewed", own, own);
 
   // It stands for one policy. While two could have it, it closes neither, in any order.
@@ -449,6 +454,27 @@ test("a person closes a renewal with the next terms that belong to its policies,
   await f.act(twin, "policy.void");
   await enough(kept, "renewed", six);
 
+  // Two that were cancelled can't share one either, on one renewal or on two. One that was not has it.
+  const stop = (p) => f.act(p, "policy.cancel", { effectiveDate: "2027-06-29", sourceReference: "Notice" });
+  for (const [at, apart] of [[11, false], [12, true]]) {
+    const [number, last] = [`UL-${at}`, { expirationDate: `2027-07-${at}` }];
+    const a = await f.add(client.id, { ...last, number });
+    if (apart) await f.act(await of(a), "update", { notes: "Prefers mornings" });
+    const b = await copy(`UL${at}`, last);
+    await f.act(await of(b), "update", { notes: "Prefers mornings" });
+    assert.equal((await of(a)).id === (await of(b)).id, !apart);
+    const term = await next(number, { effectiveDate: last.expirationDate });
+    await stop(a);
+    if (apart) await no(close(a, "renewed", term), `${number}: the next term on file could follow more than one policy.`);
+    await stop(b);
+    for (const p of [a, b]) await no(close(p, "renewed", term), "the next term on file could follow more than one policy.");
+    // Without its copy, a person can count the one that was cancelled as renewed.
+    if (!apart) continue;
+    await f.act(await of(b), "renewal.close", { stage: "lost" }, "Entered twice.");
+    await f.act(b, "policy.void");
+    await enough(a, "renewed", term);
+  }
+
   // A person decides whether a next term that began late, or lapsed, still is a renewal.
   for (const [at, change] of [
     ["policy.correct", { effectiveDate: "2027-07-20" }],
@@ -460,6 +486,118 @@ test("a person closes a renewal with the next terms that belong to its policies,
     await f.act(term, ...change);
     assert.equal((await of(gap)).data.stage, "review");
     await enough(gap, "renewed", term);
+  }
+});
+
+test("a policy that a person takes off a renewal gets its own right away if it still needs one", async (t) => {
+  const f = await office(t, "2027-05-01");
+  const of = async (policy) => (await f.list("renewals")).filter((r) => r.data.policyIds.includes(policy.id));
+  const edit = (renewal, policies, more = {}) => f.act(renewal, "update", { policyIds: policies.map(({ id }) => id), ...more });
+  const later = async (day) => {
+    f.clock.day = day;
+    await f.open().processDueReminders(tenant);
+  };
+  let clients = 0;
+  const household = async (...more) => {
+    const client = await f.account({ name: `Fictional Household ${++clients}`, status: "active", serviceOwnerId: "producer-1" });
+    const policies = [];
+    for (const [at, data] of [{}, {}, ...more].entries()) policies.push(await f.add(client.id, { number: `TO-${clients}${at}`, ...data }));
+    return [client, ...policies];
+  };
+
+  // The day before it ends, when the daily look has been and tomorrow it is history.
+  const [, last, stays] = await household();
+  await f.act((await of(last))[0], "update", { ownerId: "member-1", notes: "Prefers mornings" });
+  await later("2027-06-30");
+  const [theirs] = await edit((await of(last))[0], [stays]);
+  const [own, ...more] = await of(last);
+  assert.deepEqual([own.data.stage, own.data.policyIds, own.data.ownerId, own.data.followUpDate, more], ["review", [last.id], "member-1", "2027-06-30", []]);
+  // Nothing else happens to either of them, and it can go back.
+  for (const day of ["2027-06-30", "2027-07-01", "2027-07-02"]) {
+    await later(day);
+    assert.deepEqual([(await f.get(theirs)).version, (await of(last)).map(({ version }) => version)], [theirs.version, [own.version]]);
+  }
+  await edit(theirs, [stays, last]);
+  assert.deepEqual([(await of(last)).map(({ id }) => id), Boolean((await f.get(own)).archivedAt)], [[theirs.id], true]);
+  // Off again after it ended, it still has no outcome.
+  await edit(theirs, [stays]);
+  assert.deepEqual((await of(last)).map(({ id, data }) => [id, data.stage]), [[own.id, "review"]]);
+
+  // Off one that opened by itself, it doesn't go back there. Both say what they are about.
+  f.clock.day = "2027-05-01";
+  const [client, home, cabin] = await household();
+  const boat = await f.add(client.id, { number: "TO-BOAT", line: "Boat" });
+  await f.renew(boat, { premiumCents: 270_000 });
+  const about = "TO-BOAT: premium up 50% to $2,700.00. Review it with the client.";
+  const [shared] = await of(home);
+  assert.deepEqual([shared.data.policyIds, shared.data.nextAction], [[home.id, cabin.id, boat.id], about]);
+  const [without] = (await edit(shared, [home])).filter(({ id }) => id === shared.id).slice(-1);
+  assert.deepEqual([without.data.title, without.data.nextAction], [`Renewal review · ${home.data.number} · Homeowners`, OPEN[0][1]]);
+  assert.deepEqual(await f.seen(cabin), OPEN);
+  // Its next term is on file, so what is left to do about it was up to the person.
+  assert.deepEqual(await of(boat), []);
+  // A question comes along with a policy that is added to one like that.
+  const other = await f.add(client.id, { number: "TO-RV", line: "Recreational vehicle", expirationDate: "2027-07-09" });
+  await f.renew(other, { effectiveDate: "2027-07-09", premiumCents: 270_000 });
+  await edit((await of(home))[0], [home, other]);
+  const [both] = await of(other);
+  assert.deepEqual([(await of(home)).map(({ id }) => id), both.data.nextAction], [[both.id], about.replace("TO-BOAT", "TO-RV")]);
+
+  // A cancelled one and one that ended long ago need none. Nor does one with a person's renewal.
+  const [, first, second, third, ended] = await household({ number: "TO-C" }, { number: "TO-E", expirationDate: "2027-05-02" });
+  const [mine] = await of(first);
+  await edit(mine, [first, second, third, ended], { notes: "Prefers mornings" });
+  await f.act(third, "policy.cancel", { effectiveDate: "2027-05-01", sourceReference: "Notice" });
+  await f.run("renewals", "create", { accountId: first.data.accountId, title: "Second look", policyIds: [second.id], expirationDate: "2027-07-01", nextAction: "Call" });
+  f.clock.day = "2027-08-15";
+  await edit(mine, [first]);
+  assert.deepEqual([(await of(second)).map(({ data }) => data.title), await of(third), await of(ended)], [["Second look"], [], []]);
+});
+
+test("a renewal closed or put away for a wrong end date doesn't stand in for the one of the right date", async (t) => {
+  const f = await office(t, "2027-05-01");
+  const day = async (value) => {
+    f.clock.day = value;
+    await f.open().processDueReminders(tenant);
+  };
+  const on = async (policy) => (await f.list("renewals")).filter((r) => r.data.policyIds.includes(policy.id));
+  const start = (policy) => f.act(policy, "policy.service", { type: "renewal", ownerId: "member-1", dueDate: f.clock.day, nextAction: "Call", notes: "" });
+  const all = [];
+  for (const end of [["renewal.close", { stage: "lost" }], ["archive"]])
+    for (const [change, opens] of [[{ expirationDate: "2027-07-20" }, "2027-05-02"], [{ expirationDate: "2028-06-20" }, "2028-03-22"], [{ notes: "Checked" }]])
+      // Corrected after someone was done with the renewal, or while they worked on it.
+      for (const early of [false, true]) {
+        const number = `WD-${all.length}`;
+        const client = await f.account({ name: `Fictional ${number}`, status: "active" });
+        const policy = await f.add(client.id, { number, expirationDate: "2027-06-20" });
+        const [renewal] = await on(policy);
+        if (early) await f.act(renewal, "update", { notes: "Check the end date" });
+        const steps = [() => f.act(renewal, ...end), () => f.act(policy, "policy.correct", change)];
+        // Whoever closes a renewal knows of a date that is weeks off by then. Years off, it was about another term.
+        const needed = early && change.expirationDate < "2028" ? undefined : opens;
+        all.push({ number, end: end[0], early, policy, change, opens: needed, steps: early ? steps.reverse() : steps });
+      }
+  const check = async () => {
+    for (const { number, end, early, policy, change, opens } of all)
+      assert.deepEqual(
+        (await on(policy)).filter(({ data }) => data.stage === "review").map(({ data }) => data.expirationDate),
+        opens <= f.clock.day ? [change.expirationDate] : [],
+        `${number}, ${end}, ${Object.values(change)}, ${early ? "corrected first" : "corrected later"}, ${f.clock.day}`,
+      );
+  };
+  for (const { steps } of all) await steps[0]();
+  for (const { early, policy } of all) if (!early) await refused(start(policy), "servicing_state");
+  await day("2027-05-02");
+  for (const { steps } of all) await steps[1]();
+  await check();
+  // Too early for one to open by itself, but a person can start it.
+  for (const one of all.filter(({ end, opens }) => end === "archive" && opens > f.clock.day)) {
+    await start(one.policy);
+    one.opens = f.clock.day;
+  }
+  for (const next of ["2028-03-21", "2028-03-22"]) {
+    await day(next);
+    await check();
   }
 });
 
@@ -546,13 +684,17 @@ test("every policy about to end has its renewal, its next term or a person's dec
       ? data.previousPolicyId === id
       : ["accountId", "number", "line", "carrier"].every((field) => data[field] === term[field]) && data.effectiveDate === term.expirationDate;
   };
+  /** The one policy a next term without a link belongs to. A cancelled one only has it when no other could. */
+  const ownerOf = (policies, next) => {
+    const all = policies.filter((p) => issuedNow(p) && could(next, p));
+    const [only, ...more] = all.some((p) => p.data.status !== "cancelled") ? all.filter((p) => p.data.status !== "cancelled") : all;
+    return more.length ? undefined : only?.id;
+  };
   /** The next terms of a policy as the guide describes them. */
   const nextOf = (policies, term) => {
     const next = policies.filter((p) => could(p, term));
     const linked = next.filter((p) => p.data.previousPolicyId);
-    return linked.length
-      ? linked
-      : next.filter((p) => !policies.some((o) => o.id !== term.id && issuedNow(o) && o.data.status !== "cancelled" && could(p, o)));
+    return linked.length ? linked : next.filter((p) => ownerOf(policies, p) === term.id);
   };
   const inForce = ({ data }, day) =>
     data.effectiveDate <= day && day < data.expirationDate && !(data.cancellationDate && data.cancellationDate <= day) &&
@@ -573,8 +715,18 @@ test("every policy about to end has its renewal, its next term or a person's dec
     const log = [];
     /** Renewals a person worked on, with the version they left. */
     const theirs = new Map();
+    /** Those a person closed or put away: the day, and when the policies ended that it was about. */
+    const settled = new Map();
+    const settle = async ({ id, version, data }) => {
+      const near = (end) => Math.abs(Date.parse(end) - Date.parse(data.expirationDate)) <= 31 * 86_400_000;
+      const ends = (await f.list("policies", "true")).filter((p) => data.policyIds.includes(p.id)).map((p) => [p.id, p.data.expirationDate]);
+      theirs.set(id, version);
+      settled.set(id, { day: f.clock.day, ends: new Map(ends.filter(([, end]) => near(end))) });
+    };
     /** Policies that had an open renewal or a next term when they were last looked at. */
     let covered = new Set();
+    /** Policies on a renewal that opened by itself when they were last looked at. */
+    let listedBefore = new Set();
     /** The policies of renewals that were put away when they were last looked at. */
     let archived = new Map();
     let numbers = 0;
@@ -584,8 +736,14 @@ test("every policy about to end has its renewal, its next term or a person's dec
       const renewals = await f.list("renewals", "true");
       const away = new Set((await f.list("accounts", "only")).map((a) => a.id));
       // One on a client the policy was on before has no say.
-      const decided = ({ id, data }) =>
-        renewals.some((r) => theirs.has(r.id) && r.data.accountId === data.accountId && r.data.policyIds.includes(id));
+      const byPerson = ({ id, data }) => renewals.filter((r) => theirs.has(r.id) && r.data.accountId === data.accountId && r.data.policyIds.includes(id));
+      // Nor has one for another end date than it had then. The next daily look opens the right one.
+      const decided = (policy) =>
+        byPerson(policy).some((r) => {
+          const { day, ends } = settled.get(r.id) ?? {};
+          const end = policy.data.expirationDate;
+          return !ends || r.data.expirationDate === end || ends.get(policy.id) === end || day === f.clock.day;
+        });
       const renewed = (policy) => {
         const next = nextOf(policies, policy);
         return next.length === 1 && inForce(next[0], policy.data.expirationDate);
@@ -612,6 +770,8 @@ test("every policy about to end has its renewal, its next term or a person's dec
       archived = new Map(renewals.filter((r) => r.archivedAt).map(({ id, data }) => [id, data.policyIds]));
       const had = covered;
       covered = new Set();
+      const before = listedBefore;
+      listedBefore = new Set(automatic.flatMap((r) => r.data.policyIds));
       for (const policy of policies) {
         const { id, data } = policy;
         if (policy.archivedAt || data.status === "draft") continue;
@@ -622,8 +782,12 @@ test("every policy about to end has its renewal, its next term or a person's dec
         const due = days > 0 ? days <= 90 : days > -90 && had.has(id);
         if (data.status === "active" && !away.has(data.accountId) && !decided(policy) && due && !renewed(policy))
           assert.deepEqual(own.map((r) => r.data.stage), ["review"], `no open renewal for ${data.number}, ${what}`);
+        // Only a person puts one of those on a renewal again.
+        if (kind !== "regroup" && !before.has(id) && byPerson(policy).some((r) => settled.has(r.id) && r.data.expirationDate === data.expirationDate))
+          assert.equal(own.length, 0, `another renewal for ${data.number}, which a person was done with, ${what}`);
         if (days <= 0 && !had.has(id) && !(kind === "reinstate" && changed === id)) assert.equal(own.length, 0, `a renewal for history, ${what}`);
-        if (own.length || renewed(policy) || (data.status === "cancelled" && had.has(id))) covered.add(id);
+        const open = renewals.some((r) => theirs.has(r.id) && !r.archivedAt && r.data.stage === "review" && r.data.accountId === data.accountId && r.data.policyIds.includes(id));
+        if (own.length || open || renewed(policy) || (data.status === "cancelled" && had.has(id))) covered.add(id);
       }
     };
     const again = () => ({ effectiveDate: `2026-08-${10 + (++numbers % 20)}` });
@@ -650,6 +814,7 @@ test("every policy about to end has its renewal, its next term or a person's dec
       correct: async (p) => f.act(p, "policy.correct", one([
         { number: `RS-${++numbers}` }, { number: one(await f.list("policies")).data.number }, { line: p.data.line === "Homeowners" ? "Flood" : "Homeowners" }, { premiumCents: one([175_000, 240_000]) },
         { accountId: clients.find((c) => c.id !== p.data.accountId).id }, { expirationDate: p.data.expirationDate.replace(/..$/, one(["01", "02", "15"])) },
+        { expirationDate: p.data.expirationDate.replace(/-..-/, one(["-06-", "-07-", "-08-"])) },
         { effectiveDate: p.data.effectiveDate.replace(/..$/, one(["01", "02", "15"])) }, { notes: `Note ${++numbers}` },
       ])),
       person: async (p) => {
@@ -660,7 +825,23 @@ test("every policy about to end has its renewal, its next term or a person's dec
           () => f.act(mine, "archive"),
           () => f.act(mine, "renewal.close", { stage: "lost" }, "Placed elsewhere. Coverages were not compared."),
         ])();
-        theirs.set(saved.id, saved.version);
+        if (saved.archivedAt || saved.data.stage === "lost") await settle(saved);
+        else theirs.set(saved.id, saved.version);
+      },
+      // A person takes a policy off a renewal, or adds all that end the same day and aren't done. It stays whose it was.
+      regroup: async (p) => {
+        const renewals = await f.list("renewals");
+        const mine = renewals.find((r) => r.data.policyIds.includes(p.id) && r.data.stage === "review");
+        if (!mine) return;
+        const { accountId, expirationDate, policyIds, checkIn } = mine.data;
+        const rest = checkIn ? [] : policyIds.filter((id) => id !== p.id);
+        const same = (await f.list("policies")).filter(
+          ({ id, data }) => data.status !== "draft" && data.accountId === accountId && data.expirationDate === expirationDate && !renewals.some((r) => r.data.stage !== "review" && r.data.policyIds.includes(id)),
+        );
+        const chosen = rest.length && random() < 0.6 ? rest : [...new Set([...policyIds, ...same.map(({ id }) => id)])];
+        await f.act(mine, "update", { policyIds: chosen });
+        for (const id of chosen) covered.add(id);
+        if (theirs.has(mine.id)) theirs.set(mine.id, (await f.get(mine)).version);
       },
       // Closed with all that belongs to its policies. What another policy could have as well is refused.
       close: async (p) => {
@@ -675,7 +856,7 @@ test("every policy about to end has its renewal, its next term or a person's dec
         if (wide.length && own.some((terms) => !terms.length)) await refused(close("renewed", wide), "replacement_required");
         if (!own.flat().length) return;
         const [saved] = await close(own.every((terms) => terms.length) ? "renewed" : "partial", own.flat());
-        theirs.set(saved.id, saved.version);
+        await settle(saved);
       },
       answer: async (p) => {
         const done = (await f.list("renewals")).find((r) => r.data.policyIds.includes(p.id) && r.data.stage === "renewed" && !r.data.checkIn);
@@ -695,8 +876,8 @@ test("every policy about to end has its renewal, its next term or a person's dec
       const kind = !policy ? "add"
         : (await f.get(clients.find((c) => c.id === policy.data.accountId))).archivedAt ? one(["back", "back", "void", "add"])
           : status === "draft" ? one(["issue", "void", "issue"])
-            : status === "cancelled" ? one(["reinstate", "reinstate", "void"])
-              : one(["add", "batch", "correct", "correct", "correct", "cancel", "void", "notice", "person", "away", ...(ends ? ["copy", "copies", "renew", "renew", "type", "type", "draft", "close", "answer", "answer"] : [])]);
+            : status === "cancelled" ? one(["reinstate", "reinstate", "void", "close"])
+              : one(["add", "batch", "correct", "correct", "correct", "cancel", "void", "notice", "person", "regroup", "away", ...(ends ? ["copy", "copies", "renew", "renew", "type", "type", "draft", "close", "answer", "answer"] : [])]);
       log.push(policy ? [kind, policy.data.number, policy.data.effectiveDate] : [kind]);
       try {
         await steps[kind](policy);

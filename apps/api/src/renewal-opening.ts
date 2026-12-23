@@ -6,6 +6,7 @@ import {
   DEFAULT_RENEWAL_LEAD_DAYS,
   isContested,
   isNextTerm,
+  isRenewalOf,
   isRenewed,
   nextTerms,
   renewalOpensOn,
@@ -132,7 +133,7 @@ const renewalsOn = async (
   accountId: string,
 ) => around.renewals(tx, (await canonicalAccount(accountId)).id);
 
-/** The renewals listing a policy on its account, as they are now. */
+/** The renewals of a policy on its account, as they are now. */
 async function listing(ctx: RenewalContext, policy: Policy) {
   const { tx, canonicalAccount } = ctx;
   const { accountId } = policy.data;
@@ -143,7 +144,10 @@ async function listing(ctx: RenewalContext, policy: Policy) {
   for (const { id, data } of savedOf(ctx, "renewals").filter(lists))
     if ((await canonicalAccount(data.accountId)).id === client) ids.add(id);
   const found = await Promise.all([...ids].map((id) => tx.get("renewals", id)));
-  return found.filter((one): one is Renewal => !!one && lists(one));
+  return found.filter(
+    (one): one is Renewal =>
+      !!one && (isWithdrawn(one) ? lists(one) : isRenewalOf(one, policy)),
+  );
 }
 
 /** Where the terms around a policy are found. Nothing on file can name one this change creates. */
@@ -396,6 +400,8 @@ interface Due {
   finding?: Finding;
   /** Who had it on its last renewal. */
   ownerId?: string | null;
+  /** The renewal a person took it off, which it doesn't go back to. */
+  takenOff?: Renewal;
 }
 async function join(ctx: RenewalContext, due: Due[]) {
   const { today } = ctx;
@@ -411,6 +417,7 @@ async function join(ctx: RenewalContext, due: Due[]) {
     policies,
     (open) =>
       isUntouched(open) &&
+      !due.some(({ takenOff }) => takenOff?.id === open.id) &&
       open.data.expirationDate === expirationDate &&
       open.data.policyIds.length + policies.length <= MOST_POLICIES,
   );
@@ -507,11 +514,11 @@ function compared(
   };
 }
 
-/** An issued policy as a change leaves it, and as it was before if it was on file. */
+/** An issued policy as a change leaves it, and as it was if the change is about the policy. */
 export interface PolicyChange {
   policy: Policy;
   before?: Policy;
-  /** The renewal the change took it off, for another client or day. */
+  /** The renewal it came off, for another client or day, or because a person took it off. */
   left?: Renewal;
 }
 /** What a change means for one policy: something about the renewal it is on, or it needs one. */
@@ -550,9 +557,12 @@ async function stepFor(
     const lost = !renewed && (asked || (!!before && (await wasRenewed(ctx, before))));
     // A cancelled policy came off its renewal. In force again, it goes back.
     const back = change?.before?.data.status === "cancelled";
-    if (renewed ? !left : !isDue(ctx, policy, lost || !!left || back)) return;
+    const takenOff = before ? undefined : left;
+    // What its renewal says about a next term goes along with it. A person has seen that.
+    if (renewed ? !left || takenOff : !isDue(ctx, policy, lost || !!left || back)) return;
     return {
       policy,
+      takenOff,
       finding: findingOf(ctx, policy, terms, lost),
       ownerId: (left ?? listed[0])?.data.ownerId,
     };
@@ -715,6 +725,25 @@ export async function takeOver(
   }
 }
 
+/**
+ * A person chose other policies for a renewal. Those they added leave the ones that opened by
+ * themselves. Those they took off get one of their own when they still need it.
+ */
+export async function regroup(ctx: RenewalContext, renewal: Renewal, before: Renewal) {
+  const { accountId, policyIds } = renewal.data;
+  const without = (a: string[], b: string[]) => a.filter((id) => !b.includes(id));
+  const added = without(policyIds, before.data.policyIds);
+  const gone = without(before.data.policyIds, policyIds);
+  if (!added.length && !gone.length) return;
+  await takeOver(ctx, accountId, added, renewal.id);
+  const changes: PolicyChange[] = [];
+  for (const id of [...policyIds, ...gone]) {
+    const policy = await ctx.tx.get("policies", id);
+    if (policy) changes.push({ policy, ...(gone.includes(id) && { left: before }) });
+  }
+  await followRenewals(ctx, changes);
+}
+
 /** The last daily look for policies without a renewal, kept as this key's owner. */
 export const RENEWALS_CHECKED = "renewals:checked";
 
@@ -757,11 +786,15 @@ export async function policiesToRenew(
   );
   // One that someone put away was looked at too. One on another client, which the policy
   // was on before, has no say.
+  const byId = new Map(expiring.map((policy) => [policy.id, policy]));
   const listed = new Set(
     renewals.flatMap((renewal) =>
-      isWithdrawn(renewal)
-        ? []
-        : renewal.data.policyIds.map((id) => `${clientOf(renewal.data.accountId)}/${id}`),
+      renewal.data.policyIds.flatMap((id) => {
+        const policy = byId.get(id);
+        return policy && !isWithdrawn(renewal) && isRenewalOf(renewal, policy)
+          ? `${clientOf(renewal.data.accountId)}/${id}`
+          : [];
+      }),
     ),
   );
   const open = expiring.filter(

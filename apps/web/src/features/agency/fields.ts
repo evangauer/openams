@@ -132,7 +132,7 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
     f("title", "Renewal name", "text", true),
     {
       ...f("policyIds", "Expiring terms", "policies", true),
-      hint: "A policy you add here leaves the renewal that opened for it by itself.",
+      hint: "A policy you add here leaves the renewal that opened for it by itself. One you take off gets its own again if it still needs one.",
     },
     f("expirationDate", "Expiration date", "date", true),
     owner,

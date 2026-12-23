@@ -358,15 +358,17 @@ get separate renewals.
   or today. If its owner has left the agency, the next change to its policies hands it on
   in the same order.
 - A policy that already has a renewal does not get another, also when that renewal was
-  archived. The renewal of a client it no longer belongs to doesn't count. A policy whose
-  next term is in force the day it ends needs none.
+  archived. The renewal of a client it no longer belongs to doesn't count. Neither does one
+  that was closed or archived when the policy had a wrong end date: once the date is
+  corrected, the policy gets a renewal for the right one. A policy whose next term is in
+  force the day it ends needs none.
 - An issued policy is the next term when it was started from the expiring one, or when it
   has the same client, carrier, line and number and begins the day the other ends. A book
   moved here from another system often holds both terms that way. If it could follow two
   policies, for example because one was entered twice, it counts for neither. Both have a
   renewal that asks you to check, also when OpenAMS had marked one of them renewed. Void or
-  correct the wrong one, and the other is done. A term that was voided, or cancelled from
-  its first day, does not count.
+  correct the wrong one, and the other is done. If one of the two was cancelled, it belongs
+  to the other. A term that was voided, or cancelled from its first day, does not count.
 - Until someone works on it, it follows its policies. A policy added later joins it. A
   corrected date or account moves the policy to the renewal of that day and client. A
   cancelled or voided policy comes off, and a reinstatement puts it back. The last policy
@@ -389,7 +391,8 @@ get separate renewals.
 - Once a person changes the next action, marketing, notes or stage, only people change it.
   A policy added after that gets another renewal, shared by any later ones.
 - To move a policy onto a renewal someone works on, edit that renewal and add it under
-  **Expiring terms**. It leaves the one that opened by itself.
+  **Expiring terms**. It leaves the one that opened by itself. A policy you take off there
+  gets a renewal of its own right away, unless it was renewed or does not need one yet.
 
 The first day this runs in an agency, every policy already inside the window gets its
 renewal at once. Nothing is sent to clients or carriers. Renewals already open when this
@@ -462,10 +465,11 @@ cases by all completed cases. Cases without linked marketing can still use
 policy, and **Partial** is for a client who kept some policies and not others. A next term
 needs no link to the policy when it [continues it](#renewals-that-open-by-themselves) under
 the same number. It belongs to one policy: when it could follow two, void or correct the
-wrong one before you close the renewal of either as renewed. A next term that was not in
-force the day the policy ended is not chosen for you. The form says why, and you decide
-whether it counts. Carrier decisions and issuance happen outside OpenAMS. The workflow
-records the evidence staff provide.
+wrong one before you close the renewal of either as renewed. The form chooses nothing for
+you when a policy has several next terms, was cancelled before its next term began, or ended
+on a day when that term was not in force. It says why, and you decide what counts. Carrier
+decisions and issuance happen outside OpenAMS. The workflow records the evidence staff
+provide.
 
 ## Try it locally
 

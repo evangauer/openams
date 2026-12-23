@@ -1,6 +1,7 @@
 import {
   amsPolicyStatusAt,
   isRenewalClosed,
+  isRenewalOf,
   isRenewed,
   type AmsRecord,
 } from "@openams/contracts";
@@ -23,7 +24,7 @@ export function PolicyRenewal({
   if (!["active", "scheduled"].includes(amsPolicyStatusAt(policy.data, day)))
     return null;
   const renewals = ((book.renewals || []) as AmsRecord<"renewals">[]).filter(
-    (r) => !r.archivedAt && r.data.policyIds.includes(policy.id),
+    (r) => !r.archivedAt && isRenewalOf(r, policy),
   );
   const renewal =
     renewals.find((r) => !isRenewalClosed(r.data.stage)) ?? renewals[0];

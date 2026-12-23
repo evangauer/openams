@@ -297,6 +297,9 @@ assert.deepEqual(
   [],
 );
 assert.deepEqual(past("2026-12-01", {}, { renewals: [row("past", { expirationDate: "2026-12-01" })] }), []);
+// One that was closed counts for the end date it was about, not for the right one.
+for (const [expirationDate, expected] of [["2026-12-01", []], ["2025-12-01", listed]] as const)
+  assert.deepEqual(past("2026-12-01", {}, { renewals: [row("past", { expirationDate, stage: "lost", outcomeReason: "Moved", closedAt: at })] }), expected);
 assert.deepEqual(past("2026-12-01", {}, taking({})), []);
 assert.deepEqual(past("2026-12-01", {}, taking({ number: "X-2", previousPolicyId: "past" })), []);
 // It starts two weeks later, so nothing took over the day the policy ended.

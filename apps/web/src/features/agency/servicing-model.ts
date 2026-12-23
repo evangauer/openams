@@ -1,6 +1,7 @@
 import {
   amsCalendarDate,
   isRenewalClosed,
+  isRenewalOf,
   amsCanWrite,
   amsPolicyStatusAt,
   opportunityDueDate,
@@ -128,9 +129,11 @@ export function serviceBook(
       terms.get(r.data.policyId || "")?.requests.push(r as Work);
   }
   for (const renewal of (book.renewals || []) as Renewal[]) {
-    if (!renewal.archivedAt)
-      for (const id of renewal.data.policyIds)
-        terms.get(id)?.renewals.push(renewal);
+    if (renewal.archivedAt) continue;
+    for (const id of renewal.data.policyIds) {
+      const term = terms.get(id);
+      if (term && isRenewalOf(renewal, term.policy)) term.renewals.push(renewal);
+    }
   }
   const rows: ServiceRow[] = [];
   const shownRenewals = new Set<string>();
@@ -215,11 +218,7 @@ export function serviceBook(
 /** The client's other current policies that expire the same day and have no renewal yet. */
 export function expiringTogether(book: Book, { policy, account }: ServiceTerm, day: string) {
   const accounts = [account.id, ...account.data.consolidatedAccountIds];
-  const taken = new Set(
-    ((book.renewals || []) as Renewal[])
-      .filter((r) => !r.archivedAt)
-      .flatMap((r) => r.data.policyIds),
-  );
+  const renewals = ((book.renewals || []) as Renewal[]).filter((r) => !r.archivedAt);
   return ((book.policies || []) as Term[]).filter(
     (p) =>
       p.id !== policy.id &&
@@ -228,7 +227,7 @@ export function expiringTogether(book: Book, { policy, account }: ServiceTerm, d
       accounts.includes(p.data.accountId) &&
       p.data.status === "active" &&
       ["scheduled", "active"].includes(amsPolicyStatusAt(p.data, day)) &&
-      !taken.has(p.id),
+      !renewals.some((r) => isRenewalOf(r, p)),
   );
 }
 
