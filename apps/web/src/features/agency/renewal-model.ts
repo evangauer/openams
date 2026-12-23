@@ -1,4 +1,5 @@
 import {
+  isContested,
   isRenewalClosed,
   isRenewalItem,
   nextTerms,
@@ -129,22 +130,41 @@ export const withoutExpiring = (book: Book, { data }: Renewal): Book => ({
   ...book,
   policies: book.policies?.filter((p) => !data.policyIds.includes(p.id)),
 });
-/** How a renewal ended, as far as the issued next terms on file say. */
-export function renewalResult(book: Book, { data }: Renewal) {
-  const policies = (book.policies || []) as Policy[];
-  const next = policies
-    .filter((policy) => data.policyIds.includes(policy.id))
-    .map((policy) =>
-      nextTerms(policy, policies).filter((p) => p.data.status === "active"),
-    )
-    .filter((terms) => terms.length);
+/** The next terms on file of each policy on a renewal, and why a person has to decide about it. */
+function outcomes({ policies = [] }: Book, { data }: Renewal) {
+  const onFile = policies as Policy[];
+  return data.policyIds.flatMap((id) => {
+    const policy = onFile.find((one) => one.id === id);
+    if (!policy) return [];
+    const { number, expirationDate } = policy.data;
+    const next = nextTerms(policy, onFile).filter((p) => p.data.status === "active");
+    return {
+      next: next.map((p) => p.id),
+      note: isContested(policy, onFile)
+        ? `The next term of ${number} could follow more than one policy. Check whether one was entered twice before you close this as renewed.`
+        : next.some((p) => !takesOver(p, policy))
+          ? `The next term of ${number} was not in force on ${dateLabel(expirationDate)}, the day the policy ended. Choose it only if you count the policy as renewed.`
+          : "",
+    };
+  });
+}
+/** How a renewal ended, if the issued next terms on file say so without a doubt. */
+export function renewalResult(book: Book, renewal: Renewal) {
+  const found = outcomes(book, renewal);
+  const renewed = found.filter(({ next, note }) => next.length && !note);
   return {
-    ...(next.length && {
-      stage: next.length === data.policyIds.length ? "renewed" : "partial",
-    }),
-    replacementPolicyIds: next.flat().map((p) => p.id),
+    stage:
+      !renewed.length || found.some(({ note }) => note)
+        ? ""
+        : renewed.length === renewal.data.policyIds.length
+          ? "renewed"
+          : "partial",
+    replacementPolicyIds: renewed.flatMap(({ next }) => next),
   };
 }
+/** What a person should know before they say how a renewal ended. */
+export const closingNotes = (book: Book, renewal: Renewal) =>
+  outcomes(book, renewal).flatMap(({ note }) => note || []);
 
 export function sourceWarning(d: Opportunity["data"], policy?: Policy) {
   if (!d.renewal || d.closedAt) return "";

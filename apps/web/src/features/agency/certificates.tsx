@@ -9,6 +9,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { FormError } from "@/components/ui/form-error";
 import {
   certificateSources,
   type AmsCommandResult,
@@ -181,11 +182,7 @@ export function CertificatePreparation({
             separate steps.
           </DialogDescription>
         </DialogHeader>
-        {(error || mutation.error) && (
-          <p className="agency-form-error" role="alert">
-            {error || mutation.error}
-          </p>
-        )}
+        <FormError message={error || mutation.error} />
         <div className="agency-editor-scroll">
           <p className="agency-form-note">
             Check the complete PDF against the issued policy documents. Limits

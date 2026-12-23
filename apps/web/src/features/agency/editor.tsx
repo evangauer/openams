@@ -17,6 +17,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { FormError } from "@/components/ui/form-error";
 import {
   amsCanWrite,
   amsPolicyStatusAt,
@@ -66,7 +67,7 @@ import {
   startContents,
   type SavedContents,
 } from "./contents-model";
-import { renewalResult, withoutExpiring } from "./renewal-model";
+import { closingNotes, renewalResult, withoutExpiring } from "./renewal-model";
 import { ExposureFacts } from "./exposure-facts";
 import { ContentsEditor } from "./policy-contents";
 import {
@@ -628,6 +629,13 @@ export function AgencyEditor({
       setError("Choose a document to upload.");
       return;
     }
+    const open = specs.find(
+      ({ key, type, required }) => type === "select" && required && !values[key],
+    );
+    if (open) {
+      setError(`${open.label}: choose one first.`);
+      return;
+    }
     const fingerprint = JSON.stringify({
       action: recording ? "policy.add" : action,
       data,
@@ -766,6 +774,10 @@ export function AgencyEditor({
       />
     );
   };
+  const notes =
+    action === "renewal.close" && current
+      ? closingNotes(book, current as AmsRecord<"renewals">)
+      : [];
   const later =
     action === "policy.endorse" &&
     String(values.effectiveDate || "") > today(session.timeZone);
@@ -880,6 +892,14 @@ export function AgencyEditor({
                     change or schedules it for its effective date. Delivery is
                     tracked separately.
                   </p>
+                </div>
+              )}
+              {notes.length > 0 && (
+                <div className="agency-check-hint agency-span">
+                  <strong>Check before you close it</strong>
+                  {notes.map((note) => (
+                    <p key={note}>{note}</p>
+                  ))}
                 </div>
               )}
               {intent.kind === "certificates" && !lifecycle && (
@@ -1131,22 +1151,19 @@ export function AgencyEditor({
                   : "A draft isn’t in force. Record it as issued once the carrier confirms."}
               </p>
             )}
-            {error && (
-              <div className="agency-form-error" role="alert">
-                {error}
-                {stale && (
-                  <button type="button" onClick={reload} disabled={busy}>
-                    Reload current record and discard these unsaved edits
-                  </button>
-                )}
-                {uncertain && (
-                  <p>
-                    The result is unconfirmed. Retry this exact request; its
-                    identifier prevents duplicate processing.
-                  </p>
-                )}
-              </div>
-            )}
+            <FormError message={error}>
+              {stale && (
+                <button type="button" onClick={reload} disabled={busy}>
+                  Reload current record and discard these unsaved edits
+                </button>
+              )}
+              {uncertain && (
+                <p>
+                  The result is unconfirmed. Retry this exact request; its
+                  identifier prevents duplicate processing.
+                </p>
+              )}
+            </FormError>
             <footer className="agency-form-footer">
               <button
                 className="agency-button"

@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FormError } from "@/components/ui/form-error";
 import { dateLabel, human, money, today, type AmsRecord } from "./model";
 import { rowsTotal } from "./statement-model";
 import { useRowWindow } from "./row-window";
@@ -304,11 +305,7 @@ export function StatementImport({
             )}
           </div>
         )}
-        {(error || mutation.error) && (
-          <div className="agency-form-error" role="alert">
-            {error || mutation.error}
-          </div>
-        )}
+        <FormError message={error || mutation.error} />
         <footer className="agency-form-footer">
           <button
             className="agency-button"
