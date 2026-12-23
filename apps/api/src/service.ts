@@ -143,13 +143,13 @@ import {
   savePolicyItems,
   savesItems,
 } from "./policy-items.js";
+import { AccountRenewals, wantedFor } from "./account-renewals.js";
 import {
   finishWindow,
   followRenewal,
   openRenewal,
   policiesToRenew,
   renewalWindow,
-  renewalsAround,
   settleRenewal,
   takeOver,
 } from "./renewal-opening.js";
@@ -293,6 +293,8 @@ interface Verified {
   certificate?: boolean;
   form?: boolean;
   recorded?: RecordedRows;
+  /** Renewals already read for this change, with others that are saved after it. */
+  around?: AccountRenewals;
   /** Changes saved in one transaction, with what they all need read once. */
   together?: {
     tx: AmsTransaction;
@@ -424,11 +426,13 @@ export class AmsService {
     today: string,
     lead: number,
     limit: number,
+    deadline: number,
   ) {
     const { repository } = this.deps;
     const pass = `${today}/${lead}`;
     if (this.renewalsOpened.get(tenantId) === pass)
       return { opened: [], more: false };
+    if (Date.now() > deadline) return { opened: [], more: true };
     const opened: AmsRecord[] = [];
     const window = await renewalWindow(repository, tenantId, today, lead);
     if (window) {
@@ -438,8 +442,12 @@ export class AmsService {
         window.from,
         window.through,
       );
+      const batch = due.slice(0, limit);
+      const around = new AccountRenewals(repository, tenantId);
+      await around.read(batch.flat().map(wantedFor));
       let changed = false;
-      for (const together of due.slice(0, limit))
+      for (const together of batch) {
+        if (Date.now() > deadline) return { opened, more: true };
         try {
           const [policy] = together;
           const { records } = await this.run(
@@ -458,22 +466,33 @@ export class AmsService {
               data: { policyIds: together.map(({ id }) => id) },
               reason: "",
             },
-            { worker: true },
+            { worker: true, around: around.only(policy.data.accountId) },
           );
           opened.push(...records);
         } catch (error) {
-          // Someone saved the policy meanwhile. The next pass reads it again.
           if (!(error instanceof AmsError) || error.status >= 500) throw error;
-          changed = error.code === "stale_record" || changed;
+          // Someone saved the policy or its account meanwhile. The next pass looks again.
+          changed =
+            ["stale_record", "account_changed", "write_conflict"].includes(
+              error.code,
+            ) || changed;
         }
+      }
       if (due.length > limit || changed) return { opened, more: true };
       await finishWindow(repository, tenantId, window);
     }
     this.renewalsOpened.set(tenantId, pass);
     return { opened, more: false };
   }
-  /** Internal in-app work only. No carrier actions, email sends or other external effects. */
-  async processDueReminders(tenantId: string, limit = 100) {
+  /**
+   * Internal in-app work only. No carrier actions, email sends or other external effects.
+   * After the deadline it stops where it is, and `more` says that something is left.
+   */
+  async processDueReminders(
+    tenantId: string,
+    limit = 100,
+    deadline = Number.POSITIVE_INFINITY,
+  ) {
     const actor: AmsActor = {
       tenantId,
       userId: "ams_scheduler",
@@ -490,16 +509,13 @@ export class AmsService {
     );
     const day = amsCalendarDate(now, zone);
     const batch = Math.max(1, Math.min(limit, 100));
-    const renewals = await this.openDueRenewals(
-      tenantId,
-      day,
-      agency?.renewalLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS,
-      batch,
-    );
     const jobs = await this.deps.repository.dueReminders(tenantId, day, batch);
     const results: AmsCommandResult[] = [];
     let conflicts = 0;
+    let late = false;
     for (const job of jobs) {
+      late = Date.now() > deadline;
+      if (late) break;
       try {
         results.push(
           await this.run(
@@ -517,15 +533,22 @@ export class AmsService {
           ),
         );
       } catch (error) {
-        if (error instanceof AmsError && error.code === "stale_record")
-          conflicts++;
-        else throw error;
+        // Someone else changed or delivered it. The others go on.
+        if (!(error instanceof AmsError) || error.status >= 500) throw error;
+        conflicts++;
       }
     }
+    const renewals = await this.openDueRenewals(
+      tenantId,
+      day,
+      agency?.renewalLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS,
+      batch,
+      deadline,
+    );
     return {
       processed: results.length,
       conflicts,
-      more: jobs.length === limit || renewals.more,
+      more: late || jobs.length === limit || renewals.more,
       records: [
         ...renewals.opened,
         ...results.flatMap((result) => result.records),
@@ -746,11 +769,10 @@ export class AmsService {
             command.recordId,
           )
         : undefined;
-    const knownRenewals = await renewalsAround(
-      this.deps.repository,
-      actor.tenantId,
-      command,
-    );
+    const around =
+      verified.around ??
+      new AccountRenewals(this.deps.repository, actor.tenantId);
+    if (!verified.around) await around.expect(command);
     const listing =
       command.action === "archive" &&
       command.kind === "exposures" &&
@@ -1419,7 +1441,9 @@ export class AmsService {
         members,
         workspace,
         canonicalAccount,
-        known: knownRenewals,
+        around,
+        isNew: ({ kind, id }: AmsRecord) =>
+          records.some((r) => r.kind === kind && r.id === id && r.revision === 1),
       };
       /** The account's producer, when they still work here. */
       const currentProducer = async (accountId: string) => {
@@ -1580,6 +1604,7 @@ export class AmsService {
         save,
         journal,
         requireRecord,
+        canonicalAccount,
         reason,
         today: businessDate,
         now,
@@ -2061,6 +2086,7 @@ export class AmsService {
         if (created.kind === "renewals")
           await takeOver(
             renewals,
+            (created as AmsRecord<"renewals">).data.accountId,
             (created as AmsRecord<"renewals">).data.policyIds,
             created.id,
           );
@@ -2114,6 +2140,7 @@ export class AmsService {
         if (original.kind === "renewals" && Array.isArray(command.data.policyIds))
           await takeOver(
             renewals,
+            (merged as AmsData<"renewals">).accountId,
             (merged as AmsData<"renewals">).policyIds.filter(
               (id) =>
                 !(original as AmsRecord<"renewals">).data.policyIds.includes(id),
@@ -2318,12 +2345,10 @@ export class AmsService {
               "Only a draft can be recorded as issued.",
             );
           await requireDownloadClearance(servicing, draft);
-          await issued(
-            await save(
-              "policies",
-              { ...draft.data, ...evidence, status: "active" },
-              draft,
-            ),
+          return save(
+            "policies",
+            { ...draft.data, ...evidence, status: "active" },
+            draft,
           );
         };
         const correction = {
@@ -2349,16 +2374,18 @@ export class AmsService {
           reason();
           await voidPolicy(correction, policy);
         } else if (command.action === "policy.issue") {
-          await issueDraft(
-            policy,
-            parseAms(
-              z
-                .object({
-                  sourceReference: text,
-                  sourceDocumentId: AmsId.nullable().optional(),
-                })
-                .strict(),
-              command.data,
+          await issued(
+            await issueDraft(
+              policy,
+              parseAms(
+                z
+                  .object({
+                    sourceReference: text,
+                    sourceDocumentId: AmsId.nullable().optional(),
+                  })
+                  .strict(),
+                command.data,
+              ),
             ),
           );
         } else if (command.action === "policy.issueMany") {
@@ -2399,6 +2426,7 @@ export class AmsService {
               "invalid_selection",
               "Review a distinct set of selected draft terms.",
             );
+          const terms: AmsRecord<"policies">[] = [];
           for (const selected of input.policies) {
             const draft = await requireRecord("policies", selected.id);
             if (draft.version !== selected.version)
@@ -2413,10 +2441,14 @@ export class AmsService {
                 "evidence_required",
                 `Term ${draft.data.number} has no source reference. Record its issuance on the policy with its evidence.`,
               );
-            await issueDraft(draft, {
-              sourceReference: draft.data.sourceReference,
-            });
+            terms.push(
+              await issueDraft(draft, {
+                sourceReference: draft.data.sourceReference,
+              }),
+            );
           }
+          // One of them may be the next term of another, so all are issued first.
+          for (const term of terms) await issued(term);
         } else if (command.action === "policy.endorse") {
           if (policy.data.status !== "active")
             throw new AmsError(
@@ -4501,7 +4533,9 @@ export class AmsService {
     };
     return together
       ? change(together.tx)
-      : this.deps.repository.transact(actor.tenantId, change);
+      : around.settle(() =>
+          this.deps.repository.transact(actor.tenantId, change),
+        );
   }
   private requireInitialState(kind: AmsKind, data: Record<string, unknown>) {
     if (kind === "accounts" && data.status === "archived")

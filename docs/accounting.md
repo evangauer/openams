@@ -26,8 +26,10 @@ The client pays the agency, and the agency pays the carrier.
    amount or tick the invoices. Up to 50 invoices fit in one entry.
 
 When a client pays more than they owe, tick the box to keep the rest as their credit on
-that invoice. A check with the same number and amount from the same client is refused
-the second time. Reverse the first entry if the check came back.
+that invoice. Refund it at once or in parts, or apply it to another invoice of that
+client. One entry covers one client, so a credit never pays someone else's invoice. A check
+with the same number and amount from the same client is refused the second time. Reverse the
+first entry if the check came back.
 
 **Reverse payment** takes back the whole bank movement, on every invoice it settled.
 

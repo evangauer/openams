@@ -240,6 +240,17 @@ assert.deepEqual(
 );
 assert.equal(gaps[0].path, "services/postbind/expiring");
 assert.equal(gaps[0].owner, "Service desk");
+// A next term that another system wrote its own way counts too, once it is issued.
+const following = (status: string, patch: Partial<AmsRecord<"policies">["data"]>) => {
+  const next = term("following", "2028-03-21", status);
+  Object.assign(next.data, { number: "EXPIRING", effectiveDate: "2027-03-21" }, patch);
+  return upcomingWithoutCase({ ...imported, policies: [...imported.policies, next] }, manager, day)[0].note;
+};
+assert.equal(gaps[0].note, "Review policy");
+assert.equal(following("active", {}), "Next term on file, not linked");
+assert.equal(following("draft", {}), "Review policy");
+assert.equal(following("active", { effectiveDate: "2027-03-22" }), "Review policy");
+assert.equal(following("active", { number: "X-1", previousPolicyId: "expiring" }), "Check linked replacement");
 console.log(
   "Renewal operations passed for role scope, timing, deadlines, tasks, feedback, outcomes, exports and 90-day expirations.",
 );

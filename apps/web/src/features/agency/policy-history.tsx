@@ -1,5 +1,6 @@
 import {
   amsPolicyStatusAt,
+  isNextTerm,
   isRenewalClosed,
   type AmsRecord,
 } from "@openams/contracts";
@@ -48,10 +49,7 @@ export function PolicyRenewal({
     );
   }
   const followed = ((book.policies || []) as AmsRecord<"policies">[]).some(
-    (p) =>
-      !p.archivedAt &&
-      p.data.status !== "draft" &&
-      p.data.previousPolicyId === policy.id,
+    (p) => isNextTerm(p, policy),
   );
   const opens = !followed && renewalDay(book, policy.data.expirationDate);
   return opens && opens > day ? (

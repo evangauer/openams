@@ -52,6 +52,33 @@ async function office(t, day = "2026-06-15") {
   return { repository, clock, open, service, run, pick, account, add, deal, list, get, lead };
 }
 const refused = (promise, code) => assert.rejects(promise, (error) => (assert.equal(error.code, code, error.message), true));
+/**
+ * Runs `first`, and all of `second` just before its nth transaction, or after it when there
+ * are fewer. Says whether there was an nth, so a test can go through all of them.
+ */
+async function between(repository, n, first, second) {
+  const transact = repository.transact.bind(repository);
+  let at = 0;
+  let inside = false;
+  repository.transact = async (...args) => {
+    if (!inside && ++at === n) {
+      inside = true;
+      await second();
+      inside = false;
+    }
+    return transact(...args);
+  };
+  try {
+    await first();
+  } finally {
+    delete repository.transact;
+  }
+  if (at < n) await second();
+  return at >= n;
+}
+/** The day renewals of policies ending on this day of July 2027 open, 90 days before. */
+const opens = (day) => new Date(Date.UTC(2027, 6, day - 90)).toISOString().slice(0, 10);
+const july = (day) => `2027-07-${String(day).padStart(2, "0")}`;
 
 test("a won quote becomes an issued policy, a client, expected commission and a renewal, in one save", async (t) => {
   const f = await office(t);
@@ -366,4 +393,161 @@ test("a policy joins and leaves its client's renewal until a person takes the re
   await refused(plan([e]), "invalid_servicing");
   const [early] = await plan([g]);
   assert.deepEqual([early.data.policyIds, early.data.title], [[e.id, g.id], "Renewal review · 2 policies · Line E-1, Line G-1"]);
+});
+
+test("a policy with a next term gets no renewal, linked or not, whatever is saved next", async (t) => {
+  const f = await office(t, "2027-02-01");
+  const client = await f.account({ status: "active" });
+  const neighbor = await f.account({ name: "Fictional Neighbor", status: "active" });
+  const next = { effectiveDate: "2027-07-01", expirationDate: "2028-07-01" };
+  const about = async (policy) => (await f.list("renewals", "true")).filter((r) => r.data.policyIds.includes(policy.id));
+  // Renewed before its renewal would have opened.
+  const early = await f.add(client.id, { number: "HO-1" });
+  await f.run("policies", "policy.renew", { ...next, issued: { sourceReference: "Early renewal" } }, early);
+  // The next term typed as a policy of its own, the way another system wrote its number.
+  const typed = await f.add(client.id, { number: "HO-2" });
+  await f.add(client.id, { ...next, number: "ho 2" });
+  // Not next terms: another client's, another line's, one after a gap and a draft.
+  const alone = [];
+  for (const [number, accountId, extra] of [
+    ["HO-3", neighbor.id, {}],
+    ["HO-4", client.id, { line: "Umbrella" }],
+    ["HO-5", client.id, { effectiveDate: "2027-07-02" }],
+  ]) {
+    alone.push(await f.add(client.id, { number }));
+    await f.add(accountId, { ...next, number, ...extra });
+  }
+  alone.push(await f.add(client.id, { number: "HO-6" }));
+  await f.run("policies", "policy.renew", next, alone.at(-1));
+
+  f.clock.day = opens(1);
+  await f.service.processDueReminders(tenant);
+  for (const policy of [early, typed]) {
+    const act = async (action, data) => f.run("policies", action, data, await f.get(policy), "manager-1");
+    assert.deepEqual(await about(policy), []);
+    await act("policy.correct", { mga: "Fictional Wholesale" });
+    await act("policy.cancel", { effectiveDate: "2027-04-01", sourceReference: "Notice" });
+    await act("policy.reinstate", { effectiveDate: "2027-04-01", sourceReference: "Reinstated" });
+    assert.deepEqual(await about(policy), [], policy.data.number);
+  }
+  for (const policy of alone) assert.equal((await about(policy)).length, 1, policy.data.number);
+  // Typed by hand later, it finishes the renewal that opened meanwhile, or says why not.
+  const [plain, dearer] = [await f.add(neighbor.id, { number: "HO-7" }), await f.add(client.id, { number: "HO-8", expirationDate: "2027-06-30" })];
+  await f.add(neighbor.id, { ...next, number: "HO-7" });
+  assert.deepEqual((await about(plain)).map((r) => r.data.stage), ["renewed"]);
+  await f.add(client.id, { ...next, effectiveDate: "2027-06-30", number: "HO-8", premiumCents: 216_000 });
+  assert.deepEqual((await about(dearer)).map((r) => [r.data.stage, r.data.nextAction]), [["review", "HO-8: premium up 20% to $2,160.00. Review it with the client."]]);
+});
+
+test("terms accepted together finish the renewals they follow and open none between them", async (t) => {
+  const f = await office(t, opens(1));
+  const next = { effectiveDate: "2027-07-01", expirationDate: "2028-07-01" };
+  const renewals = async (accountId) => (await f.list("renewals", "true")).filter((r) => r.data.accountId === accountId);
+  const draft = async (accountId, data) => (await f.run("policies", "create", { ...issued, accountId, ...data }, undefined, "manager-1"))[0];
+  const accept = (drafts) =>
+    f.run("policies", "policy.issueMany", { policies: drafts.map(({ id, version }) => ({ id, version })) }, drafts[0], "manager-1");
+  // Drafted from the expiring policies of three clients, then accepted in one go.
+  const clients = [];
+  for (const name of ["Fictional One", "Fictional Two", "Fictional Three"]) clients.push(await f.account({ name, status: "active" }));
+  const drafts = [];
+  for (const [n, client] of clients.entries()) {
+    const policy = await f.add(client.id, { number: `HO-${n}` });
+    const [term] = await f.run("policies", "policy.renew", { ...next, premiumCents: n === 2 ? 216_000 : 180_000 }, policy);
+    drafts.push((await f.run("policies", "update", { sourceReference: "Renewal" }, term))[0]);
+  }
+  await accept(drafts);
+  const stages = [];
+  for (const client of clients) stages.push((await renewals(client.id)).map((r) => [r.data.stage, r.data.findings.length]));
+  assert.deepEqual(stages, [[["renewed", 1]], [["renewed", 1]], [["review", 1]]]);
+
+  // A book moved here holds this year's term and the next one, in any order and unlinked.
+  for (const reverse of [false, true]) {
+    const client = await f.account({ name: `Fictional Moved ${reverse}` });
+    const terms = [await draft(client.id, { number: "MV-1" }), await draft(client.id, { ...next, number: "MV-1" })];
+    await accept(reverse ? terms.reverse() : terms);
+    assert.deepEqual(await renewals(client.id), []);
+  }
+  // Accepted in two sets, the second finishes what the first opened.
+  const client = await f.account({ name: "Fictional Moved Twice" });
+  const [current, following] = [await draft(client.id, { number: "MV-2" }), await draft(client.id, { ...next, number: "MV-2" })];
+  await accept([current]);
+  assert.deepEqual((await renewals(client.id)).map((r) => r.data.stage), ["review"]);
+  await accept([following]);
+  assert.deepEqual((await renewals(client.id)).map((r) => [r.data.stage, r.data.replacementPolicyIds]), [["renewed", [following.id]]]);
+});
+
+test("two scheduled runs at once open each renewal once", async (t) => {
+  const f = await office(t);
+  const client = await f.account({ status: "active" });
+  const run = () => f.open().processDueReminders(tenant);
+  for (let n = 1, more = true; more; n++) {
+    // So many that a second renewal would be started for them.
+    for (let i = 0; i < 51; i++) await f.add(client.id, { number: `N-${n}-${i}`, expirationDate: july(n) });
+    f.clock.day = opens(n);
+    more = await between(f.repository, n, run, run);
+    const opened = (await f.list("renewals")).filter((r) => r.data.expirationDate === july(n));
+    assert.deepEqual(opened.map((r) => new Set(r.data.policyIds).size), [51], `the other run before transaction ${n}`);
+  }
+});
+
+test("a next term issued at the moment its renewal opens leaves no renewal to work on", async (t) => {
+  const f = await office(t);
+  let day = 0;
+  for (const scheduled of ["first", "second"])
+    for (let n = 1, more = true; more; n++) {
+      day++;
+      const client = await f.account({ name: `Fictional ${scheduled} ${n}`, status: "active" });
+      const policy = await f.add(client.id, { number: `R-${day}`, expirationDate: july(day) });
+      f.clock.day = opens(day);
+      const work = [
+        () => f.open().processDueReminders(tenant),
+        () => f.run("policies", "policy.renew", { effectiveDate: july(day), expirationDate: "2028-07-31", issued: { sourceReference: "Renewal" } }, policy),
+      ];
+      more = await between(f.repository, n, ...(scheduled === "first" ? work : work.reverse()));
+      const left = (await f.list("renewals")).filter((r) => r.data.policyIds.includes(policy.id) && r.data.stage !== "renewed");
+      assert.deepEqual(left, [], `the scheduled run ${scheduled}, transaction ${n}`);
+    }
+});
+
+test("work on a client goes on when it is saved and merged into another at the same moment", async (t) => {
+  const f = await office(t);
+  const names = Array.from({ length: 12 }, (_, n) => `Fictional Merged ${n}`);
+  for (const [at, name] of names.entries()) {
+    const kept = await f.account({ name: `${name} Kept`, status: "active" });
+    const client = await f.account({ name, status: "active" });
+    const policy = await f.add(client.id, { number: `M-${at}`, expirationDate: july(at + 1) });
+    f.clock.day = opens(at + 1);
+    await f.service.processDueReminders(tenant);
+    const merge = async () => {
+      const [saved] = await f.run("accounts", "update", { notes: "Saved first" }, client);
+      await f.run("accounts", "account.consolidate", { targetId: kept.id, targetVersion: kept.version }, saved, "manager-1");
+    };
+    const more = await between(f.repository, at + 1, () =>
+      f.run("policies", "policy.nonrenew", { noticeDate: f.clock.day, sourceReference: "Notice" }, policy), merge);
+    const renewals = (await f.list("renewals", "true")).filter((r) => r.data.policyIds.includes(policy.id));
+    assert.deepEqual(renewals.map((r) => r.data.findings.length), [1], `merged before transaction ${at + 1}`);
+    if (!more) return;
+  }
+  assert.fail("Every transaction was tried.");
+});
+
+test("a scheduled run stops on time, and trouble with renewals never holds up reminders", async (t) => {
+  const f = await office(t);
+  const client = await f.account({ status: "active" });
+  await f.add(client.id);
+  f.clock.day = opens(1);
+  const [task] = await f.run("tasks", "create", { title: "Call the client", ownerId: "member-1", dueDate: f.clock.day });
+  await f.run("tasks", "task.followUp", { reminderDaysBefore: 0 }, task);
+  const state = async () => [(await f.list("reminders")).map((r) => r.data.status), (await f.list("renewals")).length];
+  // Out of time before it began: nothing is done, and it says so.
+  const late = await f.service.processDueReminders(tenant, 100, Date.now() - 1);
+  assert.deepEqual([late.processed, late.records.length, late.more], [0, 0, true]);
+  assert.deepEqual(await state(), [["scheduled"], 0]);
+  // A policy that can't be read any more.
+  f.repository.linked = async () => { throw new TypeError("Fictional damage"); };
+  await assert.rejects(f.service.processDueReminders(tenant), /Fictional damage/);
+  assert.deepEqual(await state(), [["ready"], 0]);
+  delete f.repository.linked;
+  assert.equal((await f.service.processDueReminders(tenant)).more, false);
+  assert.deepEqual(await state(), [["ready"], 1]);
 });

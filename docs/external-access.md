@@ -28,6 +28,10 @@ so it can't be used to reach records. Uploads are checked against the state befo
 file is read (`POST /ams/upload-check`), so a restricted agency can't make the server
 buffer an upload it would refuse.
 
+What OpenAMS does by itself follows the state too. It opens renewals, delivers reminders,
+continues carrier downloads and reads files for search only while the agency is `active`.
+Otherwise that work waits, and goes on from there once the agency is `active` again.
+
 [Access keys](access-keys.md) follow the agency's state: a `read_only` agency's keys can
 read and cannot change anything, and a `pending` or `suspended` agency's keys are refused.
 A `read_only` agency may still revoke a key, because that only takes access away.
@@ -41,7 +45,7 @@ feature is off, so their presence isn't disclosed.
 `PUT /api/internal/access/v1/agencies/{agencyId}` with `{"state": "active", "message": null}`,
 and `GET` on the same path to read it. Only Google-signed ID tokens for
 `AMS_ACCESS_SERVICE_ACCOUNT`, with `https://<your app origin>/api/internal/access` as the
-audience, are accepted; anything else gets 403. With access control off, both answer 404.
+audience, are accepted; anything else gets 404, the same as with access control off.
 The endpoint never returns records or member details.
 
 Use `PUT /api/internal/access/v1/agencies/{id}/invitation-lifetime` with

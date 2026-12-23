@@ -181,12 +181,13 @@ app.post(
     try {
       response.setHeader("Cache-Control", "no-store");
       const started = Date.now();
-      const reminders = await runRemindersForAllAgencies({ db, service });
+      const agencies = { db, serves: accessControl.writable };
+      const reminders = await runRemindersForAllAgencies({ ...agencies, service });
       // Downloads and then reading files use what is left of the first 150 seconds:
       // Cloud Scheduler waits three minutes by default. Their failure must not look like a
       // failed reminder run.
       const downloads = await runDownloadsForAllAgencies({
-        db,
+        ...agencies,
         proceed,
         deadline: started + 120_000,
       }).catch(() => {
@@ -194,7 +195,7 @@ app.post(
         return { checked: 0, recorded: 0 };
       });
       const documents = await readDocumentsForAllAgencies({
-        db,
+        ...agencies,
         repository,
         files,
         deadline: started + 150_000,
@@ -203,7 +204,8 @@ app.post(
         console.error("Reading filed PDFs for search failed; the next run retries.");
         return { read: 0, pages: 0 };
       });
-      response.json({
+      // Everyone else was served. The status still tells the operator to look at the log.
+      response.status(reminders.failed ? 500 : 200).json({
         ...reminders,
         downloadsChecked: downloads.checked,
         changesRecorded: downloads.recorded,

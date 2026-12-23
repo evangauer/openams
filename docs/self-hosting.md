@@ -320,6 +320,8 @@ gcloud scheduler jobs run openams-reminders --location="$REGION"
 **Verify:**
 `gcloud logging read 'httpRequest.requestUrl:"/api/internal/reminders"' --freshness=15m --limit=1 --format='value(httpRequest.status)'`
 prints `200`. If you change the public URL later, update `--uri` and `--oidc-token-audience`.
+A `500` later on means that reminders or renewals failed for at least one agency. The others
+were still served. The service's log names the agency, and the next run tries it again.
 
 ## Phase 11: Audit logs and retention
 

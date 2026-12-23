@@ -1,5 +1,5 @@
 import { carrierKey } from "./carriers.js";
-import type { AmsData } from "./index.js";
+import type { AmsData, AmsRecord } from "./index.js";
 
 /*
  * How a policy number and a line of business are compared. Carriers, exports and
@@ -122,6 +122,21 @@ export function sharedNumber(
     conflict("carrierNaic")
   );
 }
+
+type Term = Pick<AmsRecord<"policies">, "id" | "archivedAt" | "data">;
+/**
+ * True when an issued term is the next one of another: linked to it, or the same number on
+ * the same account, carrier and line from the day the other ends. A book moved here from
+ * another system holds both terms without a link.
+ */
+export const isNextTerm = (next: Term, term: Term) =>
+  next.id !== term.id &&
+  !next.archivedAt &&
+  next.data.status !== "draft" &&
+  (next.data.previousPolicyId === term.id ||
+    (next.data.effectiveDate === term.data.expirationDate &&
+      samePolicyNumber(next.data.number, term.data.number) &&
+      !sharedNumber([term, next])));
 
 /** Details of an issued policy that anyone who works on policies can complete or correct. */
 export const POLICY_DETAIL_FIELDS = [

@@ -357,7 +357,10 @@ get separate renewals.
   expiration (60 days for 90). One opened later than that is due a third of the way ahead,
   or today.
 - A policy that already has a renewal or a next term does not get another. Neither does
-  one whose renewal was archived.
+  one whose renewal was archived. An issued policy is the next term when it was started
+  from the expiring one, or when it has the same client, carrier, line and number and
+  begins the day the other ends. A book moved here from another system often holds both
+  terms that way.
 - Until someone works on it, it follows its policies. A policy added later joins it. A
   corrected date or account moves the policy to the renewal of that day and client. A
   cancelled or voided policy comes off, and a reinstatement puts it back. The last policy

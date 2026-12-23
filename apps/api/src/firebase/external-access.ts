@@ -166,6 +166,8 @@ export function createAccessControl(deps: { db: Firestore; enabled: boolean; act
       const refused = await refusal(tenantId, write);
       if (refused) throw new AmsError(402, refused.code, refused.message);
     },
+    /** Whether OpenAMS may change the agency's records by itself now, as `gate` lets people. */
+    writable: async (tenantId: string) => !(await refusal(tenantId, true)),
     /** The agency's access for /identity/me, or null when access control is off. */
     access: async (tenantId: string, fresh = false) =>
       deps.enabled ? (await read(tenantId, fresh)).value : null,

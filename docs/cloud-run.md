@@ -172,7 +172,8 @@ gcloud scheduler jobs create http "openams-$NAME-reminders" --project="$PROJECT"
   --location="$REGION" --schedule="*/15 * * * *" --http-method=POST \
   --uri="https://$NAME.example.org/api/internal/reminders" \
   --oidc-service-account-email="$SCHEDULER_SA" \
-  --oidc-token-audience="https://$NAME.example.org/api/internal/reminders"
+  --oidc-token-audience="https://$NAME.example.org/api/internal/reminders" \
+  --attempt-deadline=300s
 ```
 
 `--allow-unauthenticated` is right: the app is public and does its own sign-in. If the

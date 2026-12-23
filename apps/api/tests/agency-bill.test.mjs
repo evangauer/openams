@@ -213,9 +213,13 @@ test(`${backend}: overpaid, repeated, refunded and wrongly placed payments are c
   const [position] = trustPositions(await b.list("invoices"));
   assert.equal(position.client, 5_00);
   assert.equal(position.available, 150_00);
-  // Only what was overpaid goes back this way.
+  // Only what was overpaid goes back this way, all at once or in parts.
   await assert.rejects(b.pay(invoice, "refund", 6, "CHK-2"), code("no_credit"));
-  await b.pay(invoice, "refund", 5, "CHK-2");
+  await b.pay(invoice, "refund", 2, "CHK-2");
+  assert.equal(invoiceDue((await b.get(invoice)).data).client, -3_00);
+  await assert.rejects(b.pay(invoice, "refund", 4, "CHK-3"), code("no_credit"));
+  await b.pay(invoice, "refund", 3, "CHK-3");
+  assert.equal(invoiceDue((await b.get(invoice)).data).client, 0);
   // The receipt can't be taken back while the refund stands.
   const receipt = (await b.list("payments")).find((p) => p.data.kind === "receipt");
   await assert.rejects(
@@ -269,6 +273,45 @@ test(`${backend}: overpaid, repeated, refunded and wrongly placed payments are c
   await assert.rejects(b.pay(back, "receipt", 100, "X"), code("wrong_payment_kind"));
   await b.run("accountant", "invoices", "invoice.void", {}, back);
   assert.equal((await b.ledger()).carrier_payable, -1_700_00);
+});
+
+test(`${backend}: one client's money never settles another client's invoice`, async (t) => {
+  const b = await agencyBooks(t, "agency-bill-clients");
+  const billed = async (name, number) => {
+    const account = await b.account(name);
+    const { policy } = await b.policy(account, number, "agency", 1_000, 10);
+    return { account, policy };
+  };
+  const mill = await billed("Fictional Mill Works", "C-1");
+  const orchard = await billed("Fictional Orchard", "C-2");
+  const paid = await b.invoice(mill.policy, "C-INV-1", { premium: 1_000, commission: 100 });
+  await b.pay(paid, "receipt", 1_050, "CHK-1", { allowCredit: true });
+  const owed = await b.invoice(orchard.policy, "C-INV-2", { premium: 50 });
+  const back = await b.invoice(mill.policy, "C-RET-1", { premium: 50 }, { type: "return" });
+  // A credit, a return or one check: none of them reaches over to the other client.
+  for (const parts of [
+    [[paid, -50], [owed, 50]],
+    [[back, 50], [owed, 50]],
+  ])
+    await assert.rejects(
+      b.payMany("client", "Credit applied", parts, { method: "other" }),
+      code("one_client"),
+    );
+  const more = await b.invoice(mill.policy, "C-INV-3", { premium: 50 });
+  await assert.rejects(b.payMany("client", "CHK-2", [[more, 50], [owed, 50]]), code("one_client"));
+  assert.equal(invoiceDue((await b.get(paid)).data).client, -50_00);
+  assert.equal(invoiceDue((await b.get(owed)).data).client, 50_00);
+  assert.deepEqual(await b.bank("trust_cash"), ["2026-11-02 1050"]);
+  // Two records of one client, merged, are one client.
+  await b.run(
+    "manager",
+    "accounts",
+    "account.consolidate",
+    { targetId: mill.account.id, targetVersion: (await b.get(mill.account)).version },
+    await b.get(orchard.account),
+  );
+  await b.payMany("client", "Credit applied", [[paid, -50], [owed, 50]], { method: "other" });
+  assert.equal(invoiceDue((await b.get(owed)).data).client, 0);
 });
 
 test(`${backend}: an invoice posts on the date given, and money still settles for a client who left`, async (t) => {

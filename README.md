@@ -26,10 +26,12 @@
 >   [launch checklist](docs/firebase.md#launch-checklist) before you store real
 >   client data.
 >
-> The [carrier file inbox](docs/carrier-files.md) accepts completed exports for manual review.
+> The [carrier file inbox](docs/carrier-files.md) accepts completed exports for review. OpenAMS
+> records changes from them by itself only for the types a manager
+> [turns on](docs/carrier-files.md#let-openams-record-chosen-types).
 > [Access keys](docs/access-keys.md) let an AI assistant read records and do everyday data entry.
-> Carrier network pickup, automatic policy updates from files, a bundled ACORD catalog, a
-> versioned REST API and webhooks, and self-hosting on Docker Compose with PostgreSQL are still planned.
+> Carrier network pickup, a bundled ACORD catalog, a versioned REST API and webhooks, and
+> self-hosting on Docker Compose with PostgreSQL are still planned.
 > The [roadmap](ROADMAP.md) separates what exists from what is planned.
 
 <p>

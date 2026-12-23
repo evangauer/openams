@@ -47,21 +47,31 @@ export function createSchedulerAuthorization(options: {
   };
 }
 
+interface Agencies {
+  db: Firestore;
+  /** False while an agency's changes are paused. Its work waits until they are not. */
+  serves: (tenantId: string) => Promise<boolean>;
+}
 /**
  * Visits every agency within a time budget, fairly: a run that runs out of time records
  * where it stopped, so the next run starts there instead of at the first agency again.
+ * One that fails never holds up the others. The next run tries it again.
  */
-async function visitAgencies(input: {
-  db: Firestore;
-  cursor: string;
-  deadline: number;
-  visit: (tenantId: string) => Promise<void>;
-}) {
+async function visitAgencies(
+  input: Agencies & {
+    /** What a visit does, for the log. */
+    work: string;
+    cursor: string;
+    deadline: number;
+    visit: (tenantId: string) => Promise<void>;
+  },
+) {
   const { db, deadline } = input;
   const cursorRef = db.collection("identity_limits").doc(input.cursor);
   const saved = (await cursorRef.get()).get("after");
   const start = typeof saved === "string" ? saved : null;
   let agencies = 0;
+  let failed = 0;
   let incomplete = false;
   let resumeAfter: string | null = null;
   // Two sweeps: from the saved position to the end, then from the beginning up to it.
@@ -84,8 +94,17 @@ async function visitAgencies(input: {
           incomplete = true;
           break outer;
         }
-        agencies += 1;
-        await input.visit(agency.id);
+        try {
+          if (await input.serves(agency.id)) {
+            agencies += 1;
+            await input.visit(agency.id);
+          }
+        } catch (error) {
+          failed += 1;
+          // The class and code only: messages and stacks can carry record contents.
+          const { name = typeof error, code = "" } = Object(error);
+          console.error(`${input.work} failed for agency ${agency.id}: ${name} ${code}`.trim());
+        }
         resumeAfter = agency.id;
       }
       if (page.size < 200) break;
@@ -95,55 +114,54 @@ async function visitAgencies(input: {
   // Out of time: start after the last agency served. Finished: start from the beginning.
   // (Out of time before serving anyone: keep the saved position.)
   await cursorRef.set({ after: incomplete ? (resumeAfter ?? start) : null, updatedAt: new Date() });
-  return { agencies, incomplete };
+  return { agencies, failed, incomplete };
 }
 
 /** Processes due reminders: each agency gets at most `roundsPerAgency` batches per pass. */
-export async function runRemindersForAllAgencies(input: {
-  db: Firestore;
-  service: () => Pick<AmsService, "processDueReminders">;
-  budgetMs?: number;
-  roundsPerAgency?: number;
-}) {
+export async function runRemindersForAllAgencies(
+  input: Agencies & {
+    service: () => Pick<AmsService, "processDueReminders">;
+    budgetMs?: number;
+    roundsPerAgency?: number;
+  },
+) {
   const roundsPerAgency = input.roundsPerAgency ?? 3;
+  const deadline = Date.now() + (input.budgetMs ?? 240_000);
   let processed = 0;
   let conflicts = 0;
-  const { agencies, incomplete } = await visitAgencies({
-    db: input.db,
+  const { agencies, failed, incomplete } = await visitAgencies({
+    ...input,
+    work: "Reminders and renewals",
     cursor: "reminders_cursor",
-    deadline: Date.now() + (input.budgetMs ?? 240_000),
+    deadline,
     visit: async (tenantId) => {
       for (let round = 0; round < roundsPerAgency; round += 1) {
-        const result = await input.service().processDueReminders(tenantId);
+        const result = await input.service().processDueReminders(tenantId, undefined, deadline);
         processed += Number(result.processed ?? 0);
         conflicts += Number(result.conflicts ?? 0);
-        if (!result.more) break;
+        if (!result.more || Date.now() > deadline) break;
       }
     },
   });
-  return { agencies, processed, conflicts, incomplete };
+  return { agencies, processed, conflicts, failed, incomplete };
 }
 
 /** Goes on with downloads each agency asked OpenAMS to check or record by itself. */
-export async function runDownloadsForAllAgencies(input: {
-  db: Firestore;
-  proceed: NonNullable<ReturnType<typeof downloadRun>>;
-  deadline: number;
-}) {
+export async function runDownloadsForAllAgencies(
+  input: Agencies & {
+    proceed: NonNullable<ReturnType<typeof downloadRun>>;
+    deadline: number;
+  },
+) {
   const total = { checked: 0, recorded: 0 };
   await visitAgencies({
-    db: input.db,
+    ...input,
+    work: "Carrier downloads",
     cursor: "downloads_cursor",
-    deadline: input.deadline,
     visit: async (tenantId) => {
-      try {
-        const { checked, recorded } = await input.proceed(tenantId, input.deadline);
-        total.checked += checked;
-        total.recorded += recorded;
-      } catch {
-        // One agency's files never hold up the others. The next run tries again.
-        console.error("One agency's downloads were interrupted.");
-      }
+      const { checked, recorded } = await input.proceed(tenantId, input.deadline);
+      total.checked += checked;
+      total.recorded += recorded;
     },
   });
   return total;
@@ -154,35 +172,42 @@ export async function runDownloadsForAllAgencies(input: {
  * round again while there is time and something was read. With `scans`, the rest of the
  * time goes to recognizing scanned pages the same way.
  */
-export async function readDocumentsForAllAgencies(input: {
-  db: Firestore;
-  repository: AmsRepository;
-  files: AmsFiles;
-  deadline: number;
-  scans?: boolean;
-}) {
-  const { db, repository, files, deadline } = input;
-  const rounds = async (cursor: string, work: (tenantId: string) => Promise<number>) => {
+export async function readDocumentsForAllAgencies(
+  input: Agencies & {
+    repository: AmsRepository;
+    files: AmsFiles;
+    deadline: number;
+    scans?: boolean;
+  },
+) {
+  const { db, serves, repository, files, deadline } = input;
+  const rounds = async (
+    work: string,
+    cursor: string,
+    turn: (tenantId: string) => Promise<number>,
+  ) => {
     let done = 0;
     let before: number;
     do {
       before = done;
       await visitAgencies({
         db,
+        serves,
+        work,
         cursor,
         deadline,
         visit: async (tenantId) => {
-          done += await work(tenantId);
+          done += await turn(tenantId);
         },
       });
     } while (done > before && Date.now() < deadline);
     return done;
   };
-  const read = await rounds("documents_cursor", (tenantId) =>
+  const read = await rounds("Reading files for search", "documents_cursor", (tenantId) =>
     readWaitingDocuments({ repository, files, tenantId, deadline, limit: 10 }),
   );
   const pages = input.scans
-    ? await rounds("scans_cursor", (tenantId) =>
+    ? await rounds("Recognizing scans", "scans_cursor", (tenantId) =>
         recognizeWaitingScans({ repository, files, tenantId, deadline, limit: 1 }),
       )
     : 0;

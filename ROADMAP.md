@@ -5,21 +5,25 @@ P&C agencies. This roadmap is a living document: it separates what exists from
 what is planned. The fastest way to influence it is to
 [open an issue](https://github.com/evangauer/openams/issues).
 
-_Last reviewed: November 17, 2026._
+_Last reviewed: December 22, 2026._
 
 ## Available now
 
 - Accounts (prospects and clients), contacts, addresses and producer/CSR ownership
 - Policies with carriers, terms, coverages and premium
-- Renewals with owner, stage, due dates and follow-ups
+- Renewals that [open by themselves](docs/opportunities.md#renewals-that-open-by-themselves)
+  before a policy expires, with owner, stage, due dates and follow-ups
 - Servicing tasks and requests with assignment and due dates
 - [Pipeline report](docs/opportunities.md#report-on-results-by-period) for any period: hit ratio, wins and losses by producer, source, line, loss reason and carrier, and lost business by the month it next expires
 - [Carrier and market directory](docs/carriers-and-markets.md): carriers, wholesalers and MGAs with contacts, submission address, lines and commission terms, suggested on submissions and policies and used to group the pipeline report
+- Claims reported to the agency, with status, adjuster, reserve and follow-up
 - Documents and correspondence filed to the account, with history
+- [Search](docs/large-agencies.md#search) across accounts, notes, filed email and the text
+  inside files
 - [Carrier file inbox](docs/carrier-files.md) for manual uploads, paired folders and [direct sender uploads](docs/carrier-files.md#receive-direct-deliveries) with receipt and expected delivery checks
 - [Download reconciliation](docs/carrier-files.md#reconcile-an-issuance-download) for new business and renewals, with manager review, holds and resolution history
 - [Download exceptions](docs/carrier-files.md#manage-download-exceptions) with automatic assignment, staff follow-up and an agency queue for overdue work and manager review
-- [Policy changes from carrier files](docs/carrier-files.md#check-and-record-policy-changes): new business, renewals, endorsements, cancellations and reinstatements in structured batches are checked against policies and can be recorded on the policy after a manager's review, with premium differences, duplicates and repeat cancellations flagged. New business is added only to an account a manager chooses
+- [Policy changes from carrier files](docs/carrier-files.md#check-and-record-policy-changes): new business, renewals, endorsements, cancellations and reinstatements in structured batches are checked against policies and can be recorded on the policy after a manager's review, with premium differences, duplicates and repeat cancellations flagged. New business is added only to an account a manager chooses. OpenAMS records changes by itself only for the types a manager [turns on](docs/carrier-files.md#let-openams-record-chosen-types)
 - [Download layouts](docs/carrier-files.md#read-changes-from-a-download): an agency-supplied layout lets OpenAMS read each transaction's type, dates and amounts from a stored download, and [read and check it as it arrives](docs/carrier-files.md#read-downloads-as-they-arrive) when a manager turns that on. A reading or a check changes no policy. No layout is bundled
 - CSV import with a dry run before anything is saved, owners named by their sign-in email, and full export
 - [Accepting an imported book](docs/migration-reconciliation.md#accept-imported-terms): a manager records issuance for the draft terms that agree with their source rows, in sets of 50 saved whole or not at all
@@ -52,6 +56,9 @@ _Last reviewed: November 17, 2026._
   person's own mailbox after review and filed on the account. Off by default; a
   pilot with authorized test mailboxes is still required
   ([setup and current limits](docs/outgoing-email.md))
+- [Client portal](docs/client-portal.md) under the agency's own name, for policies, shared
+  documents, requests and files. Off by default; a pilot with invited clients is still
+  required ([setup and current limits](docs/hosted-client-portal.md))
 - Firebase self-hosting with email-link sign-in, Firestore and Cloud Storage
   ([deployment options](docs/self-hosting-options.md))
 - [OpenAMS Cloud](https://openams.com), the hosted version run by the maintainers
@@ -74,7 +81,6 @@ These aren't supported yet.
 - Automated pickup and acknowledgement through authorized carrier and IVANS connections
 - Coverages, limits and insured details from downloads
 - A bundled ACORD catalog, subject to licensing
-- Claims tracking
 - Reporting: expirations, retention, production and commissions by period, saved searches and a report builder
 
 ## How we prioritize

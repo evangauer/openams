@@ -1,4 +1,4 @@
-import { amsCanWrite } from "@openams/contracts";
+import { amsCanWrite, isNextTerm, policyNumberKey } from "@openams/contracts";
 import { human, type AgencySession, type AmsRecord, type Book } from "./model";
 import { reviewDate, serviceBook, servicingPath } from "./servicing-model";
 import { marketingPath, outcomeLabel, renewalCases } from "./renewal-model";
@@ -287,7 +287,12 @@ export function upcomingWithoutCase(
   const { terms } = serviceBook(book, session.members, day, session.timeZone);
   const owners = new Map(session.members.map((m) => [m.id, m.name]));
   const replaced = new Set<string>();
+  const sameNumber = new Map<string, AmsRecord<"policies">[]>();
   for (const { policy, account } of terms.values()) {
+    const key = policyNumberKey(policy.data.number);
+    const same = sameNumber.get(key);
+    if (same) same.push(policy);
+    else sameNumber.set(key, [policy]);
     const prior = policy.data.previousPolicyId;
     if (
       prior &&
@@ -296,6 +301,13 @@ export function upcomingWithoutCase(
     )
       replaced.add(prior);
   }
+  const noteOn = (policy: AmsRecord<"policies">) => {
+    if (replaced.has(policy.id)) return "Check linked replacement";
+    const same = sameNumber.get(policyNumberKey(policy.data.number)) ?? [];
+    if (same.some((next) => isNextTerm(next, policy)))
+      return "Next term on file, not linked";
+    return policy.data.nonrenewal ? "Check nonrenewal notice" : "Review policy";
+  };
   return [...terms.values()]
     .filter(
       (t) => t.eligible && !t.renewals.length && reviewDate(t.policy) <= day,
@@ -310,11 +322,7 @@ export function upcomingWithoutCase(
       expires: p.data.expirationDate,
       carrier: p.data.carrier,
       premium: p.data.premiumCents,
-      note: replaced.has(p.id)
-        ? "Check linked replacement"
-        : p.data.nonrenewal
-          ? "Check nonrenewal notice"
-          : "Review policy",
+      note: noteOn(p),
     }))
     .sort(
       (a, b) =>
