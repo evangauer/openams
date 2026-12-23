@@ -44,7 +44,7 @@ async function office(t) {
   const read = async (...facts) => (await matchChanges(repository, tenant, facts)).results;
   const list = async (kind, includeArchived = "false") =>
     (await repository.list(tenant, kind, { limit: 100, includeArchived })).items;
-  return { repository, run, account, issue, correct, read, list };
+  return { repository, service, run, account, issue, correct, read, list };
 }
 
 test("a policy on the wrong account moves with its expected commission and the next download matches", async (t) => {
@@ -183,22 +183,58 @@ test("staff complete a policy's details; its identity and money need a manager",
   await assert.rejects(f.issue(id, "WHO-2"), { code: "duplicate_record" });
 });
 
-test("a correction is refused when the account was changed while its records were read", async (t) => {
+test("a correction or a void takes in what was saved while its records were read", async (t) => {
   const f = await office(t);
   const { id } = await f.account("Fictional Workshop");
-  const policy = await f.issue(id, "RACE-1");
+  // Something else is saved on the account right after each reading, so many times.
   const linked = f.repository.linked.bind(f.repository);
-  let raced = false;
-  t.mock.method(f.repository, "linked", async (...args) => {
-    const found = await linked(...args);
-    if (!raced) {
-      raced = true;
-      await f.run("claims", "create", { accountId: id, policyId: policy.id, dateOfLoss: "2026-02-01", reportedDate: "2026-02-02", description: "Fictional loss" });
-    }
-    return found;
-  });
-  await assert.rejects(f.run("policies", "policy.void", {}, policy), { code: "account_changed" });
-  assert.equal((await f.repository.get(tenant, "policies", policy.id)).archivedAt, null);
+  const meanwhile = (save, times = 1) => {
+    let saving = false;
+    t.mock.method(f.repository, "linked", async (...args) => {
+      const found = await linked(...args);
+      if (!saving && times-- > 0) {
+        saving = true;
+        await save();
+        saving = false;
+      }
+      return found;
+    });
+  };
+  const claim = (policy) => () =>
+    f.run("claims", "create", { accountId: id, policyId: policy.id, dateOfLoss: "2026-02-01", reportedDate: "2026-02-02", description: "Fictional loss" });
+  const now = (policy) => f.repository.get(tenant, "policies", policy.id);
+
+  const policy = await f.issue(id, "RACE-1");
+  meanwhile(claim(policy), 3);
+  const corrected = await f.correct(policy, { notes: "Checked with the client" });
+  assert.deepEqual([corrected.revision, (await f.list("claims")).length], [policy.revision + 1, 3]);
+  // It refuses for what is there by then, in words, and leaves everything as it was.
+  const other = await f.issue(id, "RACE-2");
+  meanwhile(claim(other));
+  await assert.rejects(f.run("policies", "policy.void", {}, other), { code: "policy_in_use", message: /1 claim\./ });
+  assert.equal((await now(other)).archivedAt, null);
+
+  // The scheduled run opened its renewal: the void takes that along.
+  const due = await f.issue(id, "RACE-3", { effectiveDate: "2025-08-01", expirationDate: "2026-08-01" });
+  meanwhile(() => f.service.processDueReminders(tenant));
+  await f.run("policies", "policy.void", {}, due);
+  const renewals = (await f.list("renewals", "true")).filter((r) => JSON.stringify(r.data).includes(due.id));
+  assert.deepEqual([renewals.length, renewals.filter((r) => !r.archivedAt && r.data.stage === "review").length], [1, 0]);
+
+  // A change to the policy itself is still for the person to look at first.
+  meanwhile(() => f.correct(corrected, { notes: "A colleague's note" }));
+  await assert.rejects(f.correct(corrected, { notes: "Mine" }), { code: "stale_record" });
+  assert.equal((await now(policy)).data.notes, "A colleague's note");
+
+  // While others never stop saving on the account, it gives up and asks to try again.
+  const busy = await f.issue(id, "RACE-4");
+  meanwhile(async () => {
+    const account = await f.repository.get(tenant, "accounts", id);
+    await f.run("accounts", "update", { notes: `After ${account.version}` }, account);
+  }, Infinity);
+  await assert.rejects(f.correct(busy, { notes: "Mine" }), { code: "account_changed" });
+  t.mock.restoreAll();
+  assert.equal((await now(busy)).version, busy.version);
 });
 
 test("a draft edited to another number gives the first one back", async (t) => {

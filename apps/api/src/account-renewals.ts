@@ -35,7 +35,7 @@ export interface Wanted {
   links?: RecordLink[];
 }
 /** A change needs accounts that were not read, or that were saved since. */
-class ReadFirst extends Error {
+export class ReadFirst extends Error {
   constructor(readonly wanted: Wanted[]) {
     super("Read the renewals of these accounts before the change.");
   }
@@ -195,8 +195,8 @@ export class AccountRenewals {
     return one;
   }
 
-  /** Saves a change, reading in between what it turns out to need. */
-  async settle<T>(save: () => Promise<T>): Promise<T> {
+  /** Saves a change, reading in between what it turns out to need, and what else it read. */
+  async settle<T>(save: () => Promise<T>, others?: () => Promise<void>): Promise<T> {
     for (let turn = 1; ; turn++)
       try {
         return await save();
@@ -208,7 +208,7 @@ export class AccountRenewals {
             "account_changed",
             "Something else on this account was saved at the same moment. Try again.",
           );
-        await this.read(error.wanted);
+        await Promise.all([this.read(error.wanted), others?.()]);
       }
   }
 
