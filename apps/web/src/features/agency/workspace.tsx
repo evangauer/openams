@@ -1089,6 +1089,12 @@ export function AgencyWorkspace({
         )}
       </div>
     );
+  // Unknown until the agency's records are here. The client portal doesn't load them.
+  const openTasks = bookReady
+    ? (book.tasks || []).filter(
+        (r) => statusOf(r, session.timeZone) !== "done",
+      ).length
+    : null;
   const demoActions = {
     restart: () => setResetDemo(true),
     ...(publicDemo
@@ -1160,11 +1166,7 @@ export function AgencyWorkspace({
               isCurrent={(target) => activePreview ? false : activeApp ? target === `app/${activeApp.id}` :
                 view === target || (target === "notes" && view === "correspondence") || (target === "financials" && financeKinds.includes(view as AmsKind))}
               navigate={navigate}
-              taskCount={
-                (book.tasks || []).filter(
-                  (r) => statusOf(r, session?.timeZone) !== "done",
-                ).length
-              }
+              taskCount={openTasks}
               demo={session.demo ? { busy: demoBusy, ...demoActions } : null}
             />
           ) : (
@@ -1184,14 +1186,8 @@ export function AgencyWorkspace({
                   >
                     <Icon size={17} />
                     <span>{label}</span>
-                    {target === "tasks" && (
-                      <em>
-                        {
-                          (book.tasks || []).filter(
-                            (r) => statusOf(r, session?.timeZone) !== "done",
-                          ).length
-                        }
-                      </em>
+                    {target === "tasks" && openTasks !== null && (
+                      <em>{openTasks}</em>
                     )}
                   </button>
                 ))}
@@ -1315,11 +1311,7 @@ export function AgencyWorkspace({
                 </span>
                 <PortalTopActions
                   session={session}
-                  openTasks={
-                    (book.tasks || []).filter(
-                      (r) => statusOf(r, session.timeZone) !== "done",
-                    ).length
-                  }
+                  openTasks={openTasks}
                   showTasks={() => navigate("tasks")}
                   showSettings={() => navigate("settings")}
                 />

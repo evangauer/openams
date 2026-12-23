@@ -138,7 +138,8 @@ export function PortalTopActions({
   showSettings,
 }: {
   session: AgencySession;
-  openTasks: number;
+  /** Null while it isn't known. */
+  openTasks: number | null;
   showTasks: () => void;
   showSettings: () => void;
 }) {
@@ -162,11 +163,13 @@ export function PortalTopActions({
         aria-label={
           openTasks
             ? `Tasks: ${openTasks} open`
-            : "Tasks: nothing open"
+            : openTasks === 0
+              ? "Tasks: nothing open"
+              : "Tasks"
         }
       >
         <Bell size={19} aria-hidden="true" />
-        {openTasks > 0 && <i aria-hidden="true" />}
+        {!!openTasks && <i aria-hidden="true" />}
       </button>
       <button
         type="button"
