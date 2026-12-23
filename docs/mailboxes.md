@@ -26,7 +26,8 @@ agency sharing and file it. The original MIME bytes and supported attachments
 become immutable account documents with provider provenance. Nothing changes a
 policy, sends mail, acknowledges a carrier notice, binds coverage or moves money.
 Message text and sender identity are evidence to review, not proof of authority.
-The preview is plain text; remote images and HTML scripts are not loaded.
+The preview is plain text; remote images and HTML scripts are not loaded. An email
+built from thousands of nested elements has no preview. Its original is kept all the same.
 
 Administrators, managers, members and accountants may review and file. Viewers
 cannot access the incoming queue. A dismissal requires a reason and can be undone.

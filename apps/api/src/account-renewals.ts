@@ -1,4 +1,9 @@
-import type { AmsCommand, AmsRecord } from "@openams/contracts";
+import {
+  AmsId,
+  AmsText,
+  type AmsCommand,
+  type AmsRecord,
+} from "@openams/contracts";
 import {
   accountOf,
   accountScope,
@@ -147,6 +152,8 @@ export class AccountRenewals {
     }
     for (const [at, root] of roots.entries()) {
       const { scope, links } = asked.get(root)!;
+      // Those merged into it are read as part of it.
+      for (const id of scope) this.accounts.delete(id);
       this.accounts.set(root, {
         scope,
         epoch: epochs[at],
@@ -156,7 +163,7 @@ export class AccountRenewals {
     }
   }
 
-  /** Reads what a command is about to need. */
+  /** Reads what a command is about to need, as far as it is valid. */
   async expect({ kind, action, recordId, data }: AmsCommand) {
     const planned =
       kind === "renewals" &&
@@ -164,7 +171,9 @@ export class AccountRenewals {
     if (!planned && !NEED_RENEWALS.has(action)) return;
     const { repository, tenant } = this;
     const get = (id: unknown) =>
-      typeof id === "string" ? repository.get(tenant, kind, id) : null;
+      AmsId.safeParse(id).success
+        ? repository.get(tenant, kind, String(id))
+        : null;
     if (action === "policy.issueMany") {
       const chosen = Array.isArray(data.policies) ? data.policies : [];
       const policies = await Promise.all(
@@ -177,11 +186,17 @@ export class AccountRenewals {
       );
     }
     const record = await get(recordId);
+    // The terms before and after a policy can be under the number it has or gets.
+    const number = AmsText.safeParse(data.number);
+    const links = [
+      ...(record?.kind === "policies" ? nextTermLinks(record as Policy) : []),
+      ...(number.success ? [numberLink(number.data)] : []),
+    ];
     // A correction can move the policy to another account.
     const accounts = [record && accountOf(record), data.accountId];
     return this.read(
-      accounts.flatMap((accountId) =>
-        typeof accountId === "string" ? [{ accountId }] : [],
+      accounts.flatMap((id) =>
+        AmsId.safeParse(id).success ? [{ accountId: String(id), links }] : [],
       ),
     );
   }

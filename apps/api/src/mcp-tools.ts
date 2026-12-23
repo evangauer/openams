@@ -24,7 +24,7 @@ import {
 } from "@openams/contracts";
 import { accountScope, AmsError } from "./repository.js";
 import { applyImport, planImport } from "./import.js";
-import { parseAms, type AmsService } from "./service.js";
+import { answerFor, parseAms, type AmsService } from "./service.js";
 import type { AmsRouterDependencies } from "./routes.js";
 import type { AccessKeyUse } from "./access-keys.js";
 
@@ -160,7 +160,10 @@ export function mcpTools(
       () => "UTC",
     ));
   const changed = async (actor: AmsActor, command: Record<string, unknown>) => {
-    const result = await support.service().execute(actor, command);
+    const result = answerFor(
+      actor,
+      await support.service().execute(actor, command),
+    );
     return { records: result.records, replayed: Boolean(result.replayed) };
   };
   return [

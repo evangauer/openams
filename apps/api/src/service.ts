@@ -146,11 +146,10 @@ import {
 import { AccountRenewals, wantedFor } from "./account-renewals.js";
 import {
   finishWindow,
-  followRenewal,
+  followRenewals,
   openRenewal,
   policiesToRenew,
   renewalWindow,
-  settleRenewal,
   takeOver,
 } from "./renewal-opening.js";
 import {
@@ -281,6 +280,21 @@ export function parseAms<T>(schema: z.ZodType<T, unknown>, value: unknown): T {
     "invalid_request",
     `${issue?.path.join(".") || "Request"}: ${issue?.message || "invalid value"}`,
   );
+}
+/**
+ * What a saved change answers to the person who made it. Recording a policy also saves its
+ * commission, for one, and not everyone who records policies may read commissions.
+ */
+export function answerFor(
+  { role }: AmsActor,
+  result: AmsCommandResult,
+): AmsCommandResult {
+  const readable = ({ kind }: { kind: AmsKind }) => amsCanRead(role, kind);
+  return {
+    ...result,
+    records: result.records.filter(readable),
+    audit: { ...result.audit, records: result.audit.records.filter(readable) },
+  };
 }
 /** The most reviewed import rows saved together. A set is saved whole or not at all. */
 export const IMPORT_SET = 50;
@@ -903,9 +917,12 @@ export class AmsService {
               kind === "opportunities" &&
               command.action === "opportunity.reschedule"
             ) &&
-            // Policies and money keep the producer they had, whoever has left since.
+            // Policies and money keep the producer they had, whoever has left since. So
+            // does a client that a change to something else touches.
             !(
-              (kind === "policies" || AMS_FINANCIAL_KINDS.includes(kind)) &&
+              (kind === "policies" ||
+                AMS_FINANCIAL_KINDS.includes(kind) ||
+                (kind === "accounts" && command.kind !== kind)) &&
               previous &&
               (previous.data as Record<string, unknown>)[field] === values[field]
             ) &&
@@ -1483,8 +1500,7 @@ export class AmsService {
           policy.data.previousPolicyId ? "renewal" : "new_business",
         );
         await welcomeClient(policy);
-        await settleRenewal(renewals, policy);
-        await followRenewal(renewals, policy);
+        await followRenewals(renewals, policy);
       };
       /** Records a policy the carrier has already issued, in one step. */
       const addIssued = async (
@@ -2365,14 +2381,19 @@ export class AmsService {
           reason();
           // Correcting only a vehicle, person or property leaves the policy as it is.
           if (!records.length || Object.keys(command.data).length)
-            await followRenewal(
+            await followRenewals(
               renewals,
               await correctPolicy(correction, policy, command.data),
+              policy,
             );
         } else if (command.action === "policy.void") {
           parseAms(z.object({}).strict(), command.data);
           reason();
-          await voidPolicy(correction, policy);
+          await followRenewals(
+            renewals,
+            await voidPolicy(correction, policy),
+            policy,
+          );
         } else if (command.action === "policy.issue") {
           await issued(
             await issueDraft(
@@ -2618,7 +2639,7 @@ export class AmsService {
             change.effectiveDate,
             "cancellation",
           );
-          await followRenewal(renewals, cancelled);
+          await followRenewals(renewals, cancelled, policy);
         } else if (command.action === "policy.returnPremium") {
           if (policy.data.status !== "cancelled" || !policy.data.cancellationDate)
             throw new AmsError(
@@ -2740,7 +2761,7 @@ export class AmsService {
             change.effectiveDate,
             "adjustment",
           );
-          await followRenewal(renewals, reinstated);
+          await followRenewals(renewals, reinstated, policy);
         } else if (
           command.action === "policy.nonrenew" ||
           command.action === "policy.withdrawNonrenewal"
@@ -2768,7 +2789,7 @@ export class AmsService {
                 "notice_exists",
                 "Withdraw the existing notice before recording a replacement.",
               );
-            await followRenewal(
+            await followRenewals(
               renewals,
               await save(
                 "policies",
@@ -2788,7 +2809,7 @@ export class AmsService {
                 "This term has no recorded nonrenewal notice.",
               );
             reason();
-            await followRenewal(
+            await followRenewals(
               renewals,
               await save(
                 "policies",

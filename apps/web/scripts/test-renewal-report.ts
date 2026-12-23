@@ -251,6 +251,9 @@ assert.equal(following("active", {}), "Next term on file, not linked");
 assert.equal(following("draft", {}), "Review policy");
 assert.equal(following("active", { effectiveDate: "2027-03-22" }), "Review policy");
 assert.equal(following("active", { number: "X-1", previousPolicyId: "expiring" }), "Check linked replacement");
+// Cancelled from its first day, it never took over. Cancelled later, it did.
+assert.equal(following("cancelled", { cancellationDate: "2027-03-21" }), "Review policy");
+assert.equal(following("cancelled", { cancellationDate: "2027-03-22" }), "Next term on file, not linked");
 console.log(
   "Renewal operations passed for role scope, timing, deadlines, tasks, feedback, outcomes, exports and 90-day expirations.",
 );

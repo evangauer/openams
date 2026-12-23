@@ -45,7 +45,7 @@ import {
   matches,
   type AmsRepository,
 } from "./repository.js";
-import { AmsService, parseAms } from "./service.js";
+import { AmsService, answerFor, parseAms } from "./service.js";
 import { fileHash, requestFile, verifiedFile, type AmsFiles } from "./files.js";
 import { EmailFilingInput, fileOriginalEmail } from "./correspondence.js";
 import { applyImport, planImport } from "./import.js";
@@ -535,7 +535,9 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
   router.post(
     "/ams/commands",
     handle(async (request, response, actor) => {
-      response.json(await service().execute(actor, request.body));
+      response.json(
+        answerFor(actor, await service().execute(actor, request.body)),
+      );
     }),
   );
   // Cheapest authenticated call: the web proxy uses it to confirm a session before it

@@ -89,6 +89,7 @@ export function recordRenewalDates(
       data.firstOverdueDate = prior.followUpDate;
     if (isRenewalClosed(data.stage)) data.closedAt = at;
   }
+  if (!isRenewalClosed(data.stage)) delete data.closedAt;
 }
 
 // These links and the two shared requirements have one writer. Ordinary edits,

@@ -125,18 +125,29 @@ export function sharedNumber(
 
 type Term = Pick<AmsRecord<"policies">, "id" | "archivedAt" | "data">;
 /**
- * True when an issued term is the next one of another: linked to it, or the same number on
- * the same account, carrier and line from the day the other ends. A book moved here from
- * another system holds both terms without a link.
+ * True when an issued term is the next one of another. It is linked to it or, without any
+ * link, has the same account, carrier, line and number and begins the day the other ends:
+ * a book moved here from another system holds both terms that way. A term cancelled from
+ * its first day covered nothing, so it follows nothing.
  */
-export const isNextTerm = (next: Term, term: Term) =>
-  next.id !== term.id &&
-  !next.archivedAt &&
-  next.data.status !== "draft" &&
-  (next.data.previousPolicyId === term.id ||
-    (next.data.effectiveDate === term.data.expirationDate &&
-      samePolicyNumber(next.data.number, term.data.number) &&
-      !sharedNumber([term, next])));
+export function isNextTerm(next: Term, term: Term) {
+  const { data } = next;
+  if (
+    next.id === term.id ||
+    next.archivedAt ||
+    data.status === "draft" ||
+    (data.cancellationDate && data.cancellationDate <= data.effectiveDate)
+  )
+    return false;
+  if (data.previousPolicyId) return data.previousPolicyId === term.id;
+  return (
+    data.effectiveDate === term.data.expirationDate &&
+    samePolicyNumber(data.number, term.data.number) &&
+    // A wider name, such as "Auto", could be either of two policies.
+    lineKey(data.line) === lineKey(term.data.line) &&
+    !sharedNumber([term, next])
+  );
+}
 
 /** Details of an issued policy that anyone who works on policies can complete or correct. */
 export const POLICY_DETAIL_FIELDS = [

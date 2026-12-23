@@ -171,6 +171,25 @@ test("authenticated HTTP flow uploads immutable bytes, issues reviewed certifica
   ).records[0];
   assert.equal(certificate.data.policySnapshots[0].version, policy.version);
   assert.equal((await get("/ams/records/journals", "member")).status, 403);
+  // Recording a policy saves its expected commission. The answer names it only to those
+  // who may read commissions, also when the same request is sent again.
+  for (const [token, kinds] of [["member", ["accounts", "policies"]], ["admin", ["accounts", "commissions", "policies"]]]) {
+    const body = JSON.stringify({
+      id: randomUUID(), kind: "policies", action: "policy.add",
+      data: {
+        accountId: (await cmd("accounts", "create", { name: `Fixture for ${token}` })).records[0].id,
+        number: `HO-${token}`, line: "Homeowners", carrier: "Example Carrier", premiumCents: 180000, commissionBps: 1500,
+        effectiveDate: "2020-01-01", expirationDate: "2099-01-01", sourceReference: "Carrier fixture",
+      },
+    });
+    for (const replayed of [undefined, true]) {
+      const response = await fetch(url + "/ams/commands", { method: "POST", headers: { authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body });
+      const answer = await response.json();
+      assert.equal(answer.replayed, replayed);
+      for (const records of [answer.records, answer.audit.records])
+        assert.deepEqual([...new Set(records.map((r) => r.kind))].sort(), kinds, token);
+    }
+  }
   assert.equal((await get("/ams/export", "viewer")).status, 403);
   const noWrite = await fetch(url + "/ams/commands", {
     method: "POST",
@@ -187,6 +206,6 @@ test("authenticated HTTP flow uploads immutable bytes, issues reviewed certifica
   });
   assert.equal(noWrite.status, 403);
   const exported = await (await get("/ams/export")).json();
-  assert.equal(exported.records.length, 4);
+  assert.equal(exported.records.length, 10);
   assert.match(exported.consistency, /not a point-in-time/);
 });
