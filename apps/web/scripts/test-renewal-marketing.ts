@@ -12,6 +12,7 @@ import { accountAttention } from "../src/features/agency/account-model";
 import type { Book } from "../src/features/agency/model";
 import {
   followingTerms,
+  isFollowed,
   lossRunRequest,
   marketingData,
   marketingPath,
@@ -322,6 +323,22 @@ assert.deepEqual(following(later("moved here", { previousPolicyId: null })), ["m
 assert.deepEqual(following(later("void", { status: "draft" }, at)), []);
 assert.deepEqual(following(later("ended", { status: "cancelled", cancellationDate: "2027-09-01" })), []);
 assert.deepEqual(following(later("another", { status: "draft", previousPolicyId: other.id })), []);
+// Another one is offered until one of them covers the day the policy ends.
+const followed = (...policies: Policy[]) =>
+  isFollowed(policy, followingTerms({ policies: [policy, other, ...policies] } as Book, policy));
+const { expirationDate: end } = policy.data;
+assert.equal(end, "2027-04-01");
+assert.equal(followed(), false);
+assert.equal(followed(later("issued")), true);
+assert.equal(followed(later("moved here", { previousPolicyId: null })), true);
+assert.equal(followed(later("draft", { status: "draft" })), true);
+assert.equal(followed(later("late", { effectiveDate: "2027-05-01" })), false);
+assert.equal(followed(later("late draft", { status: "draft", effectiveDate: "2027-05-01" })), false);
+assert.equal(followed(later("late", { effectiveDate: "2027-05-01" }), later("month", { status: "draft", expirationDate: "2027-05-01" })), true);
+assert.equal(
+  followed(later("lapsed", { reinstatements: [{ effectiveDate: "2027-06-01", cancellationDate: end, sourceReference: "R", sourceDocumentId: null }] as Policy["data"]["reinstatements"] })),
+  false,
+);
 console.log(
   "Renewal marketing queue, account links, quote changes, review and partial retention passed.",
 );

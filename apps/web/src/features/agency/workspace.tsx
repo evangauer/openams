@@ -13,7 +13,7 @@ import {
 } from "@openams/contracts";
 import { exportRows } from "./csv-export";
 import { canViewRenewalReport, termsWithoutCase } from "./renewal-report-model";
-import { followingTerms, marketingPath } from "./renewal-model";
+import { followingTerms, isFollowed, marketingPath } from "./renewal-model";
 import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
 import { MyBindingReviews, Opportunities } from "./opportunities";
@@ -2866,7 +2866,8 @@ function RecordDetail({
     ? recordActions(record, session).filter(
         (action) =>
           (action !== "policy.issue" || !issueHeld) &&
-          (action !== "policy.renew" || !following.length) &&
+          (action !== "policy.renew" ||
+            !isFollowed(record as AmsRecord<"policies">, following)) &&
           (action !== "restore" ||
             ["admin", "manager"].includes(session.actor.role)) &&
           (action !== "journal.reverseCommission" ||

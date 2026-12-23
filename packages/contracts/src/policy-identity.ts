@@ -151,31 +151,28 @@ export function isNextTerm(next: Term, term: Term) {
 /**
  * The next terms of a policy: those linked to it or, without any, the one that can't be the
  * next term of another policy instead. More than one needs a person. `onFile` holds at least
- * the policies with its number and those linked to it. `known` is the next term it already
- * had, which stays while it fits.
+ * the policies with its number and those linked to it. Nothing but what is on file decides,
+ * so the order in which it got there never matters.
  */
-export function nextTerms<T extends Term>(
-  term: Term,
-  onFile: readonly T[],
-  known?: string | null,
-): T[] {
+export function nextTerms<T extends Term>(term: Term, onFile: readonly T[]): T[] {
   const next = onFile.filter((one) => isNextTerm(one, term));
   const linked = next.filter((one) => one.data.previousPolicyId);
   if (linked.length || !next.length) return linked;
-  const kept = next.filter((one) => one.id === known);
-  if (kept.length) return kept;
   const others = onFile.filter(
     ({ id, archivedAt, data }) =>
       id !== term.id && !archivedAt && ["active", "expired", "nonrenewed"].includes(data.status),
   );
   return next.filter((one) => !others.some((other) => isNextTerm(one, other)));
 }
+/** True when a next term is on file that another policy could have as well, so neither does. */
+export const isContested = (term: Term, onFile: readonly Term[]) =>
+  !nextTerms(term, onFile).length && onFile.some((one) => isNextTerm(one, term));
 /** True when a next term is in force the day a policy ends. One can start late, or lapse then. */
 export const takesOver = (next: Term, term: Term) =>
   amsPolicyStatusAt(next.data, term.data.expirationDate) === "active";
 /** True when a policy has one next term, and that takes over. Any other one needs a renewal. */
-export function isRenewed(term: Term, onFile: readonly Term[], known?: string | null) {
-  const [next, ...more] = nextTerms(term, onFile, known);
+export function isRenewed(term: Term, onFile: readonly Term[]) {
+  const [next, ...more] = nextTerms(term, onFile);
   return !!next && !more.length && takesOver(next, term);
 }
 

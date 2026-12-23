@@ -1,6 +1,7 @@
 import {
   amsCanWrite,
   amsPolicyStatusAt,
+  isContested,
   isRenewed,
   nextTerms,
   policyNumberKey,
@@ -322,12 +323,14 @@ export function termsWithoutCase(
   const owners = new Map(session.members.map((m) => [m.id, m.name]));
   const onFile = termsByPolicy((book.policies || []) as AmsRecord<"policies">[]);
   const noteOn = (policy: AmsRecord<"policies">) => {
-    const next = nextTerms(policy, onFile(policy));
+    const terms = onFile(policy);
+    const next = nextTerms(policy, terms);
     if (next.length > 1) return "Check which next term is right";
     if (next.length)
       return next[0].data.previousPolicyId
         ? "Check linked replacement"
         : "Next term on file, not linked";
+    if (isContested(policy, terms)) return "Check for a policy entered twice";
     return policy.data.nonrenewal ? "Check nonrenewal notice" : "Review policy";
   };
   const rows = [...terms.values()]

@@ -293,17 +293,24 @@ assert.deepEqual(
 );
 // Closing starts from the next terms on file.
 const shared = { ...review, data: { ...review.data, policyIds: [policy.id, "same-day"] } } as AmsRecord<"renewals">;
-const after = (...ids: string[]) =>
-  ({ policies: ids.map((id) => pair(`next-${id}`, { previousPolicyId: id })) }) as unknown as Book;
+const nextOf = (id: string, extra = {}) => pair(`next-${id}`, { previousPolicyId: id, ...extra });
+const after = (...later: (typeof policy)[]) =>
+  ({ policies: [policy, pair("same-day"), ...later] }) as unknown as Book;
 assert.deepEqual(renewalResult(after(), shared), { replacementPolicyIds: [] });
-assert.deepEqual(renewalResult(after(policy.id), shared), { stage: "partial", replacementPolicyIds: [`next-${policy.id}`] });
-assert.equal(renewalResult(after(policy.id, "same-day", "unrelated"), shared).stage, "renewed");
+assert.deepEqual(renewalResult(after(nextOf(policy.id)), shared), { stage: "partial", replacementPolicyIds: [`next-${policy.id}`] });
+assert.equal(renewalResult(after(nextOf(policy.id), nextOf("same-day"), nextOf("unrelated")), shared).stage, "renewed");
+assert.deepEqual(renewalResult(after(nextOf(policy.id, { status: "draft" })), shared), { replacementPolicyIds: [] });
+// So does one that continues the number without a link, unless it could be another policy's.
+const moved = nextOf("same-day", { previousPolicyId: null, number: "SAME DAY", effectiveDate: policy.data.expirationDate, expirationDate: "2099-01-01" });
+assert.deepEqual(renewalResult(after(moved), shared), { stage: "partial", replacementPolicyIds: ["next-same-day"] });
+const twice = pair("copy", { number: "same-day" });
+assert.deepEqual(renewalResult(after(moved, twice), shared), { replacementPolicyIds: [] });
 // An expiring policy is never offered as its own replacement.
 assert.deepEqual(
-  withoutExpiring(after(policy.id), shared).policies?.filter((p) => shared.data.policyIds.includes(p.id)),
+  withoutExpiring(after(nextOf(policy.id)), shared).policies?.filter((p) => shared.data.policyIds.includes(p.id)),
   [],
 );
-assert.ok(withoutExpiring(after(policy.id), shared).policies?.some((p) => p.id === `next-${policy.id}`));
+assert.ok(withoutExpiring(after(nextOf(policy.id)), shared).policies?.some((p) => p.id === `next-${policy.id}`));
 
 const file = {
   id: "policyCopy",

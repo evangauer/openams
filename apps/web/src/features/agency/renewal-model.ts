@@ -3,6 +3,7 @@ import {
   isRenewalItem,
   nextTerms,
   outstandingRequirements,
+  takesOver,
   type AmsMember,
   type AmsRenewalMarketing,
   type RenewalOffer,
@@ -47,7 +48,7 @@ export type Case = {
   download?: Line;
   outcome?: "renewed" | "lost" | "partial";
 };
-/** The terms that follow a policy, a draft included. While there is one, no other is needed. */
+/** The terms that follow a policy, a draft included. */
 export function followingTerms(book: Book, policy: Policy): Policy[] {
   const policies = (book.policies || []) as Policy[];
   return [
@@ -60,6 +61,14 @@ export function followingTerms(book: Book, policy: Policy): Policy[] {
     ),
   ];
 }
+/** True when one of those covers the day the policy ends. Without it, another is still needed. */
+export const isFollowed = (policy: Policy, following: readonly Policy[]) =>
+  following.some((next) =>
+    next.data.status === "draft"
+      ? next.data.effectiveDate <= policy.data.expirationDate &&
+        policy.data.expirationDate < next.data.expirationDate
+      : takesOver(next, policy),
+  );
 /** Open renewals that rely on a portal conversation held by this account. */
 export function portalRenewals(book: Book, accountId: string): Renewal[] {
   return ((book.renewals || []) as Renewal[]).filter(
@@ -122,18 +131,18 @@ export const withoutExpiring = (book: Book, { data }: Renewal): Book => ({
 });
 /** How a renewal ended, as far as the issued next terms on file say. */
 export function renewalResult(book: Book, { data }: Renewal) {
-  const next = ((book.policies || []) as Policy[]).filter(
-    (p) =>
-      !p.archivedAt &&
-      p.data.status === "active" &&
-      data.policyIds.includes(p.data.previousPolicyId ?? ""),
-  );
-  const renewed = new Set(next.map((p) => p.data.previousPolicyId)).size;
+  const policies = (book.policies || []) as Policy[];
+  const next = policies
+    .filter((policy) => data.policyIds.includes(policy.id))
+    .map((policy) =>
+      nextTerms(policy, policies).filter((p) => p.data.status === "active"),
+    )
+    .filter((terms) => terms.length);
   return {
-    ...(renewed && {
-      stage: renewed === data.policyIds.length ? "renewed" : "partial",
+    ...(next.length && {
+      stage: next.length === data.policyIds.length ? "renewed" : "partial",
     }),
-    replacementPolicyIds: next.map((p) => p.id),
+    replacementPolicyIds: next.flat().map((p) => p.id),
   };
 }
 

@@ -255,6 +255,15 @@ assert.equal(following("active", {}), "Next term on file, not linked");
 assert.equal(following("draft", {}), "Review policy");
 assert.equal(following("active", { effectiveDate: "2027-03-22" }), "Review policy");
 assert.equal(following("active", { number: "X-1", previousPolicyId: "expiring" }), "Check linked replacement");
+// Entered twice, neither of the two has it.
+const [again, next] = [term("again", "2027-03-21"), term("next", "2028-03-21")];
+Object.assign(again.data, { number: "Expiring" });
+Object.assign(next.data, { number: "EXPIRING", effectiveDate: "2027-03-21" });
+assert.deepEqual(
+  termsWithoutCase({ ...imported, policies: [...imported.policies, again, next] }, manager, day)
+    .upcoming.map((row) => [row.id, row.note]),
+  ["expiring", "again"].map((id) => [id, "Check for a policy entered twice"]),
+);
 // Cancelled from its first day, it never took over. Cancelled later, it did.
 assert.equal(following("cancelled", { cancellationDate: "2027-03-21" }), "Review policy");
 assert.equal(following("cancelled", { cancellationDate: "2027-03-22" }), "Next term on file, not linked");

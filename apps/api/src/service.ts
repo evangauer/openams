@@ -69,6 +69,7 @@ import {
   checkMapping,
   DEFAULT_RENEWAL_LEAD_DAYS,
   entriesFrom,
+  isNextTerm,
   unpricedCoverages,
   amsCanRead,
   amsCanWrite,
@@ -1479,8 +1480,7 @@ export class AmsService {
         workspace,
         canonicalAccount,
         around,
-        isNew: ({ kind, id }: AmsRecord) =>
-          records.some((r) => r.kind === kind && r.id === id && r.revision === 1),
+        saved: records,
       };
       /** The account's producer, when they still work here. */
       const currentProducer = async (accountId: string) => {
@@ -3373,7 +3373,11 @@ export class AmsService {
           z
             .object({
               stage: z.enum(["renewed", "partial", "lost"]),
-              replacementPolicyIds: z.array(AmsId).max(100).default([]),
+              replacementPolicyIds: z
+                .array(AmsId)
+                .max(100)
+                .default([])
+                .transform((ids) => [...new Set(ids)]),
             })
             .strict(),
           command.data,
@@ -3409,36 +3413,47 @@ export class AmsService {
                 "account_mismatch",
                 "Replacement terms must belong to this account.",
               );
-          const { policyIds } = renewal.data;
-          const renewed = policyIds.filter((id) =>
-            replacements.some(
-              (policy) =>
-                policy.data.previousPolicyId === id &&
-                policy.data.status === "active",
+          const expiring = await Promise.all(
+            [...new Set(renewal.data.policyIds)].map((id) =>
+              requireRecord("policies", id, true),
             ),
           );
-          if (outcome.stage === "renewed" && renewed.length < policyIds.length)
+          const active = replacements.filter(
+            (policy) => policy.data.status === "active",
+          );
+          // A linked term says which policy it follows. Any other one stands for one policy.
+          const renewed = new Set<string>();
+          for (const linked of [true, false])
+            for (const next of active)
+              if (!!next.data.previousPolicyId === linked) {
+                const policy = expiring.find(
+                  (policy) => !renewed.has(policy.id) && isNextTerm(next, policy),
+                );
+                if (policy) renewed.add(policy.id);
+              }
+          const all = renewed.size === expiring.length;
+          if (outcome.stage === "renewed" && !all)
             throw new AmsError(
               422,
               "replacement_required",
-              policyIds.length > 1
-                ? "Each expiring policy needs an active replacement term linked to it. Choose partial when only some were renewed."
-                : "Each expiring policy needs an active replacement term linked to it.",
+              "Each expiring policy needs an active next term of its own: one linked to it, or one with its carrier, line and number that starts the day it ends." +
+                (expiring.length > 1
+                  ? " Choose partial when only some were renewed."
+                  : ""),
             );
           if (
             outcome.stage === "partial" &&
-            (!renewed.length ||
-              renewed.length === policyIds.length ||
-              replacements.some(
-                (policy) =>
-                  policy.data.status !== "active" ||
-                  !policyIds.includes(policy.data.previousPolicyId ?? ""),
+            (!renewed.size ||
+              all ||
+              active.length < replacements.length ||
+              !active.every((next) =>
+                expiring.some((policy) => isNextTerm(next, policy)),
               ))
           )
             throw new AmsError(
               422,
               "replacement_required",
-              "A partial renewal lists the active replacement terms of the policies that were renewed, and leaves out at least one that was not.",
+              "A partial renewal lists the active next terms of the policies that were renewed, and leaves out at least one that was not.",
             );
         }
         await completeReviewTask(servicing, save, renewal);
