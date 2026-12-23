@@ -26,13 +26,27 @@ export async function office(t, day = "2026-06-15") {
     repository, members: async () => people, now: () => new Date(`${clock.day}T12:00:00Z`),
   });
   const service = open();
+  /** A change answers with each record once, and its history leads from one version to the next. */
+  const complete = async ({ records, audit }) => {
+    const left = new Map();
+    await Promise.all(
+      audit.records.map(async ({ kind, id, revision, beforeVersion, afterVersion }) => {
+        left.set(`${kind}/${id}`, afterVersion);
+        const [before, after] = await Promise.all([revision - 1, revision].map((n) => n && repository.revision(tenant, kind, id, n)));
+        assert.deepEqual([beforeVersion, afterVersion], [before ? before.version : null, after.version], `${audit.action}: ${kind} ${revision}`);
+      }),
+    );
+    assert.deepEqual(new Map(records.map(({ kind, id, version }) => [`${kind}/${id}`, version])), left, audit.action);
+    assert.equal(records.length, left.size, audit.action);
+    return records;
+  };
   const run = async (kind, action, data = {}, previous, by = "member-1", reason = "Fictional reason") =>
-    (
+    complete(
       await service.execute(as(by), {
         id: randomUUID(), kind, action, data, reason,
         ...(previous && { recordId: previous.id, expectedVersion: previous.version }),
-      })
-    ).records;
+      }),
+    );
   const pick = (records, kind) => records.find((r) => r.kind === kind);
   const account = async (data = {}) => (await run("accounts", "create", { name: "Fictional Household", ...data }))[0];
   const add = async (accountId, data = {}) => pick(await run("policies", "policy.add", { ...issued, accountId, ...data }), "policies");

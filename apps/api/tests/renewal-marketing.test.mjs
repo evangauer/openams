@@ -405,7 +405,12 @@ test("a documented loss needs no replacement and never counts as retained", asyn
   const f = await fixture(t);
   const [r, d] = await f.pair(f.r, start(f.p));
   const loss = await f.write(d, "opportunity.close", lost);
-  const closed = await f.write(r, "renewal.market", finish([loss]));
+  // A notice arrived while they had the expiring policy on screen as it was before.
+  const outcome = finish([loss]);
+  const asSeen = ({ version }) => ({ ...outcome, terms: [{ ...outcome.terms[0], policyVersion: version }] });
+  const changed = await f.write(f.p, "policy.nonrenew", { noticeDate: day, sourceReference: "Notice" });
+  await f.market(r, asSeen(f.p), 409);
+  const closed = await f.write(r, "renewal.market", asSeen(changed));
   assert.equal(closed.data.stage, "lost");
   assert.deepEqual(closed.data.replacementPolicyIds, []);
 });

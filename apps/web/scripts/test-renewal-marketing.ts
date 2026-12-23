@@ -291,11 +291,13 @@ assert.deepEqual(AmsRenewalMarketingSchema.parse(finish()), {
   terms: [
     {
       policyId: policy.id,
+      policyVersion: policy.version,
       opportunityVersion: a.version,
       replacementVersion: issued.version,
     },
     {
       policyId: other.id,
+      policyVersion: other.version,
       opportunityVersion: b.version,
       replacementVersion: null,
     },

@@ -212,7 +212,8 @@ function RouteSource({
   ].find((id) => members.some((m) => m.id === id));
   const mutation = useAccountCommand((records) => {
     saved(records);
-    const result = records.find((r) => r.kind === "renewals");
+    // Policies leave their other renewals first.
+    const result = records.findLast((r) => r.kind === "renewals");
     if (result) navigate(marketingPath(result.id, term));
   });
   const locked = mutation.busy || mutation.uncertain;

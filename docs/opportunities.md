@@ -470,9 +470,10 @@ needs no link to the policy when it [continues it](#renewals-that-open-by-themse
 the same number. It belongs to one policy: when it could follow two, void or correct the
 wrong one before you close the renewal of either as renewed. The form chooses nothing for
 you when a policy has several next terms, was cancelled before its next term began, or ended
-on a day when that term was not in force. It says why, and you decide what counts. Carrier
-decisions and issuance happen outside OpenAMS. The workflow records the evidence staff
-provide.
+on a day when that term was not in force. It says why, and you decide what counts. If
+someone changed one of the policies while you had the renewal open, OpenAMS asks you to
+reload and check it before you close or finish the renewal. Carrier decisions and issuance
+happen outside OpenAMS. The workflow records the evidence staff provide.
 
 ## Try it locally
 

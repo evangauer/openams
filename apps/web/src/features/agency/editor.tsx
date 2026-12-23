@@ -67,7 +67,7 @@ import {
   startContents,
   type SavedContents,
 } from "./contents-model";
-import { closingNotes, renewalResult, withoutExpiring } from "./renewal-model";
+import { closingNotes, policiesSeen, renewalResult, withoutExpiring } from "./renewal-model";
 import { ExposureFacts } from "./exposure-facts";
 import { ContentsEditor } from "./policy-contents";
 import {
@@ -269,6 +269,7 @@ export function AgencyEditor({
   session,
   close,
   saved,
+  refresh,
   openAccount,
 }: {
   intent: EditIntent;
@@ -276,6 +277,8 @@ export function AgencyEditor({
   session: AgencySession;
   close: () => void;
   saved: (records: AmsRecord[]) => void;
+  /** Reads the agency's records again. */
+  refresh: (loaded: (book: Book) => void) => Promise<void>;
   /** Leaves the dialog for an account: a search match, or one just created. */
   openAccount?: (id: string) => void;
 }) {
@@ -404,6 +407,9 @@ export function AgencyEditor({
     (inputs.find((input) => !input.value) || inputs[0])?.focus();
   }, [lookup]);
   const [current, setCurrent] = useState(intent.record);
+  // Someone else may change a policy while a person decides how its renewal ended.
+  const deciding = action === "renewal.close";
+  const [seen, setSeen] = useState(book);
   const [reason, setReason] = useState("");
   const [reviewedRequest, setReviewedRequest] = useState(false);
   const [discrepancy, setDiscrepancy] = useState("");
@@ -587,6 +593,11 @@ export function AgencyEditor({
         discrepancy: changedDate ? discrepancy : "",
       };
     }
+    if (deciding)
+      data.policies = policiesSeen(seen, [
+        ...(current as AmsRecord<"renewals">).data.policyIds,
+        ...((data.replacementPolicyIds as string[] | undefined) ?? []),
+      ]);
     const correcting = action === "policy.correct" && current;
     const recording = adding && issued;
     if (adding && !issued)
@@ -710,13 +721,19 @@ export function AgencyEditor({
       const result = await request<{ record: AmsRecord }>(
         `records/${current.kind}/${current.id}`,
       );
+      const latest = deciding
+        ? await new Promise<Book>((loaded, failed) =>
+            refresh(loaded).then(() => failed(new Error("Reload failed."))),
+          )
+        : book;
+      setSeen(latest);
       setCurrent(result.record);
       setReviewedRequest(false);
       setDiscrepancy("");
       setValues(
         defaults(
           specs,
-          starting({ ...intent, record: result.record }, book),
+          starting({ ...intent, record: result.record }, latest),
           session.timeZone,
         ),
       );

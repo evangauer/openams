@@ -210,6 +210,9 @@ async function finish(
   // Derive the result from each reviewed placement, never a client-supplied win count.
   for (const id of ids) {
     const t = terms.get(id)!;
+    const expiring = await ctx.tx.get("policies", id);
+    // Its end date or its status may have changed since the person looked at it.
+    if (expiring && t.policyVersion) version(expiring, t.policyVersion);
     const { deal } = await placement(ctx, r, id, t.opportunityVersion);
     if (deal.data.stage === "lost" && !t.replacementVersion) continue;
     if (

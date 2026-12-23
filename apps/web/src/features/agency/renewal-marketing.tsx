@@ -30,7 +30,6 @@ import {
   marketingPath,
   outcomeLabel,
   renewalCases,
-  retained,
   sourceWarning,
   type Case,
   type Line,
@@ -252,7 +251,7 @@ function Queue({
               <small>
                 {c.lines.length} {c.lines.length === 1 ? "term" : "terms"} ·{" "}
                 {c.closed
-                  ? retained(c) + " retained"
+                  ? c.retained + " retained"
                   : c.quotes + " quotes"}
               </small>
             </span>

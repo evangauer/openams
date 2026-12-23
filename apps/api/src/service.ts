@@ -831,7 +831,8 @@ export class AmsService {
         new Date(now),
         workspace?.data.timeZone ?? timeZone,
       );
-      const previousVersions = new Map<string, string | null>();
+      /** The version before each record saved. A change can save the same one twice. */
+      const previousVersions = new Map<AmsRecord, string | null>();
       const requireRecord = async <K extends AmsKind>(
         kind: K,
         id: string,
@@ -1400,7 +1401,7 @@ export class AmsService {
               : options.archivedAt,
           data,
         });
-        previousVersions.set(`${kind}:${id}`, previous?.version ?? null);
+        previousVersions.set(record, previous?.version ?? null);
         tx.put(record);
         records.push(record);
         if (kind === "tasks" && scheduleChanged) {
@@ -3373,7 +3374,7 @@ export class AmsService {
             "renewal_closed",
             "This renewal already has an outcome.",
           );
-        const outcome = parseAms(
+        const { policies, ...outcome } = parseAms(
           z
             .object({
               stage: z.enum(["renewed", "partial", "lost"]),
@@ -3382,11 +3383,32 @@ export class AmsService {
                 .max(100)
                 .default([])
                 .transform((ids) => [...new Set(ids)]),
+              /** The policies and next terms as this person had them on screen. */
+              policies: z
+                .array(
+                  z
+                    .object({
+                      id: AmsId,
+                      version: z.string().regex(/^[a-f0-9]{64}$/),
+                    })
+                    .strict(),
+                )
+                .max(200)
+                .default([]),
             })
             .strict(),
           command.data,
         );
         reason();
+        for (const { id, version } of policies) {
+          const policy = await requireRecord("policies", id, true);
+          if (policy.version !== version)
+            throw new AmsError(
+              409,
+              "stale_record",
+              `${policy.data.number} was changed after you opened this. Reload, then check the policy before you decide.`,
+            );
+        }
         if (outcome.stage === "lost" && outcome.replacementPolicyIds.length)
           throw new AmsError(
             422,
@@ -4575,18 +4597,19 @@ export class AmsService {
         records: records.map((record) => ({
           kind: record.kind,
           id: record.id,
-          beforeVersion:
-            previousVersions.get(`${record.kind}:${record.id}`) ?? null,
+          beforeVersion: previousVersions.get(record) ?? null,
           afterVersion: record.version,
           revision: record.revision,
         })),
       };
       tx.audit(audit);
+      // Each record once, as this change leaves it.
+      const left = new Map(records.map((one) => [`${one.kind}:${one.id}`, one]));
       // A staff receipt and any idempotent replay must never include the
       // manager-only case, even in the response to a successful command.
       const result = response
         ? { records: [], audit: { ...audit, records: [] } }
-        : { records, audit };
+        : { records: [...left.values()], audit };
       tx.saveReceipt(command.id, {
         actorId: actor.userId,
         hash: fingerprint,

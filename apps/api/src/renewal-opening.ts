@@ -532,6 +532,8 @@ export interface PolicyChange {
   before?: Policy;
   /** The renewal it came off, for another client or day, or because a person took it off. */
   left?: Renewal;
+  /** The renewal a person has just chosen it for. */
+  chosen?: string;
 }
 /** What a change means for one policy: something about the renewal it is on, or it needs one. */
 interface Step extends Due {
@@ -563,62 +565,71 @@ async function situation(ctx: RenewalContext, policy: Policy, terms: Policy[]) {
  * closed or put away is never changed. When they were done with it and something they went by
  * changes, the policy gets another one if it still needs a renewal.
  */
-async function stepFor(
+async function stepsFor(
   ctx: RenewalContext,
   policy: Policy,
   change?: PolicyChange,
-): Promise<Step | undefined> {
-  const { before, left }: Partial<PolicyChange> = change ?? { before: policy };
+): Promise<Step[]> {
+  const { before, left, chosen }: Partial<PolicyChange> = change ?? { before: policy };
   const listed = await listing(ctx, policy);
   const settled = listed.some(isSettled);
   const theirs = listed.some(
     (one) => !isWithdrawn(one) && !isSettled(one) && !isAutomaticRenewal(one),
   );
-  const own = listed.find(isAutomaticRenewal);
-  if (theirs && !own) return;
+  const own = listed.filter(isAutomaticRenewal);
+  if (theirs && !own.length) return [];
   const terms = await onFile(ctx, policy);
   const is = await situation(ctx, policy, terms);
   const { renewed } = is;
-  const noted = (own ?? left)?.data.findings?.find((f) => f.policyId === policy.id);
-  const asked = isAboutNext(noted, policy);
-  if (!own) {
+  const noted = (one: Renewal) => one.data.findings?.find((f) => f.policyId === policy.id);
+  const asked = (left ? [...own, left] : own).some((one) => isAboutNext(noted(one), policy));
+  if (!own.length) {
     const was = before && (await situation(ctx, before, await onFileBefore(ctx, before)));
-    if (settled && !left && (!was || digest(was) === digest(is))) return;
+    if (settled && !left && (!was || digest(was) === digest(is))) return [];
     const gone = was?.next.some((id) => !is.next.includes(id));
     const lost = !renewed && (asked || !!(was?.renewed || gone));
     // A cancelled policy came off its renewal. In force again, it goes back.
     const again = lost || !!left || was?.status === "cancelled";
     const takenOff = before ? undefined : left;
     // What its renewal says about a next term goes along with it. A person has seen that.
-    if (renewed ? !left || takenOff : !isDue(ctx, policy, { lost: again, early: settled })) return;
-    return {
-      policy,
-      takenOff,
-      finding: findingOf(ctx, policy, terms, lost),
-      ownerId: (left ?? listed[0])?.data.ownerId,
-    };
+    if (renewed ? !left || takenOff : !isDue(ctx, policy, { lost: again, early: settled })) return [];
+    return [
+      {
+        policy,
+        takenOff,
+        finding: findingOf(ctx, policy, terms, lost),
+        ownerId: (left ?? listed[0])?.data.ownerId,
+      },
+    ];
   }
   const next = nextTerms(policy, terms);
-  const same = next.length === 1 && next[0].id === noted?.nextPolicyId;
-  // What changed about the next term since is not a question about the renewal.
-  if (same && renewed && isFinished(own)) return;
   // The next term a person had closed a renewal with is back, and they reviewed it then.
   const reviewed =
     renewed &&
     listed.some((one) => isSettled(one) && one.data.replacementPolicyIds.includes(next[0].id));
   const cancelled = policy.data.cancellationDate || policy.data.status === "cancelled";
-  // Marked renewed before, and a person has started another renewal for it since.
-  const followed = theirs && isFinished(own);
-  // A person who has just put it there wants it there.
-  const chosen = change && !before && !left;
-  if (!chosen && (reviewed || followed || (cancelled && !same))) return { policy, own, off: true };
   const finding = findingOf(ctx, policy, terms, asked);
-  return {
-    policy,
-    own,
-    finding,
-    urgent: finding?.text !== noted?.text && isUrgent(finding, policy),
-  };
+  let open = theirs || own.some(isUntouched);
+  return own.flatMap((one): Step[] => {
+    const says = noted(one);
+    const same = next.length === 1 && next[0].id === says?.nextPolicyId;
+    // What changed about the next term since is not a question about the renewal.
+    if (same && renewed && isFinished(one)) return [];
+    // It was marked renewed, and another renewal is open for the policy by now.
+    const followed = open && isFinished(one);
+    // A person who has just put it there wants it there.
+    if (one.id !== chosen && (reviewed || followed || (cancelled && !same)))
+      return [{ policy, own: one, off: true }];
+    open = true;
+    return [
+      {
+        policy,
+        own: one,
+        finding,
+        urgent: finding?.text !== says?.text && isUrgent(finding, policy),
+      },
+    ];
+  });
 }
 
 /** Saves all that a change means for the policies on one automatic renewal. */
@@ -668,16 +679,13 @@ export async function followRenewals(ctx: RenewalContext, changes: PolicyChange[
   const on = new Map<string, Step[]>();
   const off = new Map<string, Step[]>();
   for (const policy of policies) {
-    const step = await stepFor(
-      ctx,
-      policy,
-      changes.find((change) => change.policy.id === policy.id),
-    );
-    if (!step) continue;
-    const [groups, key] = step.own
-      ? [on, step.own.id]
-      : [off, `${await clientId(ctx, policy)}/${policy.data.expirationDate}`];
-    groups.set(key, [...(groups.get(key) ?? []), step]);
+    const change = changes.find((one) => one.policy.id === policy.id);
+    for (const step of await stepsFor(ctx, policy, change)) {
+      const [groups, key] = step.own
+        ? [on, step.own.id]
+        : [off, `${await clientId(ctx, policy)}/${policy.data.expirationDate}`];
+      groups.set(key, [...(groups.get(key) ?? []), step]);
+    }
   }
   // One that is open again is where the others can join.
   for (const steps of on.values()) await update(ctx, steps[0].own!, steps);
@@ -779,7 +787,11 @@ export async function regroup(ctx: RenewalContext, renewal: Renewal, before: Ren
   const changes: PolicyChange[] = [];
   for (const id of [...policyIds, ...gone]) {
     const policy = await ctx.tx.get("policies", id);
-    if (policy) changes.push({ policy, ...(gone.includes(id) && { left: before }) });
+    if (policy)
+      changes.push({
+        policy,
+        ...(gone.includes(id) ? { left: before } : { chosen: renewal.id }),
+      });
   }
   await followRenewals(ctx, changes);
 }

@@ -1,5 +1,6 @@
 import {
   isContested,
+  isNextTerm,
   isRenewalClosed,
   isRenewalItem,
   nextTerms,
@@ -48,6 +49,8 @@ export type Case = {
   attention?: Line;
   download?: Line;
   outcome?: "renewed" | "lost" | "partial";
+  /** How many of its policies a closed one kept. */
+  retained: number;
 };
 /** The terms that follow a policy, a draft included. */
 export function followingTerms(book: Book, policy: Policy): Policy[] {
@@ -171,11 +174,9 @@ export function renewalResult(book: Book, renewal: Renewal) {
 /** What a person should know before they say how a renewal ended. */
 export const closingNotes = (book: Book, renewal: Renewal) =>
   outcomes(book, renewal).flatMap(({ note }) => note || []);
-/** How many policies a closed renewal kept. One of them can have more than one next term. */
-export const retained = ({ record: { data }, lines }: Pick<Case, "record" | "lines">) =>
-  data.stage === "renewed"
-    ? lines.length
-    : Math.min(data.replacementPolicyIds.length, lines.length - 1);
+/** The policies a person decides about, as they have them on screen. */
+export const policiesSeen = ({ policies = [] }: Book, ids: readonly string[]) =>
+  policies.flatMap(({ id, version }) => ids.includes(id) ? { id, version } : []);
 
 export function sourceWarning(d: Opportunity["data"], policy?: Policy) {
   if (!d.renewal || d.closedAt) return "";
@@ -357,8 +358,17 @@ export function renewalCases(
             l.replacement.data.previousPolicyId === l.id),
       );
     const won = lines.filter((l) => l.deal?.data.stage === "won").length;
+    // A policy with two next terms was still kept once.
+    const kept = new Set(
+      d.replacementPolicyIds.map((id) => {
+        const next = policies.get(id);
+        // One that was voided since can't say which policy it followed.
+        return lines.find(({ policy }) => next && policy && isNextTerm(next, policy))?.id ?? id;
+      }),
+    ).size;
     results.push({
       record,
+      retained: d.stage === "renewed" ? lines.length : Math.min(kept, lines.length - 1),
       download: closed
         ? undefined
         : lines
@@ -418,6 +428,7 @@ export function marketingData(
       reviewed,
       terms: c.lines.map((row) => ({
         policyId: row.id,
+        policyVersion: row.policy?.version,
         opportunityVersion: row.deal?.version,
         replacementVersion: row.replacement?.version ?? null,
       })),

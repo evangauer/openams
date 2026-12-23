@@ -12,7 +12,7 @@ import {
   type AmsRecord,
 } from "@openams/contracts";
 import { dateLabel, type Book } from "../src/features/agency/model";
-import { closingNotes, renewalResult, retained, withoutExpiring } from "../src/features/agency/renewal-model";
+import { closingNotes, policiesSeen, renewalCases, renewalResult, withoutExpiring } from "../src/features/agency/renewal-model";
 import {
   deliveryHolds,
   eligibleCopies,
@@ -364,9 +364,26 @@ for (const [book, note] of [
 assert.deepEqual([renewalResult(cancelled(nextYear.effectiveDate, nextOf("same-day")), shared).stage, closingNotes(cancelled(nextYear.effectiveDate, nextOf("same-day")), shared)], ["renewed", []]);
 // Without a next term, a cancelled policy is one that was not renewed.
 assert.deepEqual([renewalResult(cancelled("2027-02-20"), shared), closingNotes(cancelled("2027-02-20"), shared)], [{ stage: "partial", replacementPolicyIds: [`next-${policy.id}`] }, []]);
-// A policy with two next terms was still kept once.
-for (const [stage, replacementPolicyIds, count] of [["renewed", ["a", "b", "c"], 2], ["partial", ["a", "b"], 1], ["partial", ["a"], 1], ["lost", [], 0]] as const)
-  assert.equal(retained({ record: { data: { stage, replacementPolicyIds } }, lines: [{}, {}] } as unknown as Parameters<typeof retained>[0]), count);
+// How many were kept is counted in policies. One with two next terms was kept once.
+const three = [policy, pair("same-day"), pair("third")];
+for (const [stage, replacementPolicyIds, count] of [
+  ["renewed", [`next-${policy.id}`, "next-same-day", "again", "next-third"], 3],
+  ["partial", ["next-same-day", "again"], 1],
+  ["partial", [`next-${policy.id}`, "next-same-day", "again"], 2],
+  // Nobody can tell whose next term it was once it is voided.
+  ["partial", ["voided"], 1],
+  ["lost", [], 0],
+] as const) {
+  const ended = { ...shared, data: { ...shared.data, policyIds: three.map((p) => p.id), stage, replacementPolicyIds } };
+  const file = { ...base, policies: [...three, ...three.map((p) => nextOf(p.id)), again], renewals: [ended] };
+  assert.equal(renewalCases(file as unknown as Book)[0].retained, count, JSON.stringify([stage, replacementPolicyIds]));
+}
+// The server learns which policies a person went by, as they had them on screen.
+const onScreen = after({ ...nextOf(policy.id), version: "c".repeat(64) }, nextOf("same-day"));
+assert.deepEqual(policiesSeen(onScreen, [policy.id, "elsewhere", `next-${policy.id}`]), [
+  { id: policy.id, version },
+  { id: `next-${policy.id}`, version: "c".repeat(64) },
+]);
 // An expiring policy is never offered as its own replacement.
 assert.deepEqual(
   withoutExpiring(after(nextOf(policy.id)), shared).policies?.filter((p) => shared.data.policyIds.includes(p.id)),

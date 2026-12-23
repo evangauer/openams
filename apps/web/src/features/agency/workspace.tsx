@@ -848,9 +848,10 @@ export function AgencyWorkspace({
       }
       return next;
     });
+    // Several changes saved together can each hold it. The last one is current.
     setSelected(
       (previous) =>
-        records.find(
+        records.findLast(
           (record) =>
             record.id === previous?.id && record.kind === previous.kind,
         ) || previous,
@@ -1974,6 +1975,7 @@ export function AgencyWorkspace({
             session={session}
             close={() => setIntent(null)}
             saved={saved}
+            refresh={refresh}
             openAccount={(id) => navigate(`accounts/${id}`)}
           />
         )}
