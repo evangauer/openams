@@ -6,6 +6,7 @@ import {
   DEFAULT_RENEWAL_LEAD_DAYS,
   isContested,
   isNextTerm,
+  isRenewalClosed,
   isRenewalOf,
   isRenewed,
   nextTerms,
@@ -93,6 +94,11 @@ const isFinished = ({ archivedAt, data }: Renewal) =>
 /** Kept in step with its policies by OpenAMS. Any other one is a person's. */
 export const isAutomaticRenewal = (renewal: Renewal) =>
   isUntouched(renewal) || isFinished(renewal);
+/** A person closed it or put it away. */
+const isSettled = (renewal: Renewal) =>
+  (Boolean(renewal.archivedAt) || isRenewalClosed(renewal.data.stage)) &&
+  !isWithdrawn(renewal) &&
+  !isFinished(renewal);
 
 const dayBefore = (date: string, days: number) =>
   amsCalendarDate(
@@ -144,9 +150,10 @@ async function listing(ctx: RenewalContext, policy: Policy) {
   for (const { id, data } of savedOf(ctx, "renewals").filter(lists))
     if ((await canonicalAccount(data.accountId)).id === client) ids.add(id);
   const found = await Promise.all([...ids].map((id) => tx.get("renewals", id)));
+  // What a person closed or put away was about the end date the policy had then.
   return found.filter(
     (one): one is Renewal =>
-      !!one && (isWithdrawn(one) ? lists(one) : isRenewalOf(one, policy)),
+      !!one && (isSettled(one) ? isRenewalOf(one, policy) : lists(one)),
   );
 }
 
@@ -204,17 +211,22 @@ export async function nextTermsOf(ctx: RenewalContext, policies: Policy[]) {
 const leadDays = ({ workspace }: RenewalContext) =>
   workspace?.data.renewalLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS;
 /**
- * Whether a policy that isn't renewed should have an open renewal by today. One that ended
- * gets it only when it has just lost its renewal or its next term, and not long after.
+ * Whether a policy that isn't renewed should have an open renewal by today, or earlier if it
+ * had one already. One that ended gets it only when it has just lost its renewal or its next
+ * term, and not long after.
  */
-function isDue(ctx: RenewalContext, { data, archivedAt }: Policy, lost = false) {
+function isDue(
+  ctx: RenewalContext,
+  { data, archivedAt }: Policy,
+  { lost = false, early = false } = {},
+) {
   if (archivedAt || data.status !== "active" || data.cancellationDate)
     return false;
   const ended = data.expirationDate <= ctx.today;
   if (data.nonrenewal && !ended) return true;
   const lead = leadDays(ctx);
   const opensOn = renewalOpensOn(data.expirationDate, lead);
-  if (!opensOn || opensOn > ctx.today) return false;
+  if (!opensOn || (opensOn > ctx.today && !early)) return false;
   return !ended || (lost && data.expirationDate > dayBefore(ctx.today, lead));
 }
 
@@ -538,7 +550,8 @@ const wasRenewed = async (ctx: RenewalContext, before: Policy) =>
  * opens when the expiration is close enough, a cancelled policy comes off, and a nonrenewal
  * or a next term is noted. It is finished once every policy on it was renewed plainly, and
  * open again when a policy is no longer renewed. A renewal a person has started working on,
- * finished or put away is never changed.
+ * closed or put away is never changed. After they were done with it, the policy gets another
+ * one when it is in force again, no longer renewed, or its end date or client was corrected.
  */
 async function stepFor(
   ctx: RenewalContext,
@@ -547,7 +560,8 @@ async function stepFor(
 ): Promise<Step | undefined> {
   const { before, left }: Partial<PolicyChange> = change ?? { before: policy };
   const listed = await listing(ctx, policy);
-  const [own, other] = listed.filter((renewal) => !isWithdrawn(renewal));
+  const settled = listed.some(isSettled);
+  const [own, other] = listed.filter((one) => !isWithdrawn(one) && !isSettled(one));
   if (own && (other || !isAutomaticRenewal(own))) return;
   const terms = await onFile(ctx, policy);
   const renewed = isRenewed(policy, terms);
@@ -557,9 +571,15 @@ async function stepFor(
     const lost = !renewed && (asked || (!!before && (await wasRenewed(ctx, before))));
     // A cancelled policy came off its renewal. In force again, it goes back.
     const back = change?.before?.data.status === "cancelled";
+    const moved = (["accountId", "expirationDate"] as const).some(
+      (field) => before && before.data[field] !== policy.data[field],
+    );
+    const again = lost || !!left || back;
+    // What a person was done with holds until something like that happens to the policy.
+    if (settled && !(again || moved)) return;
     const takenOff = before ? undefined : left;
     // What its renewal says about a next term goes along with it. A person has seen that.
-    if (renewed ? !left || takenOff : !isDue(ctx, policy, lost || !!left || back)) return;
+    if (renewed ? !left || takenOff : !isDue(ctx, policy, { lost: again, early: settled })) return;
     return {
       policy,
       takenOff,
@@ -571,8 +591,12 @@ async function stepFor(
   const same = next.length === 1 && next[0].id === noted?.nextPolicyId;
   // What changed about the next term since is not a question about the renewal.
   if (same && renewed && isFinished(own)) return;
-  if (!same && (policy.data.cancellationDate || policy.data.status === "cancelled"))
-    return { policy, own, off: true };
+  // The next term a person had closed a renewal with is back, and they reviewed it then.
+  const reviewed =
+    renewed &&
+    listed.some((one) => isSettled(one) && one.data.replacementPolicyIds.includes(next[0].id));
+  const cancelled = policy.data.cancellationDate || policy.data.status === "cancelled";
+  if (reviewed || (cancelled && !same)) return { policy, own, off: true };
   const finding = findingOf(ctx, policy, terms, asked);
   return {
     policy,
@@ -661,8 +685,10 @@ export async function planRenewal(
   if (new Set(chosen.map((p) => p.id)).size !== chosen.length)
     throw new AmsError(422, "invalid_servicing", "List each policy once.");
   for (const one of chosen) {
-    const taken = (await listing(ctx, one)).find(
-      (r) => !isWithdrawn(r) && !isUntouched(r),
+    const listed = await listing(ctx, one);
+    const open = listed.some(isUntouched);
+    const taken = listed.find(
+      (r) => !isWithdrawn(r) && !isUntouched(r) && !(open && isSettled(r)),
     );
     if (taken)
       throw new AmsError(

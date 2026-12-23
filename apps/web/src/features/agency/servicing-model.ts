@@ -139,6 +139,8 @@ export function serviceBook(
   const shownRenewals = new Set<string>();
   for (const term of terms.values()) {
     const { policy: p, account, requests, win } = term;
+    // One that was closed can be followed by another, which is the one to work on.
+    term.renewals.sort((a, b) => Number(isOpenRenewal(b)) - Number(isOpenRenewal(a)));
     term.ownerId = [
       account.data.serviceOwnerId,
       p.data.producerId,

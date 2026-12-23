@@ -306,6 +306,12 @@ for (const [updatedAt, change, counts] of [
     JSON.stringify([updatedAt, change]),
   );
 }
+const both = ["lost", "review"].map((stage) => ({ ...planned, id: stage, data: { ...planned.data, stage } }));
+assert.deepEqual(
+  serviceBook({ ...base, policies: [pair("planned")], renewals: both } as unknown as Book, members, day).terms.get("planned")!.renewals.map((r) => r.id),
+  ["review", "lost"],
+  "the open one comes first",
+);
 const together = new FormData();
 for (const [key, value] of Object.entries({ ownerId: "csr", dueDate: day, nextAction: "Review", notes: "", alsoPolicyIds: "same-day" })) together.append(key, value);
 assert.deepEqual(

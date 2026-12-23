@@ -358,10 +358,12 @@ get separate renewals.
   or today. If its owner has left the agency, the next change to its policies hands it on
   in the same order.
 - A policy that already has a renewal does not get another, also when that renewal was
-  archived. The renewal of a client it no longer belongs to doesn't count. Neither does one
-  that was closed or archived when the policy had a wrong end date: once the date is
-  corrected, the policy gets a renewal for the right one. A policy whose next term is in
-  force the day it ends needs none.
+  archived. The renewal of a client it no longer belongs to doesn't count. A policy whose
+  next term is in force the day it ends needs none.
+- A renewal that a person closed or archived stays as it is. The policy gets a new one when
+  its end date or client is corrected after that, when it is reinstated, or when its next
+  term falls away. A renewal about an end date that was more than a month off never counts
+  for the right one.
 - An issued policy is the next term when it was started from the expiring one, or when it
   has the same client, carrier, line and number and begins the day the other ends. A book
   moved here from another system often holds both terms that way. If it could follow two
@@ -386,8 +388,8 @@ get separate renewals.
 - A next term can fall away: it is voided, cancelled from its first day, or corrected so
   that it no longer follows the policy. It can also turn out not to have been in force the
   day the policy ended. The renewal then says so and is due today. One that OpenAMS had
-  marked renewed opens again. One a person closed stays closed. A policy that has already
-  ended gets a renewal this way too, for just as long.
+  marked renewed opens again. If a person had closed or archived it, the new one says so. A
+  policy that has already ended gets a renewal this way too, for just as long.
 - Once a person changes the next action, marketing, notes or stage, only people change it.
   A policy added after that gets another renewal, shared by any later ones.
 - To move a policy onto a renewal someone works on, edit that renewal and add it under
