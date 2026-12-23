@@ -571,8 +571,11 @@ async function stepFor(
   const { before, left }: Partial<PolicyChange> = change ?? { before: policy };
   const listed = await listing(ctx, policy);
   const settled = listed.some(isSettled);
-  const [own, other] = listed.filter((one) => !isWithdrawn(one) && !isSettled(one));
-  if (own && (other || !isAutomaticRenewal(own))) return;
+  const theirs = listed.some(
+    (one) => !isWithdrawn(one) && !isSettled(one) && !isAutomaticRenewal(one),
+  );
+  const own = listed.find(isAutomaticRenewal);
+  if (theirs && !own) return;
   const terms = await onFile(ctx, policy);
   const is = await situation(ctx, policy, terms);
   const { renewed } = is;
@@ -604,7 +607,11 @@ async function stepFor(
     renewed &&
     listed.some((one) => isSettled(one) && one.data.replacementPolicyIds.includes(next[0].id));
   const cancelled = policy.data.cancellationDate || policy.data.status === "cancelled";
-  if (reviewed || (cancelled && !same)) return { policy, own, off: true };
+  // Marked renewed before, and a person has started another renewal for it since.
+  const followed = theirs && isFinished(own);
+  // A person who has just put it there wants it there.
+  const chosen = change && !before && !left;
+  if (!chosen && (reviewed || followed || (cancelled && !same))) return { policy, own, off: true };
   const finding = findingOf(ctx, policy, terms, asked);
   return {
     policy,

@@ -694,6 +694,51 @@ test("a renewal a person was done with stays as it is, and what happens to the p
   assert.deepEqual((await on(early)).map(({ data }) => [data.stage, data.nextAction]).sort(), [["renewed", ""], ["review", lostText("PD-EARLY")]]);
 });
 
+test("a renewal says a policy was renewed for as long as it was, also when a person started another for it", async (t) => {
+  const f = await office(t, "2027-05-01");
+  for (const [n, more] of [[], ["Boat"]].entries()) {
+    const client = await f.account({ name: `Fictional Second Look ${n}`, status: "active" });
+    const policies = [];
+    for (const line of ["Homeowners", ...more]) policies.push(await f.add(client.id, { number: `SL-${n}${line}`, line }));
+    const [home, ...others] = policies;
+    const next = await f.renew(home);
+    for (const other of others) await f.renew(other);
+    const on = async () => (await f.list("renewals", "true")).filter((r) => r.data.accountId === client.id);
+    const [marked] = await on();
+    const [theirs] = await f.run("renewals", "create", { accountId: client.id, title: "Compare the coverages", policyIds: [home.id], expirationDate: "2027-07-01", nextAction: "Call" });
+    const state = async () => {
+      const [{ archivedAt, data }, person] = [await f.get(marked), await f.get(theirs)];
+      assert.deepEqual([person.version, (await on()).length], [theirs.version, 2]);
+      return archivedAt ? "archived" : [data.stage, data.policyIds];
+    };
+    assert.deepEqual(await state(), ["renewed", policies.map(({ id }) => id)]);
+    await f.act(next, "policy.correct", { premiumCents: 300_000 });
+    assert.deepEqual(await state(), ["renewed", policies.map(({ id }) => id)]);
+    await f.act(next, "policy.void");
+    assert.deepEqual(await state(), others.length ? ["renewed", others.map(({ id }) => id)] : "archived");
+  }
+
+  // One that is still open keeps a policy a person adds to it, also one they have on their own, and follows it.
+  const client = await f.account({ name: "Fictional Both", status: "active" });
+  const home = await f.add(client.id, { number: "SL-HOME" });
+  const of = async (policy) => (await f.list("renewals")).filter((r) => r.data.policyIds.includes(policy.id));
+  const [theirs] = await f.act((await of(home))[0], "update", { notes: "Prefers mornings" });
+  const boat = await f.add(client.id, { number: "SL-BOAT", line: "Boat" });
+  const [open] = await of(boat);
+  await f.act(open, "update", { policyIds: [boat.id, home.id] });
+  assert.deepEqual((await of(home)).map(({ id }) => id).sort(), [open.id, theirs.id].sort());
+  await f.act(home, "policy.cancel", { effectiveDate: "2027-06-15", sourceReference: "Notice" });
+  assert.deepEqual([(await f.get(open)).data.policyIds, (await f.get(theirs)).version], [[boat.id], theirs.version]);
+  // So does one with a cancelled policy, or with one whose next term they have reviewed.
+  const flood = await f.add(client.id, { number: "SL-FLOOD", line: "Flood" });
+  const next = await f.renew(flood, { premiumCents: 270_000 });
+  await f.act(open, "update", { policyIds: [boat.id] });
+  await f.run("renewals", "create", { accountId: client.id, title: "Flood", policyIds: [flood.id], expirationDate: "2027-07-01", nextAction: "Call" });
+  await f.act((await of(flood))[0], "renewal.close", { stage: "renewed", replacementPolicyIds: [next.id] });
+  await f.act(open, "update", { policyIds: [boat.id, home.id, flood.id] });
+  assert.deepEqual((await f.get(open)).data.policyIds, [boat.id, home.id, flood.id]);
+});
+
 test("the last policy leaves a renewal whose owner has left the agency", async (t) => {
   const left = people.find((p) => p.id === "producer-1");
   t.after(() => { left.active = true; });
@@ -946,6 +991,8 @@ test("every policy about to end has its renewal, its next term or a person's dec
         );
         const chosen = rest.length && random() < 0.6 ? rest : [...new Set([...policyIds, ...same.map(({ id }) => id)])];
         await f.act(mine, "update", { policyIds: chosen });
+        const { data } = await f.get(mine);
+        assert.deepEqual([...policyIds, ...chosen].filter((id) => chosen.includes(id) !== data.policyIds.includes(id)), [], `undid what a person chose, ${JSON.stringify(log)}`);
         for (const id of chosen) covered.add(id);
         if (theirs.has(mine.id)) theirs.set(mine.id, (await f.get(mine)).version);
       },
