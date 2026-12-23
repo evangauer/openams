@@ -32,6 +32,7 @@
   "overrides": {
     "@firebase/firestore": {
       "@grpc/grpc-js": "1.14.7"
-    }
+    },
+    "domutils": "4.1.2"
   }
 }
