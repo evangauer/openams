@@ -754,6 +754,41 @@ test("a renewal says a policy was renewed for as long as it was, also when it is
   assert.deepEqual((await of(cabin)).map(({ data }) => [data.stage, data.nextAction]), lost("SL-CABIN"));
   assert.equal((await of(canoe)).length, 1);
 
+  // Open again for one of its policies, a renewal leaves out another that is on an open one by now.
+  for (const [n, plan] of [{}, { notes: "Prefers mornings" }].entries()) {
+    const { id } = await f.account({ name: `Fictional Left Out ${n}`, status: "active" });
+    const [home, boat] = [await f.add(id, { number: `LO-${n}HOME` }), await f.add(id, { number: `LO-${n}BOAT`, line: "Boat" })];
+    const homeNext = await f.renew(home);
+    // The boat's next term is found by its number, until one is linked to it.
+    const boatNext = [await f.add(id, { ...following, number: boat.data.number, line: "Boat" })];
+    const flood = await f.add(id, { number: `LO-${n}FLOOD`, line: "Flood" });
+    const both = [(await of(home))[0], (await of(flood))[0]];
+    await f.act(both[1], "update", { policyIds: [flood.id, home.id], ...plan });
+    const now = async () => (await Promise.all(both.map(f.get))).map(({ data }) => [data.stage, data.policyIds, data.nextAction]);
+    const forBoat = ["review", [boat.id], lostText(boat.data.number)];
+    boatNext.unshift(await f.renew(boat, { number: `LO-${n}LINKED` }));
+    assert.deepEqual((await now())[0], ["renewed", [home.id, boat.id], ""]);
+    for (const term of boatNext) await f.act(term, "policy.void");
+    assert.deepEqual(await now(), [forBoat, ["review", [flood.id, home.id], OPEN[0][1]]]);
+    await f.act(homeNext, "policy.void");
+    assert.deepEqual(await now(), [forBoat, ["review", [flood.id, home.id], plan.notes ? OPEN[0][1] : lostText(home.data.number)]]);
+  }
+  // So it does when two of them open again at once.
+  const shared = await f.account({ name: "Fictional Shared", status: "active" });
+  const house = await f.add(shared.id, { number: "LO-HOUSE" });
+  await f.renew(house);
+  const drafts = [];
+  for (const line of ["Boat", "Flood"]) {
+    const other = await f.add(shared.id, { number: `LO-${line}`, line });
+    await f.act((await of(other))[0], "update", { policyIds: [other.id, house.id] });
+    await f.renew(other);
+    drafts.push((await f.run("policies", "create", { ...issued, ...following, accountId: shared.id, number: `LO-${line}2`, line, previousPolicyId: other.id }))[0]);
+  }
+  assert.deepEqual((await of(house)).map(({ data }) => data.stage), ["renewed", "renewed", "renewed"]);
+  await f.act(drafts[0], "policy.issueMany", { policies: drafts.map(({ id, version }) => ({ id, version })) });
+  for (const id of [house.id, ...drafts.map(({ data }) => data.previousPolicyId)])
+    assert.equal((await of({ id })).filter(({ data }) => data.stage === "review").length, 1);
+
   // One that is still open keeps a policy a person adds to it, also one they have on their own, and follows it.
   const client = await f.account({ name: "Fictional Both", status: "active" });
   const home = await f.add(client.id, { number: "SL-HOME" });
@@ -923,6 +958,8 @@ test("every policy about to end has its renewal, its next term or a person's dec
     const clients = [await f.account({ status: "active" }), await f.account({ name: "Fictional Annex", status: "active" })];
     /** Everything is on one client and ends the same day, so a policy often is on several renewals. */
     const crowded = trial % 3 === 1;
+    /** Two renewals with two policies each that are marked renewed. */
+    const first = crowded ? ["add", "add", "finish", "add", "add", "finish"] : [];
     const log = [];
     /** Renewals a person worked on, with the version they left. */
     const theirs = new Map();
@@ -1053,7 +1090,7 @@ test("every policy about to end has its renewal, its next term or a person's dec
         if (saved.archivedAt || saved.data.stage === "lost") await settle(saved);
         else theirs.set(saved.id, saved.version);
       },
-      // A person takes a policy off a renewal, or adds all that end the same day. It stays whose it was.
+      // A person takes a policy off a renewal, or adds it and others that end the same day. It stays whose it was.
       regroup: async (p) => {
         const renewals = await f.list("renewals");
         const on = (policy, stage) => (r) => r.data.policyIds.includes(policy.id) && r.data.stage === stage && !settled.has(r.id);
@@ -1069,12 +1106,23 @@ test("every policy about to end has its renewal, its next term or a person's dec
         const same = (await f.list("policies")).filter(
           ({ id, data }) => data.status !== "draft" && data.accountId === accountId && data.expirationDate === expirationDate && !renewals.some((r) => settled.has(r.id) && r.data.policyIds.includes(id)),
         );
-        const chosen = policyIds.includes(p.id) && rest.length && random() < 0.6 ? rest : [...new Set([...policyIds, ...same.map(({ id }) => id)])];
+        const chosen = policyIds.includes(p.id) && rest.length && random() < 0.6 ? rest : [...new Set([...policyIds, ...same.map(({ id }) => id).filter((id) => id === p.id || random() < 0.5)])];
         await f.act(mine, "update", { policyIds: chosen });
         const { data } = await f.get(mine);
         assert.deepEqual([...policyIds, ...chosen].filter((id) => chosen.includes(id) !== data.policyIds.includes(id)), [], `undid what a person chose, ${JSON.stringify(log)}`);
         for (const id of chosen) covered.add(id);
         if (theirs.has(mine.id)) theirs.set(mine.id, (await f.get(mine)).version);
+      },
+      // Every policy that is left on a renewal is renewed as before.
+      finish: async (p) => {
+        const mine = (await f.list("renewals")).find((r) => r.data.policyIds.includes(p.id) && r.data.stage === "review");
+        const left = (await f.list("policies")).filter(({ id, data }) => mine?.data.policyIds.includes(id) && data.status === "active" && !mine.data.findings.some((x) => x.policyId === id));
+        for (const one of left) await f.renew(one, { number: `RS-${++numbers}`, effectiveDate: one.data.expirationDate });
+      },
+      // The next term of one of them falls away after that.
+      lose: async () => {
+        const marked = one((await f.list("renewals")).filter((r) => r.data.stage === "renewed" && !settled.has(r.id)));
+        if (marked) await f.act({ kind: "policies", id: one(marked.data.replacementPolicyIds) }, "policy.void");
       },
       // Closed with all that belongs to its policies. What another policy could have as well is refused.
       close: async (p) => {
@@ -1107,10 +1155,11 @@ test("every policy about to end has its renewal, its next term or a person's dec
       const status = policy?.data.status;
       const ends = policy?.data.expirationDate < "2028";
       const kind = !policy ? "add"
+        : first[step] ? first[step]
         : (await f.get(clients.find((c) => c.id === policy.data.accountId))).archivedAt ? one(["back", "back", "void", "add"])
           : status === "draft" ? one(["issue", "void", "issue"])
             : status === "cancelled" ? one(["reinstate", "reinstate", "void", "close"])
-              : crowded ? one(ends ? ["add", "renew", "renew", "regroup", "regroup", "regroup", "person", "close", "notice"] : ["void", "void", "cancel", "correct"])
+              : crowded ? one(ends ? ["add", "renew", "finish", "finish", "regroup", "regroup", "regroup", "person", "close", "notice"] : ["lose", "lose", "lose", "cancel", "correct"])
                 : one(["add", "batch", "correct", "correct", "correct", "cancel", "void", "notice", "person", "regroup", "away", ...(ends ? ["copy", "copies", "renew", "renew", "type", "type", "draft", "draft", "close", "answer", "answer"] : [])]);
       log.push(policy ? [kind, policy.data.number, policy.data.effectiveDate] : [kind]);
       try {

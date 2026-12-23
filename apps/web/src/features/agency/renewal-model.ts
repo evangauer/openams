@@ -1,6 +1,5 @@
 import {
   isContested,
-  isNextTerm,
   isRenewalClosed,
   isRenewalItem,
   nextTerms,
@@ -198,6 +197,23 @@ export function premiumChange(quote: number, current: number) {
   return direction + money(Math.abs(delta)) + percent;
 }
 
+/** How many of its policies a closed renewal kept. One with two next terms was kept once. */
+function retained(
+  { stage, replacementPolicyIds }: Renewal["data"],
+  lines: Line[],
+  policies: Map<string, Policy>,
+) {
+  if (stage !== "partial") return stage === "renewed" ? lines.length : 0;
+  // One that was voided since is no longer on file.
+  const chosen = replacementPolicyIds.flatMap((id) => policies.get(id) ?? []);
+  const onFile = [...lines.flatMap(({ policy }) => policy ?? []), ...chosen];
+  const kept = lines.filter(
+    ({ policy }) =>
+      policy && nextTerms(policy, onFile).some((next) => chosen.includes(next)),
+  );
+  return Math.max(kept.length, 1);
+}
+
 export function renewalCases(
   book: Book,
   carrier?: { members: AmsMember[]; day: string },
@@ -358,17 +374,9 @@ export function renewalCases(
             l.replacement.data.previousPolicyId === l.id),
       );
     const won = lines.filter((l) => l.deal?.data.stage === "won").length;
-    // A policy with two next terms was still kept once.
-    const kept = new Set(
-      d.replacementPolicyIds.map((id) => {
-        const next = policies.get(id);
-        // One that was voided since can't say which policy it followed.
-        return lines.find(({ policy }) => next && policy && isNextTerm(next, policy))?.id ?? id;
-      }),
-    ).size;
     results.push({
       record,
-      retained: d.stage === "renewed" ? lines.length : Math.min(kept, lines.length - 1),
+      retained: retained(d, lines, policies),
       download: closed
         ? undefined
         : lines

@@ -389,8 +389,9 @@ get separate renewals.
 - A next term can fall away: it is voided, cancelled from its first day, or corrected so
   that it no longer follows the policy. It can also turn out not to have been in force the
   day the policy ended. The renewal then says so and is due today. One that OpenAMS had
-  marked renewed opens again. If a person had closed or archived it, the new one says so. A
-  policy that has already ended gets a renewal this way too, for just as long.
+  marked renewed opens again, without policies that are on another open renewal by then. If
+  a person had closed or archived it, the new one says so. A policy that has already ended
+  gets a renewal this way too, for just as long.
 - Once a person changes the next action, marketing, notes or stage, only people change it.
   A policy added after that gets another renewal, shared by any later ones.
 - To move a policy onto a renewal someone works on, edit that renewal and add it under

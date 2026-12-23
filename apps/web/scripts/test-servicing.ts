@@ -370,13 +370,25 @@ for (const [stage, replacementPolicyIds, count] of [
   ["renewed", [`next-${policy.id}`, "next-same-day", "again", "next-third"], 3],
   ["partial", ["next-same-day", "again"], 1],
   ["partial", [`next-${policy.id}`, "next-same-day", "again"], 2],
-  // Nobody can tell whose next term it was once it is voided.
+  // One that was voided since is no longer on file.
   ["partial", ["voided"], 1],
+  ["partial", ["next-same-day", "voided"], 1],
   ["lost", [], 0],
 ] as const) {
   const ended = { ...shared, data: { ...shared.data, policyIds: three.map((p) => p.id), stage, replacementPolicyIds } };
   const file = { ...base, policies: [...three, ...three.map((p) => nextOf(p.id)), again], renewals: [ended] };
   assert.equal(renewalCases(file as unknown as Book)[0].retained, count, JSON.stringify([stage, replacementPolicyIds]));
+}
+// So it is when two of them share a number and one was cancelled, in either order.
+const twins = [
+  pair("twin-1", { number: "TWIN", status: "cancelled", cancellationDate: "2027-02-20" }),
+  pair("twin-2", { number: "TWIN" }),
+];
+const theirs = [nextOf("twin-1", { number: "TWIN-B" }), pair("next-twin-2", { number: "TWIN", ...nextYear })];
+for (const ids of [["twin-1", "twin-2", policy.id], ["twin-2", "twin-1", policy.id]]) {
+  const ended = { ...shared, data: { ...shared.data, policyIds: ids, stage: "partial", replacementPolicyIds: theirs.map((p) => p.id) } };
+  const file = { ...base, policies: [policy, ...twins, ...theirs], renewals: [ended] };
+  assert.equal(renewalCases(file as unknown as Book)[0].retained, 2, ids.join());
 }
 // The server learns which policies a person went by, as they had them on screen.
 const onScreen = after({ ...nextOf(policy.id), version: "c".repeat(64) }, nextOf("same-day"));

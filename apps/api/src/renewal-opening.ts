@@ -94,11 +94,12 @@ const isFinished = ({ archivedAt, data }: Renewal) =>
 /** Kept in step with its policies by OpenAMS. Any other one is a person's. */
 export const isAutomaticRenewal = (renewal: Renewal) =>
   isUntouched(renewal) || isFinished(renewal);
+/** Neither closed nor put away. */
+const isOpen = ({ archivedAt, data }: Renewal) =>
+  !archivedAt && !isRenewalClosed(data.stage);
 /** A person closed it or put it away. */
 const isSettled = (renewal: Renewal) =>
-  (Boolean(renewal.archivedAt) || isRenewalClosed(renewal.data.stage)) &&
-  !isWithdrawn(renewal) &&
-  !isFinished(renewal);
+  !isOpen(renewal) && !isWithdrawn(renewal) && !isFinished(renewal);
 
 const dayBefore = (date: string, days: number) =>
   amsCalendarDate(
@@ -573,11 +574,9 @@ async function stepsFor(
   const { before, left, chosen }: Partial<PolicyChange> = change ?? { before: policy };
   const listed = await listing(ctx, policy);
   const settled = listed.some(isSettled);
-  const theirs = listed.some(
-    (one) => !isWithdrawn(one) && !isSettled(one) && !isAutomaticRenewal(one),
-  );
   const own = listed.filter(isAutomaticRenewal);
-  if (theirs && !own.length) return [];
+  let open = listed.some(isOpen);
+  if (open && !own.length) return [];
   const terms = await onFile(ctx, policy);
   const is = await situation(ctx, policy, terms);
   const { renewed } = is;
@@ -609,7 +608,6 @@ async function stepsFor(
     listed.some((one) => isSettled(one) && one.data.replacementPolicyIds.includes(next[0].id));
   const cancelled = policy.data.cancellationDate || policy.data.status === "cancelled";
   const finding = findingOf(ctx, policy, terms, asked);
-  let open = theirs || own.some(isUntouched);
   return own.flatMap((one): Step[] => {
     const says = noted(one);
     const same = next.length === 1 && next[0].id === says?.nextPolicyId;
@@ -633,18 +631,27 @@ async function stepsFor(
 }
 
 /** Saves all that a change means for the policies on one automatic renewal. */
-function update(ctx: RenewalContext, own: Renewal, steps: Step[]) {
+async function update(ctx: RenewalContext, own: Renewal, steps: Step[]) {
   const data = openAgain(own, ctx.today);
   const changed = new Map(steps.map((step) => [step.policy.id, step]));
+  let policyIds = data.policyIds.filter((id) => !changed.get(id)?.off);
+  const findings = [
+    ...(data.findings ?? []).filter((f) => !changed.has(f.policyId)),
+    ...steps.flatMap(({ finding }) => finding ?? []),
+  ];
+  // It opens again without those that are on another open renewal by now.
+  if (isFinished(own) && !isDone({ policyIds, findings }))
+    for (const id of policyIds) {
+      const policy = await ctx.tx.get("policies", id);
+      if (policy && (await listing(ctx, policy)).some(isOpen))
+        policyIds = policyIds.filter((one) => one !== id);
+    }
   return write(
     ctx,
     {
       ...data,
-      policyIds: data.policyIds.filter((id) => !changed.get(id)?.off),
-      findings: [
-        ...(data.findings ?? []).filter((f) => !changed.has(f.policyId)),
-        ...steps.flatMap(({ finding }) => finding ?? []),
-      ],
+      policyIds,
+      findings,
       ...(steps.some(({ urgent }) => urgent) && { followUpDate: ctx.today }),
     },
     own,

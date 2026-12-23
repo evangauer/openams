@@ -407,7 +407,8 @@ export function AgencyEditor({
     (inputs.find((input) => !input.value) || inputs[0])?.focus();
   }, [lookup]);
   const [current, setCurrent] = useState(intent.record);
-  // Someone else may change a policy while a person decides how its renewal ended.
+  // A person decides how a renewal ended by the book as they opened it here. What someone
+  // else changes meanwhile comes with Reload, never by itself.
   const deciding = action === "renewal.close";
   const [seen, setSeen] = useState(book);
   const [reason, setReason] = useState("");
@@ -775,8 +776,8 @@ export function AgencyEditor({
                 ...book,
                 documents: originalsForTerm(book, current.id, "endorsement"),
               }
-            : spec.key === "replacementPolicyIds" && current
-              ? withoutExpiring(book, current as AmsRecord<"renewals">)
+            : deciding && current
+              ? withoutExpiring(seen, current as AmsRecord<"renewals">)
               : book
         }
         session={session}
@@ -792,8 +793,8 @@ export function AgencyEditor({
     );
   };
   const notes =
-    action === "renewal.close" && current
-      ? closingNotes(book, current as AmsRecord<"renewals">)
+    deciding && current
+      ? closingNotes(seen, current as AmsRecord<"renewals">)
       : [];
   const later =
     action === "policy.endorse" &&
