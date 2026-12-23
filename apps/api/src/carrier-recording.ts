@@ -18,8 +18,8 @@ type Batch = AmsRecord<"carrierchanges">;
 /** On its policy already, or recorded from this file to apply on its date. */
 const isRecorded = (row: ChangeResult) =>
   row.status === "matched" || (!!row.recording && row.status === "scheduled");
-/** Rounds over one file. A row can wait for another of the same policy to be recorded. */
-const ROUNDS = 6;
+/** Rounds in a row that may record nothing, while someone else is saving the same policies. */
+const PATIENCE = 5;
 /**
  * In the order they take effect, however the file lists them: an endorsement counts in the
  * premium a renewal is compared with, and can't be added once a later cancellation is on.
@@ -120,8 +120,9 @@ export async function recordChanges({
   };
   let more = false;
   let unsaved = false;
+  let idle = 0;
   try {
-    for (let round = 0; round < ROUNDS && !more; round++) {
+    while (!more) {
       // A policy changes once per round. The next check looks at what it says now.
       const changed = new Set<string>();
       let waiting = false;
@@ -142,17 +143,15 @@ export async function recordChanges({
           }
           continue;
         }
-        const plan =
-          row.policyId && changed.has(row.policyId)
-            ? null
-            : recordingPlan(row, term);
+        const behind = !!row.policyId && changed.has(row.policyId);
+        const plan = behind ? null : recordingPlan(row, term);
         if (!plan) {
           if (
             row.recordable &&
             row.status === "exception" &&
             term &&
             !term.archivedAt &&
-            round < ROUNDS - 1
+            (behind || idle < PATIENCE)
           )
             waiting = true;
           else
@@ -185,11 +184,12 @@ export async function recordChanges({
           changed.add(plan.term.id);
         } catch (error) {
           if (!(error instanceof AmsError) || error.status >= 500) throw error;
-          if (error.code === "stale_record") waiting = true;
+          if (error.code === "stale_record" && idle < PATIENCE) waiting = true;
           else failed.set(index, error.message);
         }
       }
       if (!changed.size && !waiting) break;
+      idle = changed.size ? 0 : idle + 1;
       await recheck();
       unsaved = false;
     }

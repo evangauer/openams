@@ -324,6 +324,59 @@ test("changes to one policy are recorded in the order they take effect, however 
   assert.ok((await now(renewing)).updatedAt < next.createdAt);
 });
 
+test("every change of a policy in one file is recorded, however many there are", { timeout: 120_000 }, async (t) => {
+  const f = await office(t);
+  await f.onArrival();
+  const days = range(9, (n) => `2026-06-${String(n + 1).padStart(2, "0")}`);
+  const busy = (number) => [
+    { type: "REN", number, date: end, end: after, premium: 120_000, reference: `${number}-R` },
+    ...days.map((date, n) => ({ type: "END", number, date, delta: 1_000, reference: `${number}-${n}` })),
+  ];
+  const check = async (policy) => {
+    const policies = await f.list("policies");
+    const next = policies.filter((p) => p.data.previousPolicyId === policy.id);
+    assert.deepEqual([policies.find((p) => p.id === policy.id).data.premiumCents, next.map((p) => p.data.premiumCents)], [109_000, [120_000]]);
+  };
+  // By a person, in one request, and by the agency's rules.
+  const byHand = await f.add("ALL-1");
+  await f.upload(download(busy("ALL-1")), "Night-6.al3");
+  const done = await f.recordAll();
+  assert.deepEqual([done.requests, done.recorded, done.failed], [1, 10, []]);
+  await check(byHand);
+  const byRule = await f.add("ALL-2");
+  await f.rules({ renewal: "record", endorsement: "record" });
+  await f.upload(download(busy("ALL-2")), "Night-7.al3");
+  assert.deepEqual(await f.states(), { matched: 20 });
+  await check(byRule);
+});
+
+test("someone who keeps saving a policy holds up its change, not the request", { timeout: 60_000 }, async (t) => {
+  const f = await office(t);
+  await f.onArrival();
+  const policy = await f.add("BSY-1");
+  await f.add("BSY-2");
+  await f.upload(download(["BSY-1", "BSY-2"].map((number) => ({ type: "END", number, date: "2026-06-15", delta: 5_000, reference: `${number}-E` }))), "Night-8.al3");
+  // A colleague's save lands right after every look at the policy.
+  const get = f.repository.get.bind(f.repository);
+  let saves = 0;
+  let saving = false;
+  f.repository.get = async (...args) => {
+    const record = await get(...args);
+    if (!saving && record?.id === policy.id) {
+      saving = true;
+      await f.save("policies", "policy.correct", { notes: `Note ${++saves}` }, record);
+      saving = false;
+    }
+    return record;
+  };
+  const busy = await f.recordAll();
+  delete f.repository.get;
+  assert.deepEqual([busy.recorded, busy.failed.length], [1, 1]);
+  assert.ok(saves > 5 && saves < 40, `${saves} saves`);
+  const quiet = await f.recordAll();
+  assert.deepEqual([quiet.recorded, quiet.failed, await f.states()], [1, [], { matched: 2 }]);
+});
+
 test("a long or partly wrong change file is split and read row by row, and none is forgotten however many follow", { timeout: 120_000 }, async (t) => {
   const f = await office(t);
   for (const n of range(3, (n) => n)) await f.add(code("CSV", n));
