@@ -49,7 +49,8 @@ test("portal identity requires App Check, fresh verified email and configured MF
     { email_verified: false },
     { email: undefined },
     { auth_time: now - 301 },
-    { auth_time: now + 61 },
+    // A minute is allowed. The clock moves on while this runs.
+    { auth_time: now + 65 },
   ]) {
     const previous = decoded;
     decoded = { ...decoded, ...change };
