@@ -72,7 +72,7 @@ const term = (id: string, carrier: string, premiumCents: number, extra: Record<s
     id,
     kind: "policies",
     archivedAt: null,
-    data: { carrier, premiumCents, status: "active", effectiveDate: "2026-06-01", expirationDate: "2027-06-01", cancellationDate: null, ...extra },
+    data: { carrier, premiumCents, status: "active", effectiveDate: "2026-06-01", expirationDate: "2099-06-01", cancellationDate: null, ...extra },
   }) as unknown as AmsRecord<"policies">;
 const deal = (id: string, closedAt: string | null, markets: { carrier: string; status: string }[]) =>
   ({ id, kind: "opportunities", archivedAt: null, data: { closedAt, markets } }) as unknown as AmsRecord<"opportunities">;

@@ -12,8 +12,8 @@ import {
   paymentTrust,
 } from "@openams/contracts";
 import { exportRows } from "./csv-export";
-import { canViewRenewalReport } from "./renewal-report-model";
-import { marketingPath } from "./renewal-model";
+import { canViewRenewalReport, termsWithoutCase } from "./renewal-report-model";
+import { followingTerms, isFollowed, marketingPath } from "./renewal-model";
 import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
 import { MyBindingReviews, Opportunities } from "./opportunities";
@@ -137,7 +137,7 @@ import {
 } from "./themes/portal-parts";
 import { appIcon } from "./app-icon";
 import { BrandNav, BrandSchemePicker, BrandSidebarSettings, type NavItem } from "./themes/brand-parts";
-import { actionLabel, actionLabels } from "./fields";
+import { actionLabel, eventLabel } from "./fields";
 import type { PaymentStart } from "./payment-dialog";
 import { FinancialTabs } from "./financial-tabs";
 import {
@@ -848,9 +848,10 @@ export function AgencyWorkspace({
       }
       return next;
     });
+    // Several changes saved together can each hold it. The last one is current.
     setSelected(
       (previous) =>
-        records.find(
+        records.findLast(
           (record) =>
             record.id === previous?.id && record.kind === previous.kind,
         ) || previous,
@@ -1089,6 +1090,12 @@ export function AgencyWorkspace({
         )}
       </div>
     );
+  // Unknown until the agency's records are here. The client portal doesn't load them.
+  const openTasks = bookReady
+    ? (book.tasks || []).filter(
+        (r) => statusOf(r, session.timeZone) !== "done",
+      ).length
+    : null;
   const demoActions = {
     restart: () => setResetDemo(true),
     ...(publicDemo
@@ -1160,11 +1167,7 @@ export function AgencyWorkspace({
               isCurrent={(target) => activePreview ? false : activeApp ? target === `app/${activeApp.id}` :
                 view === target || (target === "notes" && view === "correspondence") || (target === "financials" && financeKinds.includes(view as AmsKind))}
               navigate={navigate}
-              taskCount={
-                (book.tasks || []).filter(
-                  (r) => statusOf(r, session?.timeZone) !== "done",
-                ).length
-              }
+              taskCount={openTasks}
               demo={session.demo ? { busy: demoBusy, ...demoActions } : null}
             />
           ) : (
@@ -1184,14 +1187,8 @@ export function AgencyWorkspace({
                   >
                     <Icon size={17} />
                     <span>{label}</span>
-                    {target === "tasks" && (
-                      <em>
-                        {
-                          (book.tasks || []).filter(
-                            (r) => statusOf(r, session?.timeZone) !== "done",
-                          ).length
-                        }
-                      </em>
+                    {target === "tasks" && openTasks !== null && (
+                      <em>{openTasks}</em>
                     )}
                   </button>
                 ))}
@@ -1315,11 +1312,7 @@ export function AgencyWorkspace({
                 </span>
                 <PortalTopActions
                   session={session}
-                  openTasks={
-                    (book.tasks || []).filter(
-                      (r) => statusOf(r, session.timeZone) !== "done",
-                    ).length
-                  }
+                  openTasks={openTasks}
                   showTasks={() => navigate("tasks")}
                   showSettings={() => navigate("settings")}
                 />
@@ -1366,8 +1359,26 @@ export function AgencyWorkspace({
                 }}
                 onToast={setMessage}
               />
+            ) : portalView && !session.portalEnabled ? (
+              <section>
+                <p role="alert">The client portal is off for this agency, or your role does not include it.</p>
+                <button className="agency-button" onClick={() => navigate("home")}>
+                  Back to My day
+                </button>
+              </section>
             ) : !portalView && !bookReady ? (
               loading && <p role="status">Opening agency records…</p>
+            ) : (view === "financials" || isFinancial(activeKind)) &&
+              !session.readableKinds.includes("invoices") ? (
+              <section>
+                <p role="alert">
+                  Your role doesn’t include financials. An administrator, a
+                  manager or an accountant can open this page.
+                </p>
+                <button className="agency-button" onClick={() => navigate("home")}>
+                  Back to My day
+                </button>
+              </section>
             ) : view === "home" ? (
               <HomeView
                 book={book}
@@ -1556,7 +1567,7 @@ export function AgencyWorkspace({
                 }
                 navigate={navigate}
               />
-            ) : view === "portal" && session.portalEnabled ? (
+            ) : view === "portal" ? (
               <PortalTeam
                 key={[session.actor.tenantId, session.actor.userId, routePath].join("/")}
                 requestId={accountId === "inbox" ? accountTab : undefined}
@@ -1964,6 +1975,7 @@ export function AgencyWorkspace({
             session={session}
             close={() => setIntent(null)}
             saved={saved}
+            refresh={refresh}
             openAccount={(id) => navigate(`accounts/${id}`)}
           />
         )}
@@ -2656,8 +2668,12 @@ function recordActions(
   record: AmsRecord,
   session: AgencySession,
 ): AmsCommand["action"][] {
-  // A policy is only ever archived by voiding it. It is added again, not restored.
-  if (record.archivedAt) return record.kind === "policies" ? [] : ["restore"];
+  // These are only ever archived by voiding or correcting what they belong to. They
+  // are added again, not restored.
+  if (record.archivedAt)
+    return ["policies", "invoices", "commissions"].includes(record.kind)
+      ? []
+      : ["restore"];
   const status = statusOf(record, session?.timeZone);
   switch (record.kind) {
     case "policies": {
@@ -2700,7 +2716,7 @@ function recordActions(
           : ["certificate.issue"];
     case "invoices":
       return status === "draft"
-        ? ["invoice.post"]
+        ? ["invoice.post", "invoice.void"]
         : status === "posted"
           ? ["payment.record", "invoice.allocate", "invoice.void"]
           : [];
@@ -2844,10 +2860,16 @@ function RecordDetail({
   const writable =
     session.writableKinds.includes(record.kind) && !archivedAccount && !tracked && !reviewTask;
   const d = dataOf(record);
+  const following =
+    record.kind === "policies" && !record.archivedAt
+      ? followingTerms(book, record as AmsRecord<"policies">)
+      : [];
   const actions = writable
     ? recordActions(record, session).filter(
         (action) =>
           (action !== "policy.issue" || !issueHeld) &&
+          (action !== "policy.renew" ||
+            !isFollowed(record as AmsRecord<"policies">, following)) &&
           (action !== "restore" ||
             ["admin", "manager"].includes(session.actor.role)) &&
           (action !== "journal.reverseCommission" ||
@@ -3079,6 +3101,21 @@ function RecordDetail({
             navigate={navigate}
           />
         )}
+        {following.map((next) => (
+          <p className="agency-form-note" key={next.id}>
+            {next.data.status === "draft"
+              ? "The next term is a draft"
+              : "The next term is on file"}
+            , starting {dateLabel(next.data.effectiveDate)}.{" "}
+            <button
+              type="button"
+              className="account-text-button"
+              onClick={() => open(next)}
+            >
+              Open next term
+            </button>
+          </p>
+        ))}
         {record.kind === "policies" && (
           <PolicyHistory policy={record as AmsRecord<"policies">} />
         )}
@@ -3409,7 +3446,7 @@ function AuditView({ book }: { book: Book }) {
             </span>
             <div>
               <strong>
-                {actionLabels[event.action] || human(event.action)}{" "}
+                {eventLabel(event.action)}{" "}
                 <span>by {event.actorName}</span>
               </strong>
               <p>
@@ -3642,16 +3679,15 @@ function Reports({
           }{" "}
           open renewals without a next action
         </p>
-        <p>
-          {
-            (book.policies || []).filter(
-              (r) =>
-                statusOf(r, session?.timeZone) === "active" &&
-                String(dataOf(r).expirationDate) < today(session.timeZone),
-            ).length
-          }{" "}
-          recorded active policies past their expiration date
-        </p>
+        {canViewRenewalReport(session) && (
+          <p>
+            {
+              termsWithoutCase(book, session, today(session.timeZone)).ended
+                .length
+            }{" "}
+            policies that ended in the last 90 days without a next term
+          </p>
+        )}
       </section>
     </>
   );

@@ -11,8 +11,8 @@ import {
   type AmsMember,
   type AmsRecord,
 } from "@openams/contracts";
-import type { Book } from "../src/features/agency/model";
-import { renewalResult, withoutExpiring } from "../src/features/agency/renewal-model";
+import { dateLabel, type Book } from "../src/features/agency/model";
+import { closingNotes, policiesSeen, renewalCases, renewalResult, withoutExpiring } from "../src/features/agency/renewal-model";
 import {
   deliveryHolds,
   eligibleCopies,
@@ -285,6 +285,33 @@ const early = { ...term, renewals: [] };
 const planned = { ...review, data: { ...review.data, policyIds: ["planned"] } } as AmsRecord<"renewals">;
 const sameDay = { policies: [policy, ...same], renewals: [planned] } as unknown as Book;
 assert.deepEqual(expiringTogether(sameDay, early, day).map((p) => p.id), ["same-day"]);
+// A renewal that was closed for a wrong end date is not one of the policy with the right date.
+const [before, then, since] = ["2027-01-05", "2027-01-06", "2027-01-07"].map((on) => `${on}T12:00:00.000Z`);
+const lost = { stage: "lost", closedAt: then };
+for (const [updatedAt, change, counts] of [
+  [since, { expirationDate: "2026-03-01" }, true],
+  [since, { expirationDate: "2026-03-01", ...lost }, false],
+  [before, { expirationDate: "2026-03-01", ...lost }, false],
+  [since, { expirationDate: policy.data.expirationDate, ...lost }, true],
+  // A few weeks off, it is still the same one, unless the policy was corrected afterwards.
+  [before, { expirationDate: "2027-01-29", ...lost }, true],
+  [since, { expirationDate: "2027-01-29", ...lost }, false],
+  [before, { expirationDate: "2027-01-28", ...lost }, false],
+] as const) {
+  const about = { ...planned, data: { ...planned.data, ...change } };
+  const file = { ...base, policies: [policy, { ...pair("planned"), updatedAt }], renewals: [about] } as unknown as Book;
+  assert.deepEqual(
+    [serviceBook(file, members, day).terms.get("planned")!.renewals.length, expiringTogether(file, early, day).length],
+    counts ? [1, 0] : [0, 1],
+    JSON.stringify([updatedAt, change]),
+  );
+}
+const both = ["lost", "review"].map((stage) => ({ ...planned, id: stage, data: { ...planned.data, stage } }));
+assert.deepEqual(
+  serviceBook({ ...base, policies: [pair("planned")], renewals: both } as unknown as Book, members, day).terms.get("planned")!.renewals.map((r) => r.id),
+  ["review", "lost"],
+  "the open one comes first",
+);
 const together = new FormData();
 for (const [key, value] of Object.entries({ ownerId: "csr", dueDate: day, nextAction: "Review", notes: "", alsoPolicyIds: "same-day" })) together.append(key, value);
 assert.deepEqual(
@@ -293,17 +320,88 @@ assert.deepEqual(
 );
 // Closing starts from the next terms on file.
 const shared = { ...review, data: { ...review.data, policyIds: [policy.id, "same-day"] } } as AmsRecord<"renewals">;
-const after = (...ids: string[]) =>
-  ({ policies: ids.map((id) => pair(`next-${id}`, { previousPolicyId: id })) }) as unknown as Book;
-assert.deepEqual(renewalResult(after(), shared), { replacementPolicyIds: [] });
-assert.deepEqual(renewalResult(after(policy.id), shared), { stage: "partial", replacementPolicyIds: [`next-${policy.id}`] });
-assert.equal(renewalResult(after(policy.id, "same-day", "unrelated"), shared).stage, "renewed");
+const nextYear = { effectiveDate: policy.data.expirationDate, expirationDate: "2099-01-01" };
+const nextOf = (id: string, extra = {}) => pair(`next-${id}`, { previousPolicyId: id, ...nextYear, ...extra });
+const after = (...later: (typeof policy)[]) =>
+  ({ policies: [policy, pair("same-day"), ...later] }) as unknown as Book;
+assert.deepEqual(renewalResult(after(), shared), { stage: "", replacementPolicyIds: [] }, "nothing is suggested");
+assert.deepEqual(renewalResult(after(nextOf(policy.id)), shared), { stage: "partial", replacementPolicyIds: [`next-${policy.id}`] });
+assert.equal(renewalResult(after(nextOf(policy.id), nextOf("same-day"), nextOf("unrelated")), shared).stage, "renewed");
+assert.deepEqual(renewalResult(after(nextOf(policy.id, { status: "draft" })), shared), { stage: "", replacementPolicyIds: [] });
+// So does one that continues the number without a link, unless it could be another policy's.
+const moved = nextOf("same-day", { previousPolicyId: null, number: "SAME DAY" });
+assert.deepEqual(renewalResult(after(moved), shared), { stage: "partial", replacementPolicyIds: ["next-same-day"] });
+const twice = pair("copy", { number: "same-day" });
+assert.deepEqual(renewalResult(after(moved, twice), shared), { stage: "", replacementPolicyIds: [] });
+assert.deepEqual(renewalResult(after(nextOf(policy.id), moved, twice), shared), { stage: "", replacementPolicyIds: [`next-${policy.id}`] });
+assert.deepEqual(closingNotes(after(moved, twice), shared), [
+  "The next term of same-day could follow more than one policy. Check whether one was entered twice before you close this as renewed.",
+]);
+// One that was not in force the day the policy ended is never chosen for a person, who is told why.
+assert.deepEqual(closingNotes(after(nextOf(policy.id), moved), shared), []);
+for (const gap of [
+  { effectiveDate: "2098-12-01" },
+  { reinstatements: [{ cancellationDate: nextYear.effectiveDate, effectiveDate: "2098-12-01" }] },
+]) {
+  const late = after(nextOf(policy.id), nextOf("same-day", gap));
+  assert.deepEqual(renewalResult(late, shared), { stage: "", replacementPolicyIds: [`next-${policy.id}`] }, "a person chooses the outcome");
+  assert.deepEqual(closingNotes(late, shared), [
+    `The next term of same-day was not in force on ${dateLabel(nextYear.effectiveDate)}, the day the policy ended. Choose it only if you count the policy as renewed.`,
+  ]);
+}
+// Nor is one of several, or the one that follows a policy which ended early. Cancelled on its last day, it did not.
+const again = pair("again", { previousPolicyId: "same-day", ...nextYear });
+const cancelled = (cancellationDate: string, ...later: (typeof policy)[]) =>
+  ({ policies: [policy, pair("same-day", { status: "cancelled", cancellationDate }), nextOf(policy.id), ...later] }) as unknown as Book;
+for (const [book, note] of [
+  [after(nextOf(policy.id), nextOf("same-day"), again), "same-day has 2 next terms on file. Choose what renewed it, and void a term that was entered by mistake."],
+  [after(nextOf(policy.id), nextOf("same-day"), { ...again, data: { ...again.data, status: "cancelled", cancellationDate: "2098-12-01" } } as typeof policy), "same-day has 2 next terms on file. Choose what renewed it, and void a term that was entered by mistake."],
+  [cancelled("2027-02-20", nextOf("same-day")), `same-day was cancelled on ${dateLabel("2027-02-20")}, before its next term began. Choose it only if you count the policy as renewed.`],
+] as const) {
+  assert.deepEqual(renewalResult(book, shared), { stage: "", replacementPolicyIds: [`next-${policy.id}`] }, note);
+  assert.deepEqual(closingNotes(book, shared), [note]);
+}
+assert.deepEqual([renewalResult(cancelled(nextYear.effectiveDate, nextOf("same-day")), shared).stage, closingNotes(cancelled(nextYear.effectiveDate, nextOf("same-day")), shared)], ["renewed", []]);
+// Without a next term, a cancelled policy is one that was not renewed.
+assert.deepEqual([renewalResult(cancelled("2027-02-20"), shared), closingNotes(cancelled("2027-02-20"), shared)], [{ stage: "partial", replacementPolicyIds: [`next-${policy.id}`] }, []]);
+// How many were kept is counted in policies. One with two next terms was kept once.
+const three = [policy, pair("same-day"), pair("third")];
+for (const [stage, replacementPolicyIds, count] of [
+  ["renewed", [`next-${policy.id}`, "next-same-day", "again", "next-third"], 3],
+  ["partial", ["next-same-day", "again"], 1],
+  ["partial", [`next-${policy.id}`, "next-same-day", "again"], 2],
+  // One that was voided since is no longer on file.
+  ["partial", ["voided"], 1],
+  ["partial", ["next-same-day", "voided"], 1],
+  ["lost", [], 0],
+] as const) {
+  const ended = { ...shared, data: { ...shared.data, policyIds: three.map((p) => p.id), stage, replacementPolicyIds } };
+  const file = { ...base, policies: [...three, ...three.map((p) => nextOf(p.id)), again], renewals: [ended] };
+  assert.equal(renewalCases(file as unknown as Book)[0].retained, count, JSON.stringify([stage, replacementPolicyIds]));
+}
+// So it is when two of them share a number and one was cancelled, in either order.
+const twins = [
+  pair("twin-1", { number: "TWIN", status: "cancelled", cancellationDate: "2027-02-20" }),
+  pair("twin-2", { number: "TWIN" }),
+];
+const theirs = [nextOf("twin-1", { number: "TWIN-B" }), pair("next-twin-2", { number: "TWIN", ...nextYear })];
+for (const ids of [["twin-1", "twin-2", policy.id], ["twin-2", "twin-1", policy.id]]) {
+  const ended = { ...shared, data: { ...shared.data, policyIds: ids, stage: "partial", replacementPolicyIds: theirs.map((p) => p.id) } };
+  const file = { ...base, policies: [policy, ...twins, ...theirs], renewals: [ended] };
+  assert.equal(renewalCases(file as unknown as Book)[0].retained, 2, ids.join());
+}
+// The server learns which policies a person went by, as they had them on screen.
+const onScreen = after({ ...nextOf(policy.id), version: "c".repeat(64) }, nextOf("same-day"));
+assert.deepEqual(policiesSeen(onScreen, [policy.id, "elsewhere", `next-${policy.id}`]), [
+  { id: policy.id, version },
+  { id: `next-${policy.id}`, version: "c".repeat(64) },
+]);
 // An expiring policy is never offered as its own replacement.
 assert.deepEqual(
-  withoutExpiring(after(policy.id), shared).policies?.filter((p) => shared.data.policyIds.includes(p.id)),
+  withoutExpiring(after(nextOf(policy.id)), shared).policies?.filter((p) => shared.data.policyIds.includes(p.id)),
   [],
 );
-assert.ok(withoutExpiring(after(policy.id), shared).policies?.some((p) => p.id === `next-${policy.id}`));
+assert.ok(withoutExpiring(after(nextOf(policy.id)), shared).policies?.some((p) => p.id === `next-${policy.id}`));
 
 const file = {
   id: "policyCopy",

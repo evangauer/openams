@@ -2,6 +2,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X, Search } from "lucide-react";
 import { useContext, useRef, type ReactNode } from "react";
+import { useTyped } from "@/components/ui/typed";
 import { PortalAccent } from "./portal-theme";
 import { statusLabels, type PortalRequest } from "./api";
 export function Status({
@@ -68,6 +69,7 @@ export function Drawer({
 }) {
   const accent = useContext(PortalAccent);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const typed = useTyped(true);
   return (
     <Dialog.Root
       open
@@ -80,6 +82,7 @@ export function Drawer({
         <Dialog.Content
           className="cp-drawer"
           data-accent={accent}
+          {...typed.content}
           onOpenAutoFocus={() => {
             returnFocus.current =
               document.activeElement instanceof HTMLElement
@@ -98,7 +101,11 @@ export function Drawer({
               <Dialog.Title>{title}</Dialog.Title>
               <Dialog.Description>{description}</Dialog.Description>
             </div>
-            <Dialog.Close className="cp-icon-button" aria-label="Close panel">
+            <Dialog.Close
+              className="cp-icon-button"
+              aria-label="Close panel"
+              onClick={typed.ask}
+            >
               <X size={20} />
             </Dialog.Close>
           </header>

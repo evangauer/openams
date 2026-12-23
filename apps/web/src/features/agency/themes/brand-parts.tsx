@@ -278,7 +278,8 @@ export function BrandNav({
   items: NavItem[];
   isCurrent: (view: string) => boolean;
   navigate: (view: string) => void;
-  taskCount: number;
+  /** Null while it isn't known. */
+  taskCount: number | null;
   demo: BrandDemoActions | null;
 }) {
   const sidebar = useSidebar(items);
@@ -456,7 +457,7 @@ export function BrandNav({
     >
       <Icon size={17} />
       <span>{label}</span>
-      {view === "tasks" && <em>{taskCount}</em>}
+      {view === "tasks" && taskCount !== null && <em>{taskCount}</em>}
     </button>
   );
 

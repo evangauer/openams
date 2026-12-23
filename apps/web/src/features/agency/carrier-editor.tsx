@@ -178,6 +178,7 @@ export function CarrierEditor({
       <DialogContent
         className="agency-dialog op-editor cd-editor"
         showClose={!locked}
+        guard={false}
         onPointerDownOutside={(e) => e.preventDefault()}
       >
         <DialogHeader>

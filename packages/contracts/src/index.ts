@@ -1129,6 +1129,7 @@ export const AmsRenewalMarketingSchema = z.discriminatedUnion("type", [
           z
             .object({
               policyId: AmsId,
+              policyVersion: submissionVersion.optional(),
               opportunityVersion: submissionVersion,
               replacementVersion: submissionVersion.nullable(),
             })

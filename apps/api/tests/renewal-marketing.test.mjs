@@ -4,7 +4,9 @@ import test from "node:test";
 import { setup, source } from "./support/submission-fixture.mjs";
 
 const day = new Date().toISOString().slice(0, 10);
-const next = "2028-01-01";
+/** January 1, counted in years from this one: the terms run from this one to the one after next. */
+const january = (years) => `${Number(day.slice(0, 4)) + years}-01-01`;
+const next = january(2);
 const actor = "member-1";
 const command = (record, action, data, reason = "Fixture review") => ({
   id: randomUUID(),
@@ -70,7 +72,7 @@ const select = (d) => ({
   chosenBy: "Fixture owner",
   authorization: "Client reference",
   effectiveDate: next,
-  expirationDate: "2029-01-01",
+  expirationDate: january(3),
   proposal: {
     source: "external",
     reference: "Proposal 25",
@@ -98,7 +100,7 @@ async function fixture(t, count = 1) {
       accountId,
       line: "Equipment",
       carrier: "Fixture East",
-      effectiveDate: "2026-01-01",
+      effectiveDate: january(0),
       expirationDate: next,
       premiumCents: 185050,
       commissionBps: 900,
@@ -142,7 +144,7 @@ async function fixture(t, count = 1) {
     await send(
       d,
       "opportunity.binding",
-      { ...select(d), effectiveDate: "2027-01-01" },
+      { ...select(d), effectiveDate: january(1) },
       422,
     );
     d = await bind(d, select(d));
@@ -265,7 +267,7 @@ test("loss run and exposure evidence gates market activity and packets without s
   await f.send(
     d,
     "update",
-    { preparation: { ...d.data.preparation, effectiveDate: "2027-12-31" } },
+    { preparation: { ...d.data.preparation, effectiveDate: january(1) } },
     422,
   );
   await f.send(d, "opportunity.market", submission, 409);
@@ -403,7 +405,12 @@ test("a documented loss needs no replacement and never counts as retained", asyn
   const f = await fixture(t);
   const [r, d] = await f.pair(f.r, start(f.p));
   const loss = await f.write(d, "opportunity.close", lost);
-  const closed = await f.write(r, "renewal.market", finish([loss]));
+  // A notice arrived while they had the expiring policy on screen as it was before.
+  const outcome = finish([loss]);
+  const asSeen = ({ version }) => ({ ...outcome, terms: [{ ...outcome.terms[0], policyVersion: version }] });
+  const changed = await f.write(f.p, "policy.nonrenew", { noticeDate: day, sourceReference: "Notice" });
+  await f.market(r, asSeen(f.p), 409);
+  const closed = await f.write(r, "renewal.market", asSeen(changed));
   assert.equal(closed.data.stage, "lost");
   assert.deepEqual(closed.data.replacementPolicyIds, []);
 });
@@ -422,7 +429,7 @@ test("premium handoff checks the linked market and cannot resolve a superseded q
       ...term(f.p),
       premiumCents: m.premiumCents,
       effectiveDate: next,
-      expirationDate: "2030-01-01",
+      expirationDate: january(4),
       coverage: "matches",
       reference: "Fixture schedule",
       document: null,

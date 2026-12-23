@@ -355,6 +355,7 @@ export function RenewalDialog(props: Props) {
       <DialogContent
         className="agency-dialog op-editor rm-dialog"
         showClose={!locked}
+        guard={false}
         onPointerDownOutside={(e) => e.preventDefault()}
       >
         <DialogHeader>

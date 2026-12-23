@@ -21,13 +21,16 @@ The client pays the agency, and the agency pays the carrier.
    under **Invoices** if it wasn't.
 2. **Post invoice** puts it in the ledger. The posting date starts as the invoice date.
    A posted invoice can't be edited: reverse its payments, void it and enter it again.
+   Voiding a draft posts nothing and gives its number back.
 3. **Record a payment** takes one check, deposit or withdrawal and everything it
    settled. Choose the client, the carrier or MGA, or the tax authority, then type the
    amount or tick the invoices. Up to 50 invoices fit in one entry.
 
 When a client pays more than they owe, tick the box to keep the rest as their credit on
-that invoice. A check with the same number and amount from the same client is refused
-the second time. Reverse the first entry if the check came back.
+that invoice. Refund it at once or in parts, or apply it to another invoice of that
+client. One entry covers one client, so a credit never pays someone else's invoice. A check
+with the same number and amount from the same client is refused the second time. Reverse the
+first entry if the check came back.
 
 **Reverse payment** takes back the whole bank movement, on every invoice it settled.
 

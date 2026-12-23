@@ -1,4 +1,11 @@
-import { amsCanWrite } from "@openams/contracts";
+import {
+  amsCanWrite,
+  amsPolicyStatusAt,
+  isContested,
+  isRenewed,
+  nextTerms,
+  policyNumberKey,
+} from "@openams/contracts";
 import { human, type AgencySession, type AmsRecord, type Book } from "./model";
 import { reviewDate, serviceBook, servicingPath } from "./servicing-model";
 import { marketingPath, outcomeLabel, renewalCases } from "./renewal-model";
@@ -277,30 +284,65 @@ export function workload(rows: ReportRow[], day: string) {
   );
 }
 
-/** Look beyond cases: a newly imported term may have neither a win nor a service request. */
-export function upcomingWithoutCase(
+/** Where the next term of a policy can be: linked to it or under its number. */
+function termsByPolicy(policies: AmsRecord<"policies">[]) {
+  const byNumber = new Map<string, AmsRecord<"policies">[]>();
+  const byPrevious = new Map<string, AmsRecord<"policies">[]>();
+  const add = (map: typeof byNumber, key: string, policy: AmsRecord<"policies">) => {
+    const same = map.get(key);
+    if (same) same.push(policy);
+    else map.set(key, [policy]);
+  };
+  for (const policy of policies) {
+    add(byNumber, policyNumberKey(policy.data.number), policy);
+    if (policy.data.previousPolicyId)
+      add(byPrevious, policy.data.previousPolicyId, policy);
+  }
+  return ({ id, data }: AmsRecord<"policies">) => [
+    ...new Set([
+      ...(byPrevious.get(id) ?? []),
+      ...(byNumber.get(policyNumberKey(data.number)) ?? []),
+    ]),
+  ];
+}
+/** Not longer ago than the report looks ahead. An older one is part of the client's history. */
+const endedLately = ({ data }: AmsRecord<"policies">, day: string) =>
+  amsPolicyStatusAt(data, day) === "expired" &&
+  Date.parse(day) - Date.parse(data.expirationDate) <= 90 * 86_400_000;
+/**
+ * Look beyond cases: a newly imported term may have neither a win nor a service request.
+ * `ended` holds those that ended lately with no next term to take over.
+ */
+export function termsWithoutCase(
   book: Book,
   session: AgencySession,
   day: string,
 ) {
-  if (!canViewRenewalReport(session)) return [];
+  if (!canViewRenewalReport(session)) return { upcoming: [], ended: [] };
   const { terms } = serviceBook(book, session.members, day, session.timeZone);
   const owners = new Map(session.members.map((m) => [m.id, m.name]));
-  const replaced = new Set<string>();
-  for (const { policy, account } of terms.values()) {
-    const prior = policy.data.previousPolicyId;
-    if (
-      prior &&
-      policy.data.status === "active" &&
-      terms.get(prior)?.account.id === account.id
-    )
-      replaced.add(prior);
-  }
-  return [...terms.values()]
+  const onFile = termsByPolicy((book.policies || []) as AmsRecord<"policies">[]);
+  const noteOn = (policy: AmsRecord<"policies">) => {
+    const terms = onFile(policy);
+    const next = nextTerms(policy, terms);
+    if (next.length > 1) return "Check which next term is right";
+    if (next.length)
+      return next[0].data.previousPolicyId
+        ? "Check linked replacement"
+        : "Next term on file, not linked";
+    if (isContested(policy, terms)) return "Check for a policy entered twice";
+    return policy.data.nonrenewal ? "Check nonrenewal notice" : "Review policy";
+  };
+  const rows = [...terms.values()]
     .filter(
-      (t) => t.eligible && !t.renewals.length && reviewDate(t.policy) <= day,
+      ({ policy: p, eligible, renewals }) =>
+        !renewals.length &&
+        (eligible
+          ? reviewDate(p) <= day
+          : endedLately(p, day) && !isRenewed(p, onFile(p))),
     )
-    .map(({ policy: p, account, ownerId }) => ({
+    .map(({ policy: p, account, ownerId, eligible }) => ({
+      ended: !eligible,
       id: p.id,
       path: servicingPath(p.id),
       account: account.data.name,
@@ -310,15 +352,15 @@ export function upcomingWithoutCase(
       expires: p.data.expirationDate,
       carrier: p.data.carrier,
       premium: p.data.premiumCents,
-      note: replaced.has(p.id)
-        ? "Check linked replacement"
-        : p.data.nonrenewal
-          ? "Check nonrenewal notice"
-          : "Review policy",
+      note: noteOn(p),
     }))
     .sort(
       (a, b) =>
         a.expires.localeCompare(b.expires) ||
         a.account.localeCompare(b.account),
     );
+  return {
+    upcoming: rows.filter((row) => !row.ended),
+    ended: rows.filter((row) => row.ended),
+  };
 }

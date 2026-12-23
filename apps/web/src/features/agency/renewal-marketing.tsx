@@ -251,7 +251,7 @@ function Queue({
               <small>
                 {c.lines.length} {c.lines.length === 1 ? "term" : "terms"} ·{" "}
                 {c.closed
-                  ? c.record.data.replacementPolicyIds.length + " retained"
+                  ? c.retained + " retained"
                   : c.quotes + " quotes"}
               </small>
             </span>

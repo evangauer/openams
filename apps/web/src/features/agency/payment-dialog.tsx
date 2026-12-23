@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FormError } from "@/components/ui/form-error";
 import { useAccountCommand } from "./account-command";
 import {
   PAYMENT_PARTS,
@@ -93,11 +94,7 @@ export function ErrorNote({
 }: {
   mutation: ReturnType<typeof useAccountCommand>;
 }) {
-  return mutation.error ? (
-    <div className="agency-form-error" role="alert">
-      {mutation.error}
-    </div>
-  ) : null;
+  return <FormError message={mutation.error} />;
 }
 /** Date, method and reference, as the bank shows the money. */
 function BankDetails({

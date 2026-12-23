@@ -1,6 +1,8 @@
 import {
   amsPolicyStatusAt,
   isRenewalClosed,
+  isRenewalOf,
+  isRenewed,
   type AmsRecord,
 } from "@openams/contracts";
 import { dateLabel, type Book } from "./model";
@@ -22,7 +24,7 @@ export function PolicyRenewal({
   if (!["active", "scheduled"].includes(amsPolicyStatusAt(policy.data, day)))
     return null;
   const renewals = ((book.renewals || []) as AmsRecord<"renewals">[]).filter(
-    (r) => !r.archivedAt && r.data.policyIds.includes(policy.id),
+    (r) => !r.archivedAt && isRenewalOf(r, policy),
   );
   const renewal =
     renewals.find((r) => !isRenewalClosed(r.data.stage)) ?? renewals[0];
@@ -47,13 +49,9 @@ export function PolicyRenewal({
       </p>
     );
   }
-  const followed = ((book.policies || []) as AmsRecord<"policies">[]).some(
-    (p) =>
-      !p.archivedAt &&
-      p.data.status !== "draft" &&
-      p.data.previousPolicyId === policy.id,
-  );
-  const opens = !followed && renewalDay(book, policy.data.expirationDate);
+  const opens =
+    !isRenewed(policy, (book.policies || []) as AmsRecord<"policies">[]) &&
+    renewalDay(book, policy.data.expirationDate);
   return opens && opens > day ? (
     <p className="agency-form-note">Renewal opens {dateLabel(opens)}.</p>
   ) : null;

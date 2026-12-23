@@ -550,6 +550,7 @@ export function ServicingDialog({
       <DialogContent
         className="agency-dialog op-editor sr-dialog"
         showClose={!locked}
+        guard={false}
         onPointerDownOutside={(e) => e.preventDefault()}
       >
         <DialogHeader>

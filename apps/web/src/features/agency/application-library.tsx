@@ -174,6 +174,7 @@ export function ApplicationLibrary({ templates, saved, close }: Props) {
       <DialogContent
         className="agency-dialog op-editor sp-dialog"
         showClose={!locked}
+        guard={false}
         onPointerDownOutside={(e) => e.preventDefault()}
       >
         <DialogHeader>

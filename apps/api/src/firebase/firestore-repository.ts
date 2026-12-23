@@ -29,6 +29,8 @@ import {
   auditMatchesAccount,
   decodeCursor,
   encodeCursor,
+  IN_LIMIT,
+  inQueries,
   listFingerprint,
   matches,
   recentAt,
@@ -150,8 +152,6 @@ const duplicate = () =>
 const LISTS_INDEXED = 1;
 const LINKS_INDEXED = 2;
 const RECORD_INDEX_VERSION = LINKS_INDEXED;
-/** Values one Firestore `in` filter accepts. */
-const IN_LIMIT = 30;
 const REINDEX_BATCH = 100;
 /** Kinds whose text is in the word index. */
 const SEARCHABLE = new Set<AmsKind>(AMS_HISTORY_KINDS);
@@ -582,34 +582,24 @@ export class FirestoreAmsRepository implements AmsRepository {
     field: string,
     wanted: string[] | null,
   ) {
-    const queries: Query[] = [];
-    if (wanted)
-      for (let at = 0; at < wanted.length; at += IN_LIMIT)
-        queries.push(
-          collection.where(
-            field,
-            "array-contains-any",
-            wanted.slice(at, at + IN_LIMIT),
-          ),
-        );
-    else queries.push(collection);
-    const found = new Map<string, string>();
-    await Promise.all(
-      queries.map(async (query) => {
-        let after: string | null = null;
-        for (;;) {
-          let page: Query = query
-            .orderBy(FieldPath.documentId())
-            .select("value");
-          if (after !== null) page = page.startAfter(after);
-          const { docs } = await page.limit(LIST_BATCH_SIZE).get();
-          for (const doc of docs) found.set(doc.id, String(doc.get("value")));
-          if (docs.length < LIST_BATCH_SIZE) break;
-          after = docs.at(-1)!.id;
-        }
-      }),
-    );
-    return [...found.values()];
+    const read = async (query: Query) => {
+      const found: [id: string, value: string][] = [];
+      for (;;) {
+        let page: Query = query.orderBy(FieldPath.documentId()).select("value");
+        const after = found.at(-1);
+        if (after) page = page.startAfter(after[0]);
+        const { docs } = await page.limit(LIST_BATCH_SIZE).get();
+        for (const doc of docs) found.push([doc.id, String(doc.get("value"))]);
+        if (docs.length < LIST_BATCH_SIZE) return found;
+      }
+    };
+    const found = wanted
+      ? await inQueries(wanted, (some) =>
+          read(collection.where(field, "array-contains-any", some)),
+        )
+      : await read(collection);
+    // One can match more than one query.
+    return [...new Map(found).values()];
   }
   /**
    * Gives every stored record of one agency its index fields, then turns indexed reads

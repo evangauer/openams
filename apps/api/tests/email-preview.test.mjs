@@ -27,3 +27,13 @@ test("oversized and deeply nested HTML stays bounded and clearly marks an incomp
   assert.ok(nested.body.length <= 20000);
   assert.deepEqual(emailPreview({ text: "   ", html: false }), { body: "", bodyTruncated: false });
 });
+
+test("an email made to keep the server busy has no preview, and the original stays", () => {
+  const none = { body: "", bodyTruncated: false };
+  // Each of these took the converter seconds, or minutes near the size limit.
+  for (const part of ["<div>", "<b>x", "<table><tr><td>", "<svg/>", "<div><svg></div>", "<div><math><mi></div>"])
+    assert.deepEqual(emailPreview({ html: `<p>Fictional update</p>${part.repeat(20_000)}` }), none, part);
+  // Many elements one after the other are an ordinary long email.
+  const long = emailPreview({ html: "<p>Fictional update</p>".repeat(3_000) });
+  assert.match(long.body, /^Fictional update/);
+});

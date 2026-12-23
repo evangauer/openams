@@ -9,6 +9,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { FormError } from "@/components/ui/form-error";
 import {
   certificateSources,
   type AmsCommandResult,
@@ -181,11 +182,7 @@ export function CertificatePreparation({
             separate steps.
           </DialogDescription>
         </DialogHeader>
-        {(error || mutation.error) && (
-          <p className="agency-form-error" role="alert">
-            {error || mutation.error}
-          </p>
-        )}
+        <FormError message={error || mutation.error} />
         <div className="agency-editor-scroll">
           <p className="agency-form-note">
             Check the complete PDF against the issued policy documents. Limits
@@ -626,6 +623,7 @@ function TemplateMapping({
       <DialogContent
         className="agency-dialog op-editor sp-dialog"
         showClose={!locked}
+        guard={false}
         onPointerDownOutside={(e) => e.preventDefault()}
       >
         <DialogHeader>
@@ -741,9 +739,8 @@ export function CertificateServicing({
 }) {
   const canWrite = session.writableKinds.includes("certificates");
   const account = findAccount(book, record.data.accountId);
-  const [recipient, setRecipient] = useState(
-    record.data.holderEmail || record.data.holderName,
-  );
+  const holder = record.data.holderEmail || record.data.holderName;
+  const [recipient, setRecipient] = useState(holder);
   const [method, setMethod] = useState("email");
   const [evidence, setEvidence] = useState("");
   const [deliveredAt, setDeliveredAt] = useState("");
@@ -771,6 +768,7 @@ export function CertificateServicing({
         },
       }))
     ) {
+      setRecipient(holder);
       setEvidence("");
       setConfirmed(false);
       setCompleteService(false);
@@ -796,8 +794,8 @@ export function CertificateServicing({
       )}
       {record.data.previousCertificateId && (
         <p>
-          Reissue reason: {record.data.reissueReason}. The previous certificate
-          is retained.
+          The previous certificate is retained. Reissue reason:{" "}
+          {record.data.reissueReason}{" "}
           {previous && (
             <button
               className="agency-button quiet"

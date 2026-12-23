@@ -883,6 +883,8 @@
 }
 .agency-form-error {
   margin: 0 20px 20px;
+  /* Clear of the buttons that stay at the bottom of a form. */
+  scroll-margin-block: 150px;
   padding: 12px;
   background: #fff5e9;
   color: #9a6735;

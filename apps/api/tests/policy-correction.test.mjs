@@ -208,4 +208,9 @@ test("a draft edited to another number gives the first one back", async (t) => {
   await f.run("policies", "update", { number: "DR-2" }, draft);
   await f.issue(id, "DR-1");
   await assert.rejects(f.issue(id, "DR-2"), { code: "duplicate_record" });
+  // An earlier version left it both. The one it no longer has is free as well.
+  await f.repository.transact(tenant, (tx) => tx.unique(`policy:${id}:${carrier.toLowerCase()}:dr-3:2026-01-01`, draft.id));
+  await f.issue(id, "DR-3");
+  await assert.rejects(f.issue(id, "DR-3"), { code: "duplicate_record" });
+  await assert.rejects(f.issue(id, "DR-2"), { code: "duplicate_record" });
 });

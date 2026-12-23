@@ -347,6 +347,22 @@ export const revisionKey = (
   record: Pick<AmsRecord, "kind" | "id" | "revision">,
 ) => `${record.kind}_${record.id}_${record.revision}`;
 
+/** Values one Firestore `in` or `array-contains-any` filter accepts. */
+export const IN_LIMIT = 30;
+/** Asks for any number of values, up to that many in one query and ten queries at once. */
+export async function inQueries<T, R>(
+  wanted: readonly T[],
+  query: (some: T[]) => Promise<R[]>,
+) {
+  const parts: T[][] = [];
+  for (let at = 0; at < wanted.length; at += IN_LIMIT)
+    parts.push(wanted.slice(at, at + IN_LIMIT));
+  const found: R[] = [];
+  for (let at = 0; at < parts.length; at += 10)
+    for (const rows of await Promise.all(parts.slice(at, at + 10).map(query)))
+      for (const row of rows) found.push(row);
+  return found;
+}
 /** Every record of a kind on these accounts, not a page of them. */
 export async function onAccounts<K extends AmsKind>(
   repository: AmsRepository,
@@ -355,19 +371,21 @@ export async function onAccounts<K extends AmsKind>(
   accountIds: string[],
   includeArchived: AmsQuery["includeArchived"] = "false",
 ) {
-  const items: AmsRecord<K>[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await repository.list(tenant, kind, {
-      accountIds,
-      limit: 500,
-      cursor,
-      includeArchived,
-    });
-    items.push(...page.items);
-    cursor = page.nextCursor ?? undefined;
-  } while (cursor);
-  return items;
+  return inQueries(accountIds, async (some) => {
+    const items: AmsRecord<K>[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await repository.list(tenant, kind, {
+        accountIds: some,
+        limit: 500,
+        cursor,
+        includeArchived,
+      });
+      items.push(...page.items);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    return items;
+  });
 }
 
 /** Resolve one-level retained identities without erasing original foreign keys. */

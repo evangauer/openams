@@ -357,7 +357,7 @@ function Close({
             posted, changed or taken back on its days. A correction is dated
             later instead, so the month you reported stays as it was.
             {last &&
-              ` Last ${last.action === "close" ? "closed" : "reopened"} by ${memberName(session.members, last.by)} on ${dateLabel(last.at.slice(0, 10))}${last.reason ? `: ${last.reason}` : ""}.`}
+              ` Last ${last.action === "close" ? "closed" : "reopened"} by ${memberName(session.members, last.by)} on ${dateLabel(last.at)}.${last.reason ? ` Reason: ${last.reason}` : ""}`}
           </p>
         </div>
         {closed && ["admin", "manager"].includes(session.actor.role) && (
@@ -614,8 +614,7 @@ function Export({
           <div className="fin-warning" key={file.at} role="status">
             <strong>
               {dateLabel(file.from)} to {dateLabel(file.through)} was exported
-              for {QUICKBOOKS[file.format]} on {dateLabel(file.at.slice(0, 10))}
-              .
+              for {QUICKBOOKS[file.format]} on {dateLabel(file.at)}.
             </strong>
             <span>
               {changed

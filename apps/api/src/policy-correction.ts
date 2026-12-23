@@ -11,7 +11,7 @@ import {
   type AmsRecord,
 } from "@openams/contracts";
 import {
-  isUntouchedRenewal,
+  isAutomaticRenewal,
   withdrawPolicies,
   type RenewalContext,
 } from "./renewal-opening.js";
@@ -34,8 +34,8 @@ export interface PolicyDependents {
   epoch: number;
   commissions: Commission[];
   draftInvoices: AmsRecord<"invoices">[];
-  /** Renewals of this policy that opened by themselves and nobody has worked on. */
-  untouchedRenewals: AmsRecord<"renewals">[];
+  /** Renewals of this policy that OpenAMS looks after. */
+  automaticRenewals: AmsRecord<"renewals">[];
   /** Terms that renew this one. */
   successors: Policy[];
   /** Open or settled work that would lose its policy, in words. */
@@ -87,16 +87,9 @@ export async function policyDependents(
   const live = successors.filter((term) => !term.archivedAt);
   const posted = about(invoices).filter((i) => i.data.status === "posted");
   const received = about(commissions).filter(settled);
-  const renewing = renewals.filter(
-    ({ data }) =>
-      !isRenewalClosed(data.stage) &&
-      [...data.policyIds, ...data.replacementPolicyIds].includes(policyId),
-  );
-  const untouchedRenewals = renewals.filter(
+  const automaticRenewals = renewals.filter(
     (renewal) =>
-      isUntouchedRenewal(renewal) &&
-      (renewing.includes(renewal) ||
-        renewal.data.findings?.some((f) => f.nextPolicyId === policyId)),
+      renewal.data.policyIds.includes(policyId) && isAutomaticRenewal(renewal),
   );
   return {
     rootId,
@@ -108,7 +101,7 @@ export async function policyDependents(
         Number(!b.data.adjustsCommissionId),
     ),
     draftInvoices: about(invoices).filter((i) => i.data.status === "draft"),
-    untouchedRenewals,
+    automaticRenewals,
     successors: live,
     inUse: [
       ...live.map((term) => `the next term, ${term.data.number}`),
@@ -133,7 +126,15 @@ export async function policyDependents(
         "open service request",
       ),
       ...many(
-        renewing.filter((r) => !untouchedRenewals.includes(r)).length,
+        renewals.filter(
+          (renewal) =>
+            !automaticRenewals.includes(renewal) &&
+            !isRenewalClosed(renewal.data.stage) &&
+            [
+              ...renewal.data.policyIds,
+              ...renewal.data.replacementPolicyIds,
+            ].includes(policyId),
+        ).length,
         "open renewal",
       ),
       ...many(
@@ -311,14 +312,8 @@ export async function correctPolicy(
   }
   // A renewal covers one account and expiration, so the policy looks for another one.
   if (changed.includes("accountId") || changed.includes("expirationDate"))
-    for (const renewal of dependents.untouchedRenewals)
-      if (
-        renewal.data.policyIds.includes(policy.id) &&
-        !renewal.data.findings?.some(
-          (f) => f.policyId === policy.id && f.nextPolicyId,
-        )
-      )
-        await withdrawPolicies(ctx.renewals, renewal, [policy.id]);
+    for (const renewal of dependents.automaticRenewals)
+      await withdrawPolicies(ctx.renewals, renewal, [policy.id]);
   const saved = await save("policies", next, policy);
   await correctCommission(ctx, dependents, before, saved);
   for (const invoice of dependents.draftInvoices) {
@@ -420,7 +415,7 @@ export async function voidPolicy(ctx: Context, policy: Policy) {
     await save("commissions", commission.data, commission, { archivedAt: now });
   for (const invoice of dependents.draftInvoices)
     await save("invoices", invoice.data, invoice, { archivedAt: now });
-  for (const renewal of dependents.untouchedRenewals)
+  for (const renewal of dependents.automaticRenewals)
     await withdrawPolicies(ctx.renewals, renewal, [policy.id]);
-  await save("policies", policy.data, policy, { archivedAt: now });
+  return save("policies", policy.data, policy, { archivedAt: now });
 }

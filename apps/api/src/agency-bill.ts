@@ -25,6 +25,11 @@ type Invoice = AmsRecord<"invoices">;
 type Payment = AmsRecord<"payments">;
 export interface AgencyBill extends Ledger {
   tx: AmsTransaction;
+  /** The account a merged one belongs to, and otherwise the account itself. */
+  canonicalAccount: (
+    id: string,
+    includeArchived?: boolean,
+  ) => Promise<AmsRecord<"accounts">>;
   /** The command's id: the parts of one bank movement are numbered from it. */
   commandId: string;
   createId: () => string;
@@ -102,6 +107,12 @@ export async function voidInvoice(
   input: unknown,
 ) {
   const { date = ctx.today } = parseAms(whichDate, input);
+  // A draft never reached the books. It is put away, and nothing is posted.
+  if (invoice.data.status === "draft") {
+    ctx.reason();
+    await ctx.save("invoices", invoice.data, invoice, { archivedAt: ctx.now });
+    return;
+  }
   if (invoice.data.status !== "posted" || !untouched(invoice))
     throw new AmsError(
       409,
@@ -196,6 +207,7 @@ async function record(ctx: AgencyBill, input: Movement) {
         `${data.number} has no overpayment of that size to give back. Post a return for premium the carrier gave back, or reverse a receipt entered in error.`,
       );
     if (
+      amountCents > 0 &&
       amountCents > due &&
       !(party === "client" && kind === "receipt" && input.allowCredit)
     )
@@ -401,6 +413,18 @@ export async function recordPayments(ctx: AgencyBill, input: unknown) {
         `${invoice.data.number} changed. Refresh it and review this payment again.`,
       );
     invoices.push({ invoice, amountCents: part.amountCents });
+  }
+  // What is held for one client can't pay for another. A carrier is paid for many.
+  if (movement.party === "client") {
+    const clients = new Set<string>();
+    for (const { invoice } of invoices)
+      clients.add((await ctx.canonicalAccount(invoice.data.accountId, true)).id);
+    if (clients.size > 1)
+      throw new AmsError(
+        422,
+        "one_client",
+        "These invoices belong to different clients. Record each client's payment or credit separately.",
+      );
   }
   await record(ctx, { ...movement, parts: invoices });
 }

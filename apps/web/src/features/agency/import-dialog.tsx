@@ -317,7 +317,7 @@ export function ImportDialog({
         if (!open && !busy && !accepting) close();
       }}
     >
-      <DialogContent className="agency-dialog">
+      <DialogContent className="agency-dialog" guard={!totals?.complete}>
         <DialogHeader>
           <DialogTitle>Bring your book with you.</DialogTitle>
           <DialogDescription>

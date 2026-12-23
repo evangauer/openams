@@ -1,5 +1,10 @@
 import { carrierKey } from "./carriers.js";
-import type { AmsData } from "./index.js";
+import {
+  amsPolicyStatusAt,
+  isRenewalClosed,
+  type AmsData,
+  type AmsRecord,
+} from "./index.js";
 
 /*
  * How a policy number and a line of business are compared. Carriers, exports and
@@ -121,6 +126,82 @@ export function sharedNumber(
     conflict("carrierId") ||
     conflict("carrierNaic")
   );
+}
+
+type Term = Pick<AmsRecord<"policies">, "id" | "archivedAt" | "data">;
+/** Issued and not voided. */
+const isTerm = ({ archivedAt, data }: Term) => !archivedAt && data.status !== "draft";
+/**
+ * True when an issued term could be the next one of another. It is linked to it or, without
+ * any link, has the same account, carrier, line and number and begins the day the other ends:
+ * a book moved here from another system holds both terms that way. A term cancelled from
+ * its first day covered nothing, so it follows nothing.
+ */
+export function isNextTerm(next: Term, term: Term) {
+  const { data } = next;
+  if (
+    next.id === term.id ||
+    !isTerm(next) ||
+    (data.cancellationDate && data.cancellationDate <= data.effectiveDate)
+  )
+    return false;
+  if (data.previousPolicyId) return data.previousPolicyId === term.id;
+  return (
+    data.effectiveDate === term.data.expirationDate &&
+    samePolicyNumber(data.number, term.data.number) &&
+    // A wider name, such as "Auto", could be either of two policies.
+    lineKey(data.line) === lineKey(term.data.line) &&
+    !sharedNumber([term, next])
+  );
+}
+/**
+ * The next terms of a policy: those linked to it or, without any, the one that can't be the
+ * next term of another policy instead. More than one needs a person. No term is ever the
+ * next one of two policies. `onFile` holds at least the policies with its number and those
+ * linked to it. Nothing but what is on file decides, so the order in which it got there
+ * never matters.
+ */
+export function nextTerms<T extends Term>(term: Term, onFile: readonly T[]): T[] {
+  const next = onFile.filter((one) => isNextTerm(one, term));
+  const linked = next.filter((one) => one.data.previousPolicyId);
+  if (linked.length || !isTerm(term)) return linked;
+  // A cancelled policy gives way to one that was not, and has no say about its next term.
+  const others = onFile.filter(
+    (one) =>
+      one.id !== term.id &&
+      isTerm(one) &&
+      (one.data.status !== "cancelled" || term.data.status === "cancelled"),
+  );
+  return next.filter((one) => !others.some((other) => isNextTerm(one, other)));
+}
+/** True when a next term is on file that another policy could have as well, so neither does. */
+export const isContested = (term: Term, onFile: readonly Term[]) =>
+  !nextTerms(term, onFile).length && onFile.some((one) => isNextTerm(one, term));
+/** True when a next term is in force the day a policy ends. One can start late, or lapse then. */
+export const takesOver = (next: Term, term: Term) =>
+  amsPolicyStatusAt(next.data, term.data.expirationDate) === "active";
+/** True when a policy has one next term, and that takes over. Any other one needs a renewal. */
+export function isRenewed(term: Term, onFile: readonly Term[]) {
+  const [next, ...more] = nextTerms(term, onFile);
+  return !!next && !more.length && takesOver(next, term);
+}
+
+/** Policies on one renewal end about the same time. */
+const MOST_DAYS_APART = 31;
+/**
+ * True when a renewal is about the end of this policy. One that was closed or archived may
+ * have been about a wrong date that was corrected since, or just before. The policy then
+ * still needs a renewal for the right one.
+ */
+export function isRenewalOf(
+  { data, archivedAt, updatedAt }: AmsRecord<"renewals">,
+  policy: AmsRecord<"policies">,
+) {
+  if (!data.policyIds.includes(policy.id)) return false;
+  const ended = isRenewalClosed(data.stage) ? (data.closedAt ?? updatedAt) : archivedAt;
+  const apart =
+    Math.abs(Date.parse(data.expirationDate) - Date.parse(policy.data.expirationDate)) / 86_400_000;
+  return !ended || !apart || (apart <= MOST_DAYS_APART && policy.updatedAt <= ended);
 }
 
 /** Details of an issued policy that anyone who works on policies can complete or correct. */

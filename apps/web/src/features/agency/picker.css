@@ -431,7 +431,8 @@
 .agency-dialog .agency-lookup-back:hover {
   color: var(--portal-navy, #16181d);
 }
-.agency-duplicate-hint {
+.agency-duplicate-hint,
+.agency-check-hint {
   display: flex;
   flex-direction: column;
   gap: 6px;

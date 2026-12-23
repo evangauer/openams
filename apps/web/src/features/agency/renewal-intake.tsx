@@ -6,6 +6,7 @@ import {
   amsCanWrite,
   amsPolicyStatusAt,
   isRenewalClosed,
+  isRenewalOf,
   type PortalRequest,
   type PortalStaffPage,
   type RenewalIntakeLink,
@@ -196,7 +197,7 @@ function RouteSource({
   const closed = !!renewal && isRenewalClosed(renewal.data.stage);
   const canStart =
     policy &&
-    !cases.length &&
+    !cases.some((r) => isRenewalOf(r, policy)) &&
     policy.data.status === "active" &&
     ["active", "scheduled"].includes(amsPolicyStatusAt(policy.data, day));
   const members = session.members.filter(
@@ -211,7 +212,8 @@ function RouteSource({
   ].find((id) => members.some((m) => m.id === id));
   const mutation = useAccountCommand((records) => {
     saved(records);
-    const result = records.find((r) => r.kind === "renewals");
+    // Policies leave their other renewals first.
+    const result = records.findLast((r) => r.kind === "renewals");
     if (result) navigate(marketingPath(result.id, term));
   });
   const locked = mutation.busy || mutation.uncertain;

@@ -13,12 +13,70 @@ import {
   segments,
   summarize,
   workload,
-  upcomingWithoutCase,
+  termsWithoutCase,
   type Segment,
 } from "./renewal-report-model";
 import "./renewal-report.css";
 
 const limit = 25;
+type Term = ReturnType<typeof termsWithoutCase>["ended"][number];
+/** Policies with nothing planned, folded away until someone looks. */
+function Terms({
+  title,
+  help,
+  terms,
+  navigate,
+}: {
+  title: string;
+  help: string;
+  terms: Term[];
+  navigate: (path: string) => void;
+}) {
+  const [shown, setShown] = useState(limit);
+  return (
+    <details className="rr-box rr-gaps">
+      <summary>
+        {title} ({terms.length})
+      </summary>
+      <p>{help}</p>
+      {terms.slice(0, shown).map((term) => (
+        <button
+          key={term.id}
+          className="rr-line"
+          onClick={() => navigate(term.path)}
+        >
+          <span>
+            <strong>{term.account}</strong>
+            <small>
+              {term.number} · {term.line}
+            </small>
+          </span>
+          <span>
+            {term.carrier}
+            <small>{term.premium ? money(term.premium) : "Check premium"}</small>
+          </span>
+          <span>
+            {term.note}
+            <small>{term.owner}</small>
+          </span>
+          <span>
+            {term.ended ? "Ended" : "Expires"}
+            <small>{dateLabel(term.expires)}</small>
+          </span>
+          <ChevronRight size={16} />
+        </button>
+      ))}
+      {terms.length > shown && (
+        <button
+          className="agency-button"
+          onClick={() => setShown(shown + limit)}
+        >
+          Show more terms
+        </button>
+      )}
+    </details>
+  );
+}
 const answers = (count: number, known: number) =>
   known ? count + " of " + known : "No answers";
 export function RenewalReport({
@@ -31,11 +89,10 @@ export function RenewalReport({
   navigate: (path: string) => void;
 }) {
   const day = useAgencyDay(session.timeZone);
-  const gaps = useMemo(
-    () => upcomingWithoutCase(book, session, day),
+  const { upcoming, ended } = useMemo(
+    () => termsWithoutCase(book, session, day),
     [book, session, day],
   );
-  const [gapLimit, showGaps] = useState(limit);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [owner, setOwner] = useState("*");
@@ -121,49 +178,18 @@ export function RenewalReport({
           Renewal marketing <ChevronRight size={15} />
         </button>
       </PageHeader>
-      <details className="rr-box rr-gaps">
-        <summary>
-          Expiring within 90 days without a renewal case ({gaps.length})
-        </summary>
-        <p>
-          All eligible terms across the agency, separate from the filters below.
-          Check for a replacement or nonrenewal before starting a review.
-        </p>
-        {gaps.slice(0, gapLimit).map((g) => (
-          <button
-            key={g.id}
-            className="rr-line"
-            onClick={() => navigate(g.path)}
-          >
-            <span>
-              <strong>{g.account}</strong>
-              <small>
-                {g.number} · {g.line}
-              </small>
-            </span>
-            <span>
-              {g.carrier}
-              <small>{g.premium ? money(g.premium) : "Check premium"}</small>
-            </span>
-            <span>
-              {g.note}
-              <small>{g.owner}</small>
-            </span>
-            <span>
-              Expires<small>{dateLabel(g.expires)}</small>
-            </span>
-            <ChevronRight size={16} />
-          </button>
-        ))}
-        {gaps.length > gapLimit && (
-          <button
-            className="agency-button"
-            onClick={() => showGaps(gapLimit + limit)}
-          >
-            Show more terms
-          </button>
-        )}
-      </details>
+      <Terms
+        title="Expiring within 90 days without a renewal case"
+        help="All eligible terms across the agency, separate from the filters below. Check for a replacement or nonrenewal before starting a review."
+        terms={upcoming}
+        navigate={navigate}
+      />
+      <Terms
+        title="Ended in the last 90 days without a next term"
+        help="Check for a replacement under another number. Then open the policy and record its next term, or the nonrenewal if there is none."
+        terms={ended}
+        navigate={navigate}
+      />
       <div className="rr-filters">
         <label className="agency-field">
           <span>Expiring from</span>

@@ -91,7 +91,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
       line,
       carrier: "Fictional Carrier",
       effectiveDate: "2026-01-01",
-      expirationDate: "2030-01-01",
+      expirationDate: "2099-01-01",
       premiumCents: 10000,
       coverages: [{ name: "Liability", limit: "$1,000,000" }],
       ...extra,

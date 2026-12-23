@@ -1,7 +1,10 @@
 import {
+  isContested,
   isRenewalClosed,
   isRenewalItem,
+  nextTerms,
   outstandingRequirements,
+  takesOver,
   type AmsMember,
   type AmsRenewalMarketing,
   type RenewalOffer,
@@ -45,7 +48,30 @@ export type Case = {
   attention?: Line;
   download?: Line;
   outcome?: "renewed" | "lost" | "partial";
+  /** How many of its policies a closed one kept. */
+  retained: number;
 };
+/** The terms that follow a policy, a draft included. */
+export function followingTerms(book: Book, policy: Policy): Policy[] {
+  const policies = (book.policies || []) as Policy[];
+  return [
+    ...nextTerms(policy, policies).filter((p) => p.data.status !== "cancelled"),
+    ...policies.filter(
+      ({ archivedAt, data }) =>
+        !archivedAt &&
+        data.status === "draft" &&
+        data.previousPolicyId === policy.id,
+    ),
+  ];
+}
+/** True when one of those covers the day the policy ends. Without it, another is still needed. */
+export const isFollowed = (policy: Policy, following: readonly Policy[]) =>
+  following.some((next) =>
+    next.data.status === "draft"
+      ? next.data.effectiveDate <= policy.data.expirationDate &&
+        policy.data.expirationDate < next.data.expirationDate
+      : takesOver(next, policy),
+  );
 /** Open renewals that rely on a portal conversation held by this account. */
 export function portalRenewals(book: Book, accountId: string): Renewal[] {
   return ((book.renewals || []) as Renewal[]).filter(
@@ -106,22 +132,50 @@ export const withoutExpiring = (book: Book, { data }: Renewal): Book => ({
   ...book,
   policies: book.policies?.filter((p) => !data.policyIds.includes(p.id)),
 });
-/** How a renewal ended, as far as the issued next terms on file say. */
-export function renewalResult(book: Book, { data }: Renewal) {
-  const next = ((book.policies || []) as Policy[]).filter(
-    (p) =>
-      !p.archivedAt &&
-      p.data.status === "active" &&
-      data.policyIds.includes(p.data.previousPolicyId ?? ""),
-  );
-  const renewed = new Set(next.map((p) => p.data.previousPolicyId)).size;
+/** The next terms on file of each policy on a renewal, and why a person has to decide about it. */
+function outcomes({ policies = [] }: Book, { data }: Renewal) {
+  const onFile = policies as Policy[];
+  return data.policyIds.flatMap((id) => {
+    const policy = onFile.find((one) => one.id === id);
+    if (!policy) return [];
+    const { number, expirationDate, cancellationDate } = policy.data;
+    const all = nextTerms(policy, onFile);
+    const next = all.filter((p) => p.data.status === "active");
+    const unless = "Choose it only if you count the policy as renewed.";
+    return {
+      next: next.map((p) => p.id),
+      note: isContested(policy, onFile)
+        ? `The next term of ${number} could follow more than one policy. Check whether one was entered twice before you close this as renewed.`
+        : all.length > 1
+          ? `${number} has ${all.length} next terms on file. Choose what renewed it, and void a term that was entered by mistake.`
+          : next.some((p) => !takesOver(p, policy))
+            ? `The next term of ${number} was not in force on ${dateLabel(expirationDate)}, the day the policy ended. ${unless}`
+            : next.length && cancellationDate && cancellationDate < expirationDate
+              ? `${number} was cancelled on ${dateLabel(cancellationDate)}, before its next term began. ${unless}`
+              : "",
+    };
+  });
+}
+/** How a renewal ended, if the issued next terms on file say so without a doubt. */
+export function renewalResult(book: Book, renewal: Renewal) {
+  const found = outcomes(book, renewal);
+  const renewed = found.filter(({ next, note }) => next.length && !note);
   return {
-    ...(renewed && {
-      stage: renewed === data.policyIds.length ? "renewed" : "partial",
-    }),
-    replacementPolicyIds: next.map((p) => p.id),
+    stage:
+      !renewed.length || found.some(({ note }) => note)
+        ? ""
+        : renewed.length === renewal.data.policyIds.length
+          ? "renewed"
+          : "partial",
+    replacementPolicyIds: renewed.flatMap(({ next }) => next),
   };
 }
+/** What a person should know before they say how a renewal ended. */
+export const closingNotes = (book: Book, renewal: Renewal) =>
+  outcomes(book, renewal).flatMap(({ note }) => note || []);
+/** The policies a person decides about, as they have them on screen. */
+export const policiesSeen = ({ policies = [] }: Book, ids: readonly string[]) =>
+  policies.flatMap(({ id, version }) => ids.includes(id) ? { id, version } : []);
 
 export function sourceWarning(d: Opportunity["data"], policy?: Policy) {
   if (!d.renewal || d.closedAt) return "";
@@ -141,6 +195,23 @@ export function premiumChange(quote: number, current: number) {
       ? " (" + direction + ((100 * Math.abs(delta)) / current).toFixed(1) + "%)"
       : "";
   return direction + money(Math.abs(delta)) + percent;
+}
+
+/** How many of its policies a closed renewal kept. One with two next terms was kept once. */
+function retained(
+  { stage, replacementPolicyIds }: Renewal["data"],
+  lines: Line[],
+  policies: Map<string, Policy>,
+) {
+  if (stage !== "partial") return stage === "renewed" ? lines.length : 0;
+  // One that was voided since is no longer on file.
+  const chosen = replacementPolicyIds.flatMap((id) => policies.get(id) ?? []);
+  const onFile = [...lines.flatMap(({ policy }) => policy ?? []), ...chosen];
+  const kept = lines.filter(
+    ({ policy }) =>
+      policy && nextTerms(policy, onFile).some((next) => chosen.includes(next)),
+  );
+  return Math.max(kept.length, 1);
 }
 
 export function renewalCases(
@@ -305,6 +376,7 @@ export function renewalCases(
     const won = lines.filter((l) => l.deal?.data.stage === "won").length;
     results.push({
       record,
+      retained: retained(d, lines, policies),
       download: closed
         ? undefined
         : lines
@@ -364,6 +436,7 @@ export function marketingData(
       reviewed,
       terms: c.lines.map((row) => ({
         policyId: row.id,
+        policyVersion: row.policy?.version,
         opportunityVersion: row.deal?.version,
         replacementVersion: row.replacement?.version ?? null,
       })),

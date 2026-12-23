@@ -17,7 +17,9 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { FormError } from "@/components/ui/form-error";
 import {
+  amsCanWrite,
   amsPolicyStatusAt,
   AMS_DATA_SCHEMAS,
   AmsId,
@@ -65,7 +67,7 @@ import {
   startContents,
   type SavedContents,
 } from "./contents-model";
-import { renewalResult, withoutExpiring } from "./renewal-model";
+import { closingNotes, policiesSeen, renewalResult, withoutExpiring } from "./renewal-model";
 import { ExposureFacts } from "./exposure-facts";
 import { ContentsEditor } from "./policy-contents";
 import {
@@ -267,6 +269,7 @@ export function AgencyEditor({
   session,
   close,
   saved,
+  refresh,
   openAccount,
 }: {
   intent: EditIntent;
@@ -274,6 +277,8 @@ export function AgencyEditor({
   session: AgencySession;
   close: () => void;
   saved: (records: AmsRecord[]) => void;
+  /** Reads the agency's records again. */
+  refresh: (loaded: (book: Book) => void) => Promise<void>;
   /** Leaves the dialog for an account: a search match, or one just created. */
   openAccount?: (id: string) => void;
 }) {
@@ -284,6 +289,10 @@ export function AgencyEditor({
   );
   const upload = intent.kind === "documents";
   const adding = intent.kind === "policies" && action === "create";
+  // A draft invoice never reached the books, so voiding it needs no date.
+  const unposted =
+    action === "invoice.void" &&
+    (intent.record as AmsRecord<"invoices">).data.status === "draft";
   // Most policies are added once the carrier has issued them.
   const [issued, setIssued] = useState(adding);
   const specs = upload
@@ -321,7 +330,9 @@ export function AgencyEditor({
         )
       : action === "policy.correct"
         ? correctable(session.actor.role)
-        : actionFields[action] || [];
+        : unposted
+          ? []
+          : actionFields[action] || [];
   if (adding && issued) specs.push(...issuedEvidence);
   const has = (key: string) => specs.some((spec) => spec.key === key);
   const [values, setValues] = useState(() => {
@@ -396,6 +407,10 @@ export function AgencyEditor({
     (inputs.find((input) => !input.value) || inputs[0])?.focus();
   }, [lookup]);
   const [current, setCurrent] = useState(intent.record);
+  // A person decides how a renewal ended by the book as they opened it here. What someone
+  // else changes meanwhile comes with Reload, never by itself.
+  const deciding = action === "renewal.close";
+  const [seen, setSeen] = useState(book);
   const [reason, setReason] = useState("");
   const [reviewedRequest, setReviewedRequest] = useState(false);
   const [discrepancy, setDiscrepancy] = useState("");
@@ -579,6 +594,11 @@ export function AgencyEditor({
         discrepancy: changedDate ? discrepancy : "",
       };
     }
+    if (deciding)
+      data.policies = policiesSeen(seen, [
+        ...(current as AmsRecord<"renewals">).data.policyIds,
+        ...((data.replacementPolicyIds as string[] | undefined) ?? []),
+      ]);
     const correcting = action === "policy.correct" && current;
     const recording = adding && issued;
     if (adding && !issued)
@@ -619,6 +639,13 @@ export function AgencyEditor({
     }
     if (upload && !file) {
       setError("Choose a document to upload.");
+      return;
+    }
+    const open = specs.find(
+      ({ key, type, required }) => type === "select" && required && !values[key],
+    );
+    if (open) {
+      setError(`${open.label}: choose one first.`);
       return;
     }
     const fingerprint = JSON.stringify({
@@ -695,13 +722,19 @@ export function AgencyEditor({
       const result = await request<{ record: AmsRecord }>(
         `records/${current.kind}/${current.id}`,
       );
+      const latest = deciding
+        ? await new Promise<Book>((loaded, failed) =>
+            refresh(loaded).then(() => failed(new Error("Reload failed."))),
+          )
+        : book;
+      setSeen(latest);
       setCurrent(result.record);
       setReviewedRequest(false);
       setDiscrepancy("");
       setValues(
         defaults(
           specs,
-          starting({ ...intent, record: result.record }, book),
+          starting({ ...intent, record: result.record }, latest),
           session.timeZone,
         ),
       );
@@ -727,6 +760,7 @@ export function AgencyEditor({
     return (
       <Field
         key={spec.key}
+        kind={intent.kind}
         spec={
           intent.kind === "accounts" &&
           spec.key === "name" &&
@@ -742,8 +776,8 @@ export function AgencyEditor({
                 ...book,
                 documents: originalsForTerm(book, current.id, "endorsement"),
               }
-            : spec.key === "replacementPolicyIds" && current
-              ? withoutExpiring(book, current as AmsRecord<"renewals">)
+            : deciding && current
+              ? withoutExpiring(seen, current as AmsRecord<"renewals">)
               : book
         }
         session={session}
@@ -758,6 +792,10 @@ export function AgencyEditor({
       />
     );
   };
+  const notes =
+    deciding && current
+      ? closingNotes(seen, current as AmsRecord<"renewals">)
+      : [];
   const later =
     action === "policy.endorse" &&
     String(values.effectiveDate || "") > today(session.timeZone);
@@ -872,6 +910,14 @@ export function AgencyEditor({
                     change or schedules it for its effective date. Delivery is
                     tracked separately.
                   </p>
+                </div>
+              )}
+              {notes.length > 0 && (
+                <div className="agency-check-hint agency-span">
+                  <strong>Check before you close it</strong>
+                  {notes.map((note) => (
+                    <p key={note}>{note}</p>
+                  ))}
                 </div>
               )}
               {intent.kind === "certificates" && !lifecycle && (
@@ -1105,7 +1151,9 @@ export function AgencyEditor({
             </fieldset>
             {lifecycle && (
               <p className="agency-form-note">
-                {actionNotes[action] ??
+                {(unposted
+                  ? "Takes this draft out of use and gives its number back. It was never posted, so your books don’t change."
+                  : actionNotes[action]) ??
                   (action.startsWith("policy.")
                     ? "Records carrier-confirmed activity. This action does not bind coverage or instruct a carrier."
                     : action.startsWith("payment.") ||
@@ -1121,22 +1169,19 @@ export function AgencyEditor({
                   : "A draft isn’t in force. Record it as issued once the carrier confirms."}
               </p>
             )}
-            {error && (
-              <div className="agency-form-error" role="alert">
-                {error}
-                {stale && (
-                  <button type="button" onClick={reload} disabled={busy}>
-                    Reload current record and discard these unsaved edits
-                  </button>
-                )}
-                {uncertain && (
-                  <p>
-                    The result is unconfirmed. Retry this exact request; its
-                    identifier prevents duplicate processing.
-                  </p>
-                )}
-              </div>
-            )}
+            <FormError message={error}>
+              {stale && (
+                <button type="button" onClick={reload} disabled={busy}>
+                  Reload current record and discard these unsaved edits
+                </button>
+              )}
+              {uncertain && (
+                <p>
+                  The result is unconfirmed. Retry this exact request; its
+                  identifier prevents duplicate processing.
+                </p>
+              )}
+            </FormError>
             <footer className="agency-form-footer">
               <button
                 className="agency-button"
@@ -1359,6 +1404,7 @@ function AccountLookup({
 }
 
 function Field({
+  kind,
   spec,
   value,
   set,
@@ -1368,6 +1414,7 @@ function Field({
   quickDates,
   term,
 }: {
+  kind: AmsKind;
   spec: FieldSpec;
   value: unknown;
   set: (value: unknown) => void;
@@ -1406,7 +1453,14 @@ function Field({
   const options: PickerOption[] =
     type === "member"
       ? session.members
-          .filter((member) => member.active)
+          .filter(
+            (member) =>
+              member.active &&
+              // Work goes to someone who can do it.
+              (spec.key !== "ownerId" ||
+                member.id === value ||
+                amsCanWrite(member.role, kind)),
+          )
           .map((member) => ({
             id: member.id,
             label: member.name,
@@ -1729,11 +1783,12 @@ function Rows({
                 />
               </div>
             );
+            const name = human(key === "amountCents" ? "amount" : key);
             return (
               <input
                 key={key}
-                aria-label={`${human(key)} ${index + 1}`}
-                placeholder={human(key === "amountCents" ? "amount" : key)}
+                aria-label={`${name} ${index + 1}`}
+                placeholder={name}
                 required={key === "name" || key === "description"}
                 type={key === "amountCents" ? "number" : "text"}
                 min={key === "amountCents" ? 0 : undefined}

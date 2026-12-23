@@ -12,7 +12,7 @@ import {
   reportRows,
   summarize,
   workload,
-  upcomingWithoutCase,
+  termsWithoutCase,
 } from "../src/features/agency/renewal-report-model";
 import { csvText } from "../src/features/agency/csv-export";
 import type {
@@ -167,7 +167,7 @@ const book: Book = {
 };
 for (const role of ["viewer", "accountant", "member"] as const) {
   assert.deepEqual(reportRows(book, session(role), day), []);
-  assert.deepEqual(upcomingWithoutCase(book, session(role), day), []);
+  assert.deepEqual(termsWithoutCase(book, session(role), day), { upcoming: [], ended: [] });
 }
 const rows = reportRows(book, manager, day);
 assert.deepEqual(reportRows(book, session("admin"), day), rows);
@@ -233,13 +233,80 @@ const imported = {
     { ...term("archived"), archivedAt: at },
   ],
 };
-const gaps = upcomingWithoutCase(imported, manager, day);
+const { upcoming: gaps, ended } = termsWithoutCase(imported, manager, day);
 assert.deepEqual(
   gaps.map((g) => g.id),
   ["expiring"],
 );
+assert.deepEqual(
+  ended.map((g) => [g.id, g.note]),
+  [["expired", "Review policy"]],
+);
 assert.equal(gaps[0].path, "services/postbind/expiring");
 assert.equal(gaps[0].owner, "Service desk");
+// A next term that another system wrote its own way counts too, once it is issued.
+const following = (status: string, patch: Partial<AmsRecord<"policies">["data"]>) => {
+  const next = term("following", "2028-03-21", status);
+  Object.assign(next.data, { number: "EXPIRING", effectiveDate: "2027-03-21" }, patch);
+  return termsWithoutCase({ ...imported, policies: [...imported.policies, next] }, manager, day).upcoming[0].note;
+};
+assert.equal(gaps[0].note, "Review policy");
+assert.equal(following("active", {}), "Next term on file, not linked");
+assert.equal(following("draft", {}), "Review policy");
+assert.equal(following("active", { effectiveDate: "2027-03-22" }), "Review policy");
+assert.equal(following("active", { number: "X-1", previousPolicyId: "expiring" }), "Check linked replacement");
+// Entered twice, neither of the two has it.
+const [again, next] = [term("again", "2027-03-21"), term("next", "2028-03-21")];
+Object.assign(again.data, { number: "Expiring" });
+Object.assign(next.data, { number: "EXPIRING", effectiveDate: "2027-03-21" });
+assert.deepEqual(
+  termsWithoutCase({ ...imported, policies: [...imported.policies, again, next] }, manager, day)
+    .upcoming.map((row) => [row.id, row.note]),
+  ["expiring", "again"].map((id) => [id, "Check for a policy entered twice"]),
+);
+// Cancelled from its first day, it never took over. Cancelled later, it did.
+assert.equal(following("cancelled", { cancellationDate: "2027-03-21" }), "Review policy");
+assert.equal(following("cancelled", { cancellationDate: "2027-03-22" }), "Next term on file, not linked");
+// Ended with nothing to take over: for ninety days, and unless a person said what became of it.
+const past = (
+  expires: string,
+  patch: Partial<AmsRecord<"policies">["data"]> = {},
+  also: Partial<Book> = {},
+) => {
+  const policy = term("past", expires);
+  Object.assign(policy.data, { effectiveDate: "2025-12-01" }, patch);
+  const found = termsWithoutCase(
+    { ...book, ...also, policies: [policy, ...(also.policies ?? [])] },
+    manager,
+    day,
+  );
+  return found.ended.map((row) => [row.expires, row.path]);
+};
+const taking = (patch: Partial<AmsRecord<"policies">["data"]>) => {
+  const next = term("next", "2027-12-01");
+  Object.assign(next.data, { number: "past", effectiveDate: "2026-12-01" }, patch);
+  return { policies: [next] };
+};
+const listed = [["2026-12-01", "services/postbind/past"]];
+assert.deepEqual(past("2026-12-01"), listed);
+assert.deepEqual(past("2026-09-22").length, 1);
+assert.deepEqual(past("2026-09-21"), []);
+assert.deepEqual(past("2026-12-01", { status: "cancelled", cancellationDate: "2026-11-01" }), []);
+assert.deepEqual(
+  past("2026-12-01", { nonrenewal: { noticeDate: "2026-10-01", sourceReference: "Notice", reason: "Carrier left" } }),
+  [],
+);
+assert.deepEqual(past("2026-12-01", {}, { renewals: [row("past", { expirationDate: "2026-12-01" })] }), []);
+// One that was closed counts for the end date it was about, not for the right one.
+for (const [expirationDate, expected] of [["2026-12-01", []], ["2025-12-01", listed]] as const)
+  assert.deepEqual(past("2026-12-01", {}, { renewals: [row("past", { expirationDate, stage: "lost", outcomeReason: "Moved", closedAt: at })] }), expected);
+assert.deepEqual(past("2026-12-01", {}, taking({})), []);
+assert.deepEqual(past("2026-12-01", {}, taking({ number: "X-2", previousPolicyId: "past" })), []);
+// It starts two weeks later, so nothing took over the day the policy ended.
+assert.deepEqual(
+  past("2026-12-01", {}, taking({ previousPolicyId: "past", effectiveDate: "2026-12-15" })),
+  listed,
+);
 console.log(
-  "Renewal operations passed for role scope, timing, deadlines, tasks, feedback, outcomes, exports and 90-day expirations.",
+  "Renewal operations passed for role scope, timing, deadlines, tasks, feedback, outcomes, exports and terms without a case.",
 );
