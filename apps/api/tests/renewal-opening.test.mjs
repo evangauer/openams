@@ -608,6 +608,8 @@ test("a renewal a person was done with stays as it is, and what happens to the p
   const on = async (policy) => (await f.list("renewals", "true")).filter((r) => r.data.policyIds.includes(policy.id));
   const change = (action, data) => (policy) => f.act(policy, action, data);
   const correct = (data) => change("policy.correct", data);
+  const merge = async ({ data }) =>
+    f.act({ kind: "accounts", id: data.accountId }, "account.consolidate", { targetId: neighbor.id, targetVersion: (await f.get(neighbor)).version });
   const [stop, back] = [change("policy.cancel", { effectiveDate: "2027-06-15", sourceReference: "Notice" }), change("policy.reinstate", { effectiveDate: "2027-06-15", sourceReference: "Paid" })];
   const lose = (action, data) => (_, next) => f.act(next, action, data);
   const close = (stage) => (renewal, next) => f.act(renewal, "renewal.close", { stage, replacementPolicyIds: next ? [next.id] : [] });
@@ -620,6 +622,8 @@ test("a renewal a person was done with stays as it is, and what happens to the p
       // Near enough for one to open meanwhile, and too far away.
       ...["2027-07-20", "2028-07-01"].map((expirationDate) => [done, null, [correct({ expirationDate }), correct({ expirationDate: "2027-07-01" })], () => OPEN[0][1]]),
       [done, null, [stop]],
+      // Still the same client, now also by name.
+      [done, null, [merge, correct({ accountId: neighbor.id })]],
       [done, null, [correct({ notes: "Corrected address" }), change("policy.endorse", { effectiveDate: "2027-05-01", premiumDeltaCents: 5_000, sourceReference: "Endorsement 1" })]],
     ]),
     // A next term that needed a review, or one that left nothing to review.

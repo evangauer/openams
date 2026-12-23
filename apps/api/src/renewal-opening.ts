@@ -134,6 +134,9 @@ export interface RenewalContext {
 const savedOf = <K extends AmsKind>({ saved }: RenewalContext, kind: K) =>
   saved.filter((record): record is AmsRecord<K> => record.kind === kind);
 
+/** The client a policy is on, also when its account was merged into another. */
+const clientId = async (ctx: RenewalContext, { data }: Policy) =>
+  (await ctx.canonicalAccount(data.accountId)).id;
 const renewalsOn = async (
   { tx, around, canonicalAccount }: RenewalContext,
   accountId: string,
@@ -171,13 +174,13 @@ const isAround = (policy: Policy) => (one: Policy | null): one is Policy =>
  * were before this change.
  */
 async function onFileBefore(ctx: RenewalContext, policy: Policy) {
-  const { id } = await ctx.canonicalAccount(policy.data.accountId);
+  const id = await clientId(ctx, policy);
   const found = await ctx.around.terms(ctx.tx, id, linksAround(ctx, policy));
   return found.filter(isAround(policy));
 }
 /** The same, as this change leaves them. */
 async function onFile(ctx: RenewalContext, policy: Policy) {
-  const { id } = await ctx.canonicalAccount(policy.data.accountId);
+  const id = await clientId(ctx, policy);
   const found = await ctx.around.terms(ctx.tx, id, linksAround(ctx, policy));
   // One may have been a draft until now, or not on file under this number.
   const ids = new Set([...found, ...savedOf(ctx, "policies")].map((one) => one.id));
@@ -188,8 +191,7 @@ async function onFile(ctx: RenewalContext, policy: Policy) {
 async function readAround(ctx: RenewalContext, policies: Policy[]) {
   const wanted: Wanted[] = [];
   for (const policy of policies) {
-    const { id } = await ctx.canonicalAccount(policy.data.accountId);
-    wanted.push({ accountId: id, links: linksAround(ctx, policy) });
+    wanted.push({ accountId: await clientId(ctx, policy), links: linksAround(ctx, policy) });
   }
   await ctx.around.ready(ctx.tx, wanted);
 }
@@ -419,9 +421,7 @@ async function join(ctx: RenewalContext, due: Due[]) {
   const { today } = ctx;
   const policies = due.map(({ policy }) => policy);
   const { expirationDate } = policies[0].data;
-  const { id: accountId } = await ctx.canonicalAccount(
-    policies[0].data.accountId,
-  );
+  const accountId = await clientId(ctx, policies[0]);
   const { id, prior } = await slot(
     ctx,
     accountId,
@@ -571,9 +571,10 @@ async function stepFor(
     const lost = !renewed && (asked || (!!before && (await wasRenewed(ctx, before))));
     // A cancelled policy came off its renewal. In force again, it goes back.
     const back = change?.before?.data.status === "cancelled";
-    const moved = (["accountId", "expirationDate"] as const).some(
-      (field) => before && before.data[field] !== policy.data[field],
-    );
+    const moved =
+      before &&
+      (before.data.expirationDate !== policy.data.expirationDate ||
+        (await clientId(ctx, before)) !== (await clientId(ctx, policy)));
     const again = lost || !!left || back;
     // What a person was done with holds until something like that happens to the policy.
     if (settled && !(again || moved)) return;
@@ -659,10 +660,9 @@ export async function followRenewals(ctx: RenewalContext, changes: PolicyChange[
       changes.find((change) => change.policy.id === policy.id),
     );
     if (!step) continue;
-    const { accountId, expirationDate } = policy.data;
     const [groups, key] = step.own
       ? [on, step.own.id]
-      : [off, `${(await ctx.canonicalAccount(accountId)).id}/${expirationDate}`];
+      : [off, `${await clientId(ctx, policy)}/${policy.data.expirationDate}`];
     groups.set(key, [...(groups.get(key) ?? []), step]);
   }
   // One that is open again is where the others can join.
@@ -700,7 +700,7 @@ export async function planRenewal(
       );
   }
   const own = (await listing(ctx, policy)).find(isUntouched);
-  const accountId = (await ctx.canonicalAccount(policy.data.accountId)).id;
+  const accountId = await clientId(ctx, policy);
   const { id, prior } = own
     ? { id: own.id, prior: own }
     : await slot(ctx, accountId, policy.data.expirationDate, chosen);
