@@ -400,15 +400,17 @@ test("manager changes verify stored bytes, agency, exact AL3 position and server
 test("applying a scheduled endorsement changes the next scan to a single exact match", async (t) => {
   const f = await fixture(t);
   const { AmsService } = await import("../dist/service.js");
+  const later = new Date().getUTCFullYear() + 3;
+  const starts = `${later}-01-01`;
   const service = new AmsService({
     repository: f.repository,
     members: async () => [],
-    now: () => new Date("2030-01-02T12:00:00Z"),
+    now: () => new Date(`${later}-01-02T12:00:00Z`),
   });
-  const issued = await f.issue("APPLY", { expirationDate: "2032-01-01" });
-  const plan = await f.endorse(issued, "2030-01-01", "PLAN", 2000);
+  const issued = await f.issue("APPLY", { expirationDate: `${later + 2}-01-01` });
+  const plan = await f.endorse(issued, starts, "PLAN", 2000);
   const hash = await f.upload(
-    csv(item("APPLY", "endorsement", "2030-01-01", "PLAN", "20.00")),
+    csv(item("APPLY", "endorsement", starts, "PLAN", "20.00")),
   );
   const first = await f.run(hash);
   assert.equal(first.data.rows[0].status, "scheduled");
