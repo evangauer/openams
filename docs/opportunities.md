@@ -361,9 +361,10 @@ get separate renewals.
   archived. The renewal of a client it no longer belongs to doesn't count. A policy whose
   next term is in force the day it ends needs none.
 - A renewal that a person closed or archived stays as it is. The policy gets a new one when
-  its end date or client is corrected after that, when it is reinstated, or when its next
-  term falls away. A renewal about an end date that was more than a month off never counts
-  for the right one.
+  something they went by changes after that and it still needs a renewal: its end date or
+  client is corrected, it is reinstated, a nonrenewal notice is recorded or withdrawn, or
+  another next term is on file than before. A renewal about an end date that was more than a
+  month off never counts for the right one.
 - An issued policy is the next term when it was started from the expiring one, or when it
   has the same client, carrier, line and number and begins the day the other ends. A book
   moved here from another system often holds both terms that way. If it could follow two

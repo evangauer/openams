@@ -541,17 +541,27 @@ interface Step extends Due {
   /** There is something new to look at. */
   urgent?: boolean;
 }
-/** Whether a policy was renewed before this change. */
-const wasRenewed = async (ctx: RenewalContext, before: Policy) =>
-  before.data.status !== "draft" && isRenewed(before, await onFileBefore(ctx, before));
+/** What someone goes by when they close the renewal of a policy or put it away. */
+async function situation(ctx: RenewalContext, policy: Policy, terms: Policy[]) {
+  const { status, expirationDate, nonrenewal } = policy.data;
+  return {
+    client: await clientId(ctx, policy),
+    status,
+    expirationDate,
+    notice: Boolean(nonrenewal),
+    next: nextTerms(policy, terms).map(({ id }) => id).sort(),
+    contested: isContested(policy, terms),
+    renewed: status !== "draft" && isRenewed(policy, terms),
+  };
+}
 
 /**
  * What keeps the renewal of an issued policy in step with it and with its next term. One
  * opens when the expiration is close enough, a cancelled policy comes off, and a nonrenewal
  * or a next term is noted. It is finished once every policy on it was renewed plainly, and
  * open again when a policy is no longer renewed. A renewal a person has started working on,
- * closed or put away is never changed. After they were done with it, the policy gets another
- * one when it is in force again, no longer renewed, or its end date or client was corrected.
+ * closed or put away is never changed. When they were done with it and something they went by
+ * changes, the policy gets another one if it still needs a renewal.
  */
 async function stepFor(
   ctx: RenewalContext,
@@ -564,20 +574,17 @@ async function stepFor(
   const [own, other] = listed.filter((one) => !isWithdrawn(one) && !isSettled(one));
   if (own && (other || !isAutomaticRenewal(own))) return;
   const terms = await onFile(ctx, policy);
-  const renewed = isRenewed(policy, terms);
+  const is = await situation(ctx, policy, terms);
+  const { renewed } = is;
   const noted = (own ?? left)?.data.findings?.find((f) => f.policyId === policy.id);
   const asked = isAboutNext(noted, policy);
   if (!own) {
-    const lost = !renewed && (asked || (!!before && (await wasRenewed(ctx, before))));
+    const was = before && (await situation(ctx, before, await onFileBefore(ctx, before)));
+    if (settled && !left && (!was || digest(was) === digest(is))) return;
+    const gone = was?.next.some((id) => !is.next.includes(id));
+    const lost = !renewed && (asked || !!(was?.renewed || gone));
     // A cancelled policy came off its renewal. In force again, it goes back.
-    const back = change?.before?.data.status === "cancelled";
-    const moved =
-      before &&
-      (before.data.expirationDate !== policy.data.expirationDate ||
-        (await clientId(ctx, before)) !== (await clientId(ctx, policy)));
-    const again = lost || !!left || back;
-    // What a person was done with holds until something like that happens to the policy.
-    if (settled && !(again || moved)) return;
+    const again = lost || !!left || was?.status === "cancelled";
     const takenOff = before ? undefined : left;
     // What its renewal says about a next term goes along with it. A person has seen that.
     if (renewed ? !left || takenOff : !isDue(ctx, policy, { lost: again, early: settled })) return;

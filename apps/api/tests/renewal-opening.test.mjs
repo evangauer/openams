@@ -611,35 +611,50 @@ test("a renewal a person was done with stays as it is, and what happens to the p
   const merge = async ({ data }) =>
     f.act({ kind: "accounts", id: data.accountId }, "account.consolidate", { targetId: neighbor.id, targetVersion: (await f.get(neighbor)).version });
   const [stop, back] = [change("policy.cancel", { effectiveDate: "2027-06-15", sourceReference: "Notice" }), change("policy.reinstate", { effectiveDate: "2027-06-15", sourceReference: "Paid" })];
-  const lose = (action, data) => (_, next) => f.act(next, action, data);
+  const [notice, withdrawn] = [change("policy.nonrenew", { noticeDate: "2027-05-01", sourceReference: "Notice" }), change("policy.withdrawNonrenewal", { sourceReference: "Letter" })];
+  const renew = (data) => (policy) => f.renew(policy, data);
+  const [onTime, late] = [renew({}), renew({ effectiveDate: "2027-07-20" })];
+  const lose = (action, data) => (_, next) => f.act(next, action, typeof data === "function" ? data(next) : data);
   const close = (stage) => (renewal, next) => f.act(renewal, "renewal.close", { stage, replacementPolicyIds: next ? [next.id] : [] });
   const archive = (renewal) => f.act(renewal, "archive");
-  // How a person was done with it, what happened since, and what the new one says if there is one.
+  const [away, home] = [correct({ accountId: neighbor.id }), (policy) => f.act(policy, "policy.correct", { accountId: policy.data.accountId })];
+  const doneThere = async (policy) => archive((await on(policy)).find((r) => r.data.accountId === neighbor.id));
+  const sentence = () => OPEN[0][1];
+  const gapText = (number) => `${number}: the new term does not start when this one ends. Check the dates.`;
+  // What came first, how a person was done with it, what happened since, and what the new one says if there is one.
   const cases = [
     ...[close("lost"), archive].flatMap((done) => [
-      [done, null, [stop, back], () => OPEN[0][1]],
-      [done, null, [correct({ accountId: neighbor.id }), (policy) => f.act(policy, "policy.correct", { accountId: policy.data.accountId })], () => OPEN[0][1]],
+      [null, done, [stop, back], sentence],
+      ...[[away, home], [away, doneThere, home]].map((events) => [null, done, events, sentence]),
       // Near enough for one to open meanwhile, and too far away.
-      ...["2027-07-20", "2028-07-01"].map((expirationDate) => [done, null, [correct({ expirationDate }), correct({ expirationDate: "2027-07-01" })], () => OPEN[0][1]]),
-      [done, null, [stop]],
+      ...["2027-07-20", "2028-07-01"].map((expirationDate) => [null, done, [correct({ expirationDate }), correct({ expirationDate: "2027-07-01" })], sentence]),
+      [null, done, [notice], (number) => `The carrier is not renewing ${number}. Find a replacement.`],
+      [notice, done, [withdrawn], sentence],
+      [null, done, [late], gapText],
+      [null, done, [onTime]],
+      [null, done, [stop]],
       // Still the same client, now also by name.
-      [done, null, [merge, correct({ accountId: neighbor.id })]],
-      [done, null, [correct({ notes: "Corrected address" }), change("policy.endorse", { effectiveDate: "2027-05-01", premiumDeltaCents: 5_000, sourceReference: "Endorsement 1" })]],
+      [null, done, [merge, away]],
+      [null, done, [correct({ notes: "Corrected address" }), change("policy.endorse", { effectiveDate: "2027-05-01", premiumDeltaCents: 5_000, sourceReference: "Endorsement 1" })]],
     ]),
-    // A next term that needed a review, or one that left nothing to review.
-    ...[[close("renewed"), 270_000], [archive, 180_000]].flatMap(([done, premiumCents]) => [
-      [done, premiumCents, [lose("policy.void")], lostText],
-      [done, premiumCents, [lose(...cancel)], lostText],
-      [done, premiumCents, [lose("policy.cancel", { effectiveDate: "2027-09-01", sourceReference: "Notice" })]],
-      [done, premiumCents, [lose("policy.correct", { premiumCents: 300_000 }), stop, back]],
+    // A next term that needed a review, one that left nothing to review, and one that began later, as the client agreed.
+    ...[[renew({ premiumCents: 270_000 }), close("renewed")], [onTime, archive], [late, close("renewed")]].flatMap(([first, done]) => [
+      [first, done, [lose("policy.void")], lostText],
+      [first, done, [lose("policy.cancel", (next) => ({ effectiveDate: next.data.effectiveDate, sourceReference: "Not taken" }))], lostText],
+      [first, done, [lose("policy.cancel", { effectiveDate: "2027-09-01", sourceReference: "Notice" })]],
+      [first, done, [lose("policy.correct", { premiumCents: 300_000 })]],
     ]),
+    [onTime, archive, [stop, back]],
+    [late, close("renewed"), [stop, back], gapText],
+    [onTime, archive, [lose("policy.correct", { effectiveDate: "2027-07-20" })], gapText],
   ];
   const all = [];
-  for (const [at, [done, premiumCents, events, says]] of cases.entries()) {
+  for (const [at, [before, done, events, says]] of cases.entries()) {
     const number = `PD-${at}`;
     const client = await f.account({ name: `Fictional ${number}`, status: "active" });
     const policy = await f.add(client.id, { number });
-    const next = premiumCents && (await f.renew(policy, { premiumCents }));
+    const given = await before?.(policy);
+    const next = given?.id ? given : undefined;
     const [old] = await done((await on(policy))[0], next);
     all.push({ number, old, policy, next, events, says });
   }
@@ -801,7 +816,7 @@ test("every policy about to end has its renewal, its next term or a person's dec
       theirs.set(id, version);
       settled.set(id, { day: f.clock.day, ends: new Map(ends.filter(([, end]) => near(end))) });
     };
-    /** Each policy as it was when it was last looked at. */
+    /** What a person would go by for each policy when it was last looked at. */
     const last = new Map();
     /** Policies that had an open renewal or a next term when they were last looked at. */
     let covered = new Set();
@@ -819,13 +834,16 @@ test("every policy about to end has its renewal, its next term or a person's dec
         const next = nextOf(policies, policy);
         return next.length === 1 && inForce(next[0], policy.data.expirationDate);
       };
-      // What a person was done with says nothing about what happens to a policy afterwards.
+      // A person was done with a renewal for as long as what they went by stays the same.
+      const lost = new Set();
       for (const policy of policies) {
-        const { id, data: { accountId, status, expirationDate } } = policy;
-        const [was, is] = [last.get(id), { accountId, status, expirationDate, renewed: renewed(policy) }];
+        const { id, data: { accountId, status, expirationDate, nonrenewal } } = policy;
+        const next = nextOf(policies, policy).map((p) => p.id).sort();
+        const unsure = !next.length && policies.some((p) => could(p, policy));
+        const [was, is] = [last.get(id), { accountId, status, expirationDate, notice: !!nonrenewal, next, unsure, renewed: renewed(policy) }];
         last.set(id, is);
-        const again = was && ((was.renewed && !is.renewed) || (was.status === "cancelled" && status === "active") || was.accountId !== accountId || was.expirationDate !== expirationDate);
-        if (again && !away.has(accountId)) for (const { ends } of settled.values()) ends.delete(id);
+        if (was?.next.some((one) => !next.includes(one))) lost.add(id);
+        if (was && JSON.stringify(was) !== JSON.stringify(is) && !away.has(accountId)) for (const { ends } of settled.values()) ends.delete(id);
       }
       /** The renewals a person has or had for this policy as it is now. */
       const byPerson = ({ id, data }) =>
@@ -853,7 +871,7 @@ test("every policy about to end has its renewal, its next term or a person's dec
         assert.deepEqual(data.replacementPolicyIds, listed.map((p) => nextOf(policies, p)[0].id), `finished by another term, ${what}`);
       }
       archived = new Map(renewals.filter((r) => r.archivedAt).map(({ id, data }) => [id, data.policyIds]));
-      const had = covered;
+      const had = new Set([...covered, ...lost]);
       covered = new Set();
       const before = listedBefore;
       listedBefore = new Set(automatic.flatMap((r) => r.data.policyIds));
