@@ -247,6 +247,8 @@ Issues and ideas are welcome. Evaluation releases are scoped in
 outside code contributions will work, and [SECURITY.md](SECURITY.md) to report a
 vulnerability privately.
 
+See [Product feedback](docs/product-feedback.md) to configure a shared product inbox for suggestions.
+
 ## License
 
 OpenAMS is licensed under the [GNU Affero General Public License v3.0](LICENSE).

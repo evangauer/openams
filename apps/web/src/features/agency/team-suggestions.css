@@ -212,6 +212,7 @@
   color: #546158;
   cursor: pointer;
 }
+.agency-suggest-filters button[aria-pressed="true"],
 .agency-suggest-filters button[aria-selected="true"] {
   background: #24342b;
   border-color: #24342b;

@@ -79,3 +79,10 @@ export function invitationLink(origin: string, invitationId: string, token: stri
   return url.toString();
 }
 
+
+/** Only the idea text goes into the editable product feedback draft. */
+export function feedbackDraft(ideas: Pick<AmsData<"suggestions">, "title" | "detail" | "area">[]) {
+  return ideas.map(({ area, title, detail }) =>
+    [`[${AREA_LABELS[area]}] ${title}`, detail].filter(Boolean).join("\n"),
+  ).join("\n\n");
+}

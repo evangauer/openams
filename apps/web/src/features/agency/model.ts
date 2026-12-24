@@ -25,6 +25,7 @@ export interface AgencySession {
   /** Documents from carriers that nobody has filed to a policy yet. */
   carrierDocumentsWaiting?: number;
   /** This person can create and revoke access keys (docs/access-keys.md). */
+  productFeedbackTo?: string;
   accessKeysEnabled?: boolean;
   mailboxReviewEnabled?: boolean;
   /** This person can write email from an account. Sending also needs a connected mailbox. */
