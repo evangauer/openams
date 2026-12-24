@@ -25,6 +25,7 @@ import {
   reconcileChanges,
   type RecordedRows,
   type ChangeFile,
+  type changeReservation,
 } from "./carrier-reconciliation.js";
 import { assignCarrierWork, respondCarrierWork, syncCarrierWork } from "./carrier-work.js";
 import { applyBinding, guardBinding } from "./binding.js";
@@ -322,6 +323,7 @@ interface Verified {
   recorded?: RecordedRows;
   /** Last agency change seen when the recorder verified this policy number. */
   carrierSequence?: number;
+  carrierReservation?: ReturnType<typeof changeReservation>;
   /** Renewals already read for this change, with others that are saved after it. */
   around?: AccountRenewals;
   /** Changes saved in one transaction, with what they all need read once. */
@@ -339,8 +341,11 @@ export class AmsService {
   async execute(actor: AmsActor, input: unknown): Promise<AmsCommandResult> {
     return this.run(actor, input);
   }
-  async recordCarrierChange(actor: AmsActor, command: AmsCommand, sequence: number) {
-    return this.run(actor, command, { carrierSequence: sequence });
+  async recordCarrierChange(
+    actor: AmsActor, command: AmsCommand, sequence: number,
+    reservation: ReturnType<typeof changeReservation>,
+  ) {
+    return this.run(actor, command, { carrierSequence: sequence, carrierReservation: reservation });
   }
   /** Only the authenticated upload service supplies verified immutable file metadata. */
   async createDocument(
@@ -4590,6 +4595,12 @@ export class AmsService {
       const sequence = await tx.nextSequence();
       if (verified.carrierSequence !== undefined && sequence !== verified.carrierSequence + 1)
         throw new AmsError(409, "stale_record", "Records changed during the carrier check. Recheck the file.");
+      // A second file can have been checked before the first one was recorded.
+      // Claim its evidence in this transaction, before the later file recheck.
+      if (verified.carrierReservation) {
+        const { keys, owner } = verified.carrierReservation;
+        for (const key of keys) await tx.unique(key, owner);
+      }
       const audit: AmsAudit = {
         id: command.id,
         sequence,

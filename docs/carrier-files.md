@@ -306,6 +306,11 @@ the original stays in the inbox. A row that can't be read is listed with the rea
 and its row number, and the other rows are checked as usual. Quote fields containing commas and
 double embedded quotes. Preserve leading zeroes and punctuation in numbers.
 
+OpenAMS checks for repeats across the entire delivery before splitting it.
+A generated part can include a final `download_review` column to keep a
+repeated or unread row in review. Leave that column out of your template.
+The original file stays unchanged.
+
 | Column | Expected value |
 | --- | --- |
 | `policy_number` | The policy number. Capitals, spaces and separators may differ from the number in OpenAMS; leading zeros may not. For a renewal, the number of the new term. For new business, the number the carrier issued |
@@ -333,7 +338,9 @@ a supported transaction, verify the details against the original and save a
 separate staff entry. For a batch, **Download paired template** supplies the
 number plus `source_sha256,message,transaction` for each supported position.
 Fill in the other fields and remove unrelated rows. Use one original per file
-and one row per position. Check unsupported transactions separately. OpenAMS
+and one row per position. Check unsupported transactions separately. A number
+read before a transaction was cut short can help you find the policy. Get a
+complete copy before using that transaction to record a change. OpenAMS
 verifies the original digest, one-based position and policy number. Without
 a layout the reader cannot supply or validate dates, actions, references or
 amounts.
@@ -538,7 +545,10 @@ A nonzero amount is shown for a separate check, because a reinstatement
 record has no premium field.
 
 The same event or paired transaction can have only one saved match. Repeated
-references on the same number and change type within a file are flagged.
+references on the same number and change type within a file are flagged,
+even across messages and batches. Check both occurrences against the original.
+Once a change uses a source position, another file cannot use it to apply a
+different change. OpenAMS checks earlier pending reviews again before recording.
 The size of the book doesn't matter: each policy is looked up by its number,
 and its endorsements in its own history from the day it was entered. An
 endorsement on a policy whose own history has a gap stays in review. If the
@@ -596,6 +606,10 @@ first. A rule records a change only when it would be listed as ready to record.
 - Rules look only at files that arrive after they are turned on.
 - Anything in doubt waits for a person as before. So does new business that isn't in
   OpenAMS yet, because the file doesn't say who the insured is.
+- A renewal needs positive premiums on both terms, continuous dates and the
+  same term length. An annual term that crosses leap day still counts as a
+  year. For a zero premium or a change in term length, check the original and
+  renew from the policy after verifying the terms.
 - A renewal with coverages on the expiring policy always waits for an individual
   review. The download supplies the term premium but cannot verify copied limits
   or deductibles. Check the declarations before recording it. If those details

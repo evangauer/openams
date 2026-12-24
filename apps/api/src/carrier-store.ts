@@ -22,6 +22,8 @@ export type CarrierFile = {
   feed?: string;
   /** For a reader file: the download it was read from. */
   origin?: string;
+  /** Reader parts made after checking for repeats across the entire input. */
+  checkedTogether?: true;
   /** What reading this download on arrival produced. */
   reading?: ArrivalReading;
   /** For a change file or a document. One received before this was kept has none. */

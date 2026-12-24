@@ -53,31 +53,39 @@ function invalid(message: string): never {
   throw new AmsError(422, "change_decision", message);
 }
 
+// The policy write and the subsequent file check must agree on the owner.
+export function changeReservation(fact: ChangeFact, policyId: string, sha256: string, index: number) {
+  const keys = ["carrier-event:" + digest([policyId, eventKey(fact)])];
+  const s = fact.source;
+  if (s) keys.push(`carrier-download:${s.sha256}:${s.message}:${s.transaction}`);
+  return { owner: `change:${sha256}:${index}`, keys };
+}
+
 // Each exact policy event and each paired AL3 transaction have one owner.
 // Read both keys before reserving either. Duplicates remain visible exceptions.
 async function reserve(
   tx: AmsTransaction,
   row: ChangeResult,
-  owner: string,
+  sha256: string,
+  index: number,
   onHold: boolean,
 ) {
   const { fact, policyId } = row;
-  if (!policyId || row.status !== "matched") return;
-  const keys = ["carrier-event:" + digest([policyId, eventKey(fact)])];
-  const s = fact.source;
-  if (s)
-    keys.push(`carrier-download:${s.sha256}:${s.message}:${s.transaction}`);
+  const matched = row.status === "matched";
+  if (!policyId || !(matched || (row.status === "exception" && row.recordable))) return;
+  const { keys, owner } = changeReservation(fact, policyId, sha256, index);
   for (const key of keys) {
     const existing = await tx.keyOwner(key);
     if (existing && existing !== owner) {
       row.status = "duplicate";
-      row.issues.push(
+      delete row.recordable;
+      row.issues.unshift(
         "The same recorded event or AL3 transaction is already linked. Check the prior review.",
       );
       return;
     }
   }
-  if (!onHold) for (const key of keys) await tx.unique(key, owner);
+  if (matched && !onHold) for (const key of keys) await tx.unique(key, owner);
 }
 
 export async function reconcileChanges(
@@ -187,7 +195,7 @@ export async function reconcileChanges(
     }
     // A held exact result must still flag an existing reservation. It cannot
     // claim a previously unowned event until the hold has been resolved.
-    await reserve(tx, row, `change:${sha256}:${index}`, onHold);
+    await reserve(tx, row, sha256, index, onHold);
     // A hold must not turn a duplicate into a delegable policy check.
     if (onHold && row.status === "duplicate") row.duplicate = true;
     if (onHold) row.status = "held";
@@ -197,5 +205,5 @@ export async function reconcileChanges(
         "Reconcile the difference against an exact recorded event before releasing this hold.",
       );
   }
-  return { sha256, name, rows, ...(unread?.length && { unread }) };
+  return { sha256, name, rows, sourceChecked: true, ...(unread?.length && { unread }) };
 }

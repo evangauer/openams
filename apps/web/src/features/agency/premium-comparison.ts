@@ -1,5 +1,6 @@
 import {
   DEFAULT_RENEWAL_INCREASE_BPS,
+  termDuration,
   type RenewalOffer,
 } from "@openams/contracts";
 import { money, type Book, type AmsRecord } from "./model";
@@ -25,21 +26,6 @@ export function increaseThreshold(book: Book) {
     | AmsRecord<"workspace">
     | undefined;
   return agency?.data.renewalIncreaseBps ?? DEFAULT_RENEWAL_INCREASE_BPS;
-}
-
-// Match calendar months across leap years. Short non-monthly terms must
-// have the same number of days, with no gap or overlap.
-function duration(start: string, end: string) {
-  const a = new Date(start),
-    b = new Date(end);
-  if (a.getUTCDate() === b.getUTCDate())
-    return (
-      "months-" +
-      ((b.getUTCFullYear() - a.getUTCFullYear()) * 12 +
-        b.getUTCMonth() -
-        a.getUTCMonth())
-    );
-  return "days-" + (b.getTime() - a.getTime()) / 86400000;
 }
 
 export function manual(reason: string, stale = false): Comparison {
@@ -69,8 +55,8 @@ export function comparePremium(
     return manual("Confirm both renewal dates.");
   if (
     effectiveDate !== p.expirationDate ||
-    duration(p.effectiveDate, p.expirationDate) !==
-      duration(effectiveDate, expirationDate)
+    termDuration(p.effectiveDate, p.expirationDate) !==
+      termDuration(effectiveDate, expirationDate)
   )
     return manual("The renewal dates or term length changed.");
   if (offer.coverage !== "matches")

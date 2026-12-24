@@ -6,6 +6,7 @@ import {
   changeLimit,
   formatChanges,
   isTerm,
+  repeatedChanges,
   type ChangeFact,
 } from "./carrier-changes.js";
 
@@ -276,12 +277,15 @@ export function readChanges(
  */
 export function changeFiles(sha256: string, rows: Al3Reading[]) {
   const facts = rows.flatMap((row) => (row.fact ? [row.fact] : []));
+  const repeated = facts.length > changeLimit ? repeatedChanges(facts) : undefined;
   const files: { name: string; csv: string; changes: number }[] = [];
   for (let at = 0; at < facts.length; at += changeLimit) {
     const part = facts.slice(at, at + changeLimit);
     files.push({
       name: `Read-${sha256.slice(0, 10)}-${files.length + 1}.changes.csv`,
-      csv: formatChanges(part),
+      csv: formatChanges(part.map((fact) =>
+        repeated?.has(fact) ? { ...fact, repeated: true } : fact,
+      )),
       changes: part.length,
     });
   }

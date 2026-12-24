@@ -26,6 +26,7 @@ import {
   isPdf,
   readChangeFile,
   readChanges,
+  repeatedChanges,
   type AmsActor,
   type AmsMember,
   type CarrierDelivery,
@@ -245,11 +246,11 @@ export async function downloadNumber(
       (row) =>
         row.message === input.message && row.transaction === input.transaction,
     );
-    if (!row?.number || row.issue)
+    if (!row?.number || row.issue || row.lost)
       throw new AmsError(
         422,
         "invalid_transaction",
-        "Select a transaction with one supported policy number.",
+        "Select a complete transaction with one supported policy number.",
       );
     return row.number;
   } catch (error) {
@@ -257,6 +258,36 @@ export async function downloadNumber(
       throw new AmsError(error.status, error.code, error.message);
     throw error;
   }
+}
+
+/** Reconstruct the check for old parts from the saved reading. The agency
+ * may have replaced the layout since the file arrived. */
+async function checkEarlierParts(
+  deps: DownloadDependencies, tenant: string, file: CarrierFile, rows: ChangeFileRow[],
+) {
+  if (file.source !== "reader" || file.checkedTogether || !file.origin) return;
+  const original = await deps.carrierFiles?.store.get(tenant, file.origin);
+  const parts = original?.reading?.files ?? [];
+  const here = parts.indexOf(file.sha256);
+  if (here < 0)
+    throw new AmsError(422, "invalid_source", "Check the original download. Its saved parts are incomplete.");
+  if (parts.length === 1) return;
+  const own = rows.flatMap((r) => r.fact ? [r.fact] : []);
+  const facts = [];
+  for (const [index, id] of parts.entries()) {
+    if (index === here) {
+      facts.push(...own);
+      continue;
+    }
+    const { bytes } = await verifiedOriginal(deps, tenant, id);
+    const others = readChangeFile(new TextDecoder().decode(bytes));
+    for (const other of others) if (other.fact) facts.push(other.fact);
+  }
+  const sources = new Set(facts.map((fact) => fact.source?.sha256));
+  if (sources.size > 1)
+    throw new AmsError(422, "invalid_source", "Use one AL3 original per file.");
+  const repeated = repeatedChanges(facts);
+  for (const fact of own) if (repeated.has(fact)) fact.repeated = true;
 }
 
 /**
@@ -294,6 +325,7 @@ export async function changeFile(
         ? `This file was split into ${file.reading.files.length} files of up to ${changeLimit} changes. Check those.`
         : `This file has ${rows.length} changes. Upload it again and it is split into files of ${changeLimit}.`,
     );
+  await checkEarlierParts(deps, actor.tenantId, file, rows);
   const source = rows.find((row) => row.fact)?.fact?.source;
   if (source) {
     const original = await verifiedOriginal(
@@ -308,26 +340,28 @@ export async function changeFile(
         "Select an AL3 original for the change file.",
       );
     try {
-      const numbers = new Map(
+      const sources = new Map(
         readTransactions(original.bytes).flatMap((row) =>
           row.number && !row.issue
-            ? [[row.message + "/" + row.transaction, row.number]]
+            ? [[row.message + "/" + row.transaction, row]]
             : [],
         ),
       );
-      rows = rows.map((row) =>
-        !row.fact ||
-        numbers.get(
-          row.fact.source?.message + "/" + row.fact.source?.transaction,
-        ) === row.fact.number
-          ? row
-          : {
-              line: row.line,
-              number: row.fact.number,
-              problem:
-                "The original has no transaction with this position and policy number.",
-            },
-      );
+      rows = rows.map((row) => {
+        if (!row.fact?.source) return row;
+        const ref = row.fact.source;
+        const transaction = sources.get(ref.message + "/" + ref.transaction);
+        if (transaction?.number !== row.fact.number)
+          return {
+            line: row.line,
+            number: row.fact.number,
+            problem: "The original has no transaction with this position and policy number.",
+          };
+        // A number can survive a cut later in the transaction. Keep its review
+        // position stable without treating the number as complete evidence.
+        if (transaction.lost) ref.incomplete = true;
+        return row;
+      });
     } catch (error) {
       if (error instanceof Al3Error)
         throw new AmsError(error.status, error.code, error.message);

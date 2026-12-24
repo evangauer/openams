@@ -4,7 +4,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { changeHeader, changeLimit } from "@openams/contracts";
+import { changeHeader, changeLimit, pairedHeader, readChangeFile, splitChangeFile } from "@openams/contracts";
+import { AmsService } from "../dist/service.js";
+import { media, pathFor } from "../dist/carrier-files.js";
+import { versioned } from "../dist/repository.js";
 import { downloadRun } from "../dist/carrier-arrivals.js";
 import { fileHash } from "../dist/files.js";
 import { setup } from "./support/submission-fixture.mjs";
@@ -78,18 +81,27 @@ async function office(t) {
   const file = async (name) => (await read("carrier-files")).files.find((row) => row.name === name);
   const batches = async () =>
     (await list("carrierchanges")).sort((a, b) => a.data.name.localeCompare(b.data.name));
-  /** What the page does with "Record": one request per file, oldest first. */
+  /** Like recordRows on the page, resume only the rows left after a time limit. */
   const recordAll = async (choose = () => true) => {
-    const total = { requests: 0, recorded: 0, failed: [] };
+    const total = { files: 0, recorded: 0, failed: [] };
     for (const batch of await batches()) {
-      const rows = batch.data.rows.flatMap((row, index) =>
+      let rows = batch.data.rows.flatMap((row, index) =>
         row.recordable && row.status === "exception" && choose(row) ? [{ index, note: `Carrier file ${batch.data.name}` }] : []);
       if (!rows.length) continue;
-      const result = await call(`carrier-files/${batch.data.sha256}/record`, { version: batch.version, rows });
-      total.requests++;
-      total.recorded += result.recorded.length;
-      total.failed.push(...result.failed);
-      assert.equal(result.more, false);
+      total.files++;
+      let version = batch.version;
+      while (rows.length) {
+        const result = await call(`carrier-files/${batch.data.sha256}/record`, { version, rows });
+        const done = [...result.recorded, ...result.failed.map((r) => r.index)];
+        const next = rows.filter(({ index }) => !done.includes(index));
+        assert.ok(next.length < rows.length, "Recording must make progress");
+        assert.equal(rows.length - next.length, done.length, "Each answer belongs to one pending row");
+        assert.equal(result.more, next.length > 0);
+        total.recorded += result.recorded.length;
+        total.failed.push(...result.failed);
+        version = result.batch.version;
+        rows = next;
+      }
     }
     return total;
   };
@@ -131,7 +143,7 @@ async function night(f) {
 }
 const layoutWith = { ...sampleLayout, fields: { ...sampleLayout.fields, kind: { ...sampleLayout.fields.kind, map: { ...sampleLayout.fields.kind.map, RST: "reinstatement" } } } };
 
-test("120 transactions are read and checked on arrival, and 97 that agree are recorded in three requests", { timeout: 300_000 }, async (t) => {
+test("120 transactions are read and checked on arrival, and 97 that agree are recorded across three batches", { timeout: 300_000 }, async (t) => {
   const f = await office(t);
   const { file, renewed, endorsed, cancelled, restored } = await night(f);
   await f.call("carrier-files/layout", layoutWith);
@@ -153,7 +165,7 @@ test("120 transactions are read and checked on arrival, and 97 that agree are re
   assert.deepEqual([open.waiting.length, open.unread.map((row) => [row.name, row.unread])], [0, [["Night-1.al3", 13]]]);
 
   const done = await f.recordAll();
-  assert.deepEqual([done.requests, done.recorded, done.failed], [3, 97, []]);
+  assert.deepEqual([done.files, done.recorded, done.failed], [3, 97, []]);
   assert.deepEqual(await f.states(), { matched: 97, exception: 10 });
   const now = (record) => f.repository.get("fixture", "policies", record.id);
   assert.deepEqual(
@@ -337,15 +349,17 @@ test("every change of a policy in one file is recorded, however many there are",
     const next = policies.filter((p) => p.data.previousPolicyId === policy.id);
     assert.deepEqual([policies.find((p) => p.id === policy.id).data.premiumCents, next.map((p) => p.data.premiumCents)], [109_000, [120_000]]);
   };
-  // By a person, in one request, and by the agency's rules.
+  // By a person, in one batch, and by the agency's rules.
   const byHand = await f.add("ALL-1");
   await f.upload(download(busy("ALL-1")), "Night-6.al3");
   const done = await f.recordAll();
-  assert.deepEqual([done.requests, done.recorded, done.failed], [1, 10, []]);
+  assert.deepEqual([done.files, done.recorded, done.failed], [1, 10, []]);
   await check(byHand);
   const byRule = await f.add("ALL-2");
   await f.rules({ renewal: "record", endorsement: "record" });
   await f.upload(download(busy("ALL-2")), "Night-7.al3");
+  const run = scheduled(f);
+  while ((await run("fixture", Date.now() + 60_000)).more);
   assert.deepEqual(await f.states(), { matched: 20 });
   await check(byRule);
 });
@@ -399,6 +413,170 @@ test("a competing policy saved between the number check and the write stops the 
   assert.deepEqual([saved.recorded, saved.failed.length], [0, 1]);
   assert.equal((await f.repository.get("fixture", "policies", policy.id)).version, policy.version);
   assert.match((await f.batches())[0].data.rows[0].issues[0], /shared across accounts/);
+});
+
+test("an arrival rule sees both sides of a repeated reference across separate messages and batches", async (t) => {
+  const f = await office(t);
+  await f.onArrival();
+  await f.rules({ endorsement: "record" });
+  const keep = await f.add("CP-001");
+  const good = await f.add("CP-002");
+  const first = { type: "END", number: "CP-001", date: "2026-06-01", delta: 12_500, reference: "FIX-27" };
+  const changes = [first, ...range(changeLimit - 1, (i) => ({
+    ...first, number: code("CP", i + 2), reference: code("OTH", i),
+  }))];
+  const last = { ...first, number: "cp001", reference: "fix 27", delta: -4_500 };
+  const bytes = Buffer.concat([download(changes), download([last])]);
+  await f.upload(bytes, "Two.dat");
+  const batches = await f.batches();
+  assert.deepEqual(batches.map((b) => b.data.rows.length), [50, 1]);
+  for (const batch of batches) {
+    const [row] = batch.data.rows;
+    assert.equal(row.status, "duplicate");
+    assert.ok(!row.recordable && !row.recording);
+    const retry = await f.call(`carrier-files/${batch.data.sha256}/record`, {
+      version: batch.version, rows: [{ index: 0, note: "Check duplicate" }],
+    });
+    assert.deepEqual(retry.recorded, []);
+  }
+  await f.upload(bytes, "Again.dat");
+  assert.equal((await f.repository.get("fixture", "policies", keep.id)).version, keep.version);
+  assert.equal((await f.repository.get("fixture", "policies", good.id)).data.premiumCents, 112_500);
+});
+
+test("CSV parts retain file-wide conflicts, source restrictions, malformed rows and original order", () => {
+  const row = (n) => [code("FX", n), carrier, line, "endorsement", "2026-06-01", "REF-12", "2.50"].join(",");
+  const rows = range(changeLimit, row);
+  rows[2] = '"bad quote';
+  const last = row(0).replace("FX-000", "fx000").replace("REF-12,2.50", "ref 12,-5.00");
+  const parts = splitChangeFile([changeHeader, ...rows, last, row(100)].join("\n"));
+  const [left, right] = parts.map((part) => readChangeFile(part.csv));
+  assert.deepEqual([left[0].fact.repeated, right[0].fact.repeated], [true, true]);
+  assert.match(left[2].problem, /quote/);
+  assert.deepEqual([left[3].line, left[3].fact.number, right[1].fact.number], [4, "FX-003", "FX-100"]);
+  assert.ok(!left[3].fact.repeated && !right[1].fact.repeated);
+  const paired = (n, sha = "a") => row(n) + "," + sha.repeat(64) + ",1," + (n + 1);
+  const same = paired(0).replace("REF-12", "OTHER");
+  const csv = [pairedHeader, ...range(changeLimit, (n) => paired(n)), same, paired(52, "b"), paired(53)].join("\n");
+  const [a, b] = splitChangeFile(csv).map((part) => readChangeFile(part.csv));
+  assert.equal(a[0].fact.repeated, true);
+  assert.ok(b[0].problem && b[1].problem);
+  assert.equal(b[2].fact.source.transaction, 54);
+  assert.throws(() => readChangeFile(changeHeader.replace("carrier,line", '"carrier,line"') + "\n" + row(1)));
+});
+
+test("an old split review waiting for recording is rechecked against its saved parts before writing", async (t) => {
+  const f = await office(t);
+  const keep = await f.add("PX-000");
+  const changes = range(changeLimit + 1, (i) => ({
+    type: "END", number: code("PX", i % changeLimit), date: "2026-06-01",
+    reference: "E-1", delta: i === changeLimit ? -4500 : 12500,
+  }));
+  const origin = await f.upload(download(changes), "Old.al3");
+  const rows = changes.map((c, i) =>
+    [c.number, carrier, line, "endorsement", c.date, c.reference, c.delta / 100, origin, 1, i + 1].join(","),
+  );
+  const files = [], at = new Date().toISOString();
+  for (const part of [rows.slice(0, changeLimit), rows.slice(changeLimit)]) {
+    const bytes = Buffer.from([pairedHeader, ...part].join("\r\n") + "\r\n");
+    const sha256 = fileHash(bytes);
+    await f.files.put(pathFor("fixture", sha256), bytes, media);
+    await f.carrierStore.put("fixture", {
+      sha256, name: "Old-" + files.length + ".changes.csv", bytes: bytes.length,
+      source: "reader", origin, receivedAt: at, receivedBy: "member-1", reviewedAt: null, reviewedBy: null,
+    });
+    files.push(sha256);
+  }
+  await f.carrierStore.annotate("fixture", origin, { at, layout: "Old", changes: rows.length, unread: 0, files });
+  const [batch] = await f.save("carrierchanges", "carrier.reconcile", { sha256: files[0] });
+  const row = batch.data.rows[0];
+  assert.equal(row.status, "duplicate");
+  // Reproduce the prior release's pending review with its first row marked ready.
+  delete batch.data.sourceChecked;
+  delete row.fact.repeated;
+  row.issues.shift();
+  row.status = "exception";
+  row.recordable = true;
+  const { version, ...review } = batch;
+  const prior = versioned({ ...review, revision: batch.revision + 1 });
+  await f.repository.transact("fixture", async (tx) => tx.put(prior));
+  const result = await f.call(`carrier-files/${files[0]}/record`, {
+    version: prior.version, rows: [{ index: 0, note: "Old reviewed receipt" }],
+  });
+  assert.deepEqual(result.recorded, []);
+  assert.equal(result.batch.data.rows[0].status, "duplicate");
+  assert.equal((await f.repository.get("fixture", "policies", keep.id)).version, keep.version);
+});
+
+test("a surviving policy number cannot corroborate a transaction cut short later in the file", async (t) => {
+  const f = await office(t);
+  const keep = await f.add("CP-002");
+  await f.add("CP-001");
+  const changes = ["CP-001", "CP-002"].map((number) => ({
+    type: "END", number, date: "2026-06-01", delta: 500, reference: "E-1",
+  }));
+  const file = await f.upload(download(changes).subarray(0, -62), "Short.al3");
+  const csv = [pairedHeader, ...changes.map(({ number }, n) =>
+    [number, carrier, line, "endorsement", "2026-06-01", "E-1", "5.00", file, 1, n + 1].join(","),
+  )].join("\n");
+  const sha256 = await f.upload(Buffer.from(csv), "Source.changes.csv");
+  const [review] = await f.save("carrierchanges", "carrier.reconcile", { sha256 });
+  assert.match(review.data.rows[1].issues[0], /incomplete/);
+  assert.equal((await f.recordAll()).recorded, 1);
+  assert.equal((await f.repository.get("fixture", "policies", keep.id)).version, keep.version);
+});
+
+test("two previously checked files cannot each record the same source with different dates and references", async (t) => {
+  const f = await office(t);
+  const number = "CP-003";
+  const term = await f.add(number);
+  const source = await f.upload(download([
+    { type: "END", number, date: "2026-06-01", delta: 12_500, reference: "E-1" },
+  ]), "One.al3");
+  const check = async (n, amount) => {
+    const row = [number, carrier, line, "endorsement", "2026-06-0" + n, "E-" + n, amount, source, 1, 1];
+    const sha256 = await f.upload(Buffer.from(pairedHeader + "\n" + row.join(",")), n + ".changes.csv");
+    return (await f.save("carrierchanges", "carrier.reconcile", { sha256 }))[0];
+  };
+  const first = await check(1, "125.00"), other = await check(2, "-45.00");
+  assert.ok(first.data.rows[0].recordable && other.data.rows[0].recordable);
+  const original = AmsService.prototype.recheckRecorded;
+  let owner;
+  t.mock.method(AmsService.prototype, "recheckRecorded", async function (...args) {
+    // Check the interval between saving a policy and updating its review.
+    owner ??= await f.repository.transact("fixture", (tx) => tx.keyOwner(`carrier-download:${source}:1:1`));
+    return original.apply(this, args);
+  });
+  const record = (batch) => f.call(`carrier-files/${batch.data.sha256}/record`, {
+    version: batch.version, rows: [{ index: 0, note: "Check actual receipt" }],
+  });
+  assert.deepEqual((await record(first)).recorded, [0]);
+  assert.equal(owner, `change:${first.data.sha256}:0`);
+  assert.deepEqual((await record(other)).recorded, []);
+  assert.equal((await check(3, "80.00")).data.rows[0].status, "duplicate");
+  assert.equal((await f.repository.get("fixture", "policies", term.id)).data.premiumCents, 112_500);
+});
+
+test("automatic renewals require positive premiums and equal term lengths across leap years", async (t) => {
+  const f = await office(t);
+  await f.onArrival();
+  await f.rules({ renewal: "record" });
+  const terms = [
+    await f.add("RN-001", { premiumCents: 0 }), await f.add("RN-002"),
+    await f.add("RN-003"), await f.add("RN-004", { effectiveDate: "2026-08-01" }),
+    await f.add("RN-005", { effectiveDate: end, expirationDate: after }),
+  ];
+  await f.upload(download(terms.map(({ data: p }, i) => ({
+    type: "REN", number: p.number, date: p.expirationDate, reference: "RENEW",
+    end: i === 2 ? "2027-08-01" : i === 4 ? "2029-02-01" : after, premium: i === 1 ? 0 : 125_000,
+  }))), "Terms.dat");
+  const [batch] = await f.batches();
+  for (const [i, row] of batch.data.rows.slice(0, 4).entries()) {
+    assert.match(row.issues[0], i < 2 ? /zero/ : /term length/);
+    assert.ok(!row.recordable && !row.recording);
+  }
+  assert.equal(batch.data.rows[4].recording?.rule, true);
+  assert.equal((await f.list("policies")).length, 6);
 });
 
 test("copied coverages require a separate declarations check even with the renewal rule enabled", async (t) => {

@@ -9,7 +9,7 @@ import {
   type AmsRecord,
   type ChangeResult,
 } from "@openams/contracts";
-import { changesId } from "./carrier-reconciliation.js";
+import { changeReservation, changesId } from "./carrier-reconciliation.js";
 import { carriersOf, matchChanges } from "./change-matching.js";
 import { AmsError, repeatableId, type AmsRepository } from "./repository.js";
 import type { AmsService } from "./service.js";
@@ -125,6 +125,10 @@ export async function recordChanges({
   let unsaved = false;
   let idle = 0;
   try {
+    // A saved review from before file-wide checks may still be waiting for
+    // the scheduler or a person. Recheck it once, before any policy write.
+    if (!found.data.sourceChecked && chosen.some((row) => !isRecorded(row)))
+      await recheck();
     while (!more) {
       // A policy changes once per round. The next check looks at what it says now.
       const changed = new Set<string>();
@@ -196,7 +200,7 @@ export async function recordChanges({
           const result = await service.recordCarrierChange(actor, {
             id: repeatableId({ batch: batch.id, index, command }),
             ...command,
-          } satisfies AmsCommand, sequence);
+          } satisfies AmsCommand, sequence, changeReservation(row.fact, plan.term.id, sha256, index));
           keep(result.records);
           recorded.add(index);
           unsaved = true;

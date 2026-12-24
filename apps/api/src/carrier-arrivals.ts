@@ -96,6 +96,7 @@ export function carrierArrivals(
         bytes: body.length,
         source: "reader",
         origin,
+        checkedTogether: true,
         receivedAt: new Date().toISOString(),
         receivedBy: actor.userId,
         pending,
