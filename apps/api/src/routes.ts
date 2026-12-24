@@ -16,7 +16,8 @@ import {
   type PortalDependencies,
 } from "./portal-routes.js";
 import { rateLimit } from "express-rate-limit";
-import { requestLimitOptions } from "./firebase/rate-limit.js";
+import { feedbackInput } from "./product-feedback.js";
+import { requestLimitOptions, TokenBuckets } from "./firebase/rate-limit.js";
 import { boundedPortalUpload } from "./portal-upload-admission.js";
 import {
   Router,
@@ -62,6 +63,7 @@ import { mountOutgoingMailRoutes } from "./outgoing-mail-routes.js";
 import { mountFormRoutes, type AmsFormsDependency } from "./form-routes.js";
 
 export interface AmsRouterDependencies {
+  productFeedback?: { recipient: string; send(message: string): Promise<void> };
   portal?: PortalDependencies;
   authenticate: RequestHandler;
   actor: (request: Request) => AmsActor;
@@ -187,6 +189,25 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
   // manager the upload acts for.
   mountCarrierFiles(router, deps, handle, service);
   mountAccessKeys(router, deps, handle);
+  const feedbackFor = (actor: AmsActor) =>
+    deps.demo?.info(actor.tenantId) ? undefined : deps.productFeedback;
+  const feedbackLimit = new TokenBuckets({ capacity: 6, refillPerSecond: 1 / 60 });
+  router.post("/ams/product-feedback", handle(async (req, res, actor) => {
+    const inbox = feedbackFor(actor);
+    if (!inbox) throw new AmsError(404, "unavailable", "Product feedback is unavailable.");
+    const input = parseAms(feedbackInput, req.body);
+    // A change in routing requires the author to review the new recipient.
+    if (input.recipient !== inbox.recipient)
+      throw new AmsError(409, "recipient_changed", "The feedback address changed. Reload before sending.");
+    if (!feedbackLimit.take(actor.tenantId))
+      throw new AmsError(429, "rate_limited", "Please wait a minute before sending more feedback.");
+    try {
+      await inbox.send(input.message);
+    } catch {
+      throw new AmsError(502, "unconfirmed", "Mail acceptance is uncertain. Check before sending again.");
+    }
+    res.json({ accepted: true });
+  }));
   if (deps.mailboxes) {
     const outgoing = new OutgoingMail({
       ...deps.mailboxes,
@@ -305,6 +326,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           : 0,
         // Only those that wait for a person. OpenAMS checks the others itself.
         ...(await waitingFiles(deps, actor)),
+        productFeedbackTo: feedbackFor(actor)?.recipient,
         accessKeysEnabled: canManageKeys(deps, actor),
         mailboxReviewEnabled: Boolean(deps.mailboxes),
         outgoingMailEnabled:

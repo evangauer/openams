@@ -12,6 +12,7 @@ import { ROLE_GUIDE } from "../src/features/agency/roles";
 import { canAssignRole } from "../src/features/agency/identity-model";
 import {
   AREA_LABELS,
+  feedbackDraft,
   OPENAMS_ISSUES_URL,
   STATUS_LABELS,
   invitationLink,
@@ -108,3 +109,10 @@ for (const status of AMS_SUGGESTION_STATUSES) assert.ok(STATUS_LABELS[status], `
 console.log(
   "PASS team and suggestions: role guide matches permissions, invitations and sharing stay honest.",
 );
+
+const privateIdea = {
+  area: "tasks" as const, title: "Task dates", detail: "Show due dates.",
+  response: "Internal discussion", votes: ["internal-id"], createdBy: "staff",
+};
+assert.equal(feedbackDraft([privateIdea, { ...privateIdea, title: "Task files", detail: "" }]),
+  "[Tasks and follow-ups] Task dates\nShow due dates.\n\n[Tasks and follow-ups] Task files");

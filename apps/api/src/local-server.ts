@@ -9,6 +9,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AmsActor, AmsMember, AmsRole } from "@openams/contracts";
+import { productFeedbackFromEnv } from "./product-feedback.js";
 import { createAmsRouter } from "./routes.js";
 import { SqliteAmsRepository } from "./sqlite-repository.js";
 import { LocalAmsFiles } from "./files.js";
@@ -204,6 +205,7 @@ const carrierFiles = hostedPreview
   : { store: new SqliteCarrierStore(repository) };
 app.use(
   createAmsRouter({
+    productFeedback: hostedPreview ? undefined : productFeedbackFromEnv(process.env),
     portal,
     carrierFiles,
     // No access keys where anyone can walk in: the preview and the public demo.

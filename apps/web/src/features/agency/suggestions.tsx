@@ -1,8 +1,5 @@
 "use client";
-// The suggestion box. Suggestions are agency records: teammates support them and an
-// administrator or manager sets a status and replies. Nothing leaves the agency unless
-// a person chooses "Share with the OpenAMS project", which opens a pre-filled public
-// GitHub issue in their browser for them to review and submit.
+// Product feedback is an explicit email. Team discussions stay in the agency.
 import { useMemo, useState } from "react";
 import {
   ExternalLink,
@@ -16,11 +13,12 @@ import {
   AMS_SUGGESTION_STATUSES,
 } from "@openams/contracts";
 import { useAccountCommand } from "./account-command";
-import { dateLabel, type AgencySession, type AmsRecord, type Book } from "./model";
+import { request, dateLabel, type AgencySession, type AmsRecord, type Book } from "./model";
 import { PageHeader } from "./page-header";
 import {
   AREA_LABELS,
   STATUS_LABELS,
+  feedbackDraft,
   shareUrl,
   type SuggestionArea as Area,
   type SuggestionStatus as Status,
@@ -57,6 +55,68 @@ const STARTERS: { title: string; area: Area; detail: string }[] = [
       "A reminder the day before would give time to collect what the client needs.",
   },
 ];
+
+function ProductFeedback({ recipient, ideas }: { recipient: string; ideas: Suggestion[] }) {
+  const [message, edit] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, report] = useState("");
+  async function submit() {
+    if (busy || message.trim().length < 3 || message.length > 32000) return;
+    setBusy(true);
+    report("");
+    try {
+      const result = await request<{ accepted: boolean }>("product-feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recipient, message }),
+      });
+      if (result.accepted !== true) throw new Error("Mail acceptance could not be confirmed.");
+      edit("");
+      report("The mail server accepted your feedback for delivery.");
+    } catch (error) {
+      report(error instanceof Error && error.name !== "TypeError"
+        ? error.message : "Delivery is uncertain. Check before sending again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="agency-suggest-form" onSubmit={(event) => {
+      event.preventDefault();
+      void submit();
+    }}>
+      <fieldset disabled={busy}>
+        <label className="agency-field">
+          <span>Product feedback to {recipient}</span>
+          <textarea
+            rows={9}
+            required
+            placeholder="What are you trying to do? What would make it easier?"
+            value={message}
+            onChange={(event) => { edit(event.target.value); report(""); }}
+          />
+        </label>
+        {ideas.length > 0 && !message && (
+          <button type="button" className="agency-button" onClick={() => {
+            edit(feedbackDraft(ideas.map((idea) => idea.data)));
+            report("");
+          }}>
+            Review saved ideas ({ideas.length})
+          </button>
+        )}
+        <small>
+          Only the text above goes by email. Remove client details and private information.
+          Include your email if you want a reply. This won’t post to your team.
+        </small>
+        {message.length > 32000 && <p role="alert">Shorten this message to 32,000 characters or fewer.</p>}
+        <button className="agency-button primary" disabled={message.trim().length < 3 || message.length > 32000}>
+          <Send size={15} /> {busy ? "Sending…" : "Send product feedback"}
+        </button>
+      </fieldset>
+      {status && <p role="status">{status}</p>}
+    </form>
+  );
+}
 
 function SuggestionForm({
   saved,
@@ -343,6 +403,7 @@ export function SuggestionBox({
   session: AgencySession;
   saved: (records: AmsRecord[]) => void;
 }) {
+  const [product, chooseProduct] = useState(Boolean(session.productFeedbackTo));
   const [filter, setFilter] = useState<keyof typeof FILTERS>("open");
   const all = (book.suggestions || []) as Suggestion[];
   const shown = useMemo(
@@ -363,14 +424,31 @@ export function SuggestionBox({
       <PageHeader
         eyebrow="SUGGESTION BOX"
         title="What would make your day easier?"
-        description="Suggest a feature or a fix. Your team can support ideas, and an administrator or manager replies with what happens next."
+        description={session.productFeedbackTo
+          ? "Send an idea to the product team or keep it in your agency’s suggestion box."
+          : "Your team can support ideas, and an administrator or manager replies with what happens next."}
       />
       <div className="agency-suggest-layout">
         <section className="agency-panel agency-suggest-panel">
-          <h2>Suggest something</h2>
-          <SuggestionForm saved={saved} />
+          {session.productFeedbackTo ? (
+            <>
+              <div className="agency-suggest-filters" role="group" aria-label="Suggestion destination">
+                <button aria-pressed={product} onClick={() => chooseProduct(true)}>Product feedback</button>
+                <button aria-pressed={!product} onClick={() => chooseProduct(false)}>My team only</button>
+              </div>
+              <div hidden={!product}>
+                <ProductFeedback recipient={session.productFeedbackTo} ideas={all.filter((idea) =>
+                  !idea.archivedAt && (session.actor.role === "admin" || session.actor.role === "manager" ||
+                    idea.createdBy === session.actor.userId))} />
+              </div>
+            </>
+          ) : <h2>Suggest something</h2>}
+          <div hidden={product && !!session.productFeedbackTo}>
+            <SuggestionForm saved={saved} />
+          </div>
         </section>
         <section className="agency-suggest-list" aria-label="Suggestions">
+          <h2>Team suggestions</h2>
           <div className="agency-suggest-filters" role="tablist" aria-label="Filter suggestions">
             {(Object.keys(FILTERS) as (keyof typeof FILTERS)[]).map((key) => (
               <button

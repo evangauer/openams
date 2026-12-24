@@ -10,6 +10,7 @@ import { getAuth, type BaseAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import type { AmsActor } from "@openams/contracts";
+import { productFeedbackFromEnv } from "./product-feedback.js";
 import { createAmsRouter } from "./routes.js";
 import {
   createPortalRouter,
@@ -612,6 +613,7 @@ if (mailboxOptions.scheduled) {
 }
 app.use(
   createAmsRouter({
+    productFeedback: productFeedbackFromEnv(process.env),
     scanText,
     carrierFiles: {
       store: carrierStore,
