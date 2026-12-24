@@ -38,7 +38,12 @@ export function Original({ name, sha256 }: { name: string; sha256: string }) {
 }
 
 type Source = (
-  | { facts: ChangeFact[]; lines?: number[]; unread?: UnreadChange[] }
+  | {
+      facts: ChangeFact[];
+      lines?: number[];
+      unread?: UnreadChange[];
+      checked?: boolean;
+    }
   | Al3Preview
 ) & { name: string };
 function PairedEntry({
@@ -241,12 +246,14 @@ function PairedEntry({
 export function ChangeSource({
   hash,
   al3,
+  refresh,
   navigate,
   run,
   locked,
 }: {
   hash: string;
   al3: boolean;
+  refresh: () => Promise<void>;
   navigate: (path: string) => void;
   run: () => void;
   locked: boolean;
@@ -260,13 +267,16 @@ export function ChangeSource({
       signal: abort.signal,
     })
       .then((next) => {
-        if (!abort.signal.aborted) setData(next);
+        if (abort.signal.aborted) return;
+        // A check on arrival can also have changed the policies in the book.
+        if ("facts" in next && next.checked) return refresh();
+        setData(next);
       })
       .catch((e) => {
         if (!abort.signal.aborted) setError(message(e));
       });
     return () => abort.abort();
-  }, [al3, hash, attempt]);
+  }, [al3, hash, attempt, refresh]);
   if (error)
     return (
       <div role="alert">

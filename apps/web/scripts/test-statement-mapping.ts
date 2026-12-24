@@ -88,6 +88,19 @@ const mapped = parseStatementCsv(full, {
 });
 assert.equal(mapped[0].transaction, "new_business");
 assert.equal(mapped[0].premiumCents, 100000);
+const parseCode = (code: string) =>
+  parseStatementCsv(full.replace(",NB,", `,${code},`), {
+    mapping: inspectStatementCsv(full).mapping,
+    dateFormat: "iso",
+  })[0].transaction;
+for (const [code, expected] of Object.entries({
+  NBS: "new_business", RWL: "renewal", PCH: "endorsement", XLC: "cancellation",
+})) {
+  assert.equal(parseCode(code), expected);
+  assert.equal(parseCode(code.toLowerCase()), expected);
+}
+for (const code of ["XLP", "RWX", "REI", "SYN", "REW", "STL"])
+  assert.throws(() => parseCode(code), /Unknown transaction/);
 assert.throws(
   () =>
     parseStatementCsv(full.replace(",NB,", ",constructor,"), {

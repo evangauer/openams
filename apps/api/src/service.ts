@@ -320,6 +320,8 @@ interface Verified {
   certificate?: boolean;
   form?: boolean;
   recorded?: RecordedRows;
+  /** Last agency change seen when the recorder verified this policy number. */
+  carrierSequence?: number;
   /** Renewals already read for this change, with others that are saved after it. */
   around?: AccountRenewals;
   /** Changes saved in one transaction, with what they all need read once. */
@@ -336,6 +338,9 @@ export class AmsService {
   private renewalsOpened = new Map<string, string>();
   async execute(actor: AmsActor, input: unknown): Promise<AmsCommandResult> {
     return this.run(actor, input);
+  }
+  async recordCarrierChange(actor: AmsActor, command: AmsCommand, sequence: number) {
+    return this.run(actor, command, { carrierSequence: sequence });
   }
   /** Only the authenticated upload service supplies verified immutable file metadata. */
   async createDocument(
@@ -4583,6 +4588,8 @@ export class AmsService {
         await tx.advanceAccountEpoch(id);
       }
       const sequence = await tx.nextSequence();
+      if (verified.carrierSequence !== undefined && sequence !== verified.carrierSequence + 1)
+        throw new AmsError(409, "stale_record", "Records changed during the carrier check. Recheck the file.");
       const audit: AmsAudit = {
         id: command.id,
         sequence,

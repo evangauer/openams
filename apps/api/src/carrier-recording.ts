@@ -10,7 +10,7 @@ import {
   type ChangeResult,
 } from "@openams/contracts";
 import { changesId } from "./carrier-reconciliation.js";
-import { carriersOf } from "./change-matching.js";
+import { carriersOf, matchChanges } from "./change-matching.js";
 import { AmsError, repeatableId, type AmsRepository } from "./repository.js";
 import type { AmsService } from "./service.js";
 
@@ -56,6 +56,7 @@ export async function recordChanges({
   version,
   choose,
   rule = false,
+  coverageChecked = false,
   deadline = Infinity,
 }: {
   service: AmsService;
@@ -66,6 +67,8 @@ export async function recordChanges({
   version?: string;
   choose: (row: ChangeResult, index: number, file: string) => string | null;
   rule?: boolean;
+  /** A manager confirmed the declarations for one renewal. */
+  coverageChecked?: boolean;
   deadline?: number;
 }): Promise<Recorded> {
   const found = await repository.get(
@@ -145,6 +148,10 @@ export async function recordChanges({
         }
         const behind = !!row.policyId && changed.has(row.policyId);
         const plan = behind ? null : recordingPlan(row, term);
+        if (plan && !rule && found.data.rows[index].policyId !== row.policyId) {
+          failed.set(index, "The policy changed. Review the insured before recording this change.");
+          continue;
+        }
         if (!plan) {
           if (
             row.recordable &&
@@ -161,6 +168,13 @@ export async function recordChanges({
             );
           continue;
         }
+        if (
+          plan.kind === "renewal" && plan.term.data.coverages.length &&
+          (rule || !coverageChecked || plan.term.version !== found.data.rows[index].policyVersion)
+        ) {
+          failed.set(index, "Review this renewal individually and check the coverages against the declarations.");
+          continue;
+        }
         if (Date.now() > deadline) {
           more = true;
           break;
@@ -174,10 +188,15 @@ export async function recordChanges({
           reason,
         };
         try {
-          const result = await service.execute(actor, {
+          // A second account can acquire this number without changing the original
+          // policy's version. Recheck even a previously saved, ready download.
+          const { sequence, results: [fresh] } = await matchChanges(repository, actor.tenantId, [row.fact]);
+          if (!fresh.recordable || fresh.policyId !== plan.term.id || fresh.policyVersion !== plan.term.version)
+            throw new AmsError(409, "stale_record", "Recheck this change against the current policies.");
+          const result = await service.recordCarrierChange(actor, {
             id: repeatableId({ batch: batch.id, index, command }),
             ...command,
-          } satisfies AmsCommand);
+          } satisfies AmsCommand, sequence);
           keep(result.records);
           recorded.add(index);
           unsaved = true;

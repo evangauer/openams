@@ -2,7 +2,7 @@ import type { ChangeResult } from "@openams/contracts";
 import { AgencyRequestError, request, type AmsRecord } from "./model";
 import type { Batch } from "./carrier-change-model";
 
-type Row = { index: number; note: string };
+type Row = { index: number; note: string; coverageChecked?: true };
 type Answer = {
   batch: Batch;
   records: AmsRecord[];

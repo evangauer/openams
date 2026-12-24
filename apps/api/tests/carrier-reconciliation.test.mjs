@@ -360,7 +360,12 @@ test("manager changes verify stored bytes, agency, exact AL3 position and server
       403,
     );
   }
-  assert.equal((await fetch(path, { headers: manager })).status, 200);
+  const preview = async () => {
+    const response = await fetch(path, { headers: manager });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.equal((await preview()).checked, false);
   await f.post("commands", request(hash), 404, { ...manager, tenant: "other" });
   for (const pos of [1, 3])
     await f.run(await f.upload(body(pos)), undefined, undefined, 422);
@@ -378,6 +383,7 @@ test("manager changes verify stored bytes, agency, exact AL3 position and server
     manager,
   );
   const first = await f.run(hash);
+  assert.equal((await preview()).checked, true);
   assert.equal(first.data.rows[0].status, "matched");
   assert.equal(first.data.rows[0].fact.source.transaction, 2);
   const second = await f.run(await f.upload(body(2) + "\n"));

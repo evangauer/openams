@@ -116,13 +116,17 @@ function transaction(value: string) {
     .replace(/[\s-]+/g, "_");
   const types: Record<string, string> = {
     nb: "new_business",
+    nbs: "new_business",
     new: "new_business",
     new_business: "new_business",
     rn: "renewal",
+    rwl: "renewal",
     renewal: "renewal",
     en: "endorsement",
+    pch: "endorsement",
     endorsement: "endorsement",
     cn: "cancellation",
+    xlc: "cancellation",
     cancellation: "cancellation",
     adj: "adjustment",
     adjustment: "adjustment",

@@ -467,6 +467,7 @@ export function mountCarrierFiles(
                   .object({
                     index: z.number().int().min(0).max(changeLimit - 1),
                     note: z.string().trim().min(1).max(500),
+                    coverageChecked: z.literal(true).optional(),
                   })
                   .strict(),
               )
@@ -495,6 +496,7 @@ export function mountCarrierFiles(
           actor,
           sha256: file.sha256,
           version,
+          coverageChecked: rows.length === 1 && rows[0].coverageChecked === true,
           choose: (_row, index) => notes.get(index) ?? null,
           // The screen asks for the rest.
           deadline: Date.now() + 20_000,
@@ -785,7 +787,14 @@ export function mountCarrierFiles(
   router.get(
     base + "/:id/changes",
     handle(async (req, res, actor) => {
-      res.json(await changeFile(deps, actor, String(req.params.id)));
+      const file = await changeFile(deps, actor, String(req.params.id));
+      // The inbox can check and record on arrival after the page loaded.
+      const batch = await deps.repository().get(
+        actor.tenantId,
+        "carrierchanges",
+        changesId(file.sha256),
+      );
+      res.json({ ...file, checked: !!batch && !batch.archivedAt });
     }),
   );
   router.get(

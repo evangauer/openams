@@ -507,9 +507,11 @@ Carriers rarely write things the way an agency does, so the check compares what
 is meant:
 
 - **Policy numbers and references.** `GL-3310`, `gl 3310` and `GL3310` are the
-  same number. `GL-03310` is not. When two policies' numbers differ only that
-  way, the one written exactly as in the file is used, and the row stays in
-  review if neither is.
+  same number. `GL-03310` is different. When that number belongs to different
+  insureds, carriers or lines on the transaction date, check the original.
+  Even an exact spelling cannot choose between them. The check includes the
+  day a term expires. An exact spelling can distinguish an unrelated historical
+  term outside that date. OpenAMS checks again before saving a change.
 - **Carriers.** Any name in the entry of your
   [carrier directory](carriers-and-markets.md). Add the name a carrier uses in
   its files as another name on its entry, then recheck the file.
@@ -594,6 +596,10 @@ first. A rule records a change only when it would be listed as ready to record.
 - Rules look only at files that arrive after they are turned on.
 - Anything in doubt waits for a person as before. So does new business that isn't in
   OpenAMS yet, because the file doesn't say who the insured is.
+- A renewal with coverages on the expiring policy always waits for an individual
+  review. The download supplies the term premium but cannot verify copied limits
+  or deductibles. Check the declarations before recording it. If those details
+  changed, use **Correct details** on the new term and verify the result.
 - The policy's history names **Download rules** as having made the change, never a person,
   and says which file, row and rule. The filter **Recorded by rule** lists them.
 - Nobody is told about each one. If you turn on cancellations, look at that list every

@@ -75,7 +75,10 @@ endorsing, renewing and cancelling a policy each add the commission to expect.
 
 1. **Statements → Import statement** reads the carrier's CSV, up to 5,000 rows. You
    confirm which column is which. A file over 200 rows is saved as several statements,
-   numbered **(1 of 3)** and so on.
+   numbered **(1 of 3)** and so on. The transaction column also accepts
+   `NBS` for new business, `RWL` for renewal, `PCH` for endorsement and `XLC`
+   for cancellation. Check unfamiliar codes against the statement before
+   mapping them. A pending cancellation notice is a separate event.
 2. Rows are compared with what you expected. **Match all** takes the rows whose policy
    term, transaction and amount agree, including installments paid at the expected rate.
 3. The others wait under **To look at**, with what is different:
