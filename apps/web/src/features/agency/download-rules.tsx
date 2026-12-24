@@ -25,7 +25,7 @@ const meaning: Record<ChangeKind, string> = {
   cancellation:
     "The policy is cancelled from the carrier's date. Nobody is asked first, so look at Recorded by rule every day to reach those clients.",
   reinstatement: "A cancelled policy becomes active again.",
-  renewal: "The next term is added as issued, copied from the expiring one.",
+  renewal: "The next term is added as issued. If the expiring policy lists coverages, a person must check the renewal declarations first.",
   new_business:
     "A draft that agrees is recorded as issued. A policy that isn't in OpenAMS yet always waits for a person to choose the account.",
   endorsement: "The premium change is saved on the term.",

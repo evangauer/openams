@@ -350,6 +350,84 @@ test("every change of a policy in one file is recorded, however many there are",
   await check(byRule);
 });
 
+test("punctuation cannot choose an insured, even for a file checked before a competing policy arrived", async (t) => {
+  const f = await office(t);
+  await f.onArrival();
+  const insured = await f.save("accounts", "create", { name: "Fictional Annex", status: "active" });
+  const original = await f.add("CP-0440");
+  const change = { type: "END", number: "CP-0440", date: "2026-06-01", delta: 900, reference: "FIX-44" };
+  await f.upload(download([change]), "First.dat");
+  assert.equal((await f.batches())[0].data.rows[0].recordable, true);
+  const other = await f.add("CP 0440", { accountId: insured[0].id });
+  const saved = await f.recordAll();
+  assert.deepEqual([saved.recorded, saved.failed.length], [0, 1]);
+  await f.rules({ endorsement: "record", renewal: "record", cancellation: "record" });
+  await f.upload(download([
+    { ...change, reference: "FIX-45" },
+    { type: "CAN", number: "CP 0440", date: end, reference: "FIX-46" },
+    { type: "REN", number: "CP-0440", date: end, end: after, premium: 125_000, reference: "FIX-47" },
+  ]), "Later.dat");
+  const rows = (await f.batches()).flatMap((b) => b.data.rows);
+  assert.equal(rows.length, 4);
+  for (const row of rows) {
+    assert.match(row.issues[0], /shared across accounts/);
+    assert.ok(!row.policyId && !row.recordable && !row.recording);
+  }
+  for (const p of [original, other])
+    assert.equal((await f.repository.get("fixture", "policies", p.id)).version, p.version);
+  assert.equal((await f.list("policies")).length, 2);
+});
+
+test("a competing policy saved between the number check and the write stops the change", async (t) => {
+  const f = await office(t);
+  await f.onArrival();
+  const [insured] = await f.save("accounts", "create", { name: "Fictional Annex", status: "active" });
+  const policy = await f.add("CP-0330");
+  await f.upload(download([{ type: "END", number: "CP-0330", date: "2026-06-01", delta: 900, reference: "FIX-33" }]), "Race.dat");
+  const history = f.repository.recordHistory.bind(f.repository);
+  let added = false;
+  f.repository.recordHistory = async (...args) => {
+    const records = await history(...args);
+    if (!added && args[2] === policy.id) {
+      added = true;
+      await f.add("CP 0330", { accountId: insured.id });
+    }
+    return records;
+  };
+  const saved = await f.recordAll();
+  assert.equal(added, true);
+  assert.deepEqual([saved.recorded, saved.failed.length], [0, 1]);
+  assert.equal((await f.repository.get("fixture", "policies", policy.id)).version, policy.version);
+  assert.match((await f.batches())[0].data.rows[0].issues[0], /shared across accounts/);
+});
+
+test("copied coverages require a separate declarations check even with the renewal rule enabled", async (t) => {
+  const f = await office(t);
+  await f.onArrival();
+  await f.rules({ renewal: "record" });
+  const covered = await f.add("CP-100", { coverages: [{ name: "Building", deductible: "$1,000" }] });
+  const plain = await f.add("CP-200");
+  await f.upload(download([covered, plain].map(({ data: { number } }) => ({
+    type: "REN", number, date: end, end: after, reference: number + "-R", premium: 110_000,
+  }))), "Renewals.dat");
+  const [batch] = await f.batches();
+  const [review, automatic] = batch.data.rows;
+  assert.equal(automatic.recording?.rule, true);
+  assert.equal(review.status, "exception");
+  assert.match(review.issues[0], /declarations/);
+  const record = (rows) => f.call(`carrier-files/${batch.data.sha256}/record`, { version: batch.version, rows });
+  const row = { index: 0, note: "Checked declarations" };
+  const confirmed = { ...row, coverageChecked: true };
+  for (const rows of [[row], [confirmed, { ...row, index: 1 }]]) {
+    const result = await record(rows);
+    assert.equal(result.failed[0].index, 0);
+    assert.match(result.failed[0].message, /individually/);
+    assert.equal((await f.list("policies")).length, 3);
+  }
+  assert.deepEqual((await record([confirmed])).recorded, [0]);
+  assert.equal((await f.list("policies")).length, 4);
+});
+
 test("someone who keeps saving a policy holds up its change, not the request", { timeout: 60_000 }, async (t) => {
   const f = await office(t);
   await f.onArrival();

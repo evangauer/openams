@@ -581,6 +581,7 @@ export function CarrierChanges(props: Props) {
         <ChangeSource
           hash={hash}
           al3={al3}
+          refresh={props.refresh}
           navigate={navigate}
           locked={locked}
           run={() => run()}

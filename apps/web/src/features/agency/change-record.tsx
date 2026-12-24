@@ -41,6 +41,7 @@ export function ChangeRecord({
   const [retry, setRetry] = useState(false);
   const note = useRef("");
   const { term } = plan;
+  const checkCoverage = fact.kind === "renewal" && term.data.coverages.length > 0;
   const number = term.data.number;
   const rate =
     fact.kind === "renewal"
@@ -57,7 +58,7 @@ export function ChangeRecord({
     try {
       const { failed } = await recordRows(
         entry.batch,
-        [{ index: entry.index, note: note.current }],
+        [{ index: entry.index, note: note.current, ...(checkCoverage && { coverageChecked: true }) }],
         saved,
       );
       if (failed.length) setError(failed[0].message);
@@ -239,8 +240,10 @@ export function ChangeRecord({
           />
         </label>
         <label className="dr-check">
-          <input type="checkbox" required />I checked the insured and these
-          values against the carrier document.
+          <input type="checkbox" required />
+          {checkCoverage
+            ? "I checked the insured, premium, coverages, limits and deductibles against the renewal declarations."
+            : "I checked the insured and these values against the carrier document."}
         </label>
       </fieldset>
       <small>

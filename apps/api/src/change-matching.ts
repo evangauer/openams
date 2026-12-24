@@ -209,7 +209,7 @@ export async function matchChanges(
     keys.add(key);
   }
   const results = facts.map((fact) => {
-    const candidates = family(terms, fact.number, names);
+    const candidates = family(terms, fact.number, fact.effectiveDate, names);
     const result =
       fact.kind === "renewal"
         ? compareRenewal(fact, terms, names)
@@ -231,15 +231,18 @@ const includesDate = ({ data: p }: Policy, date: string) =>
   p.effectiveDate <= date && date < p.expirationDate;
 /**
  * The terms a number refers to. Numbers agree without regard to case, spaces and
- * separators. When that brings different policies together, the ones written exactly
- * as in the file are meant, unless they differ among themselves.
+ * separators. An exact spelling can distinguish unrelated historical numbers, but
+ * cannot identify the insured when another spelling also covers the date. Include
+ * expiration day because a cancellation or renewal can fall on that boundary.
  */
-function family(terms: Policy[], number: string, names: Names) {
+function family(terms: Policy[], number: string, date: string, names: Names) {
   const all = terms.filter((p) => samePolicyNumber(p.data.number, number));
+  if (!shared(all, names)) return all;
+  if (all.some(({ data: p }) =>
+    p.number !== number && p.effectiveDate <= date && date <= p.expirationDate
+  )) return all;
   const exact = all.filter((p) => p.data.number === number);
-  return exact.length && exact.length < all.length && shared(all, names)
-    ? exact
-    : all;
+  return exact.length ? exact : all;
 }
 const shared = (terms: Policy[], names: Names) =>
   sharedNumber(terms, names.carrier, names.account);
@@ -471,7 +474,7 @@ function compareRenewal(
   const date = fact.effectiveDate;
   if (!fact.expirationDate || fact.premium === undefined)
     return exception("The renewal has no expiration date or term premium.");
-  const known = family(terms, fact.priorNumber ?? fact.number, names);
+  const known = family(terms, fact.priorNumber ?? fact.number, date, names);
   if (!known.length)
     return exception(
       fact.priorNumber
@@ -527,7 +530,12 @@ function compareRenewal(
       return exception(
         "Another term with this number overlaps the renewal dates. Check the policy history.",
       );
-    if (!issues.length) row.recordable = true;
+    if (!issues.length) {
+      row.recordable = true;
+      // The file supplies a premium but cannot verify copied limits or deductibles.
+      if (p.coverages.length)
+        issues.push("Check the expiring coverages and deductibles against the renewal declarations before recording this term.");
+    }
     return exception("No renewal term is recorded for these dates.");
   }
   const term = next[0].data;
