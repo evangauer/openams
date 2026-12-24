@@ -1,12 +1,15 @@
 import { z } from "zod";
 import { transactionLimit } from "./al3-reader.js";
 import { readCsvRows, utf8ByteLength } from "./csv.js";
+import { policyNumberKey } from "./policy-identity.js";
 
 // The normalized columns are independent of the optional AL3 number hint.
 // An accompanying AL3 file can only corroborate its own position and number.
 export const changeHeader =
   "policy_number,carrier,line,transaction_type,effective_date,reference,premium_delta";
 const sourceColumns = ",source_sha256,message,transaction";
+// Only generated parts need this column. It can restrict a row, never approve it.
+const reviewColumn = "download_review";
 export const pairedHeader = changeHeader + sourceColumns;
 // A renewal needs the new term's end and full premium. Files without renewals
 // keep the shorter header.
@@ -59,19 +62,46 @@ const fact = z
     effectiveDate: z.iso.date(),
     reference: label,
     delta: currency.nullable(),
+    repeated: z.literal(true).optional(),
     // Renewals and new business: the term's end and its full premium. For a
     // renewal whose number changed, also the number of the expiring term.
     expirationDate: z.iso.date().optional(),
     premium: premium.optional(),
     priorNumber: label.optional(),
     source: z
-      .object({ sha256: hash, message: position, transaction: position })
+      .object({
+        sha256: hash, message: position, transaction: position,
+        incomplete: z.literal(true).optional(),
+      })
       .strict()
       .optional(),
   })
   .strict();
 export const changeFact = fact;
 export type ChangeFact = z.infer<typeof fact>;
+/** Both sides of a conflict need review, even if the file is checked in parts. */
+export function repeatedChanges(facts: ChangeFact[]) {
+  const first = new Map<string, ChangeFact>();
+  const repeated = new Set<ChangeFact>();
+  const check = (key: string, fact: ChangeFact) => {
+    const prior = first.get(key);
+    if (prior) {
+      repeated.add(prior);
+      repeated.add(fact);
+    } else first.set(key, fact);
+  };
+  for (const fact of facts) {
+    check(JSON.stringify([
+      policyNumberKey(fact.number) || fact.number,
+      fact.kind,
+      policyNumberKey(fact.reference) || fact.reference.trim().replace(/\s+/g, " ").toLowerCase(),
+    ]), fact);
+    const s = fact.source;
+    if (s) check(`${s.sha256}:${s.message}:${s.transaction}`, fact);
+    if (fact.repeated) repeated.add(fact);
+  }
+  return repeated;
+}
 const event = z
   .object({
     kind,
@@ -169,6 +199,8 @@ export type UnreadChange = z.infer<typeof unreadRow>;
 export const carrierBatch = z
   .object({
     sha256: hash,
+    /** Earlier reviews must be refreshed before recording a change. */
+    sourceChecked: z.literal(true).optional(),
     name: z.string().min(1).max(255),
     rows: z.array(result).min(1).max(changeLimit),
     /** Rows left out of the check because they could not be read. */
@@ -205,16 +237,20 @@ export function readChangeFile(text: string): ChangeFileRow[] {
   if (utf8ByteLength(text) > changeFileBytes)
     throw new Error("Use a change file up to 200 KB.");
   const [header = "", ...lines] = linesOf(text);
-  const layout = headers.find((h) => h === columnsOf(header).join(","));
+  const columns = columnsOf(header);
+  const reviewed = columns.at(-1) === reviewColumn;
+  if (reviewed) columns.pop();
+  const layout = headers.find((h) => h === columns.join(",") && h.split(",").length === columns.length);
   if (!layout)
     throw new Error(
       "Use the change file template with the exact column order.",
     );
   if (!lines.length) throw new Error("The change file has no rows.");
-  const fields = layout.split(",");
+  if (reviewed && lines.length > changeLimit)
+    throw new Error("Check each generated part separately.");
   const paired = layout.endsWith(sourceColumns);
   const terms = layout.startsWith(termHeader);
-  const seen = new Set<string>();
+  const seen = new Map<string, ChangeFact>();
   let original: string | undefined;
   const read = (text: string): ChangeFact => {
     const problem = (message: string): never => {
@@ -223,7 +259,8 @@ export function readChangeFile(text: string): ChangeFileRow[] {
     if (text.includes("\uFFFD"))
       problem("A character can't be read. Save the file as UTF-8.");
     const [row = []] = readCsvRows(text);
-    if (row.length !== fields.length) problem("Check the number of columns.");
+    const review = reviewed ? row.pop() : "";
+    if (row.length !== columns.length) problem("Check the number of columns.");
     const [number, carrier, line, kind, effectiveDate, reference, money] = row;
     const [end = "", full = "", prior = ""] = terms ? row.slice(7, 10) : [];
     const [sha256, m, t] = paired ? row.slice(-3) : [];
@@ -262,6 +299,7 @@ export function readChangeFile(text: string): ChangeFileRow[] {
       kind,
       effectiveDate,
       reference,
+      ...(review && { repeated: true }),
       delta: money ? cents(money) : null,
       ...(renewal && {
         expirationDate: end,
@@ -276,14 +314,20 @@ export function readChangeFile(text: string): ChangeFileRow[] {
       return problem(
         `Check ${parsed.error.issues[0]?.path.join(" ") || "the row"} against the template.`,
       );
+    if (review && review !== "repeat")
+      problem("Check this row against the original change file.");
     if (paired) {
       if (!/^[1-9]\d{0,4}$/.test(m) || !/^[1-9]\d{0,4}$/.test(t))
         problem("Enter a message and transaction starting at one.");
       if (original && original !== sha256)
         problem("Use one AL3 original per file.");
       const key = m + "/" + t;
-      if (seen.has(key)) problem("Use each original transaction only once.");
-      seen.add(key);
+      const first = seen.get(key);
+      if (first) {
+        first.repeated = true;
+        problem("Use each original transaction only once.");
+      }
+      seen.set(key, parsed.data);
       original = sha256;
     }
     return parsed.data;
@@ -315,19 +359,28 @@ export function parseChanges(text: string): ChangeFact[] {
     return row.fact;
   });
 }
-/** A change file too long for one check, as files that each fit. Its rows stay as written. */
+/** Keep the original order and values. A split must never clear a file-wide conflict. */
 export function splitChangeFile(text: string) {
   const [header, ...lines] = linesOf(text);
   const parts: { first: number; last: number; csv: string }[] = [];
-  if (lines.length > changeLimit)
-    for (let at = 0; at < lines.length; at += changeLimit) {
-      const part = lines.slice(at, at + changeLimit);
-      parts.push({
-        first: at + 1,
-        last: at + part.length,
-        csv: [header, ...part].join("\r\n") + "\r\n",
-      });
-    }
+  if (lines.length <= changeLimit) return parts;
+  const rows = readChangeFile(text);
+  const repeated = repeatedChanges(rows.flatMap((r) => r.fact ? [r.fact] : []));
+  for (let at = 0; at < lines.length; at += changeLimit) {
+    const part = lines.slice(at, at + changeLimit);
+    // A second original or a reused position can look valid on its own.
+    const flags = rows.slice(at, at + changeLimit).map(({ fact }) =>
+      !fact ? "unread" : repeated.has(fact) ? "repeat" : "",
+    );
+    const csv = flags.some(Boolean)
+      ? [header + "," + reviewColumn, ...part.map((line, i) => line + "," + flags[i])]
+      : [header, ...part];
+    parts.push({
+      first: at + 1,
+      last: at + part.length,
+      csv: csv.join("\r\n") + "\r\n",
+    });
+  }
   return parts;
 }
 
@@ -346,8 +399,10 @@ export function formatChanges(facts: ChangeFact[]): string {
   if (!paired && facts.some((f) => f.source))
     throw new Error("Pair every change with the original, or none.");
   const terms = facts.some((f) => isTerm(f.kind));
+  const reviewed = facts.some((f) => f.repeated);
   const header =
-    (terms ? termHeader : changeHeader) + (paired ? sourceColumns : "");
+    (terms ? termHeader : changeHeader) + (paired ? sourceColumns : "") +
+    (reviewed ? "," + reviewColumn : "");
   const rows = facts.map((f) =>
     [
       f.number,
@@ -367,6 +422,7 @@ export function formatChanges(facts: ChangeFact[]): string {
       ...(f.source
         ? [f.source.sha256, String(f.source.message), String(f.source.transaction)]
         : []),
+      ...(reviewed ? [f.repeated ? "repeat" : ""] : []),
     ]
       .map(quote)
       .join(","),

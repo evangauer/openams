@@ -30,6 +30,21 @@ export const policyNumberKey = (number: string) =>
 export const samePolicyNumber = (a: string, b: string) =>
   a === b || (policyNumberKey(a) !== "" && policyNumberKey(a) === policyNumberKey(b));
 
+// Match calendar months across leap years. Short non-monthly terms must
+// have the same number of days, with no gap or overlap.
+export function termDuration(start: string, end: string) {
+  const a = new Date(start),
+    b = new Date(end);
+  if (a.getUTCDate() === b.getUTCDate())
+    return (
+      "months-" +
+      ((b.getUTCFullYear() - a.getUTCFullYear()) * 12 +
+        b.getUTCMonth() -
+        a.getUTCMonth())
+    );
+  return "days-" + (b.getTime() - a.getTime()) / 86400000;
+}
+
 /** Common lines of business, with other names carriers and agencies use for each. */
 export const POLICY_LINES: Record<string, readonly string[]> = {
   "Personal auto": ["Personal automobile", "Private passenger auto", "PPA", "PAP"],

@@ -4,6 +4,8 @@ import {
   carrierKey,
   findCarrier,
   policyNumberKey,
+  repeatedChanges,
+  termDuration,
   sameLine,
   samePolicyNumber,
   sharedNumber,
@@ -195,19 +197,7 @@ export async function matchChanges(
         );
       }),
     );
-  const repeatKey = (fact: ChangeFact) =>
-    JSON.stringify([
-      policyNumberKey(fact.number) || fact.number,
-      fact.kind,
-      policyNumberKey(fact.reference) || norm(fact.reference),
-    ]);
-  const keys = new Set<string>(),
-    duplicates = new Set<string>();
-  for (const fact of facts) {
-    const key = repeatKey(fact);
-    if (keys.has(key)) duplicates.add(key);
-    keys.add(key);
-  }
+  const duplicates = repeatedChanges(facts);
   const results = facts.map((fact) => {
     const candidates = family(terms, fact.number, fact.effectiveDate, names);
     const result =
@@ -216,10 +206,18 @@ export async function matchChanges(
         : fact.kind === "new_business"
           ? compareNew(fact, candidates, names)
           : compare(fact, candidates, schedules, endorsements, names);
-    if (duplicates.has(repeatKey(fact))) {
+    if (fact.source?.incomplete) {
+      result.status = "exception";
+      delete result.recordable;
+      delete result.creatable;
+      result.issues.unshift("The original transaction is incomplete. Check a complete copy before recording.");
+    }
+    if (duplicates.has(fact)) {
       result.status = "duplicate";
+      delete result.recordable;
+      delete result.creatable;
       result.issues.unshift(
-        "Repeated reference in this file. Check each occurrence.",
+        "Repeated reference or source transaction in this file. Check each occurrence.",
       );
     }
     return result;
@@ -530,6 +528,10 @@ function compareRenewal(
       return exception(
         "Another term with this number overlaps the renewal dates. Check the policy history.",
       );
+    if (!p.premiumCents || !fact.premium)
+      issues.push("A term premium is missing or zero. Verify both premiums before renewing the policy.");
+    if (termDuration(p.effectiveDate, p.expirationDate) !== termDuration(date, fact.expirationDate))
+      issues.push("The term length changed. Review the dates and renew the policy individually.");
     if (!issues.length) {
       row.recordable = true;
       // The file supplies a premium but cannot verify copied limits or deductibles.
