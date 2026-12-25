@@ -1332,6 +1332,34 @@ const renewalFinding = z
     text: AmsText,
   })
   .strict();
+// A planning record can exist before the agency controls a policy. It never
+// issues a term, submits a quote, changes a commission or closes a renewal.
+export const AmsRenewalSheetSchema = z.object({
+  accountId: AmsId,
+  expirationDate: AmsDate,
+  nextAction: z.string().trim().max(500).default(""),
+  stepDone: z.boolean().default(false),
+  ownerId: reference,
+  dueDate: AmsDate.nullable().default(null),
+  broker: z.string().trim().max(160).default(""),
+  brokerStatus: z.enum(["unknown", "not_requested", "not_needed", "ours", "sent", "signed", "submitted", "effective"]).default("unknown"),
+  split: z.string().trim().max(160).default(""),
+  markets: z.array(z.object({
+    carrier: z.string().trim().min(1).max(160),
+    access: z.string().trim().max(160),
+    status: z.enum(["planned", "need_access", "submitted", "quoted", "declined"]),
+    premiumCents: AmsCents.nullable(),
+    followUp: z.string().trim().max(500),
+    followUpDate: AmsDate.nullable(),
+    declineReason: z.string().trim().max(500),
+  }).strict()).max(50).default([]),
+  items: z.array(z.object({
+    title: z.string().trim().min(1).max(200),
+    from: z.enum(["client", "carrier", "agency"]),
+    received: z.boolean(),
+  }).strict()).max(100).default([]),
+}).strict();
+
 export const AmsRenewalSchema = z
   .object({
     findings: z.array(renewalFinding).max(100).optional(),
@@ -1479,6 +1507,8 @@ export const AmsTaskSchema = z
   .strict();
 export const AmsNoteSchema = z
   .object({
+    renewalDate: AmsDate.optional(),
+    documentIds: z.array(AmsId).max(10).optional(),
     importOrigin,
     accountId: AmsId,
     policyId: reference,
@@ -2261,6 +2291,7 @@ export const AMS_KINDS = [
   "marketactivities",
   "carriers",
   "renewals",
+  "renewalsheets",
   "tasks",
   "notes",
   "reminders",
@@ -2299,6 +2330,7 @@ export const AMS_DATA_SCHEMAS = {
   marketactivities: AmsMarketActivitySchema,
   carriers: AmsCarrierSchema,
   renewals: AmsRenewalSchema,
+  renewalsheets: AmsRenewalSheetSchema,
   tasks: AmsTaskSchema,
   notes: AmsNoteSchema,
   reminders: AmsReminderSchema,

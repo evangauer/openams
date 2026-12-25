@@ -1,0 +1,144 @@
+import {
+  amsPolicyStatusAt,
+  isRenewed,
+  opportunityDueDate,
+  type AmsData,
+} from "@openams/contracts";
+import { type Book, type AmsRecord } from "./model";
+import { renewalCases, type Policy, type Case } from "./renewal-model";
+
+export type Plan = AmsData<"renewalsheets">;
+export type Row = {
+  account: AmsRecord<"accounts">;
+  date: string;
+  days: number;
+  opens: string;
+  policies: Policy[];
+  cases: Case[];
+  sheet?: AmsRecord<"renewalsheets">;
+  prospect: boolean;
+  waiting: boolean;
+  active: boolean;
+};
+
+export function dashboardRows(book: Book, day: string) {
+  const accounts = new Map<string, Row["account"]>();
+  for (const a of (book.accounts || []) as Row["account"][]) {
+    if (a.archivedAt || a.data.status === "archived") continue;
+    for (const id of [a.id, ...a.data.consolidatedAccountIds])
+      accounts.set(id, a);
+  }
+  const groups = new Map<string, Row>();
+  function group(account: Row["account"], date: string): Row {
+    const key = account.id + "/" + date;
+    let row = groups.get(key);
+    if (!row) {
+      row = {
+        account,
+        date,
+        days: (Date.parse(date) - Date.parse(day)) / 86400000,
+        opens: opportunityDueDate(
+          { mode: "expiration", nextExpiration: date, leadDays: 60 },
+          "",
+        )!,
+        policies: [],
+        cases: [],
+        prospect: account.data.status === "prospect",
+        waiting: false,
+        active: false,
+      };
+      groups.set(key, row);
+    }
+    return row;
+  }
+  // A policy can occur in multiple cases. Count its premium only once.
+  const linked = new Set<string>();
+  for (const c of renewalCases(book)) {
+    const a = accounts.get(c.account.id);
+    if (!a) continue;
+    for (const line of c.lines) {
+      if (line.policy) linked.add(line.id);
+      const row = group(
+        a,
+        line.policy?.data.expirationDate || c.record.data.expirationDate,
+      );
+      if (!row.cases.includes(c)) row.cases.push(c);
+      if (line.policy && !row.policies.includes(line.policy)) {
+        row.policies.push(line.policy);
+        row.prospect ||= line.policy.data.status === "draft";
+      }
+      if (!c.closed) {
+        row.active = true;
+        row.waiting ||= /client|insured/i.test(c.record.data.waitingOn);
+      }
+    }
+  }
+  const byAccount = new Map<string, Policy[]>();
+  for (const p of (book.policies || []) as Policy[]) {
+    const a = accounts.get(p.data.accountId);
+    if (!a || p.archivedAt) continue;
+    const list = byAccount.get(a.id) || [];
+    list.push(p);
+    byAccount.set(a.id, list);
+  }
+  for (const [id, policies] of byAccount) {
+    for (const p of policies) {
+      if (
+        linked.has(p.id) ||
+        p.data.status === "cancelled" ||
+        amsPolicyStatusAt(p.data, day) === "cancelled"
+      )
+        continue;
+      const row = group(accounts.get(id)!, p.data.expirationDate);
+      row.policies.push(p);
+      row.prospect ||= p.data.status === "draft";
+      row.active ||=
+        p.data.status === "draft" ||
+        (p.data.status !== "nonrenewed" && !isRenewed(p, policies));
+    }
+  }
+  for (const s of (book.renewalsheets || []) as AmsRecord<"renewalsheets">[]) {
+    const a = accounts.get(s.data.accountId);
+    if (!a || s.archivedAt) continue;
+    const row = group(a, s.data.expirationDate);
+    if (!row.sheet || s.data.accountId === a.id) row.sheet = s;
+    row.waiting ||= s.data.items.some(
+      (i) => !i.received && i.from === "client",
+    );
+  }
+  return [...groups.values()].sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.account.data.name.localeCompare(b.account.data.name),
+  );
+}
+
+export const sheetPath = (r: Row) => `renewals/sheet/${r.account.id}/${r.date}`;
+export const countdown = (days: number) =>
+  days === 0
+    ? "Due today"
+    : Math.abs(days) +
+      (Math.abs(days) === 1 ? " day" : " days") +
+      (days < 0 ? " past" : " left");
+export function nextStep(row: Row) {
+  const c = row.cases.find((c) => !c.closed && c.record.data.nextAction)?.record
+    .data;
+  const d = row.sheet?.data;
+  return (
+    d ?? {
+      stepDone: false,
+      nextAction: c?.nextAction || "",
+      ownerId: c?.ownerId || null,
+      dueDate: c?.followUpDate || null,
+    }
+  );
+}
+export function linkedMarkets(row: Row) {
+  return row.cases.flatMap((c) =>
+    c.lines.flatMap((l) =>
+      l.policy?.data.expirationDate === row.date
+        ? l.deal?.data.markets || []
+        : [],
+    ),
+  );
+}

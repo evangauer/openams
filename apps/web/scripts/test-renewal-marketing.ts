@@ -1,3 +1,4 @@
+import { dashboardRows, nextStep, linkedMarkets } from "../src/features/agency/renewal-dashboard-model";
 import assert from "node:assert/strict";
 import {
   AmsAccountSchema,
@@ -5,6 +6,7 @@ import {
   AmsPolicySchema,
   AmsRenewalMarketingSchema,
   AmsRenewalSchema,
+  AmsRenewalSheetSchema,
   isRenewalClosed,
   type AmsRecord,
 } from "@openams/contracts";
@@ -168,6 +170,49 @@ const book: Book = {
   renewals: [renewal, { ...renewal, id: "old", archivedAt: at }],
   opportunities: [a, b],
 };
+// Include consolidated prospects once, without counting existing cases as leads.
+const prospects: Book = {
+  ...book,
+  policies: [
+    { ...other, data: { ...other.data, expirationDate: "2027-04-02" } },
+    policy,
+    { ...policy, id: "archived", archivedAt: at },
+    { ...policy, id: "draft", data: { ...policy.data, status: "draft" } },
+    { ...policy, id: "cancelled", data: { ...policy.data, status: "cancelled" } },
+    { ...policy, id: "missing", data: { ...policy.data, accountId: "unavailable" } },
+  ],
+  renewals: [],
+};
+const pipeline = dashboardRows(prospects, "2027-01-31");
+assert.deepEqual(pipeline.map(r => [r.account.id, r.days, r.prospect, r.opens]), [
+  [account.id, 60, true, "2027-01-31"], [account.id, 61, true, "2027-02-01"],
+]);
+assert.equal(pipeline[0].policies.length, 2);
+assert.equal(dashboardRows(prospects, "2027-04-02")[0].days, -1);
+assert.equal(dashboardRows({ ...prospects, accounts: [] }, "2027-01-31").length, 0);
+
+const [combined] = dashboardRows(book, "2027-01-31");
+assert.equal(combined.policies.length, 2);
+assert.equal(combined.cases.length, 1);
+assert.ok(linkedMarkets(combined).length >= 2);
+const [planned] = dashboardRows({
+  ...prospects,
+  renewalsheets: [{
+    id: "sheet",
+    data: AmsRenewalSheetSchema.parse({
+      accountId: account.id, expirationDate: "2027-04-01", nextAction: "Ask about the roof",
+      items: [{ title: "Roof photo", from: "client", received: false }],
+    }),
+  } as AmsRecord<"renewalsheets">],
+}, "2027-01-31");
+assert.equal(planned.waiting, true);
+assert.equal(nextStep(planned).nextAction, "Ask about the roof");
+const [closedRow] = dashboardRows({
+  ...book, policies: [policy, other],
+  renewals: [{ ...renewal, data: { ...renewal.data, stage: "lost" } }],
+}, "2027-04-02");
+assert.equal(closedRow.active, false);
+
 const rows = renewalCases(book);
 assert.equal(rows.length, 1);
 const [current] = rows;

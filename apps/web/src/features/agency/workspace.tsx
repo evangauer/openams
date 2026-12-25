@@ -13,6 +13,7 @@ import {
 } from "@openams/contracts";
 import { exportRows } from "./csv-export";
 import { canViewRenewalReport, termsWithoutCase } from "./renewal-report-model";
+import { RenewalDashboard } from "./renewal-dashboard";
 import { followingTerms, isFollowed, marketingPath } from "./renewal-model";
 import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
@@ -1438,6 +1439,9 @@ export function AgencyWorkspace({
                 target={accountTab}
                 file={termId}
               />
+            ) : view === "renewals" && (!accountId || accountId === "sheet") && hash !== "#renewals?records" ? (
+              <RenewalDashboard key={hash} book={book} session={session} saved={saved}
+                navigate={navigate} open={openRecord} accountId={accountTab} date={termId} />
             ) : view === "renewals" && accountId === "intake" ? (
               <RenewalIntake key={routePath} kind={accountTab} id={termId}
                 session={session} book={book} open={openRecord} saved={saved} navigate={navigate} />
@@ -1710,6 +1714,9 @@ export function AgencyWorkspace({
                           <ClipboardList size={16} /> Download reconciliation
                         </button>
                       )}
+                    {activeKind === "renewals" && (
+                      <button className="agency-button" onClick={() => navigate("renewals")}>Dashboard</button>
+                    )}
                     {activeKind === "renewals" && (
                       <button
                         className="agency-button"
