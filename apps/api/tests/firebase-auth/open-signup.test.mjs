@@ -47,6 +47,10 @@ before(async () => {
   web.use(express.json({ limit: "300kb" }));
   // adminEmails is set to prove it is ignored in open mode.
   const sessions = new SessionCache(30);
+  web.use("/directory", createIdentityRouter({
+    auth, db, sessions, limits, signup: "open", terms: { version: "v1", url: "https://example.test/terms" },
+    connectedApps: async () => [{ id: "directory" }],
+  }));
   web.use(createIdentityRouter({ auth, db, sessions, limits, signup: "open", adminEmails: ["nobody@example.com"], invitationMail: async (mail) => void mailed.push(mail.to) }));
   web.use(
     createAmsRouter({
@@ -239,4 +243,88 @@ test("account creation, switching and invitation acceptance honor each agency's 
 
   await userRef.update({ tenantIds: [first, second, ...Array.from({ length: 18 }, (_, i) => `fixture_${i}`)] });
   assert.equal((await create(person, "Capped Agency", 429)).error, "agency_limit_reached");
+});
+
+test("a verified owner accepts 15 isolated offices atomically and loses revoked access", async (t) => {
+  const old = process.env.AMS_OFFICE_APP;
+  t.after(() => {
+    if (old === undefined) delete process.env.AMS_OFFICE_APP;
+    else process.env.AMS_OFFICE_APP = old;
+  });
+  const email = "owner@juniper.example";
+  const { uid, cookie } = await signIn(email);
+  const stranger = await signIn("other@juniper.example");
+  const source = db().doc(`officeAssignments/${uid}`);
+  const user = db().doc(`identity_users/${uid}`);
+  const offices = Array.from({ length: 15 }, (_, i) => ({
+    name: "Juniper Bay Agency", id: `bay-${i}`, city: "Lake Vale", street: `${100 + i} Fern Street`, timeZone: "America/Chicago",
+  }));
+  const me = async () => json(await call("/directory/identity/me", { cookie }), 200);
+  await source.set({ email, appId: "directory", offices });
+  delete process.env.AMS_OFFICE_APP;
+  assert.equal((await me()).officeOffer, undefined);
+  process.env.AMS_OFFICE_APP = "directory";
+  const { offer, offices: eligible } = (await me()).officeOffer;
+  const body = { offer, ids: offices.map(o => o.id), acceptTerms: "v1" };
+  const accept = (changes = {}, session = cookie) =>
+    call("/directory/identity/offices", { cookie: session, body: { ...body, ...changes } });
+  assert.equal((await accept({}, stranger.cookie)).status, 403);
+  assert.equal((await accept({ acceptTerms: "old" })).status, 409);
+  assert.equal((await accept({ ids: ["unknown"] })).status, 403);
+  await source.update({ offices: offices.slice(1) });
+  assert.equal((await accept()).status, 403);
+  await source.update({ offices });
+  await user.set({ tenantIds: Array.from({ length: 6 }, (_, i) => `other_${i}`) });
+  assert.equal((await accept()).status, 429);
+  const agency = db().doc(`identity_agencies/${eligible[0].tenantId}`);
+  assert.equal((await agency.get()).exists, false);
+  await user.update({ tenantIds: [] });
+  const results = await Promise.all([accept(), accept()]);
+  for (const response of results) await json(response, 200);
+  const after = await me();
+  assert.equal(after.officeOffer, undefined);
+  assert.equal(after.memberships.length, 15);
+  assert.equal(new Set(after.memberships.map(m => m.officeLabel)).size, 15);
+  const receipts = await user.collection("officeConsent").get();
+  assert.equal(receipts.size, 1);
+  assert.deepEqual(receipts.docs[0].get("ids"), body.ids);
+  assert.equal(receipts.docs[0].get("terms.version"), "v1");
+  const created = await json(await call("/ams/commands", { cookie, body: {
+    id: randomUUID(), kind: "accounts", action: "create", data: { name: "Vale Test Bakery" }, reason: "Fixture",
+  } }), 200);
+  const record = created.records[0];
+  const edit = () => call("/ams/commands", { cookie, body: {
+    id: randomUUID(), kind: "accounts", action: "update", recordId: record.id, expectedVersion: record.version,
+    data: { ...record.data, name: "Vale Test Bakery Two" }, reason: "Fixture",
+  } });
+  await json(await edit(), 200);
+  const path = "/ams/records/accounts/" + record.id;
+  for (const { tenantId } of eligible.slice(1)) {
+    await json(await call("/identity/active-tenant", { cookie, body: { tenantId } }), 200);
+    assert.equal((await call(path, { cookie })).status, 404);
+  }
+  assert.equal((await edit()).status, 404);
+  await json(await accept(), 200);
+  const last = eligible.at(-1).tenantId;
+  assert.equal((await me()).activeTenantId, last);
+  const headers = { "X-OpenAMS-Tenant": last };
+  assert.equal((await call("/ams/session", { cookie, headers })).status, 200);
+  await source.update({ offices: offices.slice(0, -1) });
+  assert.equal((await call("/ams/session", { cookie, headers })).status, 403);
+  assert.equal((await call("/identity/active-tenant", { cookie, body: { tenantId: last } })).status, 403);
+  assert.equal((await me()).memberships.length, 14);
+
+  const other = db().doc(`officeAssignments/${stranger.uid}`);
+  const pair = offices.slice(0, 2).map(o => ({ ...o, id: "new-" + o.id }));
+  await other.set({ email, appId: "directory", offices: pair });
+  const otherMe = async () => json(await call("/directory/identity/me", { cookie: stranger.cookie }), 200);
+  assert.equal((await otherMe()).officeOffer, undefined);
+  await other.update({ email: "other@juniper.example" });
+  const otherOffer = (await otherMe()).officeOffer;
+  const selection = { offer: otherOffer.offer, ids: [pair[0].id] };
+  await json(await accept(selection, stranger.cookie), 200);
+  assert.equal((await otherMe()).memberships.length, 1);
+  assert.equal((await otherMe()).officeOffer, undefined);
+  assert.equal((await accept({ ...selection, ids: [pair[1].id] }, stranger.cookie)).status, 409);
+  assert.equal((await db().doc(`identity_agencies/${otherOffer.offices[1].tenantId}`).get()).exists, false);
 });

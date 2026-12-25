@@ -383,3 +383,46 @@ public display text and has no effect on access.
 ```json
 [{"id":"directory","summary":"Profiles and contacts","title":"Open your directory","lead":"Use your directory email."}]
 ```
+
+## Preassigned offices (optional)
+
+For hosted open sign-up, set `AMS_OFFICE_APP` to one registered app ID and configure
+`AMS_TERMS_URL` and `AMS_TERMS_VERSION`. Other deployments keep the usual setup.
+A trusted, deployment-side importer must verify office ownership with the companion
+app and maintain the following server-only Firestore projection at
+`officeAssignments/{firebaseUid}`. The importer is a separate dependency.
+Keep browser writes denied. Never give the external app database credentials.
+
+```json
+{
+  "appId": "directory",
+  "email": "owner@juniper.example",
+  "offices": [
+    { "id": "bay-1", "name": "Juniper Bay Agency", "city": "Lake Vale",
+      "street": "100 Fern Street", "timeZone": "America/Chicago" }
+  ]
+}
+```
+
+Resolve the verified UID and email before onboarding. Publish the whole list
+atomically, up to 20 distinct IDs (letters, digits, hyphen or underscore, 1–128
+characters). City and street are optional. Never reuse IDs. Each ID has one
+initial owner. Other teammates use invitations. Remove a revoked ID immediately
+or delete the projection. Access checks use the latest projection, so delays in
+the importer delay revocation. Removing an assignment preserves records and
+the membership slot. Independent team invitations remain separate.
+
+The companion maps each listing to the agency in the existing verified app
+grant using `office_` followed by lowercase hex SHA-256 of UTF-8
+`JSON.stringify([appId, officeId])`. A matching identifier alone grants no
+access. Verify the grant, role and current assignment before allowing edits.
+Use the app authorization check for subsequent requests.
+
+The hosted review submits the selected IDs, current terms version and a digest
+of the displayed assignment and identity. The API rereads the assignment and
+writes workspaces, memberships and a receipt in one transaction. Receipts under
+`identity_users/{uid}/officeConsent/{offer}` include the exact covered list,
+terms URL and version, identity and time. Replaying the same selection is safe.
+Conflicting selections require reload. Exclusions apply to that offer. Publish
+an updated assignment to offer new offices. Existing workspace settings are
+preserved. This flow requires no sign-up request from the companion app.
