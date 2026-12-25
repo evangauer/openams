@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 const id = "[A-Za-z0-9_-]{1,128}";
 const readPath = /^(me|members|invitations)$/;
 const writePath = new RegExp(
-  `^(agencies|access-link|invitations|invitations/(accept|preview|decline)|invitations/${id}/(revoke|resend)|members/${id}/(role|deactivate|reactivate|reset-mfa))$`,
+  `^(offices|agencies|access-link|invitations|invitations/(accept|preview|decline)|invitations/${id}/(revoke|resend)|members/${id}/(role|deactivate|reactivate|reset-mfa))$`,
 );
 async function proxy(
   request: Request,
@@ -57,7 +57,7 @@ async function proxy(
     const type = upstream.headers.get("content-type");
     if (type) output.set("content-type", type);
     const response = new NextResponse(upstream.body, { status: upstream.status, headers: output });
-    if (upstream.ok && (path === "agencies" || path === "invitations/accept")) {
+    if (upstream.ok && (path === "offices" || path === "agencies" || path === "invitations/accept")) {
       const result = await response.clone().json().catch(() => null);
       const tenantId: unknown = result?.membership?.tenantId;
       if (typeof tenantId === "string" && tenantIdPattern.test(tenantId))

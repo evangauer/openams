@@ -11,6 +11,7 @@ export const IDENTITY_ROLES: IdentityRole[] = [
   "viewer",
 ];
 export interface IdentityMembership {
+  officeLabel?: string;
   tenantId: string;
   role: IdentityRole;
   name: string;
@@ -38,7 +39,11 @@ export interface IdentityMe {
   } | null;
   membership: IdentityMembership | null;
   activeTenantId?: string | null;
-  memberships?: { tenantId: string; agencyName: string; role: IdentityRole; access: AgencyAccess }[];
+  officeOffer?: {
+    offer: string;
+    offices: { id: string; appId: string; name: string; city?: string; street?: string }[];
+  };
+  memberships?: { officeLabel?: string; tenantId: string; agencyName: string; role: IdentityRole; access: AgencyAccess }[];
   freeAppIds?: string[];
   pendingInvitations: {
     id: string;

@@ -1230,6 +1230,66 @@ export function HostedJoin() {
 
 const ACCESS_RETURN_PARAMS = ["access", "billing"];
 
+function OfficeReview({ me, offer, terms, reload, skip }: {
+  me: IdentityMe;
+  offer: NonNullable<IdentityMe["officeOffer"]>;
+  terms: NonNullable<IdentityMe["terms"]>;
+  reload: () => void;
+  skip: () => void;
+}) {
+  const { offices } = offer;
+  const [ids, setIds] = useState(() => offices.map(o => o.id));
+  const [agreed, setAgreed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const shared = offices.every(o => o.name === offices[0].name);
+  const count = `${ids.length} ${ids.length === 1 ? "office" : "offices"}`;
+  async function accept() {
+    if (!agreed || !ids.length || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { membership } = await identityRequest<{ membership: { tenantId: string } }>("offices", {
+        offer: offer.offer, ids, acceptTerms: terms.version,
+      });
+      if (appEntryFor(me.email)?.appId === offices[0].appId)
+        bindAppEntryTenant(me.email, membership.tenantId, true);
+      announceTenantChanged();
+      resetWorkspaceHash();
+      reload();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Reload to check your offices.");
+      setBusy(false);
+    }
+  }
+
+  return <Card title={shared ? offices[0].name : "Review your offices"}
+    lead={<>Signed in as {me.email}. Select the offices you manage. Each has its own workspace.</>}>
+    <fieldset className="office-list" disabled={busy}>
+      <legend>Offices · {ids.length} of {offices.length} selected</legend>
+      {offices.map(o => {
+        const location = [o.city, o.street].filter(Boolean).join(", ");
+        const duplicate = offices.some(other => other.id !== o.id && other.city === o.city && other.street === o.street);
+        return <label key={o.id}>
+          <input type="checkbox" checked={ids.includes(o.id)} onChange={event => {
+            setAgreed(false);
+            setIds(event.target.checked ? [...ids, o.id] : ids.filter(id => id !== o.id));
+          }} />
+          {[!shared && o.name, location, (!location || duplicate) && o.id].filter(Boolean).join(" · ")}
+        </label>;
+      })}
+    </fieldset>
+    <label className="agency-terms">
+      <input type="checkbox" checked={agreed} disabled={busy || !ids.length} onChange={e => setAgreed(e.target.checked)} />
+      <span>I agree to the <a href={terms.url} target="_blank" rel="noreferrer">terms</a> for {count}.</span>
+    </label>
+    <button type="button" className="agency-button primary" disabled={busy || !ids.length || !agreed}
+      onClick={() => void accept()}>{busy ? "Opening…" : `Manage ${count}`}</button>
+    {error && <p role="alert">{error}</p>}
+    <button type="button" className="agency-button quiet" disabled={busy} onClick={skip}>Skip for now</button>
+  </Card>;
+}
+
 function resetWorkspaceHash() {
   const url = new URL(window.location.href);
   url.hash = "";
@@ -1427,6 +1487,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, s
   const [suggestion, setSuggestion] = useState<SetupSuggestion | null>(null);
   const [showSetup, setShowSetup] = useState(false);
   const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [skippedOffer, setSkippedOffer] = useState("");
   const [activating, setActivating] = useState<"waiting" | "timed_out" | null>(null);
   const loading = useRef<AbortController | null>(null);
   const load = useCallback(() => {
@@ -1439,6 +1500,13 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, s
     setWorkspaceTenant(null);
     void loadIdentity(controller.signal)
       .then(async (loaded) => {
+        // A revoked office can leave a stale saved selection. Persist a valid
+        // replacement before mounting anything that reads or writes records.
+        const replacement = loaded.memberships?.find(m => m.officeLabel);
+        if (!loaded.membership && replacement && !loaded.officeOffer) {
+          await activateTenant(replacement.tenantId, undefined, undefined, controller.signal);
+          loaded = await loadIdentity(controller.signal);
+        }
         await recoverAppEntry(loaded.email);
         if (controller.signal.aborted) return;
         const me = await followEntryHint(loaded, controller.signal);
@@ -1553,6 +1621,9 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, s
         setSuggestion(null);
         load();
       }} />;
+  if (identity.terms && identity.officeOffer && identity.officeOffer.offer !== skippedOffer)
+    return <OfficeReview key={identity.officeOffer.offer} me={identity} offer={identity.officeOffer}
+      terms={identity.terms} reload={load} skip={() => setSkippedOffer(identity.officeOffer!.offer)} />;
   const entry = appEntryFor(identity.email);
   const connectingLabel = entryApp(connectedApps, entry?.appId)?.label;
   const connectingApp = Boolean(connectingLabel) && needsAgencyChoice(identity, entry);
@@ -1620,6 +1691,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, s
           signOut: signOutAndReload,
           onReady: markWorkspaceReady,
           agencySwitcher: switcher,
+          officeLabel: membership.officeLabel,
           handoffEmail: identity.email,
           ...(access && admin ? { manageAccount: openAccessLink } : {}),
         }}
