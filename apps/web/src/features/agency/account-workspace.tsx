@@ -374,6 +374,11 @@ export function AccountWorkspace({
           </p>
         </div>
         <div className="account-heading-actions">
+          {session.readableKinds.includes("renewalsheets") && (
+            <button className="agency-button quiet" onClick={() => navigate(`renewals/sheet/${account.id}`)}>
+              Renewal sheet
+            </button>
+          )}
           {canEmail && (
             <button className="agency-button quiet" onClick={() => setEmail({})}>
               <Mail size={15} />

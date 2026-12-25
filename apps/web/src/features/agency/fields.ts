@@ -127,6 +127,7 @@ export const fields: Record<AmsKind, FieldSpec[]> = {
   marketactivities: [], // Recorded through the opportunity workflow.
   opportunities: [], // Dedicated editor with market submissions and outcomes.
   carriers: [], // Dedicated directory page and editor.
+  renewalsheets: [], // Edited on the renewal sheet.
   renewals: [
     account,
     f("title", "Renewal name", "text", true),

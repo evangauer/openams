@@ -1193,6 +1193,10 @@ export class AmsService {
             await tx.release(number, holder.id);
           await tx.unique(number, id);
         }
+        if (kind === "renewalsheets") {
+          const sheet = data as AmsData<"renewalsheets">;
+          await tx.unique(`renewal-sheet:${sheet.accountId}:${sheet.expirationDate}`, id);
+        }
         if (kind === "statements") {
           const statement = data as AmsData<"statements">;
           await tx.unique(
@@ -2208,6 +2212,7 @@ export class AmsService {
         if (
           immutableKinds.includes(command.kind) ||
           [
+            "renewalsheets",
             "invoices",
             "commissions",
             "certificates",
@@ -4830,6 +4835,7 @@ export class AmsService {
             "reissueReason",
           ]
         : []),
+      ...(record.kind === "renewalsheets" ? ["accountId", "expirationDate"] : []),
       ...(record.kind === "suggestions" ? ["status", "votes", "response"] : []),
       ...(record.kind === "forms" ? ["status", "linkId", "publishedAt"] : []),
       "replacementPolicyIds",
