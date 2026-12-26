@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { office } from "./support/agency.mjs";
+import { randomUUID } from "node:crypto";
+import { as, office } from "./support/agency.mjs";
 
 test("planning is independent of binding and unique per account and expiration", async (t) => {
   const f = await office(t);
@@ -57,4 +58,52 @@ test("planning is independent of binding and unique per account and expiration",
   );
   const [saved] = await f.run("notes", "create", note);
   assert.equal(saved.data.renewalDate, data.expirationDate);
+});
+
+test("a dated sheet and a linked case action save together, with both versions protected", async (t) => {
+  const f = await office(t);
+  const a = await f.account();
+  const other = await f.account({ name: "Fictional Books" });
+  const term = await f.add(a.id);
+  const data = { accountId: a.id, expirationDate: term.data.expirationDate };
+  const [renewal] = await f.run("renewals", "create", {
+    ...data, title: "Review home", policyIds: [term.id], nextAction: "Old step",
+  });
+  const step = {
+    id: renewal.id, expectedVersion: renewal.version,
+    ownerId: "producer-1", nextAction: "Check the schedule", followUpDate: "2027-06-07",
+  };
+  const create = (patch = {}) => ({
+    id: randomUUID(), kind: "renewalsheets", action: "create",
+    data, renewalStep: step, ...patch,
+  });
+  const run = command => f.service.execute(as("member-1"), command);
+  for (const patch of [{ accountId: other.id }, { expirationDate: "2028-07-01" }]) {
+    await assert.rejects(run(create({ data: { ...data, ...patch } })), { code: "unrelated_renewal" });
+  }
+  await assert.rejects(run(create({ kind: "tasks" })), { code: "permission_denied" });
+  await assert.rejects(run(create({ renewalStep: { ...step, ownerId: "missing" } })), { code: "invalid_owner" });
+  assert.equal((await f.get(renewal)).version, renewal.version);
+  const first = create();
+  const { records } = await run(first);
+  assert.deepEqual((await run(first)).records, records);
+  const linked = f.pick(records, "renewals");
+  const sheet = f.pick(records, "renewalsheets");
+  assert.equal(linked.data.ownerId, step.ownerId);
+  assert.equal(linked.data.nextAction, step.nextAction);
+  assert.equal(linked.data.followUpDate, step.followUpDate);
+  assert.equal(sheet.data.nextAction, "");
+  const update = { action: "update", recordId: sheet.id, expectedVersion: sheet.version };
+  await assert.rejects(run(create({ ...update, data: { broker: "No change" } })), { code: "stale_record" });
+  assert.equal((await f.get(sheet)).version, sheet.version);
+  // A stale sheet or a failed checklist validation must not leak a case edit.
+  const change = { ...step, expectedVersion: linked.version, ownerId: "member-1" };
+  await assert.rejects(run(create({ ...update, expectedVersion: "0".repeat(64), renewalStep: change })), { code: "stale_record" });
+  await assert.rejects(run(create({ ...update, renewalStep: change, data: {
+    items: [{ received: true, from: "client", title: "Proof", documentId: "missing" }],
+  } })), { code: "not_found" });
+  assert.equal((await f.get(linked)).version, linked.version);
+  const result = await run(create({ ...update, renewalStep: change, data: { broker: "Fixture" } }));
+  assert.equal(f.pick(result.records, "renewals").data.ownerId, "member-1");
+  assert.equal(f.pick(result.records, "renewalsheets").data.broker, "Fixture");
 });

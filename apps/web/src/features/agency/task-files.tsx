@@ -189,7 +189,8 @@ export function TaskFiles({
             );
           })}
           {writable && ids.length < 10 ? (
-            <>
+            <details className="task-file-add">
+              <summary className="agency-button">Add file</summary>
               <select
                 aria-label="Link account file"
                 disabled={busy || !available.length}
@@ -245,8 +246,7 @@ export function TaskFiles({
                   </label>
                 </>
               )}
-              <small>Unlinking keeps the file on the account.</small>
-            </>
+            </details>
           ) : (
             <small>
               {ids.length === 10
@@ -256,6 +256,7 @@ export function TaskFiles({
                   : ""}
             </small>
           )}
+          {ids.length > 0 && writable && <small>Unlinking keeps the file on the account.</small>}
           {uploading && <p role="status">Uploading…</p>}
           {(mutation.error || error) && (
             <p role="alert">

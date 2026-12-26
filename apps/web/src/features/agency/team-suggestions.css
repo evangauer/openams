@@ -56,7 +56,7 @@
   font-weight: 600;
   letter-spacing: 1px;
   text-transform: uppercase;
-  color: #7c8a77;
+  color: #576650;
   margin: 4px 0 0;
 }
 .agency-team-subhead em {
@@ -167,7 +167,7 @@
 }
 .agency-suggest-starters > span {
   font-size: 11px;
-  color: #7c8a77;
+  color: #576650;
 }
 .agency-suggest-starter {
   display: flex;
@@ -288,7 +288,7 @@
   flex-wrap: wrap;
   gap: 8px;
   font-size: 11px;
-  color: #7c8a77;
+  color: #576650;
 }
 .agency-suggestion-status {
   padding: 1px 8px;
@@ -333,7 +333,7 @@
 }
 .agency-suggestion-footer small {
   font-size: 11px;
-  color: #7c8a77;
+  color: #576650;
 }
 .agency-suggest-reply fieldset {
   display: grid;

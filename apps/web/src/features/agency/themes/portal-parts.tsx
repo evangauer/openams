@@ -212,7 +212,10 @@ export function PortalHome({
   create: (intent: EditIntent) => void;
 }) {
   const portal = usePortal();
-  const [tab, setTab] = useState<WorkTab>("all");
+  const [tab, setTab] = useState<WorkTab>(() =>
+    typeof window !== "undefined" && window.matchMedia("(max-width: 780px)").matches
+      && homeWork(book).some(item => item.ownerId === session.actor.userId) ? "mine" : "all",
+  );
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(8);
   const chat = useTeamChat();
@@ -245,7 +248,7 @@ export function PortalHome({
   const mine = items.filter((item) => inTab(item, "mine"));
   const mineLate = mine.filter((item) => item.due && item.due < date).length;
   const renewals = items.filter((item) => item.type === "Renewal");
-  const nextRenewal = (book.renewals || [])
+  const nextRenewal = [...(book.renewals || []), ...renewals.filter(i => i.record.kind === "renewalsheets").map(i => i.record)]
     .filter(
       (record) => !isRenewalClosed(String(dataOf(record).stage)),
     )
@@ -453,7 +456,7 @@ export function PortalHome({
                   const status = homeStatus(item, me, date, due.soon);
                   const show = () =>
                     item.path ? navigate(item.path) : open(item.record);
-                  const action =
+                  const action = item.record.kind === "renewalsheets" ? "Open sheet" :
                     item.type === "Renewal" && item.path
                       ? "Open renewal review"
                       : yours
@@ -489,7 +492,7 @@ export function PortalHome({
                           onClick={show}
                           aria-label={`${action}: ${item.title}, ${accountName(item.record)}`}
                         >
-                          {item.type === "Renewal" && item.path
+                          {item.record.kind === "renewalsheets" ? action : item.type === "Renewal" && item.path
                             ? "Open review"
                             : action}
                         </button>

@@ -389,3 +389,11 @@ assert.equal(
 console.log(
   "Renewal marketing queue, account links, quote changes, review and partial retention passed.",
 );
+
+// A saved checklist must not mask later edits in the marketing case.
+const fresh = { ...renewal, data: { ...renewal.data, nextAction: "Check limits" } };
+const blankPlan = { ...planned.sheet!, data: { ...planned.sheet!.data, nextAction: "" } };
+const [updated] = dashboardRows({ ...book, renewals: [fresh], renewalsheets: [blankPlan] }, "2027-01-31");
+assert.equal(nextStep(updated).nextAction, "Check limits");
+assert.equal(nextStep(updated).ownerId, fresh.data.ownerId);
+assert.equal(accountAttention({ renewalsheets: [planned.sheet!] }, "2027-01-31")[0].title, "Ask about the roof");

@@ -801,7 +801,11 @@
   border-radius: 8px;
   padding: 10px 12px;
   min-width: 220px;
-  color: #6a6c72;
+  color: #565861;
+}
+.cp-search input::placeholder {
+  color: #565861;
+  opacity: 1;
 }
 .cp-search:focus-within {
   border-color: #aba58f;

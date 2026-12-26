@@ -1,3 +1,4 @@
+import { caseStep, emptyStep, sameStep } from "./renewal-steps";
 import {
   amsPolicyStatusAt,
   isRenewed,
@@ -102,6 +103,7 @@ export function dashboardRows(book: Book, day: string) {
     if (!a || s.archivedAt) continue;
     const row = group(a, s.data.expirationDate);
     if (!row.sheet || s.data.accountId === a.id) row.sheet = s;
+    row.active ||= Boolean(s.data.nextAction && !s.data.stepDone);
     row.waiting ||= s.data.items.some(
       (i) => !i.received && i.from === "client",
     );
@@ -120,18 +122,25 @@ export const countdown = (days: number) =>
     : Math.abs(days) +
       (Math.abs(days) === 1 ? " day" : " days") +
       (days < 0 ? " past" : " left");
+export function stepOptions(row: Row) {
+  const cases = row.cases.filter(c => !c.closed).map(c => c.record);
+  const sheet = row.sheet;
+  const choices = cases.map(record => ({
+    id: record.id, label: record.data.title, record, step: caseStep(record),
+  }));
+  const independent = sheet && (sheet.data.nextAction || sheet.data.dueDate || sheet.data.ownerId)
+    && !cases.some(r => sameStep(sheet, r));
+  const plan = {
+    id: "", label: "Separate sheet step", record: undefined,
+    step: sheet?.data ?? emptyStep,
+  };
+  if (!choices.length) return [plan];
+  if (!independent) return choices;
+  return sheet.data.stepDone ? [...choices, plan] : [plan, ...choices];
+}
+
 export function nextStep(row: Row) {
-  const c = row.cases.find((c) => !c.closed && c.record.data.nextAction)?.record
-    .data;
-  const d = row.sheet?.data;
-  return (
-    d ?? {
-      stepDone: false,
-      nextAction: c?.nextAction || "",
-      ownerId: c?.ownerId || null,
-      dueDate: c?.followUpDate || null,
-    }
-  );
+  return stepOptions(row)[0].step;
 }
 export function linkedMarkets(row: Row) {
   return row.cases.flatMap((c) =>

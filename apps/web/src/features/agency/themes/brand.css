@@ -941,3 +941,13 @@ html[data-theme="brand"][data-scheme="twilight"] .brand-unpin:hover {
 html[data-theme="brand"] .portal-stat[data-tone="you"] {
   background: #ffffff;
 }
+
+html[data-theme="brand"] .brand-tools-section h3 {
+  font-size: 12px;
+  margin: 13px 8px 4px;
+  color: var(--s-subtle);
+  font-weight: 650;
+}
+@media (hover: none) {
+  html[data-theme="brand"] :is(.brand-tools-pin, .brand-unpin) { opacity: 1; }
+}

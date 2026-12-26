@@ -16,7 +16,7 @@ export function PageHeader({
       <div>
         <div className="agency-overline">{eyebrow}</div>
         <h1>{title}</h1>
-        <p>{description}</p>
+        {description && <p>{description}</p>}
       </div>
       {children}
     </div>

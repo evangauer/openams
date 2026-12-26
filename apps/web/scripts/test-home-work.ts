@@ -122,7 +122,7 @@ assert.deepEqual(
   ],
 );
 const [first] = rows;
-assert.equal(first.detail, "Waiting · Renewal premium");
+assert.equal(first.detail, "Waiting · Renewal premium · Chase the renewal premium");
 assert.equal(first.due, "2026-12-20");
 assert.equal(first.ownerId, "member");
 assert.equal(first.status, "waiting");
@@ -175,3 +175,19 @@ assert.equal(rows.filter((row) => row.ownerId === "member").length, 3);
 console.log(
   "My day lists a renewal and its review follow-up once, opens the review, and reserves “Needs you” for the owner.",
 );
+
+// A prospect step has no case or review task. Keep it visible and actionable.
+const planned = {
+  kind: "renewalsheets", id: "fixture-sheet",
+  data: { accountId: "account", expirationDate: "2027-02-01", dueDate: "2026-12-22",
+    nextAction: "Confirm the proposal", ownerId: "member", stepDone: false },
+} as AmsRecord<"renewalsheets">;
+const withPlan = { ...book, renewalsheets: [planned] };
+const work = homeWork(withPlan).find(r => r.record === planned)!;
+assert.equal(work.ownerId, "member");
+assert.equal(work.due, "2026-12-22");
+assert.equal(work.path, "renewals/sheet/account/2027-02-01");
+assert.equal(homeWork({ renewalsheets: [{ ...planned, data: { ...planned.data, stepDone: true } }] }).length, 0);
+assert.equal(homeWork({ ...book, renewalsheets: [{ ...planned, data: {
+  ...planned.data, nextAction: waiting.data.nextAction, dueDate: waiting.data.followUpDate,
+} }] }).length, rows.length);

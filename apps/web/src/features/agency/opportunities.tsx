@@ -269,7 +269,7 @@ export function Opportunities(
         />
       ) : (
         <div className="op-panel">
-          <div className="op-scope">
+          <div className="op-scope portal-tabs">
             {(
               [
                 ["all", "All", business.length],

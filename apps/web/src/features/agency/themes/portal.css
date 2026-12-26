@@ -3555,3 +3555,76 @@ html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-app, .agency-di
     font-weight: 500;
   }
 }
+
+/* Let the available card width determine the number of columns, including
+   narrower agency workspaces on a desktop. Keep every digit readable. */
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-metrics:has(.agency-money-metric) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+}
+html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-metrics > button, .portal-stat) {
+  container-type: inline-size;
+  min-width: 0;
+}
+html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-metrics, .portal-stat) strong {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: clamp(18px, 14cqi, 30px);
+  font-variant-numeric: tabular-nums;
+}
+html:is([data-theme="portal"], [data-theme="brand"]) .portal-tabs {
+  flex-wrap: wrap;
+}
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar .account-export {
+  padding-inline: 12px;
+  width: auto;
+  flex: none;
+}
+@media (min-width: 1101px) {
+  html:is([data-theme="portal"], [data-theme="brand"]) .agency-app .account-directory :is(th, td) {
+    padding-block: 10px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .agency-app .account-directory td small {
+    margin-top: 1px;
+    line-height: 1.4;
+  }
+}
+@media (max-width: 780px) {
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-work { order: 3; }
+  /* The count and View all link keep urgent queues reachable above the list. */
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-greeting ~ .op-my-markets {
+    padding: 12px 16px;
+    margin-bottom: 12px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-greeting ~ .op-my-markets .agency-section-heading {
+    margin-bottom: 0;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-greeting ~ .op-my-markets .agency-work-list {
+    display: none;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-stats {
+    order: 4;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 18px 0 0;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-stat:last-of-type {
+    grid-column: 1 / -1;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-tabs button {
+    padding-inline: 10px;
+    font-size: 14px;
+    height: 44px;
+    gap: 5px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-greeting {
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar:has(.account-export) .agency-button {
+    min-width: 0;
+    padding: 0 10px;
+    flex: 1 1 auto;
+    width: auto;
+  }
+}

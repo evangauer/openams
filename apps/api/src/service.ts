@@ -755,6 +755,12 @@ export class AmsService {
         "permission_denied",
         "Vehicles, people and property can't be saved with this change.",
       );
+    if (command.renewalStep && (
+      command.kind !== "renewalsheets" ||
+      !["create", "update"].includes(command.action) ||
+      !amsCanWrite(actor.role, "renewals")
+    ))
+      throw new AmsError(403, "permission_denied", "A renewal action can only accompany a sheet for that case.");
     const approvedTemplates = command.action.startsWith("certificate.")
       ? ((await this.deps.certificateTemplates?.(actor.tenantId)) ?? [])
       : [];
@@ -1202,6 +1208,14 @@ export class AmsService {
         }
         if (kind === "renewalsheets") {
           const sheet = data as AmsData<"renewalsheets">;
+          const prior = (previous as AmsRecord<"renewalsheets"> | undefined)?.data.items;
+          for (const item of sheet.items) {
+            if (!item.documentId) continue;
+            if (!item.received || !amsCanRead(actor.role, "documents"))
+              throw new AmsError(422, "sheet_file", "Link an accessible account file to a received item.");
+            await checkReference("documents", item.documentId,
+              prior?.some(old => old.documentId === item.documentId));
+          }
           await tx.unique(`renewal-sheet:${sheet.accountId}:${sheet.expirationDate}`, id);
         }
         if (kind === "statements") {
@@ -1631,6 +1645,32 @@ export class AmsService {
             "stale_record",
             "Someone changed this record. Refresh it and review your changes before saving again.",
           );
+      }
+      // Both records participate in this command's version checks, audit and retry.
+      // Never copy an editable case action into a separately mutable planning step.
+      if (command.renewalStep) {
+        const { id, expectedVersion, ...step } = command.renewalStep;
+        const renewal = await requireRecord("renewals", id);
+        if (renewal.version !== expectedVersion)
+          throw new AmsError(409, "stale_record", "The renewal changed. Refresh before saving the sheet.");
+        const sheet = parseAms(AMS_DATA_SCHEMAS.renewalsheets, {
+          ...original?.data, ...command.data,
+        });
+        const d = renewal.data;
+        if (!(await sameAccount(d.accountId, sheet.accountId)))
+          throw new AmsError(422, "unrelated_renewal", "Choose a renewal for this account.");
+        let matches = false;
+        for (const policyId of d.policyIds) {
+          const policy = await tx.get("policies", policyId);
+          if (policy && !policy.archivedAt && policy.data.expirationDate === sheet.expirationDate) {
+            matches = true;
+            break;
+          }
+        }
+        if (!matches)
+          throw new AmsError(422, "unrelated_renewal", "Choose a renewal for this expiration.");
+        this.validateGenericUpdate(renewal, step);
+        await save("renewals", { ...d, ...step }, renewal);
       }
       const servicing = {
         tx,
