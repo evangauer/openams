@@ -5,7 +5,7 @@
 // here are fictional.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -314,6 +314,22 @@ test("a verified owner accepts 15 isolated offices atomically and loses revoked 
   assert.equal((await call("/identity/active-tenant", { cookie, body: { tenantId: last } })).status, 403);
   assert.equal((await me()).memberships.length, 14);
 
+  // A revoked owner cannot keep the last independently invited admin from
+  // being counted as the last administrator, even with an active member row.
+  const adminEmail = "team@juniper.example";
+  const admin = await signIn(adminEmail);
+  await db().doc(`identity_users/${admin.uid}`).set({ email: adminEmail, tenantIds: [last], activeTenantId: last });
+  await db().doc(`identity_agencies/${last}/members/${admin.uid}`).set({
+    name: "Juniper Team", email: adminEmail, role: "admin", active: true,
+  });
+  const ownerActive = async () => (await firestoreMembers(db())(last)).find(m => m.id === uid).active;
+  const stepDown = () => call(`/identity/members/${admin.uid}/role`, { cookie: admin.cookie, body: { role: "manager" } });
+  assert.equal(await ownerActive(), false);
+  assert.equal((await json(await stepDown(), 409)).error, "last_admin");
+  await source.update({ offices });
+  assert.equal(await ownerActive(), true);
+  await json(await stepDown(), 200);
+
   const other = db().doc(`officeAssignments/${stranger.uid}`);
   const pair = offices.slice(0, 2).map(o => ({ ...o, id: "new-" + o.id }));
   await other.set({ email, appId: "directory", offices: pair });
@@ -327,4 +343,55 @@ test("a verified owner accepts 15 isolated offices atomically and loses revoked 
   assert.equal((await otherMe()).officeOffer, undefined);
   assert.equal((await accept({ ...selection, ids: [pair[1].id] }, stranger.cookie)).status, 409);
   assert.equal((await db().doc(`identity_agencies/${otherOffer.offices[1].tenantId}`).get()).exists, false);
+});
+
+test("remote offices are opt-in, rechecked at acceptance and never cached across requests", async (t) => {
+  const email = "desk@marsh.example";
+  const { cookie } = await signIn(email);
+  const other = await signIn("other@marsh.example");
+  const key = randomUUID();
+  const subject = createHmac("sha256", key).update(email).digest("hex");
+  const url = "https://directory.example/offices";
+  for (const [name, value] of Object.entries({
+    AMS_OFFICE_APP: "directory", AMS_OFFICE_SOURCE_KEY: key,
+    AMS_OFFICE_SOURCE_SUBJECTS: subject, AMS_OFFICE_SOURCE_URL: url,
+  })) {
+    const previous = process.env[name];
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+    process.env[name] = value;
+  }
+  const offices = Array.from({ length: 15 }, (_, i) => ({
+    id: "marsh-" + i, name: "Marsh Agency", street: i + " Pine Lane", timeZone: "America/Chicago",
+  }));
+  let data = { subject, appId: "directory", offices };
+  const original = globalThis.fetch;
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    if (String(input) !== url) return original(input, init);
+    reads++;
+    assert.deepEqual(JSON.parse(init.body), { subject });
+    assert.equal(init.headers.authorization, "Bearer " + key);
+    assert.equal(init.redirect, "error");
+    return data ? Response.json(data) : new Response(null, { status: 500 });
+  });
+  const me = async () => json(await call("/directory/identity/me", { cookie }), 200);
+  await json(await call("/directory/identity/me", { cookie: other.cookie }), 200);
+  assert.equal(reads, 0);
+  const { officeOffer } = await me();
+  const accept = () => call("/directory/identity/offices", { cookie, body: {
+    ids: offices.map(o => o.id), offer: officeOffer.offer, acceptTerms: "v1",
+  } });
+  data.offices = offices.slice(1);
+  assert.equal((await accept()).status, 403);
+  data.offices = offices;
+  await json(await accept(), 200);
+  reads = 0;
+  assert.equal((await me()).memberships.length, 15);
+  assert.equal(reads, 1);
+  data.offices = [];
+  assert.equal((await me()).memberships.length, 0);
+  data.subject = "other";
+  assert.equal((await call("/directory/identity/me", { cookie })).status, 503);
+  data = null;
+  assert.equal((await call("/directory/identity/me", { cookie })).status, 503);
 });

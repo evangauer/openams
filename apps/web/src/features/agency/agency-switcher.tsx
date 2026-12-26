@@ -49,7 +49,9 @@ export function AgencySwitcher({
   const current = entries.find(({ tenantId }) => tenantId === selected) ?? me.membership ?? null;
   // An agency that isn't among the memberships (its access just changed) still shows as current.
   const agencies = current && !entries.some(({ tenantId }) => tenantId === selected) ? [current, ...entries] : entries;
-  const shared = agencies.every(a => a.agencyName === current?.agencyName && a.officeLabel);
+  const searchable = agencies.length > 1;
+  const noun = agencies.some(a => a.officeLabel) ? "offices" : "agencies";
+  const shared = agencies.length > 0 && agencies.every(a => a.agencyName === current?.agencyName && a.officeLabel);
   const filtered = agencies.filter(a => [a.agencyName, a.officeLabel].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   const name = current?.officeLabel || current?.agencyName || "Select an agency";
 
@@ -113,12 +115,29 @@ export function AgencySwitcher({
       setOpen(false);
       return;
     }
-    if (event.target === search.current) {
-      if (event.key === "Enter" && filtered.length) {
+    // An input method uses these keys to pick what it is composing.
+    if (event.nativeEvent.isComposing) return;
+    const typing = event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (search.current && event.target === search.current) {
+      if (event.key === "Enter") {
         event.preventDefault();
-        void choose(filtered[0].tenantId);
+        // Enter takes the first match. With nothing typed there is no match to take, so it
+        // keeps the current agency instead of switching to whichever is listed first.
+        const match = query.trim() ? filtered[0]?.tenantId : selected;
+        if (match) void choose(match);
       }
-      if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    } else if (search.current) {
+      // The search field sits above the first item: arrows past either end return to it,
+      // and typing on an item continues the search.
+      const past = event.key === "ArrowUp" ? index === 0 : event.key === "ArrowDown" && index === list.length - 1;
+      if (past || typing || event.key === "Backspace") {
+        event.preventDefault();
+        if (typing) setQuery((text) => text + event.key);
+        else if (event.key === "Backspace") setQuery((text) => Array.from(text).slice(0, -1).join(""));
+        search.current.focus();
+        return;
+      }
     }
     const next = menuFocusIndex(event.key, index, list.length);
     if (next !== null) {
@@ -126,7 +145,7 @@ export function AgencySwitcher({
       list[next]?.focus();
       return;
     }
-    if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (typing) {
       const now = Date.now();
       const text = (now - typed.current.at < TYPEAHEAD_MS ? typed.current.text : "") + event.key;
       typed.current = { text, at: now };
@@ -158,10 +177,10 @@ export function AgencySwitcher({
       </button>
       <div ref={menu} id={menuId} className="agency-switcher-menu" role="menu" aria-label="Agencies"
         hidden={!open} onKeyDown={onMenuKey}>
-        {agencies.length > 1 && <input ref={search} className="office-search" type="search"
-          aria-label="Search offices" placeholder="Search offices" value={query} onChange={e => setQuery(e.target.value)} />}
+        {searchable && <input ref={search} className="office-search" type="search"
+          aria-label={`Search ${noun}`} placeholder={`Search ${noun}`} value={query} onChange={e => setQuery(e.target.value)} />}
         {shared && <strong className="office-heading">{current?.agencyName}</strong>}
-        {!filtered.length && <span role="status">No offices found</span>}
+        {searchable && !filtered.length && <span role="status">No {noun} found</span>}
         {filtered.map((agency) => {
           const label = agency.officeLabel ? shared ? agency.officeLabel : `${agency.officeLabel} · ${agency.agencyName}` : agency.agencyName;
           const checked = agency.tenantId === selected;

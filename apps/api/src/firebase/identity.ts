@@ -30,7 +30,7 @@ import express, {
   type RequestHandler,
   type Response,
 } from "express";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { readConnectedAppGrant } from "@openams/contracts/connected-app-grant";
 import { connectedAppAccess, parseConnectedApps, type ConnectedApp } from "@openams/contracts/connected-apps";
 import { z } from "zod";
@@ -282,14 +282,49 @@ const OfficeAcceptance = z.strictObject({
   ids: z.array(MemberId).min(1).max(MAX_AGENCIES).refine(ids => new Set(ids).size === ids.length),
 });
 
-function assignment(snapshot: DocumentSnapshot, email: string) {
-  const result = OfficeAssignment.safeParse(snapshot.data());
+function assignment(data: unknown, email: string) {
+  const result = OfficeAssignment.safeParse(data);
   if (!result.success || result.data.email !== email || result.data.appId !== process.env.AMS_OFFICE_APP) return null;
   const { appId, offices } = result.data;
   return offices.map(office => ({
     ...office, appId,
     tenantId: `office_${sha(JSON.stringify([appId, office.id]))}`,
   }));
+}
+
+type Offices = ReturnType<typeof assignment>;
+
+// The optional source receives only explicitly enrolled subjects. Never send
+// general sign-in traffic or fall back to an old projection on a failed read.
+async function readOffices(r: ReturnType<typeof refs>, uid: string, email: string, tx?: Transaction): Promise<Offices> {
+  const { AMS_OFFICE_SOURCE_URL: url, AMS_OFFICE_SOURCE_KEY: key, AMS_OFFICE_SOURCE_SUBJECTS: subjects } = process.env;
+  if (!url && !key && !subjects) {
+    const ref = r.assignments(uid);
+    return assignment((await (tx ? tx.get(ref) : ref.get())).data(), email);
+  }
+  const unavailable = () => new IdentityError(503, "offices_unavailable", "Could not verify office access. Try again shortly.");
+  if (!url || !key || key.length < 32 || !subjects) throw unavailable();
+  const subject = createHmac("sha256", key).update(email).digest("hex");
+  if (!subjects.split(",").some(id => id.trim() === subject)) return null;
+  try {
+    const endpoint = new URL(url);
+    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
+      throw unavailable();
+    const res = await fetch(endpoint, {
+      method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000),
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({ subject }),
+    });
+    if (!res.ok) throw unavailable();
+    const body = z.strictObject({
+      subject: z.literal(subject), appId: MemberId, offices: z.unknown(),
+    }).parse(await res.json());
+    const result = assignment({ email, appId: body.appId, offices: body.offices }, email);
+    if (!result) throw unavailable();
+    return result;
+  } catch {
+    throw unavailable();
+  }
 }
 
 const TENANT_HEADER = "X-OpenAMS-Tenant";
@@ -571,17 +606,16 @@ function tenantRefused() {
 
 // A connected membership is conditional on a live assignment. Never revive a
 // locally deactivated member or turn a revoked assignment into ordinary access.
-async function assigned(r: ReturnType<typeof refs>, snapshot: DocumentSnapshot, tenantId: string, tx?: Transaction, email?: string) {
+async function assigned(r: ReturnType<typeof refs>, snapshot: DocumentSnapshot, tenantId: string, tx?: Transaction, email?: string, current?: Offices) {
   if (!snapshot.get("officeAssignment")) return true;
   if (email && snapshot.get("email") !== email) return false;
-  const ref = r.assignments(snapshot.id);
-  const offices = assignment(await (tx ? tx.get(ref) : ref.get()), snapshot.get("email"));
+  const offices = current === undefined ? await readOffices(r, snapshot.id, snapshot.get("email"), tx) : current;
   return offices?.some(office => office.tenantId === tenantId) ?? false;
 }
 
-async function membershipFor(r: ReturnType<typeof refs>, uid: string, tenantId: string, email?: string): Promise<Membership | null> {
+async function membershipFor(r: ReturnType<typeof refs>, uid: string, tenantId: string, email?: string, current?: Offices): Promise<Membership | null> {
   const snapshot = await r.member(tenantId, uid).get();
-  if (!snapshot.exists || !await assigned(r, snapshot, tenantId, undefined, email)) return null;
+  if (!snapshot.exists || !await assigned(r, snapshot, tenantId, undefined, email, current)) return null;
   const member = StoredMember.safeParse(snapshot.data());
   return member.success ? { tenantId, member: member.data } : null;
 }
@@ -592,17 +626,18 @@ async function loadMembership(
   override?: string,
   selection?: ReturnType<typeof tenantSelection>,
   email?: string,
+  current?: Offices,
 ): Promise<Membership | null> {
   const r = refs(db);
   if (override !== undefined) {
     const parsed = MemberId.safeParse(override);
     if (!parsed.success) throw tenantRefused();
-    const membership = await membershipFor(r, uid, parsed.data, email);
+    const membership = await membershipFor(r, uid, parsed.data, email, current);
     if (!membership?.member.active) throw tenantRefused();
     return membership;
   }
   const { activeTenantId } = selection ?? tenantSelection(await r.user(uid).get());
-  return activeTenantId ? membershipFor(r, uid, activeTenantId, email) : null;
+  return activeTenantId ? membershipFor(r, uid, activeTenantId, email, current) : null;
 }
 
 /** AMS_APPS, unless the deployment's list can change at run time (connected-app-registry.ts). */
@@ -715,19 +750,13 @@ export function firestoreMembers(
   db: Firestore,
 ): (tenantId: string) => Promise<AmsMember[]> {
   return async (tenantId) => {
-    const snapshot = await refs(db).members(tenantId).limit(1000).get();
-    return snapshot.docs
-      .map((doc) => {
-        const member = memberOf(doc.data());
-        return {
-          id: doc.id,
-          name: member.name,
-          email: member.email,
-          role: member.role,
-          active: member.active,
-        };
-      })
-      .sort((a, b) => a.name.localeCompare(b.name));
+    const r = refs(db);
+    const snapshot = await r.members(tenantId).limit(1000).get();
+    const members = await Promise.all(snapshot.docs.map(async (doc) => {
+      const member = memberOf(doc.data());
+      return { id: doc.id, ...member, active: member.active && await assigned(r, doc, tenantId) };
+    }));
+    return members.sort((a, b) => a.name.localeCompare(b.name));
   };
 }
 async function agencyField(db: Firestore, tenantId: string, field: string) {
@@ -980,12 +1009,14 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         .where("role", "==", "admin")
         .where("active", "==", true),
     );
-    if (!admins.docs.some((doc) => doc.id !== targetUid))
-      throw new IdentityError(
-        409,
-        "last_admin",
-        "An agency needs at least one active administrator. Make someone else an administrator first.",
-      );
+    for (const doc of admins.docs) {
+      if (doc.id !== targetUid && await assigned(r, doc, tenantId, tx)) return;
+    }
+    throw new IdentityError(
+      409,
+      "last_admin",
+      "An agency needs at least one active administrator. Make someone else an administrator first.",
+    );
   }
 
   async function verifyAppCheck(request: Request) {
@@ -1196,8 +1227,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
     return signup === "open" && terms && id && (await registeredApps()).some(app => app.id === id);
   }
 
-  function officeOffer(snapshot: DocumentSnapshot, identity: Identity) {
-    const offices = assignment(snapshot, identity.email);
+  function officeOffer(offices: Offices, identity: Identity) {
     if (!offices?.length || !terms) return null;
     const offer = sha(JSON.stringify([identity.uid, identity.email, terms, offices]));
     return { offer, offices };
@@ -1213,7 +1243,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
     const userRef = r.user(uid);
     const at = Timestamp.fromDate(now());
     const tenantId = await deps.db.runTransaction(async tx => {
-      const [user, source] = await tx.getAll(userRef, r.assignments(uid));
+      const [user, source] = await Promise.all([tx.get(userRef), readOffices(r, uid, email, tx)]);
       const current = officeOffer(source, identity);
       if (!current || current.offer !== input.offer) throw tenantRefused();
       const selected = current.offices.filter(o => input.ids.includes(o.id));
@@ -1264,12 +1294,13 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       const { uid, email } = response.locals.identity;
       const user = await r.user(uid).get();
       const selection = tenantSelection(user);
-      const offer = await officeAppEnabled() ? officeOffer(await r.assignments(uid).get(), response.locals.identity) : null;
-      const membership = await loadMembership(deps.db, uid, request.header(TENANT_HEADER), selection, email);
+      const offices = await officeAppEnabled() ? await readOffices(r, uid, email) : undefined;
+      const offer = officeOffer(offices ?? null, response.locals.identity);
+      const membership = await loadMembership(deps.db, uid, request.header(TENANT_HEADER), selection, email, offices);
       assertWorkspace(request, membership?.tenantId);
       const tenantIds = [...new Set([...selection.tenantIds, ...(membership ? [membership.tenantId] : [])])];
       const agenciesForUser = await Promise.all(tenantIds.map(async (tenantId) => {
-        const entry = tenantId === membership?.tenantId ? membership : await membershipFor(r, uid, tenantId, email);
+        const entry = tenantId === membership?.tenantId ? membership : await membershipFor(r, uid, tenantId, email, offices);
         if (!entry) return null;
         const [agency, access] = await Promise.all([
           r.agency(tenantId).get(),
@@ -2123,7 +2154,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         const actor = await actorInTransaction(tx, tenantId, uid);
         const snapshot = await tx.get(ref);
         // Members of other agencies are indistinguishable from missing ones.
-        if (!snapshot.exists) throw notFound();
+        if (!snapshot.exists || !await assigned(r, snapshot, tenantId, tx)) throw notFound();
         const target = memberOf(snapshot.data());
         if (target.role === "admin" && actor.role !== "admin")
           throw new IdentityError(

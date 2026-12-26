@@ -388,10 +388,34 @@ public display text and has no effect on access.
 
 For hosted open sign-up, set `AMS_OFFICE_APP` to one registered app ID and configure
 `AMS_TERMS_URL` and `AMS_TERMS_VERSION`. Other deployments keep the usual setup.
-A trusted, deployment-side importer must verify office ownership with the companion
-app and maintain the following server-only Firestore projection at
-`officeAssignments/{firebaseUid}`. The importer is a separate dependency.
-Keep browser writes denied. Never give the external app database credentials.
+Choose one source for current assignments. Keep browser writes denied. Never give
+the external app database credentials.
+
+**Live source.** Use this for first sign-in when the verified user ID isn't
+known yet. Set these server-only settings together on the identity service.
+
+- `AMS_OFFICE_SOURCE_URL` is the trusted HTTPS endpoint, without query or
+  credentials. Redirects are refused.
+- `AMS_OFFICE_SOURCE_KEY` is a dedicated random bearer secret of at least 32
+  characters shared only with that service. Use different keys per deployment.
+- `AMS_OFFICE_SOURCE_SUBJECTS` is a comma-separated list of explicitly enrolled
+  subjects. Each is lowercase hex HMAC-SHA256 keyed by that secret over the
+  UTF-8 trimmed, lowercase verified email. Keep this list private.
+
+Only allowlisted subjects trigger a POST. The body is `{"subject":"…"}` with
+`Authorization: Bearer <key>`. Respond with the same subject, appId and offices
+as JSON, omitting email. The source must verify current ownership, return
+an empty array for withdrawn access, and fail on uncertainty. Keep IDs and
+ordering stable. The identity service checks the live list on review, acceptance
+and subsequent access, shares one read across the offices in a membership list,
+and refuses access on timeout or invalid responses. Remote verification and
+the local transaction are separate operations. Recheck authorization in the
+companion on every access. Withdraw assignments at the source before removing
+enrollment. Never leave old local assignments when switching sources.
+
+**Local projection.** With all three live settings absent, a trusted deployment
+importer can maintain the following server-only Firestore projection at
+`officeAssignments/{firebaseUid}`.
 
 ```json
 {

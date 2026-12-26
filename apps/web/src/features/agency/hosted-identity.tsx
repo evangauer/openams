@@ -1505,6 +1505,8 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, s
         const replacement = loaded.memberships?.find(m => m.officeLabel);
         if (!loaded.membership && replacement && !loaded.officeOffer) {
           await activateTenant(replacement.tenantId, undefined, undefined, controller.signal);
+          // A pending activation belonged to the office that was removed.
+          setActivating(null);
           loaded = await loadIdentity(controller.signal);
         }
         await recoverAppEntry(loaded.email);
@@ -1623,7 +1625,14 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, s
       }} />;
   if (identity.terms && identity.officeOffer && identity.officeOffer.offer !== skippedOffer)
     return <OfficeReview key={identity.officeOffer.offer} me={identity} offer={identity.officeOffer}
-      terms={identity.terms} reload={load} skip={() => setSkippedOffer(identity.officeOffer!.offer)} />;
+      terms={identity.terms} reload={load} skip={() => {
+        setSkippedOffer(identity.officeOffer!.offer);
+        // The offer held back replacing a stale selection (see load); skipping it doesn't.
+        const replacement = !membership && identity.memberships?.find(m => m.officeLabel);
+        if (!replacement) return;
+        setState({ kind: "loading" });
+        void switchTenant(replacement.tenantId).catch(load);
+      }} />;
   const entry = appEntryFor(identity.email);
   const connectingLabel = entryApp(connectedApps, entry?.appId)?.label;
   const connectingApp = Boolean(connectingLabel) && needsAgencyChoice(identity, entry);
