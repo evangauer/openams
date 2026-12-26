@@ -1878,6 +1878,7 @@ export function AgencyWorkspace({
                       />
                     ) : (
                       <RecordsTable
+                        navigate={navigate}
                         kind={activeKind}
                         records={rows}
                         count={count}
@@ -1978,6 +1979,7 @@ export function AgencyWorkspace({
                       />
                     ) : (
                       <RecordsTable
+                        navigate={navigate}
                         kind={activeKind}
                         records={records}
                         book={book}
@@ -2546,7 +2548,7 @@ function HomeView({
     </>
   );
 }
-function Empty({ title, detail }: { title: string; detail: string }) {
+function Empty({ title, detail }: { title: string; detail: ReactNode }) {
   return (
     <div className="agency-empty">
       <FolderOpen size={27} />
@@ -2556,6 +2558,7 @@ function Empty({ title, detail }: { title: string; detail: string }) {
   );
 }
 function RecordsTable({
+  navigate,
   kind,
   records,
   count,
@@ -2563,6 +2566,7 @@ function RecordsTable({
   session,
   open,
 }: {
+  navigate: (view: string) => void;
   kind: AmsKind;
   records: AmsRecord[];
   /** Says what the rows are when they are not every match. */
@@ -2741,7 +2745,12 @@ function RecordsTable({
         <Empty
           title={`No ${titles[kind].toLowerCase()} here yet`}
           detail={kind === "policychanges"
-            ? "To schedule an endorsement, open the issued term in Policy terms and choose Record endorsement."
+            ? session.writableKinds.includes("policies")
+              ? <>To schedule an endorsement, open an active or scheduled policy in{" "}
+                  <button type="button" className="account-text-button" onClick={() => navigate("policies")}>
+                    Policy terms
+                  </button>{" "}and choose Record endorsement.</>
+              : "Ask a teammate with policy editing access to schedule an endorsement on the issued term."
             : session?.writableKinds.includes(kind)
               ? "Try another search or use the available actions above."
               : "Try a different search or ask a teammate with editing access to add a record."}
