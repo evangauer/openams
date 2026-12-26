@@ -5,7 +5,7 @@
 // here are fictional.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -17,6 +17,7 @@ import {
   createFirebaseAuthenticate,
   createIdentityRouter,
   SessionCache,
+  firestoreMember,
   firestoreMembers,
   firestoreTimeZone,
   firestoreWorkspaceName,
@@ -24,6 +25,7 @@ import {
 import { createAmsRouter } from "../../dist/routes.js";
 import { SqliteAmsRepository } from "../../dist/sqlite-repository.js";
 import { LocalAmsFiles } from "../../dist/files.js";
+import { SqliteCarrierStore } from "../../dist/carrier-store.js";
 
 const PROJECT = "demo-openams-auth";
 const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST;
@@ -47,6 +49,10 @@ before(async () => {
   web.use(express.json({ limit: "300kb" }));
   // adminEmails is set to prove it is ignored in open mode.
   const sessions = new SessionCache(30);
+  web.use("/directory", createIdentityRouter({
+    auth, db, sessions, limits, signup: "open", terms: { version: "v1", url: "https://example.test/terms" },
+    connectedApps: async () => [{ id: "directory" }],
+  }));
   web.use(createIdentityRouter({ auth, db, sessions, limits, signup: "open", adminEmails: ["nobody@example.com"], invitationMail: async (mail) => void mailed.push(mail.to) }));
   web.use(
     createAmsRouter({
@@ -56,8 +62,14 @@ before(async () => {
       repository: () => repository,
       files: new LocalAmsFiles(join(dir, "files")),
       members: firestoreMembers(db),
+      sessionMembers: firestoreMembers(db, "display"),
       workspaceName: firestoreWorkspaceName(db),
       timeZone: firestoreTimeZone(db),
+      carrierFiles: {
+        store: new SqliteCarrierStore(repository),
+        issuer: firestoreMember(db),
+        guard: (_request, _response, next) => next(),
+      },
     }),
   );
   server = web.listen(0, "127.0.0.1");
@@ -239,4 +251,278 @@ test("account creation, switching and invitation acceptance honor each agency's 
 
   await userRef.update({ tenantIds: [first, second, ...Array.from({ length: 18 }, (_, i) => `fixture_${i}`)] });
   assert.equal((await create(person, "Capped Agency", 429)).error, "agency_limit_reached");
+});
+
+test("a verified owner accepts 15 isolated offices atomically and loses revoked access", async (t) => {
+  const old = process.env.AMS_OFFICE_APP;
+  t.after(() => {
+    if (old === undefined) delete process.env.AMS_OFFICE_APP;
+    else process.env.AMS_OFFICE_APP = old;
+  });
+  const email = "owner@juniper.example";
+  const { uid, cookie } = await signIn(email);
+  const stranger = await signIn("other@juniper.example");
+  const source = db().doc(`officeAssignments/${uid}`);
+  const user = db().doc(`identity_users/${uid}`);
+  const offices = Array.from({ length: 15 }, (_, i) => ({
+    name: "Juniper Bay Agency", id: `bay-${i}`, city: "Lake Vale", street: `${100 + i} Fern Street`, timeZone: "America/Chicago",
+  }));
+  const me = async () => json(await call("/directory/identity/me", { cookie }), 200);
+  await source.set({ email, appId: "directory", offices });
+  delete process.env.AMS_OFFICE_APP;
+  assert.equal((await me()).officeOffer, undefined);
+  process.env.AMS_OFFICE_APP = "directory";
+  const { offer, offices: eligible } = (await me()).officeOffer;
+  const body = { offer, ids: offices.map(o => o.id), acceptTerms: "v1" };
+  const accept = (changes = {}, session = cookie) =>
+    call("/directory/identity/offices", { cookie: session, body: { ...body, ...changes } });
+  assert.equal((await accept({}, stranger.cookie)).status, 403);
+  assert.equal((await accept({ acceptTerms: "old" })).status, 409);
+  assert.equal((await accept({ ids: ["unknown"] })).status, 403);
+  await source.update({ offices: offices.slice(1) });
+  assert.equal((await json(await accept(), 409)).error, "offices_changed");
+  await source.update({ offices });
+  await user.set({ tenantIds: Array.from({ length: 6 }, (_, i) => `other_${i}`) });
+  assert.equal((await accept()).status, 429);
+  const agency = db().doc(`identity_agencies/${eligible[0].tenantId}`);
+  assert.equal((await agency.get()).exists, false);
+  await user.update({ tenantIds: [] });
+  const results = await Promise.all([accept(), accept()]);
+  for (const response of results) await json(response, 200);
+  const after = await me();
+  assert.equal(after.officeOffer, undefined);
+  assert.equal(after.memberships.length, 15);
+  assert.equal(new Set(after.memberships.map(m => m.officeLabel)).size, 15);
+  const receipts = await user.collection("officeConsent").get();
+  assert.equal(receipts.size, 1);
+  assert.deepEqual(receipts.docs[0].get("ids"), body.ids);
+  assert.equal(receipts.docs[0].get("terms.version"), "v1");
+  const created = await json(await call("/ams/commands", { cookie, body: {
+    id: randomUUID(), kind: "accounts", action: "create", data: { name: "Vale Test Bakery" }, reason: "Fixture",
+  } }), 200);
+  const record = created.records[0];
+  const edit = () => call("/ams/commands", { cookie, body: {
+    id: randomUUID(), kind: "accounts", action: "update", recordId: record.id, expectedVersion: record.version,
+    data: { ...record.data, name: "Vale Test Bakery Two" }, reason: "Fixture",
+  } });
+  await json(await edit(), 200);
+  const path = "/ams/records/accounts/" + record.id;
+  for (const { tenantId } of eligible.slice(1)) {
+    await json(await call("/identity/active-tenant", { cookie, body: { tenantId } }), 200);
+    assert.equal((await call(path, { cookie })).status, 404);
+  }
+  assert.equal((await edit()).status, 404);
+  await json(await accept(), 200);
+  const last = eligible.at(-1).tenantId;
+  assert.equal((await me()).activeTenantId, last);
+  const headers = { "X-OpenAMS-Tenant": last };
+  assert.equal((await call("/ams/session", { cookie, headers })).status, 200);
+  await source.update({ offices: offices.slice(0, -1) });
+  assert.equal((await call("/ams/session", { cookie, headers })).status, 403);
+  assert.equal((await call("/identity/active-tenant", { cookie, body: { tenantId: last } })).status, 403);
+  assert.equal((await me()).memberships.length, 14);
+
+  // A revoked owner cannot keep the last independently invited admin from
+  // being counted as the last administrator, even with an active member row.
+  const adminEmail = "team@juniper.example";
+  const admin = await signIn(adminEmail);
+  await db().doc(`identity_users/${admin.uid}`).set({ email: adminEmail, tenantIds: [last], activeTenantId: last });
+  await db().doc(`identity_agencies/${last}/members/${admin.uid}`).set({
+    name: "Juniper Team", email: adminEmail, role: "admin", active: true,
+  });
+  const ownerActive = async () => (await firestoreMembers(db())(last)).find(m => m.id === uid).active;
+  const stepDown = () => call(`/identity/members/${admin.uid}/role`, { cookie: admin.cookie, body: { role: "manager" } });
+  assert.equal(await ownerActive(), false);
+  assert.equal((await json(await stepDown(), 409)).error, "last_admin");
+  await source.update({ offices });
+  assert.equal(await ownerActive(), true);
+  await json(await stepDown(), 200);
+
+  const other = db().doc(`officeAssignments/${stranger.uid}`);
+  const pair = offices.slice(0, 2).map(o => ({ ...o, id: "new-" + o.id }));
+  await other.set({ email, appId: "directory", offices: pair });
+  const otherMe = async () => json(await call("/directory/identity/me", { cookie: stranger.cookie }), 200);
+  assert.equal((await otherMe()).officeOffer, undefined);
+  await other.update({ email: "other@juniper.example" });
+  const otherOffer = (await otherMe()).officeOffer;
+  const selection = { offer: otherOffer.offer, ids: [pair[0].id] };
+  await json(await accept(selection, stranger.cookie), 200);
+  assert.equal((await otherMe()).memberships.length, 1);
+  assert.equal((await otherMe()).officeOffer, undefined);
+  assert.equal((await accept({ ...selection, ids: [pair[1].id] }, stranger.cookie)).status, 409);
+  assert.equal((await db().doc(`identity_agencies/${otherOffer.offices[1].tenantId}`).get()).exists, false);
+
+  // Accepting a changed list, then returning to the first one, must not offer it again.
+  const third = { ...offices[2], id: "new-" + offices[2].id };
+  await other.update({ offices: [pair[0], third] });
+  const changed = (await otherMe()).officeOffer;
+  await json(await accept({ offer: changed.offer, ids: [pair[0].id, third.id] }, stranger.cookie), 200);
+  await other.update({ offices: pair });
+  assert.equal((await otherMe()).officeOffer, undefined);
+  // A list that has not been answered still offers the excluded office.
+  await other.update({ offices: [...pair, third] });
+  const wider = (await otherMe()).officeOffer;
+  await json(await accept({ offer: wider.offer, ids: [...pair, third].map(o => o.id) }, stranger.cookie), 200);
+  assert.equal((await otherMe()).memberships.length, 3);
+});
+
+test("an office changes owner, follows its owner's email and fails closed on a rollback", async (t) => {
+  const old = process.env.AMS_OFFICE_APP;
+  t.after(() => { if (old === undefined) delete process.env.AMS_OFFICE_APP; else process.env.AMS_OFFICE_APP = old; });
+  process.env.AMS_OFFICE_APP = "directory";
+  const offices = ["one", "two"].map(n => ({ id: "cedar-" + n, name: "Cedar Agency", street: n + " Cedar Way", timeZone: "America/Chicago" }));
+  const person = async (email) => ({ email, ...await signIn(email) });
+  const give = (p, list) => db().doc(`officeAssignments/${p.uid}`).set({ email: p.email, appId: "directory", offices: list });
+  const me = async (p) => json(await call("/directory/identity/me", { cookie: p.cookie }), 200);
+  const accept = async (p, status = 200) => {
+    const { officeOffer } = await me(p);
+    return json(await call("/directory/identity/offices", { cookie: p.cookie, body: {
+      offer: officeOffer.offer, ids: officeOffer.offices.map(o => o.id), acceptTerms: "v1",
+    } }), status);
+  };
+  const open = async (p, tenant) => (await call("/ams/session", { cookie: p.cookie, headers: { "X-OpenAMS-Tenant": tenant } })).status;
+  const first = await person("first@cedar.example"), next = await person("next@cedar.example"), staff = await person("staff@cedar.example");
+  await give(first, offices);
+  const tenants = (await me(first)).officeOffer.offices.map(o => o.tenantId);
+  await accept(first);
+  const member = (p, tenant) => db().doc(`identity_agencies/${tenant}/members/${p.uid}`);
+  // A version that doesn't check assignments reads only `active`, and must refuse.
+  const stored = (await member(first, tenants[0]).get()).data();
+  assert.equal(stored.active, false);
+  assert.equal(stored.officeActive, true);
+  await json(await call("/ams/commands", { cookie: first.cookie, body: {
+    id: randomUUID(), kind: "accounts", action: "create", data: { name: "Cedar Test Bakery" }, reason: "Fixture",
+  } }), 200);
+
+  // Nobody takes an office while its owner is still assigned.
+  await give(next, offices.slice(0, 1));
+  assert.equal((await accept(next, 409)).error, "office_conflict");
+  assert.equal((await member(next, tenants[0]).get()).exists, false);
+  await give(first, offices.slice(1));
+  await accept(next);
+  assert.equal(await open(next, tenants[0]), 200);
+  assert.equal(await open(first, tenants[0]), 403);
+  assert.equal(await open(first, tenants[1]), 200);
+
+  // An invited teammate can become the owner, but not once deactivated here.
+  const invited = { name: "Cedar Staff", email: staff.email, role: "member", active: false };
+  await member(staff, tenants[1]).set(invited);
+  await db().doc(`identity_users/${staff.uid}`).set({ tenantIds: [tenants[1]], activeTenantId: tenants[1] });
+  await give(first, []);
+  await give(staff, offices.slice(1));
+  assert.equal((await accept(staff, 409)).error, "office_conflict");
+  await member(staff, tenants[1]).update({ active: true });
+  await accept(staff);
+  assert.equal((await me(staff)).membership.role, "admin");
+  assert.equal((await me(staff)).officeOffer, undefined);
+
+  // The same account keeps its office under a new verified email, only if it is assigned.
+  await getAuth(app).updateUser(next.uid, { email: "renamed@cedar.example", emailVerified: true });
+  const renamed = await person("renamed@cedar.example");
+  assert.equal(renamed.uid, next.uid);
+  assert.equal(await open(renamed, tenants[0]), 403);
+  await give(renamed, offices.slice(0, 1));
+  assert.equal(await open(renamed, tenants[0]), 200);
+  assert.equal((await member(renamed, tenants[0]).get()).get("email"), renamed.email);
+  assert.equal((await firestoreMembers(db())(tenants[0])).find(m => m.id === renamed.uid).active, true);
+  await give(renamed, []);
+  assert.equal(await open(renamed, tenants[0]), 403);
+});
+
+test("remote offices are opt-in, rechecked at acceptance and never cached across requests", { timeout: 30_000 }, async (t) => {
+  const email = "desk@marsh.example";
+  const { uid, cookie } = await signIn(email);
+  const other = await signIn("other@marsh.example");
+  const key = randomUUID();
+  const subject = createHmac("sha256", key).update(email).digest("hex");
+  const url = "https://directory.example/offices";
+  for (const [name, value] of Object.entries({
+    AMS_OFFICE_APP: "directory", AMS_OFFICE_SOURCE_KEY: key,
+    AMS_OFFICE_SOURCE_SUBJECTS: subject, AMS_OFFICE_SOURCE_URL: url,
+  })) {
+    const previous = process.env[name];
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+    process.env[name] = value;
+  }
+  const offices = Array.from({ length: 15 }, (_, i) => ({
+    id: "marsh-" + i, name: "Marsh Agency", street: i + " Pine Lane", timeZone: "America/Chicago",
+  }));
+  let data = { subject, appId: "directory", offices };
+  const original = globalThis.fetch;
+  let reads = 0;
+  let gate = null;
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    if (String(input) !== url) return original(input, init);
+    reads++;
+    assert.deepEqual(JSON.parse(init.body), { subject });
+    assert.equal(init.headers.authorization, "Bearer " + key);
+    assert.equal(init.redirect, "error");
+    if (gate) await new Promise((resolve) => gate.push(resolve));
+    return data ? Response.json(data) : new Response(null, { status: 500 });
+  });
+  const me = async () => json(await call("/directory/identity/me", { cookie }), 200);
+  await json(await call("/directory/identity/me", { cookie: other.cookie }), 200);
+  assert.equal(reads, 0);
+  const { officeOffer } = await me();
+  const accept = () => call("/directory/identity/offices", { cookie, body: {
+    ids: offices.map(o => o.id), offer: officeOffer.offer, acceptTerms: "v1",
+  } });
+  data.offices = offices.slice(1);
+  assert.equal((await json(await accept(), 409)).error, "offices_changed");
+  data.offices = offices;
+  await json(await accept(), 200);
+  reads = 0;
+  assert.equal((await me()).memberships.length, 15);
+  assert.equal(reads, 1);
+  const carrier = await json(await call("/ams/carrier-files/key", { cookie, body: {} }), 201);
+  data.offices = [];
+  assert.equal((await me()).memberships.length, 0);
+  data.subject = "other";
+  assert.equal((await call("/directory/identity/me", { cookie })).status, 503);
+  data = null;
+  assert.equal((await call("/directory/identity/me", { cookie })).status, 503);
+  const first = officeOffer.offices[0].tenantId;
+  const guest = { name: "Team", email: "other@marsh.example", active: true, role: "admin" };
+  await db().doc(`identity_users/${other.uid}`).set({ activeTenantId: first, tenantIds: [first] });
+  await db().doc(`identity_agencies/${first}/members/${other.uid}`).set(guest);
+  await assert.rejects(firestoreMembers(db())(first), { status: 503, code: "offices_unavailable" });
+  const list = await json(await call("/identity/members", { cookie: other.cookie }), 200);
+  const owner = list.members.find(m => m.id === uid);
+  assert.equal(owner.active, false);
+  assert.equal(owner.assignmentStatus, "unavailable");
+  await json(await call("/ams/session", { cookie: other.cookie }), 200);
+  assert.equal((await json(await call("/ams/session", { cookie }), 503)).error, "offices_unavailable");
+  // The owner's carrier key can't be verified in an outage. That must not lock out
+  // an invited manager, and the key itself must still be refused.
+  const otherMember = db().doc(`identity_agencies/${first}/members/${other.uid}`);
+  for (const role of ["member", "manager"]) {
+    await otherMember.update({ role });
+    const session = await json(await call("/ams/session", { cookie: other.cookie }), 200);
+    assert.equal(session.carrierFilesEnabled, role === "manager");
+  }
+  // Both owner lookups are in flight together, so a slow source is waited for once.
+  gate = [];
+  const slow = call("/ams/session", { cookie: other.cookie });
+  while (gate.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+  const waiting = gate;
+  gate = null;
+  for (const release of waiting) release();
+  await json(await slow, 200);
+  const upload = await call("/carrier-files", {
+    cookie: carrier.key, body: "fixture", headers: { "content-type": "application/octet-stream", "x-file-name": "fixture.dat" },
+  });
+  assert.equal(upload.status, 503);
+  await otherMember.update({ role: "admin" });
+  const change = await call(`/identity/members/${other.uid}/role`, { cookie: other.cookie, body: { role: "manager" } });
+  assert.equal((await json(change, 503)).error, "offices_unavailable");
+  // A separate membership remains selectable without treating an outage as a revocation.
+  await db().doc("identity_agencies/independent").set({ name: "Independent", timeZone: "America/Chicago" });
+  await db().doc(`identity_agencies/independent/members/${uid}`).set({ ...guest, email });
+  await db().doc(`identity_users/${uid}`).update({ tenantIds: [first, "independent"] });
+  const partial = await me();
+  assert.equal(partial.officesUnavailable, true);
+  assert.deepEqual(partial.memberships.map(m => m.tenantId), ["independent"]);
+  assert.equal(partial.membership, null);
+  await json(await call("/identity/active-tenant", { cookie, body: { tenantId: "independent" } }), 200);
+  assert.equal((await me()).membership.tenantId, "independent");
 });

@@ -368,7 +368,7 @@ export function FreeAgencyWorkspace({
       {/* Narrow screens only: the content comes first, the sidebar opens from here as a drawer. */}
       <header className="agency-free-topbar" inert={menu.open}>
         <AgencyAvatar agency={membership} />
-        <strong className="agency-free-topbar-name">{membership.agencyName}</strong>
+        <strong className="agency-free-topbar-name">{membership.officeLabel ?? membership.agencyName}</strong>
         <button ref={menu.button} type="button" className="agency-menu-button" aria-label="Open menu"
           aria-controls="agency-free-sidebar" aria-expanded={menu.open} onClick={menu.toggle}>
           <Menu size={22} aria-hidden="true" />
@@ -556,6 +556,7 @@ export function AgencyWorkspace({
     signOut: () => Promise<void>;
     manageAccount?: () => Promise<void>;
     agencySwitcher?: ReactNode;
+    officeLabel?: string;
     handoffEmail?: string;
     /** Called once the workspace has loaded, so notices can wait for it. */
     onReady?: () => void;
@@ -1195,7 +1196,7 @@ export function AgencyWorkspace({
             </span>
             <span>
               <img className="agency-brand-name" src="/brand/openams-wordmark.svg" width={128} height={26} alt="OpenAMS" />
-              <small>Agency management</small>
+              {hosted?.officeLabel ? <span className="mobile-office">{hosted.officeLabel}</span> : <small>Agency management</small>}
             </span>
           </button>
           {activeApp && (
@@ -1445,6 +1446,7 @@ export function AgencyWorkspace({
               </section>
             ) : view === "home" ? (
               <HomeView
+                assignedOffice={Boolean(hosted?.officeLabel)}
                 book={book}
                 session={session}
                 open={openRecord}
@@ -2249,6 +2251,7 @@ function AccountHeader({
   );
 }
 function HomeView({
+  assignedOffice,
   book,
   session,
   open,
@@ -2256,6 +2259,7 @@ function HomeView({
   create,
   saved,
 }: {
+  assignedOffice: boolean;
   book: Book;
   session: AgencySession;
   open: (r: AmsRecord) => void;
@@ -2321,7 +2325,7 @@ function HomeView({
           </button>
         )}
       </PageHeader>
-      {!session.demo && !workspaceRecord(book) && (
+      {!assignedOffice && !session.demo && !workspaceRecord(book) && (
         <div className="agency-setup-prompt">
           <Building2 size={20} />
           <div>

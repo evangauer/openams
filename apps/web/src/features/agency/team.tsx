@@ -279,12 +279,14 @@ export function TeamManagement({
                 </strong>
                 <small>
                   {member.email}
-                  {member.active ? "" : " · Deactivated"}
+                  {member.assignmentStatus === "removed" ? " · Assignment removed"
+                    : member.assignmentStatus === "unavailable" ? " · Office access unverified"
+                    : member.active ? "" : " · Deactivated"}
                   {member.secondFactor === true && " · Two-step sign-in on"}
                   {member.secondFactor === false && " · No authenticator yet"}
                 </small>
               </span>
-              {canManage(member) ? (
+              {!member.assignmentStatus && canManage(member) ? (
                 <>
                   <select
                     aria-label={`Role for ${member.name}`}

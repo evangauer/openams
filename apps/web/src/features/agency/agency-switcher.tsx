@@ -5,7 +5,7 @@ import { Check, ChevronDown, Loader2, MailOpen, Plus } from "lucide-react";
 import type { IdentityMe } from "./identity-model";
 import { agencyInitials, agencyTone, menuFocusIndex, menuTypeaheadIndex } from "./agency-switcher-model";
 
-type Agency = { tenantId: string; agencyName: string };
+type Agency = { officeLabel?: string; tenantId: string; agencyName: string };
 
 /** An agency's initials on its own color (agency-switcher-model.ts). */
 export function AgencyAvatar({ agency }: { agency: Agency }) {
@@ -32,6 +32,8 @@ export function AgencySwitcher({
   addAgency?: () => void;
   showInvitations?: () => void;
 }) {
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [focusOnOpen, setFocusOnOpen] = useState<"checked" | "last">("checked");
   const [busy, setBusy] = useState(false);
@@ -47,7 +49,11 @@ export function AgencySwitcher({
   const current = entries.find(({ tenantId }) => tenantId === selected) ?? me.membership ?? null;
   // An agency that isn't among the memberships (its access just changed) still shows as current.
   const agencies = current && !entries.some(({ tenantId }) => tenantId === selected) ? [current, ...entries] : entries;
-  const name = current?.agencyName || "Select an agency";
+  const searchable = agencies.length > 1;
+  const noun = agencies.some(a => a.officeLabel) ? "offices" : "agencies";
+  const shared = agencies.length > 0 && agencies.every(a => a.agencyName === current?.agencyName && a.officeLabel);
+  const filtered = agencies.filter(a => [a.agencyName, a.officeLabel].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const name = current?.officeLabel || current?.agencyName || "Select an agency";
 
   const items = () => Array.from(menu.current?.querySelectorAll<HTMLElement>("[role^='menuitem']") ?? []);
   const close = (restoreFocus: boolean) => {
@@ -56,10 +62,11 @@ export function AgencySwitcher({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) { setQuery(""); return; }
     const list = items();
     const checked = list.findIndex((item) => item.getAttribute("aria-checked") === "true");
-    list[focusOnOpen === "last" ? list.length - 1 : Math.max(checked, 0)]?.focus();
+    if (search.current && focusOnOpen !== "last") search.current.focus();
+    else list[focusOnOpen === "last" ? list.length - 1 : Math.max(checked, 0)]?.focus();
     // A press anywhere else closes the menu (mouse, pen or touch, the phone drawer included).
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
@@ -108,13 +115,37 @@ export function AgencySwitcher({
       setOpen(false);
       return;
     }
+    // An input method uses these keys to pick what it is composing.
+    if (event.nativeEvent.isComposing) return;
+    const typing = event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (search.current && event.target === search.current) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        // Enter takes the first match. With nothing typed there is no match to take, so it
+        // keeps the current agency instead of switching to whichever is listed first.
+        const match = query.trim() ? filtered[0]?.tenantId : selected;
+        if (match) void choose(match);
+      }
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    } else if (search.current) {
+      // The search field sits above the first item: arrows past either end return to it,
+      // and typing on an item continues the search.
+      const past = event.key === "ArrowUp" ? index === 0 : event.key === "ArrowDown" && index === list.length - 1;
+      if (past || typing || event.key === "Backspace") {
+        event.preventDefault();
+        if (typing) setQuery((text) => text + event.key);
+        else if (event.key === "Backspace") setQuery((text) => Array.from(text).slice(0, -1).join(""));
+        search.current.focus();
+        return;
+      }
+    }
     const next = menuFocusIndex(event.key, index, list.length);
     if (next !== null) {
       event.preventDefault();
       list[next]?.focus();
       return;
     }
-    if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (typing) {
       const now = Date.now();
       const text = (now - typed.current.at < TYPEAHEAD_MS ? typed.current.text : "") + event.key;
       typed.current = { text, at: now };
@@ -139,20 +170,25 @@ export function AgencySwitcher({
         }}
         onKeyDown={onButtonKey}>
         {current ? <AgencyAvatar agency={current} /> : <span className="agency-switcher-avatar" aria-hidden="true">?</span>}
-        <span className="agency-switcher-name" title={name}>{name}</span>
+        <span className="agency-switcher-name" data-office={current?.officeLabel ? "" : undefined} title={name}>{name}</span>
         {busy
           ? <Loader2 className="agency-switcher-chevron agency-spin" size={16} aria-hidden="true" />
           : <ChevronDown className="agency-switcher-chevron" size={16} aria-hidden="true" />}
       </button>
       <div ref={menu} id={menuId} className="agency-switcher-menu" role="menu" aria-label="Agencies"
         hidden={!open} onKeyDown={onMenuKey}>
-        {agencies.map((agency) => {
+        {searchable && <input ref={search} className="office-search" type="search"
+          aria-label={`Search ${noun}`} placeholder={`Search ${noun}`} value={query} onChange={e => setQuery(e.target.value)} />}
+        {shared && <strong className="office-heading">{current?.agencyName}</strong>}
+        {searchable && !filtered.length && <span role="status">No {noun} found</span>}
+        {filtered.map((agency) => {
+          const label = agency.officeLabel ? shared ? agency.officeLabel : `${agency.officeLabel} · ${agency.agencyName}` : agency.agencyName;
           const checked = agency.tenantId === selected;
           return (
             <button key={agency.tenantId} type="button" role="menuitemradio" aria-checked={checked} tabIndex={-1}
               className="agency-switcher-item" onClick={() => void choose(agency.tenantId)}>
               <AgencyAvatar agency={agency} />
-              <span className="agency-switcher-item-name" title={agency.agencyName}>{agency.agencyName}</span>
+              <span className="agency-switcher-item-name" title={label}>{label}</span>
               {checked && <Check className="agency-switcher-check" size={16} aria-hidden="true" />}
             </button>
           );

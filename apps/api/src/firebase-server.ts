@@ -658,6 +658,7 @@ app.use(
     repository: () => repository,
     files,
     members,
+    sessionMembers: firestoreMembers(db, "display"),
     chat: new FirestoreAmsChat(db),
     portal,
     forms: {

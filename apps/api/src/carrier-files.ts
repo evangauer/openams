@@ -90,7 +90,14 @@ export async function pausedCarrierKeys(
   ]);
   const pause = keyChecker(deps, tenant);
   const states = await Promise.all(
-    [...(grant ? [grant] : []), ...feeds].map(pause),
+    [...(grant ? [grant] : []), ...feeds].map((entry) =>
+      // This count is only an alert, so an office lookup outage must not stop the
+      // session opening. Uploads and the file pages still check the key strictly.
+      pause(entry).catch((error) => {
+        if (error?.code !== "offices_unavailable") throw error;
+        return null;
+      }),
+    ),
   );
   return states.filter(Boolean).length;
 }

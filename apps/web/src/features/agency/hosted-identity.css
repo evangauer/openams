@@ -790,3 +790,54 @@ html[data-theme="brand"] .agency-signout:hover {
 .agency-terms a { text-decoration: underline; }
 
 .agency-auth-methods { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+.office-list {
+  min-width: 0;
+  margin: 0 0 16px;
+  padding: 0;
+  max-height: min(36dvh, 310px);
+  overflow-y: auto;
+  border: 1px solid #d6d5ce;
+  border-radius: 10px;
+  background: white;
+}
+.office-list legend, .office-heading { padding: 6px 12px; font-size: 13px; font-weight: 650; }
+.office-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  min-height: 44px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.office-list label:hover { background: #f7f6f2; }
+.office-list input { flex: none; width: 16px; height: 16px; margin: 0; }
+.office-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-width: 0;
+  width: 100%;
+  background: white;
+  border: 1px solid #d6d5ce;
+  border-radius: 8px;
+  font-size: 16px;
+  padding: 8px;
+}
+.agency-switcher-name[data-office] { white-space: normal; overflow-wrap: anywhere; }
+.mobile-office { display: none; }
+@media (max-width: 900px) {
+  .agency-brand .mobile-office {
+    display: block;
+    font-size: 12px;
+    line-height: 1.35;
+    letter-spacing: normal;
+    margin-top: 3px;
+    max-width: 55vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

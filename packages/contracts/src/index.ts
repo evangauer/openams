@@ -139,6 +139,7 @@ export const AmsMemberSchema = z.object({
   email: z.string().email(),
   role: AmsRoleSchema,
   active: z.boolean(),
+  assignmentStatus: z.enum(["removed", "unavailable"]).optional(),
 });
 export type AmsMember = z.infer<typeof AmsMemberSchema>;
 /** Account-owned entity identities stay stable across renames and consolidation. */
