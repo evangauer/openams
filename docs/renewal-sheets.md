@@ -33,6 +33,14 @@ A date without an open case can have its own step, including for a prospect.
 An older sheet step that differs from the case stays available separately.
 Use **Action to edit** to choose among those steps or multiple open cases for
 one date. Save one change before switching. Matching steps appear once.
+When accounts are combined, each original plan keeps its own checklist and
+step. Open the corresponding step to work on that plan.
+
+If a colleague saves first, review their changes beside your draft. Changes
+to different fields can be combined. For overlapping edits, choose which
+values to keep and check the result before you save. Markets and checklist
+items are compared as whole lists. The note draft stays separate.
+
 The broker and split fields record planning information only. They have
 no effect on commissions or coverage.
 

@@ -31,6 +31,8 @@ import { assignCarrierWork, respondCarrierWork, syncCarrierWork } from "./carrie
 import { applyBinding, guardBinding } from "./binding.js";
 import {
   amsBasisPoints,
+  copiesRenewalStep,
+  isRenewalClosed,
   amsPolicyStatusAt,
   amsCalendarDate,
   AmsTimeZone,
@@ -1265,6 +1267,10 @@ export class AmsService {
             );
         }
       };
+      // An older sheet may have inherited the case action on first save.
+      // Check the old values BEFORE changing the owner or clearing a closed case.
+      // The explicit sheet update, if any, must still produce just one revision.
+      let updatingCopyOf: AmsData<"renewals"> | undefined;
       const save = async <K extends AmsKind>(
         kind: K,
         value: unknown,
@@ -1281,6 +1287,10 @@ export class AmsService {
             previous as AmsRecord<"renewals"> | undefined,
             command.action, now, businessDate,
           );
+        }
+        if (kind === "renewalsheets" && updatingCopyOf && previous?.id === command.recordId &&
+          copiesRenewalStep(data as AmsData<"renewalsheets">, updatingCopyOf)) {
+          data = { ...data, nextAction: "", ownerId: null, dueDate: null };
         }
         if (Buffer.byteLength(JSON.stringify(data)) > 128_000)
           throw new AmsError(
@@ -1445,6 +1455,34 @@ export class AmsService {
         previousVersions.set(record, previous?.version ?? null);
         tx.put(record);
         records.push(record);
+        if (kind === "renewals" && previous) {
+          const before = previous.data as AmsData<"renewals">;
+          const after = data as AmsData<"renewals">;
+          if (!isRenewalClosed(before.stage) && !previous.archivedAt &&
+            (before.nextAction || before.ownerId || before.followUpDate) &&
+            (record.archivedAt || isRenewalClosed(after.stage) ||
+              before.nextAction !== after.nextAction || before.ownerId !== after.ownerId ||
+              before.followUpDate !== after.followUpDate)) {
+            const account = await canonicalAccount(before.accountId);
+            const policies = await Promise.all(before.policyIds.map(id => tx.get("policies", id)));
+            const dates = new Set(policies.map(p => p?.data.expirationDate || before.expirationDate));
+            for (const source of [account.id, ...account.data.consolidatedAccountIds]) {
+              for (const date of dates) {
+                const sheetId = await tx.keyOwner(`renewal-sheet:${source}:${date}`);
+                if (!sheetId) continue;
+                const copy = await tx.get("renewalsheets", sheetId);
+                if (!copy || copy.archivedAt || !copiesRenewalStep(copy.data, before)) continue;
+                if (command.kind === "renewalsheets" && command.recordId === copy.id) {
+                  updatingCopyOf = before;
+                } else {
+                  await save("renewalsheets", {
+                    ...copy.data, nextAction: "", ownerId: null, dueDate: null,
+                  }, copy);
+                }
+              }
+            }
+          }
+        }
         if (kind === "tasks" && scheduleChanged) {
           if (previousTask)
             for (const type of ["due", "escalation"] as const) {

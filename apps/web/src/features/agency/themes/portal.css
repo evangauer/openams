@@ -3589,8 +3589,15 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar .acco
     line-height: 1.4;
   }
 }
+.agency-due-summary { display: none; }
 @media (max-width: 780px) {
   html:is([data-theme="portal"], [data-theme="brand"]) .portal-work { order: 3; }
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-greeting ~ .op-my-markets .agency-due-summary {
+    display: block;
+    margin-top: 4px;
+    font-size: 13px;
+  }
+  .agency-due-summary b { color: #9d3919; }
   /* The count and View all link keep urgent queues reachable above the list. */
   html:is([data-theme="portal"], [data-theme="brand"]) .portal-greeting ~ .op-my-markets {
     padding: 12px 16px;

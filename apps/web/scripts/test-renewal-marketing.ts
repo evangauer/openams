@@ -1,4 +1,5 @@
-import { dashboardRows, nextStep, linkedMarkets } from "../src/features/agency/renewal-dashboard-model";
+import { dashboardRows, nextStep, linkedMarkets, stepOptions } from "../src/features/agency/renewal-dashboard-model";
+import { compareEdits } from "../src/features/agency/renewal-steps";
 import assert from "node:assert/strict";
 import {
   AmsAccountSchema,
@@ -397,3 +398,30 @@ const [updated] = dashboardRows({ ...book, renewals: [fresh], renewalsheets: [bl
 assert.equal(nextStep(updated).nextAction, "Check limits");
 assert.equal(nextStep(updated).ownerId, fresh.data.ownerId);
 assert.equal(accountAttention({ renewalsheets: [planned.sheet!] }, "2027-01-31")[0].title, "Ask about the roof");
+
+// Both former accounts retain their own planning records and dated actions.
+const primarySheet = planned.sheet!;
+const previousSheet = {
+  ...primarySheet, id: "merged-sheet",
+  data: { ...primarySheet.data, accountId: "previous", nextAction: "Verify loss runs" },
+};
+const [joined] = dashboardRows({
+  ...prospects, renewalsheets: [primarySheet, previousSheet],
+}, "2027-01-31");
+assert.equal(joined.sheet?.id, primarySheet.id);
+assert.deepEqual(stepOptions(joined).map(x => [x.id, x.step.nextAction, x.sheet?.data.accountId]), [
+  [primarySheet.id, "Ask about the roof", account.id],
+  [previousSheet.id, "Verify loss runs", "previous"],
+]);
+
+// Concurrent non-overlapping changes are safe to reapply. Overlapping edits
+// must be shown for review, including a changed checklist or market list.
+const originalPlan = primarySheet.data;
+const edits = compareEdits(originalPlan,
+  { ...originalPlan, split: "50%", items: [] },
+  { ...originalPlan, broker: "Current broker", items: [{ ...originalPlan.items[0], received: true }] },
+);
+assert.deepEqual(edits.conflicts, ["items"]);
+assert.deepEqual(edits.result.items, []);
+assert.equal(edits.result.split, "50%");
+assert.equal(edits.result.broker, "Current broker");

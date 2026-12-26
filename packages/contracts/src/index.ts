@@ -1397,6 +1397,17 @@ export const AmsRenewalSchema = z
     notes: note,
   })
   .strict();
+/** Older renewal sheets copied the case action on first save. Retire a copy
+ * only if the entire unfinished step still matches its source. */
+export function copiesRenewalStep(
+  sheet: AmsData<"renewalsheets">,
+  renewal: AmsData<"renewals">,
+) {
+  return !sheet.stepDone &&
+    sheet.nextAction === renewal.nextAction &&
+    sheet.ownerId === renewal.ownerId &&
+    sheet.dueDate === renewal.followUpDate;
+}
 export const AmsTaskFollowUpSchema = z
   .object({
     reminderDaysBefore: z

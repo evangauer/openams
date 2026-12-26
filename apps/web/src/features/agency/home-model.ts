@@ -1,5 +1,4 @@
-import { sheetWork } from "./renewal-steps";
-import { canonicalAccountId } from "./account-identity-model";
+import { planPath, sheetWork } from "./renewal-steps";
 import { isRenewalClosed } from "@openams/contracts";
 import { human, recordTitle, type AmsRecord, type Book } from "./model";
 import { marketingPath, renewalCases } from "./renewal-model";
@@ -41,7 +40,8 @@ export function homeWork(book: Book): HomeWork[] {
       title: d.title,
       detail: waiting
         ? ["Waiting", waitingOn, d.nextAction !== waitingOn && d.nextAction]
-            .filter(Boolean).join(" · ")
+            .filter(Boolean)
+            .join(" · ")
         : d.nextAction || "Add a next action",
       due: d.followUpDate || d.expirationDate || "",
       ownerId: d.ownerId ?? null,
@@ -62,10 +62,15 @@ export function homeWork(book: Book): HomeWork[] {
   for (const record of sheetWork(book)) {
     const d = record.data;
     items.push({
-      record, type: "Renewal", title: d.nextAction, detail: "Renewal sheet",
-      due: d.dueDate || d.expirationDate, ownerId: d.ownerId,
-      waiting: false, status: "open",
-      path: `renewals/sheet/${canonicalAccountId(book, d.accountId)}/${d.expirationDate}`,
+      record,
+      type: "Renewal",
+      title: d.nextAction,
+      detail: "Renewal sheet",
+      due: d.dueDate || d.expirationDate,
+      ownerId: d.ownerId,
+      waiting: false,
+      status: "open",
+      path: planPath(book, record),
     });
   }
   for (const record of (book.tasks || []) as AmsRecord<"tasks">[]) {
@@ -97,9 +102,7 @@ export function homeWork(book: Book): HomeWork[] {
       waiting: d.status === "waiting",
     });
   }
-  return items.sort((a, b) =>
-    (a.due || "9999").localeCompare(b.due || "9999"),
-  );
+  return items.sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
 }
 
 /** One status word per row. "Needs you" is only for the signed-in owner. */

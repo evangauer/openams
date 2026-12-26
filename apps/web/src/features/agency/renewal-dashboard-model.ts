@@ -17,6 +17,7 @@ export type Row = {
   policies: Policy[];
   cases: Case[];
   sheet?: AmsRecord<"renewalsheets">;
+  sheets: AmsRecord<"renewalsheets">[];
   prospect: boolean;
   waiting: boolean;
   active: boolean;
@@ -44,6 +45,7 @@ export function dashboardRows(book: Book, day: string) {
         )!,
         policies: [],
         cases: [],
+        sheets: [],
         prospect: account.data.status === "prospect",
         waiting: false,
         active: false,
@@ -102,6 +104,7 @@ export function dashboardRows(book: Book, day: string) {
     const a = accounts.get(s.data.accountId);
     if (!a || s.archivedAt) continue;
     const row = group(a, s.data.expirationDate);
+    row.sheets.push(s);
     if (!row.sheet || s.data.accountId === a.id) row.sheet = s;
     row.active ||= Boolean(s.data.nextAction && !s.data.stepDone);
     row.waiting ||= s.data.items.some(
@@ -123,20 +126,49 @@ export const countdown = (days: number) =>
       (Math.abs(days) === 1 ? " day" : " days") +
       (days < 0 ? " past" : " left");
 export function stepOptions(row: Row) {
-  const cases = row.cases.filter(c => !c.closed).map(c => c.record);
-  const sheet = row.sheet;
-  const choices = cases.map(record => ({
-    id: record.id, label: record.data.title, record, step: caseStep(record),
+  const cases = row.cases.filter((c) => !c.closed).map((c) => c.record);
+  const choices = cases.map((record) => ({
+    id: record.id,
+    label: record.data.title,
+    record,
+    step: caseStep(record),
+    sheet: row.sheet,
   }));
-  const independent = sheet && (sheet.data.nextAction || sheet.data.dueDate || sheet.data.ownerId)
-    && !cases.some(r => sameStep(sheet, r));
-  const plan = {
-    id: "", label: "Separate sheet step", record: undefined,
-    step: sheet?.data ?? emptyStep,
-  };
-  if (!choices.length) return [plan];
-  if (!independent) return choices;
-  return sheet.data.stepDone ? [...choices, plan] : [plan, ...choices];
+  // Consolidation preserves each original sheet. Give each step its own
+  // target, even when two merged accounts had the same expiration date.
+  const plans = row.sheets
+    .filter(
+      (s) =>
+        !cases.length ||
+        ((s.data.nextAction || s.data.dueDate || s.data.ownerId) &&
+          !cases.some((r) => sameStep(s, r))),
+    )
+    .map((sheet) => ({
+      id: sheet.id,
+      label:
+        row.sheets.length > 1
+          ? "Sheet step · " +
+            (sheet.data.nextAction || `Plan ${row.sheets.indexOf(sheet) + 1}`)
+          : "Separate sheet step",
+      record: undefined,
+      sheet,
+      step: sheet.data,
+    }));
+  if (!choices.length && !plans.length)
+    return [
+      {
+        id: "",
+        label: "Sheet step",
+        record: undefined,
+        sheet: undefined,
+        step: emptyStep,
+      },
+    ];
+  return [
+    ...plans.filter((p) => !p.step.stepDone),
+    ...choices,
+    ...plans.filter((p) => p.step.stepDone),
+  ];
 }
 
 export function nextStep(row: Row) {

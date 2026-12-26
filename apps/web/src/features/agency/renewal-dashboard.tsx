@@ -1,5 +1,12 @@
 "use client";
-import { useMemo, useState, useEffect, useRef, useLayoutEffect, type RefObject } from "react";
+import {
+  useMemo,
+  useState,
+  useEffect,
+  useRef,
+  useLayoutEffect,
+  type RefObject,
+} from "react";
 import { ArrowLeft, ChevronRight, Search, Plus, Paperclip } from "lucide-react";
 import { AmsRenewalSheetSchema } from "@openams/contracts";
 import { DOCUMENT_TYPES, useFileTypes } from "../photo-types";
@@ -26,17 +33,36 @@ import {
   type Row,
   type Plan,
 } from "./renewal-dashboard-model";
+import { RenewalConflict } from "./renewal-conflict";
 import { emptyStep, sameStep } from "./renewal-steps";
 import { renewalDay } from "./sale-model";
 import "./renewal-dashboard.css";
 
+// Kept by the workspace so a trip through an account or marketing case
+// doesn't reset the queue. Never keep client searches in browser storage.
+export function useRenewalList(session: AgencySession | null) {
+  const [filter, pick] = useState("All");
+  const [query, search] = useState("");
+  const [mine, assign] = useState(false);
+  const lastRow = useRef<{ path: string; scroll: number } | null>(null);
+  useEffect(() => {
+    pick("All");
+    search("");
+    assign(false);
+    lastRow.current = null;
+  }, [session?.actor.userId, session?.actor.tenantId]);
+  return { filter, pick, query, search, mine, assign, lastRow };
+}
+
 type Props = {
+  listState: ReturnType<typeof useRenewalList>;
+  actionId?: string;
   leaveSheet: RefObject<(() => boolean) | null>;
   book: Book;
   session: AgencySession;
   navigate: (path: string) => void;
   open: (r: AmsRecord) => void;
-  saved: (r: AmsRecord[]) => void;
+  saved: (r: AmsRecord[], announce?: boolean) => void;
   accountId?: string;
   date?: string;
 };
@@ -47,7 +73,10 @@ const total = (row: Row) =>
 const timing = (r: Row) =>
   r.days < 0 ? "late" : r.days <= 60 ? "soon" : "later";
 function marketSummary(row: Row) {
-  const markets = [...linkedMarkets(row), ...(row.sheet?.data.markets || [])];
+  const markets = [
+    ...linkedMarkets(row),
+    ...row.sheets.flatMap((s) => s.data.markets),
+  ];
   if (!markets.length)
     return row.days > 60 ? "Opens " + dateLabel(row.opens) : "No markets";
   return [...new Set(markets.map((m) => m.status))]
@@ -64,10 +93,8 @@ export function RenewalDashboard(props: Props) {
   const { session, book, navigate, accountId, date } = props;
   const day = useAgencyDay(session.timeZone);
   const rows = useMemo(() => dashboardRows(book, day), [book, day]);
-  const [filter, pick] = useState("All");
-  const [query, search] = useState("");
-  const [mine, assign] = useState(false);
-  const lastRow = useRef<{ path: string; scroll: number } | null>(null);
+  const { filter, pick, query, search, mine, assign, lastRow } =
+    props.listState;
   useLayoutEffect(() => {
     const last = lastRow.current;
     if (accountId || !last) return;
@@ -77,10 +104,15 @@ export function RenewalDashboard(props: Props) {
       link.focus({ preventScroll: true });
       window.scrollTo({ top: last.scroll, behavior: "instant" });
     }
-  }, [accountId]);
+  }, [accountId, lastRow]);
   function showSheet(row: Row) {
     lastRow.current = { path: sheetPath(row), scroll: window.scrollY };
-    navigate(sheetPath(row));
+    const own =
+      mine &&
+      stepOptions(row).find(
+        (o) => !o.step.stepDone && o.step.ownerId === session.actor.userId,
+      );
+    navigate(sheetPath(row) + (own ? "?step=" + own.id : ""));
   }
   if (accountId) {
     const options = rows.filter((r) => r.account.id === accountId);
@@ -92,7 +124,7 @@ export function RenewalDashboard(props: Props) {
         {row ? (
           <AccountHistory accountId={row.account.id}>
             <Sheet
-              key={sheetPath(row)}
+              key={sheetPath(row) + (props.actionId || "")}
               {...props}
               row={row}
               options={options}
@@ -123,7 +155,9 @@ export function RenewalDashboard(props: Props) {
     (r) =>
       r.active &&
       (!mine ||
-        stepOptions(r).some(({ step }) => !step.stepDone && step.ownerId === session.actor.userId)) &&
+        stepOptions(r).some(
+          ({ step }) => !step.stepDone && step.ownerId === session.actor.userId,
+        )) &&
       [
         r.account.data.name,
         r.date,
@@ -132,7 +166,7 @@ export function RenewalDashboard(props: Props) {
           p.data.number,
           p.data.line,
         ]),
-        ...(r.sheet?.data.markets.map((m) => m.carrier) || []),
+        ...r.sheets.flatMap((s) => s.data.markets.map((m) => m.carrier)),
       ].some((t) => t.toLowerCase().includes(query.trim().toLowerCase())),
   );
   const groups: Record<string, Row[]> = {
@@ -157,19 +191,19 @@ export function RenewalDashboard(props: Props) {
         <details className="rd-views">
           <summary className="agency-button">More views</summary>
           <div className="rd-actions">
-          <button
-            className="agency-button"
-            onClick={() => navigate("renewals?records")}
-          >
-            Renewal records
-          </button>
-          <button
-            className="agency-button"
-            onClick={() => navigate(marketingPath())}
-          >
-            Renewal marketing
-          </button>
-        </div>
+            <button
+              className="agency-button"
+              onClick={() => navigate("renewals?records")}
+            >
+              Renewal records
+            </button>
+            <button
+              className="agency-button"
+              onClick={() => navigate(marketingPath())}
+            >
+              Renewal marketing
+            </button>
+          </div>
         </details>
       </header>
       <section className="rd-card">
@@ -217,8 +251,11 @@ export function RenewalDashboard(props: Props) {
             </thead>
             <tbody>
               {list.map((r) => {
-                const steps = stepOptions(r).filter(({ step }) =>
-                  !mine || (!step.stepDone && step.ownerId === session.actor.userId));
+                const steps = stepOptions(r).filter(
+                  ({ step }) =>
+                    !mine ||
+                    (!step.stepDone && step.ownerId === session.actor.userId),
+                );
                 return (
                   <tr key={sheetPath(r)} onClick={() => showSheet(r)}>
                     <td data-label="Account">
@@ -227,7 +264,8 @@ export function RenewalDashboard(props: Props) {
                         id={sheetPath(r)}
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+                          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)
+                            return;
                           e.preventDefault();
                           showSheet(r);
                         }}
@@ -255,14 +293,28 @@ export function RenewalDashboard(props: Props) {
                       {steps.map(({ id, label, step }) => (
                         <div key={id}>
                           {steps.length > 1 && <strong>{label} · </strong>}
-                          {step.stepDone ? "Step complete · plan next action"
-                            : step.nextAction || (r.days < 0 ? "Confirm renewal outcome" : "No next step")}
-                          {!step.stepDone && <small>{owner(session, step.ownerId)}
-                            {step.dueDate && " · " + dateLabel(step.dueDate)}</small>}
+                          {step.stepDone
+                            ? "Step complete · plan next action"
+                            : step.nextAction ||
+                              (r.days < 0
+                                ? "Confirm renewal outcome"
+                                : "No next step")}
+                          {!step.stepDone && (
+                            <small>
+                              {owner(session, step.ownerId)}
+                              {step.dueDate && " · " + dateLabel(step.dueDate)}
+                            </small>
+                          )}
                         </div>
                       ))}
-                      {r.sheet && ["sent", "signed", "submitted"].includes(r.sheet.data.brokerStatus) &&
-                        <small>Broker letter · {human(r.sheet.data.brokerStatus)}</small>}
+                      {r.sheet &&
+                        ["sent", "signed", "submitted"].includes(
+                          r.sheet.data.brokerStatus,
+                        ) && (
+                          <small>
+                            Broker letter · {human(r.sheet.data.brokerStatus)}
+                          </small>
+                        )}
                     </td>
                     <td data-label="Current carrier">
                       {[...new Set(r.policies.map((p) => p.data.carrier))].join(
@@ -294,7 +346,12 @@ function Sheet({
   ...props
 }: Props & { row: Row; options: Row[] }) {
   const { session, navigate, open, saved, book } = props;
-  const { sheet, account } = row;
+  const { account } = row;
+  const optionsForStep = stepOptions(row);
+  const [selected, select] = useState(props.actionId);
+  const choice =
+    optionsForStep.find((o) => o.id === selected) || optionsForStep[0];
+  const { record: linkedCase, sheet } = choice;
   const [version, base] = useState(sheet?.version);
   const [draft, set] = useState<Plan>(
     () =>
@@ -304,17 +361,34 @@ function Sheet({
         expirationDate: row.date,
       }),
   );
-  const optionsForStep = stepOptions(row);
-  const [selected, select] = useState<string>();
-  const choice = optionsForStep.find(o => o.id === selected) || optionsForStep[0];
-  const linkedCase = choice.record;
-  const [edit, setEdit] = useState<Pick<Plan, "nextAction" | "stepDone" | "ownerId" | "dueDate"> | undefined>();
+  function switchStep(id: string) {
+    const next = optionsForStep.find((o) => o.id === id);
+    if (!next || dirty) return;
+    select(id);
+    base(next.sheet?.version);
+    set(
+      next.sheet?.data ??
+        AmsRenewalSheetSchema.parse({
+          accountId: account.id,
+          expirationDate: row.date,
+        }),
+    );
+    setEdit(undefined);
+    setCaseVersion(undefined);
+    report("");
+    showRequest("");
+  }
+  const [edit, setEdit] = useState<
+    Pick<Plan, "nextAction" | "stepDone" | "ownerId" | "dueDate"> | undefined
+  >();
   const [caseVersion, setCaseVersion] = useState<string>();
   const step = linkedCase ? edit || choice.step : draft;
   const review = linkedCase?.data.premiumReview;
-  const protectedStep = Boolean(linkedCase && (
-    !session.writableKinds.includes("renewals") || (review && review.status !== "reviewed")
-  ));
+  const protectedStep = Boolean(
+    linkedCase &&
+    (!session.writableKinds.includes("renewals") ||
+      (review && review.status !== "reviewed")),
+  );
   const caseOpens = renewalDay(book, row.date);
   const [dirty, change] = useState(false);
   const [noteDirty, noteChange] = useState(false);
@@ -335,14 +409,19 @@ function Sheet({
   const [notice, report] = useState("");
   const [request, showRequest] = useState("");
   const [compose, setCompose] = useState(false);
-  const documents = ((book.documents || []) as AmsRecord<"documents">[]).filter(doc =>
-    !doc.archivedAt && (doc.data.accountId === account.id || account.data.consolidatedAccountIds.includes(doc.data.accountId)));
+  const documents = ((book.documents || []) as AmsRecord<"documents">[]).filter(
+    (doc) =>
+      !doc.archivedAt &&
+      (doc.data.accountId === account.id ||
+        account.data.consolidatedAccountIds.includes(doc.data.accountId)),
+  );
   const mutation = useAccountCommand((records) => {
     saved(records);
     const updated = records.find(
-      (r) => r.kind === "renewalsheets",
+      (r) => r.kind === "renewalsheets" && (!sheet || sheet.id === r.id),
     ) as AmsRecord<"renewalsheets">;
     if (updated) {
+      select(linkedCase?.id || updated.id);
       base(updated.version);
       set(updated.data);
       setEdit(undefined);
@@ -360,7 +439,7 @@ function Sheet({
   }
   function patchStep(values: Partial<typeof step>) {
     if (!linkedCase) return patch(values);
-    setCaseVersion(prev => prev ?? linkedCase.version);
+    setCaseVersion((prev) => prev ?? linkedCase.version);
     setEdit({ ...step, ...values });
     change(true);
     report("");
@@ -376,18 +455,21 @@ function Sheet({
       action: sheet ? "update" : "create",
       kind: "renewalsheets",
       ...(sheet ? { recordId: sheet.id, expectedVersion: version } : {}),
-      data: linkedCase && sheet && sameStep(sheet, linkedCase)
-        ? { ...draft, ...emptyStep }
-        : draft,
-      ...(linkedCase && edit && caseVersion && {
-        renewalStep: {
-          id: linkedCase.id,
-          expectedVersion: caseVersion,
-          nextAction: edit.stepDone ? "" : edit.nextAction,
-          ownerId: edit.ownerId,
-          followUpDate: edit.stepDone ? null : edit.dueDate,
-        },
-      }),
+      data:
+        linkedCase && sheet && sameStep(sheet, linkedCase)
+          ? { ...draft, ...emptyStep }
+          : draft,
+      ...(linkedCase &&
+        edit &&
+        caseVersion && {
+          renewalStep: {
+            id: linkedCase.id,
+            expectedVersion: caseVersion,
+            nextAction: edit.stepDone ? "" : edit.nextAction,
+            ownerId: edit.ownerId,
+            followUpDate: edit.stepDone ? null : edit.dueDate,
+          },
+        }),
       reason: "Renewal planning",
     }));
   const go = navigate;
@@ -432,6 +514,13 @@ function Sheet({
         <form
           className="rd-plan"
           id="renewal-plan"
+          onInvalidCapture={(event) => {
+            // Unhide every invalid field before native validation moves focus.
+            const details =
+              event.target instanceof Element &&
+              event.target.closest("details");
+            if (details) details.open = true;
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             void save();
@@ -439,26 +528,60 @@ function Sheet({
         >
           <div className="rd-bar">
             <fieldset
-              disabled={!writable || mutation.busy || mutation.uncertain}
+              disabled={
+                !writable ||
+                mutation.busy ||
+                mutation.uncertain ||
+                mutation.conflict
+              }
             >
               {optionsForStep.length > 1 && (
-                <label>Action to edit
-                  {optionsForStep.some(option => !option.record) && (
-                    <small>This date also has a separate sheet step. Review both before completing one.</small>
+                <label>
+                  Action to edit
+                  {row.sheets.length > 1 ? (
+                    <small>
+                      Merged accounts have separate plans for this date. Changes
+                      apply to the selected plan.
+                    </small>
+                  ) : (
+                    optionsForStep.some((option) => !option.record) && (
+                      <small>
+                        This date also has a separate sheet step. Review both
+                        before completing one.
+                      </small>
+                    )
                   )}
-                  <select disabled={dirty} value={choice.id} onChange={e => select(e.target.value)}>
-                    {optionsForStep.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                  <select
+                    disabled={dirty}
+                    value={choice.id}
+                    onChange={(e) => switchStep(e.target.value)}
+                  >
+                    {optionsForStep.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.label}
+                      </option>
+                    ))}
                   </select>
                 </label>
               )}
-              {protectedStep && linkedCase && <button className="rd-link" type="button"
-                onClick={() => go(marketingPath(linkedCase.id))}>Manage this handoff in Renewal marketing</button>}
+              {protectedStep && linkedCase && (
+                <button
+                  className="rd-link"
+                  type="button"
+                  onClick={() => go(marketingPath(linkedCase.id))}
+                >
+                  Manage this handoff in Renewal marketing
+                </button>
+              )}
               <div className="rd-step">
                 <label>
                   {step.stepDone ? "Completed step" : "Next step"}
                   <input
                     disabled={protectedStep}
                     maxLength={500}
+                    required={
+                      !linkedCase && Boolean(step.dueDate || step.ownerId)
+                    }
                     placeholder="What needs to happen next?"
                     value={step.nextAction}
                     onChange={(e) =>
@@ -471,7 +594,9 @@ function Sheet({
                   <select
                     disabled={protectedStep}
                     value={step.ownerId || ""}
-                    onChange={(e) => patchStep({ ownerId: e.target.value || null })}
+                    onChange={(e) =>
+                      patchStep({ ownerId: e.target.value || null })
+                    }
                   >
                     <option value="">Unassigned</option>
                     {members.map((m) => (
@@ -487,7 +612,9 @@ function Sheet({
                     disabled={protectedStep}
                     type="date"
                     value={step.dueDate || ""}
-                    onChange={(e) => patchStep({ dueDate: e.target.value || null })}
+                    onChange={(e) =>
+                      patchStep({ dueDate: e.target.value || null })
+                    }
                   />
                 </label>
                 {writable && !protectedStep && step.nextAction && (
@@ -500,7 +627,10 @@ function Sheet({
                   </button>
                 )}
                 {writable && (
-                  <button className="agency-button primary rd-save" disabled={!dirty}>
+                  <button
+                    className="agency-button primary rd-save"
+                    disabled={!dirty}
+                  >
                     {mutation.busy ? "Saving…" : "Save sheet"}
                   </button>
                 )}
@@ -508,20 +638,49 @@ function Sheet({
             </fieldset>
             {dirty && (
               <small>
-                {linkedCase && edit?.stepDone ? "Save to clear this step and its due date. The case stays open."
-                  : linkedCase && edit ? "Save sheet updates the case and My day." : "Unsaved changes · Save sheet to update the dashboard."}
+                {linkedCase && edit?.stepDone
+                  ? "Save to clear this step and its due date. The case stays open."
+                  : linkedCase && edit
+                    ? "Save sheet updates the case and My day."
+                    : "Unsaved changes · Save sheet to update the dashboard."}
               </small>
             )}
             {notice && <p role="status">{notice}</p>}
-            {mutation.error && (
-              <p role="alert">
-                {mutation.error}{" "}
-                {mutation.uncertain && (
-                  <button type="button" onClick={() => void mutation.retry()}>
-                    Retry save
-                  </button>
-                )}
-              </p>
+            {mutation.conflict ? (
+              <RenewalConflict
+                session={session}
+                sheet={sheet}
+                renewal={linkedCase}
+                draft={draft}
+                edit={edit}
+                resume={(latest, plan, action) => {
+                  const updated: AmsRecord[] = [];
+                  if (latest.sheet) updated.push(latest.sheet);
+                  if (latest.renewal) updated.push(latest.renewal);
+                  saved(updated, false);
+                  select(latest.renewal?.id || latest.sheet?.id);
+                  base(latest.sheet?.version);
+                  set(plan);
+                  setEdit(action);
+                  setCaseVersion(action && latest.renewal?.version);
+                  showRequest("");
+                  report(
+                    "Draft updated. Check your changes and save the sheet.",
+                  );
+                  mutation.clearConflict();
+                }}
+              />
+            ) : (
+              mutation.error && (
+                <p role="alert">
+                  {mutation.error}{" "}
+                  {mutation.uncertain && (
+                    <button type="button" onClick={() => void mutation.retry()}>
+                      Retry save
+                    </button>
+                  )}
+                </p>
+              )
             )}
           </div>
           <section className="rd-card">
@@ -532,7 +691,10 @@ function Sheet({
                   type="button"
                   className="agency-button"
                   disabled={
-                    markets.length >= 50 || mutation.busy || mutation.uncertain
+                    markets.length >= 50 ||
+                    mutation.busy ||
+                    mutation.uncertain ||
+                    mutation.conflict
                   }
                   onClick={() =>
                     patch({
@@ -559,12 +721,14 @@ function Sheet({
               {!row.active
                 ? "Historical expiration."
                 : row.days > 60
-                  ? "Window opens " + dateLabel(row.opens)
+                  ? "Outside the 60-day planning window."
                   : row.days < 0
                     ? "Renewal date passed. Confirm the outcome."
                     : "Within the 60-day window."}{" "}
               Planning starts {dateLabel(row.opens)}.{" "}
-              {caseOpens ? "Agency case opening date: " + dateLabel(caseOpens) + ". " : "Cases open manually. "}
+              {caseOpens
+                ? "The agency opens cases on " + dateLabel(caseOpens) + ". "
+                : "Cases open manually. "}
               Entries are internal. Saving does not contact a market.
             </p>
             {row.cases.map((c) => (
@@ -590,7 +754,12 @@ function Sheet({
               <p className="rd-empty">No markets recorded yet.</p>
             )}
             <fieldset
-              disabled={!writable || mutation.busy || mutation.uncertain}
+              disabled={
+                !writable ||
+                mutation.busy ||
+                mutation.uncertain ||
+                mutation.conflict
+              }
             >
               {markets.map((m, i) => {
                 const edit = (values: Partial<typeof m>) =>
@@ -600,110 +769,117 @@ function Sheet({
                     ),
                   });
                 return (
-                  <details className="rd-market-wrap" key={i + "-" + markets.length}
-                    open={i === markets.length - 1}>
-                    <summary>{m.carrier || "New market"} · {human(m.status)}
-                      {m.followUpDate && " · " + dateLabel(m.followUpDate)}</summary>
+                  <details
+                    className="rd-market-wrap"
+                    key={i + "-" + markets.length}
+                    open={i === markets.length - 1}
+                  >
+                    <summary>
+                      {m.carrier || "New market"} · {human(m.status)}
+                      {m.followUpDate && " · " + dateLabel(m.followUpDate)}
+                    </summary>
                     <div className="rd-market">
-                    <label>
-                      Market
-                      <input
-                        required
-                        maxLength={160}
-                        value={m.carrier}
-                        onChange={(e) => edit({ carrier: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      Access through
-                      <input
-                        maxLength={160}
-                        placeholder="Direct or wholesaler"
-                        value={m.access}
-                        onChange={(e) => edit({ access: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      Status
-                      <select
-                        value={m.status}
-                        onChange={(e) =>
-                          edit({ status: e.target.value as typeof m.status })
-                        }
-                      >
-                        {[
-                          "planned",
-                          "need_access",
-                          "submitted",
-                          "quoted",
-                          "declined",
-                        ].map((s) => (
-                          <option value={s} key={s}>
-                            {human(s)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Premium ($)
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        defaultValue={
-                          m.premiumCents === null ? "" : m.premiumCents / 100
-                        }
-                        onChange={(e) =>
-                          edit({
-                            premiumCents: e.target.value
-                              ? Math.round(Number(e.target.value) * 100)
-                              : null,
-                          })
-                        }
-                      />
-                    </label>
-                    <label>
-                      Follow-up
-                      <input
-                        maxLength={500}
-                        value={m.followUp}
-                        onChange={(e) => edit({ followUp: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      Follow-up date
-                      <input
-                        type="date"
-                        value={m.followUpDate || ""}
-                        onChange={(e) =>
-                          edit({ followUpDate: e.target.value || null })
-                        }
-                      />
-                    </label>
-                    {m.status === "declined" && (
                       <label>
-                        Decline reason
+                        Market
                         <input
                           required
-                          maxLength={500}
-                          value={m.declineReason}
+                          maxLength={160}
+                          value={m.carrier}
+                          onChange={(e) => edit({ carrier: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Access through
+                        <input
+                          maxLength={160}
+                          placeholder="Direct or wholesaler"
+                          value={m.access}
+                          onChange={(e) => edit({ access: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Status
+                        <select
+                          value={m.status}
                           onChange={(e) =>
-                            edit({ declineReason: e.target.value })
+                            edit({ status: e.target.value as typeof m.status })
+                          }
+                        >
+                          {[
+                            "planned",
+                            "need_access",
+                            "submitted",
+                            "quoted",
+                            "declined",
+                          ].map((s) => (
+                            <option value={s} key={s}>
+                              {human(s)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Premium ($)
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          defaultValue={
+                            m.premiumCents === null ? "" : m.premiumCents / 100
+                          }
+                          onChange={(e) =>
+                            edit({
+                              premiumCents: e.target.value
+                                ? Math.round(Number(e.target.value) * 100)
+                                : null,
+                            })
                           }
                         />
                       </label>
-                    )}
-                    {writable && (
-                      <button
-                        className="rd-link"
-                        type="button"
-                        onClick={() =>
-                          patch({ markets: markets.filter((_, j) => j !== i) })
-                        }
-                      >
-                        Remove market
-                      </button>
-                    )}
+                      <label>
+                        Follow-up
+                        <input
+                          maxLength={500}
+                          value={m.followUp}
+                          onChange={(e) => edit({ followUp: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        Follow-up date
+                        <input
+                          type="date"
+                          value={m.followUpDate || ""}
+                          onChange={(e) =>
+                            edit({ followUpDate: e.target.value || null })
+                          }
+                        />
+                      </label>
+                      {m.status === "declined" && (
+                        <label>
+                          Decline reason
+                          <input
+                            required
+                            maxLength={500}
+                            value={m.declineReason}
+                            onChange={(e) =>
+                              edit({ declineReason: e.target.value })
+                            }
+                          />
+                        </label>
+                      )}
+                      {writable && (
+                        <button
+                          className="rd-link"
+                          type="button"
+                          onClick={() =>
+                            patch({
+                              markets: markets.filter((_, j) => j !== i),
+                            })
+                          }
+                        >
+                          Remove market
+                        </button>
+                      )}
                     </div>
                   </details>
                 );
@@ -718,7 +894,12 @@ function Sheet({
                 received
               </p>
               <fieldset
-                disabled={!writable || mutation.busy || mutation.uncertain}
+                disabled={
+                  !writable ||
+                  mutation.busy ||
+                  mutation.uncertain ||
+                  mutation.conflict
+                }
               >
                 {items.map((item, i) => {
                   const edit = (values: Partial<typeof item>) =>
@@ -733,7 +914,12 @@ function Sheet({
                         type="checkbox"
                         aria-label={"Received " + item.title}
                         checked={item.received}
-                        onChange={(e) => edit({ received: e.target.checked, documentId: undefined })}
+                        onChange={(e) =>
+                          edit({
+                            received: e.target.checked,
+                            documentId: undefined,
+                          })
+                        }
                       />
                       <input
                         required
@@ -768,15 +954,34 @@ function Sheet({
                           ×
                         </button>
                       )}
-                      {item.received && session.readableKinds.includes("documents") && (
-                        <select style={{ gridColumn: "1 / -1" }} aria-label={"File for " + item.title}
-                          value={item.documentId || ""} onChange={e => edit({ documentId: e.target.value || undefined })}>
-                          <option value="">Link account file (optional)</option>
-                          {item.documentId && !documents.some(d => d.id === item.documentId) &&
-                            <option value={item.documentId} disabled>Linked file unavailable</option>}
-                          {documents.map(d => <option key={d.id} value={d.id}>{d.data.name}</option>)}
-                        </select>
-                      )}
+                      {item.received &&
+                        session.readableKinds.includes("documents") && (
+                          <select
+                            style={{ gridColumn: "1 / -1" }}
+                            aria-label={"File for " + item.title}
+                            value={item.documentId || ""}
+                            onChange={(e) =>
+                              edit({ documentId: e.target.value || undefined })
+                            }
+                          >
+                            <option value="">
+                              Link account file (optional)
+                            </option>
+                            {item.documentId &&
+                              !documents.some(
+                                (d) => d.id === item.documentId,
+                              ) && (
+                                <option value={item.documentId} disabled>
+                                  Linked file unavailable
+                                </option>
+                              )}
+                            {documents.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.data.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                     </div>
                   );
                 })}
@@ -826,13 +1031,24 @@ function Sheet({
                 </label>
               )}
               {request && session.outgoingMailEnabled && (
-                <button className="agency-button" type="button" onClick={() => setCompose(true)}>Review email</button>
+                <button
+                  className="agency-button"
+                  type="button"
+                  onClick={() => setCompose(true)}
+                >
+                  Review email
+                </button>
               )}
             </section>
             <section className="rd-card">
               <h2>Broker of record</h2>
               <fieldset
-                disabled={!writable || mutation.busy || mutation.uncertain}
+                disabled={
+                  !writable ||
+                  mutation.busy ||
+                  mutation.uncertain ||
+                  mutation.conflict
+                }
               >
                 <label>
                   Current broker
@@ -917,14 +1133,39 @@ function Sheet({
         </form>
         {dirty && writable && (
           <div className="rd-mobile-save">
-            <button className="agency-button primary" form="renewal-plan" disabled={mutation.busy || mutation.uncertain}>
+            {mutation.conflict && (
+              <button
+                className="rd-link"
+                type="button"
+                onClick={() => document.getElementById("rd-conflict")?.focus()}
+              >
+                Review changes
+              </button>
+            )}
+            <button
+              className="agency-button primary"
+              form="renewal-plan"
+              disabled={
+                mutation.busy || mutation.uncertain || mutation.conflict
+              }
+            >
               {mutation.busy ? "Saving…" : "Save sheet"}
             </button>
           </div>
         )}
-        {compose && <EmailComposer account={account} session={session} book={book} saved={saved}
-          start={{ subject: "Items for your " + dateLabel(row.date) + " renewal", body: request }}
-          close={() => setCompose(false)} />}
+        {compose && (
+          <EmailComposer
+            account={account}
+            session={session}
+            book={book}
+            saved={saved}
+            start={{
+              subject: "Items for your " + dateLabel(row.date) + " renewal",
+              body: request,
+            }}
+            close={() => setCompose(false)}
+          />
+        )}
         <Notes {...props} navigate={go} row={row} noteChange={noteChange} />
       </div>
     </>
@@ -948,7 +1189,12 @@ function Notes({
   const [error, fail] = useState("");
   const accept = useFileTypes(DOCUMENT_TYPES);
   useEffect(
-    () => noteChange(Boolean(body || files.length || uploading || when || category !== "call")),
+    () =>
+      noteChange(
+        Boolean(
+          body || files.length || uploading || when || category !== "call",
+        ),
+      ),
     [body, files, uploading, when, category, noteChange],
   );
   async function addFile(file: File) {

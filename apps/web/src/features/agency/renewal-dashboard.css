@@ -72,13 +72,31 @@
   margin-bottom: 16px;
   flex-wrap: wrap;
 }
-.rd-views summary, .rd-market-wrap summary {
+.rd-views summary,
+.rd-market-wrap summary {
   cursor: pointer;
   font-weight: 600;
 }
-.rd-views[open] .rd-actions { margin-top: 8px; }
-.rd-market-wrap summary { padding: 12px 0; }
-.rd-mobile-save { display: none; }
+.rd-views[open] .rd-actions {
+  margin-top: 8px;
+}
+.rd-market-wrap summary {
+  padding: 12px 0;
+}
+.rd-mobile-save {
+  display: none;
+  gap: 12px;
+}
+.rd .rd-conflict {
+  margin-block: 12px;
+  border-color: #ad7624;
+}
+.rd-conflict h2 {
+  scroll-margin: 92px;
+}
+.rd-conflict h2:focus {
+  outline: none;
+}
 .rd label {
   font-size: 12px;
   font-weight: 600;
@@ -288,7 +306,9 @@
     flex-direction: column;
     align-items: stretch;
   }
-  .rd-sheet aside { order: 4; }
+  .rd-sheet aside {
+    order: 4;
+  }
   .rd-mobile-save {
     display: flex;
     order: 5;
@@ -299,8 +319,12 @@
     background: var(--s-canvas, white);
     z-index: 2;
   }
-  .rd-sheet:has(.rd-mobile-save) .rd-save { display: none; }
-  .rd-sheet :is(input, textarea, select) { scroll-margin-block: 96px; }
+  .rd-sheet:has(.rd-mobile-save) .rd-save {
+    display: none;
+  }
+  .rd-sheet :is(input, textarea, select) {
+    scroll-margin-block: 96px;
+  }
   .rd-step,
   .rd-market {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -334,7 +358,9 @@
   .rd-step > * {
     min-width: 0;
   }
-  .rd .rd-search { flex-basis: 100%; }
+  .rd .rd-search {
+    flex-basis: 100%;
+  }
   .rd .rd-tabs button {
     font-size: 12px;
     padding: 7px 10px;

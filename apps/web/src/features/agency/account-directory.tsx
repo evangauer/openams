@@ -55,7 +55,11 @@ export function AccountDirectory({
     }
   }, [position]);
   function showAccount(row: AmsRecord) {
-    position.current = { id: row.id, top: window.scrollY, size: rows.shown.length };
+    position.current = {
+      id: row.id,
+      top: window.scrollY,
+      size: rows.shown.length,
+    };
     open(row);
   }
   const [selected, setSelected] = useState<string[]>([]);
@@ -209,13 +213,31 @@ export function AccountDirectory({
                         <>
                           <strong>
                             {term.status === "draft" ? "Draft · " : ""}
-                            {term.expirationDate < date ? "Expired" : "Expires"} {dateLabel(term.expirationDate)}
+                            {term.expirationDate < date
+                              ? "Expired"
+                              : "Expires"}{" "}
+                            {dateLabel(term.expirationDate)}
                           </strong>
-                          <small>Effective {dateLabel(term.effectiveDate)} · {term.line}</small>
+                          <small>
+                            Effective {dateLabel(term.effectiveDate)} ·{" "}
+                            {term.line}
+                          </small>
                         </>
-                      ) : !summary.activeCount && <small>{account.data.status === "prospect" ? "No term yet" : "No active policies"}</small>}
+                      ) : (
+                        !summary.activeCount && (
+                          <small>
+                            {account.data.status === "prospect"
+                              ? "No term yet"
+                              : "No active policies"}
+                          </small>
+                        )
+                      )}
                       {summary.activeCount > 0 && (
-                        <small>{summary.activeCount} active {summary.activeCount === 1 ? "policy" : "policies"} · {money(summary.premiumCents)}</small>
+                        <small>
+                          {summary.activeCount} active{" "}
+                          {summary.activeCount === 1 ? "policy" : "policies"} ·{" "}
+                          {money(summary.premiumCents)}
+                        </small>
                       )}
                     </td>
                     <td className="account-directory-next">
@@ -260,9 +282,11 @@ export function AccountDirectory({
         <div className="agency-empty">
           <Search size={25} />
           <h2>No accounts found</h2>
-          <p>{session.writableKinds.includes("accounts")
-            ? "Create an account or adjust your search."
-            : "Adjust your search or ask a teammate with editing access to add an account."}</p>
+          <p>
+            {session.writableKinds.includes("accounts")
+              ? "Create an account or adjust your search."
+              : "Adjust your search or ask a teammate with editing access to add an account."}
+          </p>
         </div>
       )}
     </section>

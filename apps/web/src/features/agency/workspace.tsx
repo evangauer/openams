@@ -13,7 +13,8 @@ import {
 } from "@openams/contracts";
 import { exportRows } from "./csv-export";
 import { canViewRenewalReport, termsWithoutCase } from "./renewal-report-model";
-import { RenewalDashboard } from "./renewal-dashboard";
+import { planPath } from "./renewal-steps";
+import { RenewalDashboard, useRenewalList } from "./renewal-dashboard";
 import { followingTerms, isFollowed, marketingPath } from "./renewal-model";
 import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
@@ -564,6 +565,11 @@ export function AgencyWorkspace({
   // declined before React unmounts an editor. No client drafts in web storage.
   const [hash, setHash] = useState("#home");
   const leaveSheet = useRef<(() => boolean) | null>(null);
+  function confirmExit() {
+    if (leaveSheet.current && !leaveSheet.current()) return false;
+    leaveSheet.current = null;
+    return true;
+  }
   useEffect(() => {
     let current = getHash();
     setHash(current);
@@ -695,6 +701,7 @@ export function AgencyWorkspace({
   const controller = useRef<AbortController | null>(null);
   const portalView = view === "portal";
   const refresh = useCallback((onLoaded?: (book: Book) => void) => {
+    if (leaveSheet.current && !leaveSheet.current()) return Promise.resolve();
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
@@ -758,6 +765,7 @@ export function AgencyWorkspace({
   // The whole agency's notes, email, files or reminders: read a page at a time.
   // The working directory view survives opening accounts and their tabs.
   const directory = activeKind === "accounts" && !accountId;
+  const renewalList = useRenewalList(session);
   const directoryPosition = useRef<DirectoryPosition | null>(null);
   const dates = useAccountDates(session, book, directory);
   const {query, status, setQuery, setStatus} = directory ? dates : {
@@ -851,16 +859,13 @@ export function AgencyWorkspace({
       .catch(() => {});
   }, []);
   function navigate(next: string) {
-    if ("#" + next !== hash && leaveSheet.current) {
-      if (!leaveSheet.current()) return;
-      leaveSheet.current = null;
-    }
+    if ("#" + next !== hash && !confirmExit()) return;
     setListQuery("");
     setListStatus("all");
     setSelected(null);
     openWorkspacePage(next);
   }
-  function saved(records: AmsRecord[]) {
+  function saved(records: AmsRecord[], announce = true) {
     const setup = records.find((r) => r.kind === "workspace") as
       AmsRecord<"workspace"> | undefined;
     if (setup)
@@ -909,7 +914,7 @@ export function AgencyWorkspace({
             record.id === previous?.id && record.kind === previous.kind,
         ) || previous,
     );
-    setMessage("Saved to your agency. Change history updated.");
+    if (announce) setMessage("Saved to your agency. Change history updated.");
     if (
       account &&
       records.some(
@@ -929,8 +934,7 @@ export function AgencyWorkspace({
     if (record.kind === "accounts" && !record.archivedAt)
       navigate(`accounts/${record.id}`);
     else if (record.kind === "renewalsheets") {
-      const { accountId, expirationDate } = (record as AmsRecord<"renewalsheets">).data;
-      navigate(`renewals/sheet/${canonicalAccountId(book, accountId)}/${expirationDate}`);
+      navigate(planPath(book, record as AmsRecord<"renewalsheets">));
     }
     else if (record.kind === "opportunities") navigate(`opportunities/${record.id}`);
     else setSelected(record);
@@ -939,6 +943,7 @@ export function AgencyWorkspace({
     role: string,
     mode = session?.demo ? "demo" : "agency",
   ) {
+    if (!confirmExit()) return;
     setError("");
     try {
       await request("local-session", {
@@ -1308,7 +1313,7 @@ export function AgencyWorkspace({
               <button
                 className="agency-signout"
                 title="Sign out"
-                onClick={() => void hosted.signOut()}
+                onClick={() => { if (confirmExit()) void hosted.signOut(); }}
               >
                 <LogOut size={15} />
                 <span>Sign out</span>
@@ -1498,7 +1503,9 @@ export function AgencyWorkspace({
                 file={termId}
               />
             ) : view === "renewals" && (!accountId || accountId === "sheet") && hash !== "#renewals?records" ? (
-              <RenewalDashboard key={JSON.stringify([session.actor.tenantId, session.actor.userId])} leaveSheet={leaveSheet} book={book} session={session} saved={saved}
+              <RenewalDashboard key={JSON.stringify([session.actor.tenantId, session.actor.userId])}
+                listState={renewalList} leaveSheet={leaveSheet} book={book} session={session} saved={saved}
+                actionId={new URLSearchParams(hash.split("?")[1]).get("step") || undefined}
                 navigate={navigate} open={openRecord} accountId={accountTab} date={termId} />
             ) : view === "renewals" && accountId === "intake" ? (
               <RenewalIntake key={routePath} kind={accountTab} id={termId}
@@ -2074,9 +2081,9 @@ export function AgencyWorkspace({
               <button
                 className="agency-button primary"
                 disabled={demoBusy}
-                onClick={() =>
-                  void (publicDemo ? openSandbox() : startDemo(true))
-                }
+                onClick={() => {
+                  if (confirmExit()) void (publicDemo ? openSandbox() : startDemo(true));
+                }}
               >
                 {demoBusy ? "Preparing…" : "Start fresh demo"}
               </button>

@@ -186,7 +186,7 @@ const withPlan = { ...book, renewalsheets: [planned] };
 const work = homeWork(withPlan).find(r => r.record === planned)!;
 assert.equal(work.ownerId, "member");
 assert.equal(work.due, "2026-12-22");
-assert.equal(work.path, "renewals/sheet/account/2027-02-01");
+assert.equal(work.path, "renewals/sheet/account/2027-02-01?step=fixture-sheet");
 assert.equal(homeWork({ renewalsheets: [{ ...planned, data: { ...planned.data, stepDone: true } }] }).length, 0);
 assert.equal(homeWork({ ...book, renewalsheets: [{ ...planned, data: {
   ...planned.data, nextAction: waiting.data.nextAction, dueDate: waiting.data.followUpDate,

@@ -107,3 +107,59 @@ test("a dated sheet and a linked case action save together, with both versions p
   assert.equal(f.pick(result.records, "renewals").data.ownerId, "member-1");
   assert.equal(f.pick(result.records, "renewalsheets").data.broker, "Fixture");
 });
+
+for (const change of ["reassign", "complete", "close", "distinct", "finished"]) {
+  test(`case edits retire only matching old sheet steps: ${change}`, async t => {
+    const f = await office(t);
+    const a = await f.account();
+    const term = await f.add(a.id);
+    const date = { accountId: a.id, expirationDate: term.data.expirationDate };
+    const action = { nextAction: "Ask for a proposal", ownerId: "member-1" };
+    const [renewal] = await f.run("renewals", "create", {
+      ...date, ...action, title: "Review home", policyIds: [term.id], followUpDate: "2027-06-04",
+    });
+    const [sheet] = await f.run("renewalsheets", "create", {
+      ...date, ...action, dueDate: change === "distinct" ? "2027-05-11" : "2027-06-04",
+      stepDone: change === "finished", broker: "Fixture",
+    });
+    const result = change === "close"
+      ? await f.act(renewal, "renewal.close", { stage: "lost" }, "Client chose another option.")
+      : await f.act(renewal, "update", change === "complete"
+          ? { nextAction: "", followUpDate: null }
+          : { ownerId: "producer-1" });
+    const updated = await f.get(sheet);
+    if (change === "distinct" || change === "finished") {
+      assert.equal(updated.version, sheet.version);
+    } else {
+      assert.equal(f.pick(result, "renewalsheets").version, updated.version);
+      assert.equal(updated.data.nextAction, "");
+      assert.equal(updated.data.ownerId, null);
+      assert.equal(updated.data.dueDate, null);
+      assert.equal(updated.data.broker, "Fixture");
+    }
+  });
+}
+
+test("a linked edit of an old copy writes one revision for each record", async t => {
+  const f = await office(t);
+  const a = await f.account();
+  const term = await f.add(a.id);
+  const data = { accountId: a.id, expirationDate: term.data.expirationDate,
+    ownerId: "member-1", nextAction: "Check prior terms" };
+  const [r] = await f.run("renewals", "create", {
+    ...data, title: "Home", policyIds: [term.id],
+  });
+  const [s] = await f.run("renewalsheets", "create", data);
+  const { records } = await f.service.execute(as("member-1"), {
+    id: randomUUID(), action: "update", kind: "renewalsheets",
+    recordId: s.id, expectedVersion: s.version, data: { broker: "Sample" },
+    renewalStep: { id: r.id, expectedVersion: r.version, ownerId: "producer-1",
+      nextAction: "Verify limits", followUpDate: "2027-05-25" },
+    reason: "Confirm renewal plan",
+  });
+  assert.equal(records.length, 2);
+  assert.equal(f.pick(records, "renewalsheets").revision, s.revision + 1);
+  assert.equal((await f.get(s)).data.nextAction, "");
+  assert.equal((await f.get(s)).data.broker, "Sample");
+  assert.equal((await f.get(r)).data.nextAction, "Verify limits");
+});
