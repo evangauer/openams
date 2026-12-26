@@ -39,7 +39,10 @@ step. Open the corresponding step to work on that plan.
 If a colleague saves first, review their changes beside your draft. Changes
 to different fields can be combined. For overlapping edits, choose which
 values to keep and check the result before you save. Markets and checklist
-items are compared as whole lists. The note draft stays separate.
+items are compared as whole lists. The action, owner, due date and completion
+status go together so that completing an old action cannot close a new one
+by mistake. If a case closes or enters review, you can continue with your
+sheet edits alone. The note draft stays separate.
 
 The broker and split fields record planning information only. They have
 no effect on commissions or coverage.

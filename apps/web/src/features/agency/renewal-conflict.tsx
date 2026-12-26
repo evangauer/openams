@@ -130,13 +130,15 @@ export function RenewalConflict({
   const step =
     renewal && now && edit && compareEdits(caseStep(renewal), edit, now);
   const review = current?.data.premiumReview;
-  const locked =
-    latest?.sheet?.archivedAt ||
+  const caseLocked =
     current?.archivedAt ||
     (current &&
       (isRenewalClosed(current.data.stage) ||
         (review && review.status !== "reviewed")));
-  const overlap = plan.conflicts.length || step?.conflicts.length;
+  const dropStep = Boolean(caseLocked && edit);
+  const overlap =
+    plan.conflicts.length || (!dropStep && step?.conflicts.length);
+  const actionConflict = plan.stepConflict || (!dropStep && step?.stepConflict);
   return (
     <section className="rd-card rd-conflict" aria-labelledby="rd-conflict">
       <h2 tabIndex={-1} id="rd-conflict" ref={heading}>
@@ -183,15 +185,28 @@ export function RenewalConflict({
               )}
             </p>
           ))}
-          {locked ? (
+          {latest.sheet?.archivedAt ? (
             <p role="alert">
-              This case or sheet is closed or under review. Your draft is still
-              visible. Check the current record before proceeding.
+              This sheet was archived. Your draft is still visible. Check the
+              current record before proceeding.
             </p>
           ) : (
             <>
+              {dropStep && (
+                <p role="alert">
+                  The case is closed or under review. Continuing will discard
+                  your case step edit. You can keep working on the sheet and
+                  your note.
+                </p>
+              )}
+              {actionConflict && (
+                <p role="alert">
+                  The next step changed in both versions. Choose which action,
+                  owner, due date and completion status to keep together.
+                </p>
+              )}
               <p>
-                {overlap
+                {overlap && !actionConflict
                   ? "Choose which edits to keep where the same fields changed. "
                   : ""}
                 Other saved changes will be preserved. Review the result before
@@ -201,24 +216,33 @@ export function RenewalConflict({
                 <button
                   type="button"
                   className="agency-button"
-                  onClick={() => resume(latest, plan.result, step?.result)}
+                  onClick={() =>
+                    resume(
+                      latest,
+                      plan.result,
+                      dropStep ? undefined : step?.result,
+                    )
+                  }
                 >
-                  {overlap ? "Keep my edits" : "Continue with my draft"}
+                  {dropStep
+                    ? "Continue with my sheet only"
+                    : overlap
+                      ? "Keep my edits"
+                      : "Continue with my draft"}
                 </button>
                 {!!overlap && (
                   <button
                     type="button"
                     className="agency-button"
-                    onClick={() => {
-                      const merged = { ...plan.result };
-                      const edited = step && { ...step.result };
-                      for (const key of plan.conflicts)
-                        Object.assign(merged, { [key]: saved[key] });
-                      if (step && now)
-                        for (const key of step.conflicts)
-                          Object.assign(edited!, { [key]: now[key] });
-                      resume(latest, merged, edited);
-                    }}
+                    onClick={() =>
+                      resume(
+                        latest,
+                        plan.useSaved,
+                        dropStep || step?.stepConflict
+                          ? undefined
+                          : step?.useSaved,
+                      )
+                    }
                   >
                     Use saved values
                   </button>

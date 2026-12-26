@@ -130,44 +130,48 @@ export function stepOptions(row: Row) {
   const choices = cases.map((record) => ({
     id: record.id,
     label: record.data.title,
+    planOnly: false,
     record,
     step: caseStep(record),
     sheet: row.sheet,
   }));
   // Consolidation preserves each original sheet. Give each step its own
   // target, even when two merged accounts had the same expiration date.
-  const plans = row.sheets
-    .filter(
-      (s) =>
-        !cases.length ||
-        ((s.data.nextAction || s.data.dueDate || s.data.ownerId) &&
-          !cases.some((r) => sameStep(s, r))),
-    )
-    .map((sheet) => ({
+  const plans = row.sheets.map((sheet, index) => {
+    const copied = cases.some((r) => sameStep(sheet, r));
+    const { nextAction, ownerId, dueDate } = sheet.data;
+    const planOnly =
+      cases.length > 0 && (copied || !(nextAction || ownerId || dueDate));
+    return {
       id: sheet.id,
       label:
         row.sheets.length > 1
-          ? "Sheet step · " +
-            (sheet.data.nextAction || `Plan ${row.sheets.indexOf(sheet) + 1}`)
+          ? `Plan ${index + 1} · ${(!copied && nextAction) || sheet.data.broker || sheet.data.markets[0]?.carrier || "Market and checklist details"}`
           : "Separate sheet step",
+      planOnly,
       record: undefined,
       sheet,
-      step: sheet.data,
-    }));
+      step: planOnly ? emptyStep : sheet.data,
+    };
+  });
   if (!choices.length && !plans.length)
     return [
       {
         id: "",
         label: "Sheet step",
+        planOnly: false,
         record: undefined,
         sheet: undefined,
         step: emptyStep,
       },
     ];
   return [
-    ...plans.filter((p) => !p.step.stepDone),
+    ...plans.filter((p) => !p.planOnly && !p.step.stepDone),
     ...choices,
     ...plans.filter((p) => p.step.stepDone),
+    // The main plan is already accessible on each case. Secondary plans
+    // still have editable markets and checklists even without a step.
+    ...plans.filter((p) => p.planOnly && p.sheet.id !== row.sheet?.id),
   ];
 }
 

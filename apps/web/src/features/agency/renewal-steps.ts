@@ -63,22 +63,41 @@ export function sheetWork(book: Book) {
 
 /** Reapply only fields changed in this editor. Arrays are one field because
  * checklist and market rows have no stable IDs. Never guess which row won. */
-export function compareEdits<T extends object>(
-  original: T,
-  draft: T,
-  current: T,
-) {
+const actionKeys = ["nextAction", "ownerId", "dueDate", "stepDone"] as const;
+
+export function compareEdits<
+  T extends Pick<Sheet["data"], (typeof actionKeys)[number]>,
+>(original: T, draft: T, current: T) {
   const result = { ...current };
+  const useSaved = { ...current };
   const changed: (keyof T)[] = [];
   const conflicts: (keyof T)[] = [];
+  // Completion is about a particular action, owner and due date. Never carry
+  // a completion over to a replacement action, even when the text differs.
+  const changedStep = (step: T) =>
+    actionKeys.some((key) => original[key] !== step[key]);
+  const stepConflict =
+    changedStep(current) &&
+    changedStep(draft) &&
+    actionKeys.some((key) => current[key] !== draft[key]);
+  const stepKeys: readonly (keyof T)[] = actionKeys;
   for (const key of Object.keys(draft) as (keyof T)[]) {
+    if (stepConflict && stepKeys.includes(key)) {
+      result[key] = draft[key];
+      if (draft[key] !== current[key]) {
+        changed.push(key);
+        conflicts.push(key);
+      }
+      continue;
+    }
     const start = JSON.stringify(original[key]);
     const saved = JSON.stringify(current[key]);
     const ours = JSON.stringify(draft[key]);
     if (start !== saved) changed.push(key);
     if (start === ours) continue;
     if (start !== saved && saved !== ours) conflicts.push(key);
+    else useSaved[key] = draft[key];
     result[key] = draft[key];
   }
-  return { result, changed, conflicts };
+  return { result, useSaved, changed, conflicts, stepConflict };
 }

@@ -425,3 +425,32 @@ assert.deepEqual(edits.conflicts, ["items"]);
 assert.deepEqual(edits.result.items, []);
 assert.equal(edits.result.split, "50%");
 assert.equal(edits.result.broker, "Current broker");
+
+// An action and its completion status belong together in both directions.
+const completePlan = { ...originalPlan, stepDone: true };
+const newAction = { ...originalPlan, nextAction: "Verify revised terms", dueDate: "2027-02-28" };
+for (const [ours, theirs] of [[completePlan, newAction], [newAction, completePlan]]) {
+  const comparison = compareEdits(originalPlan, ours, theirs);
+  assert.equal(comparison.stepConflict, true);
+  assert.ok(comparison.conflicts.includes("stepDone"));
+  assert.deepEqual(comparison.result, ours);
+  assert.deepEqual(comparison.useSaved, theirs);
+}
+const nonoverlap = compareEdits(originalPlan, completePlan, { ...originalPlan, broker: "Updated" });
+assert.equal(nonoverlap.stepConflict, false);
+assert.equal(nonoverlap.result.broker, "Updated");
+assert.equal(nonoverlap.result.stepDone, true);
+assert.equal(edits.useSaved.split, "50%");
+assert.equal(edits.useSaved.items[0].received, true);
+
+// A case can own the only action without hiding a merged plan's checklist.
+const secondaryPlan = {
+  ...previousSheet, data: { ...previousSheet.data, nextAction: "", broker: "Second plan" },
+};
+const [withCase] = dashboardRows({
+  ...book, renewalsheets: [blankPlan, secondaryPlan],
+}, "2027-01-31");
+const options = stepOptions(withCase);
+assert.equal(options[0].record?.id, renewal.id);
+assert.equal(options.filter(option => !option.planOnly).length, 1);
+assert.equal(options.find(option => option.planOnly)?.sheet?.data.broker, "Second plan");

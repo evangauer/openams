@@ -251,11 +251,13 @@ export function RenewalDashboard(props: Props) {
             </thead>
             <tbody>
               {list.map((r) => {
-                const steps = stepOptions(r).filter(
-                  ({ step }) =>
-                    !mine ||
-                    (!step.stepDone && step.ownerId === session.actor.userId),
-                );
+                const steps = stepOptions(r)
+                  .filter((o) => !o.planOnly)
+                  .filter(
+                    ({ step }) =>
+                      !mine ||
+                      (!step.stepDone && step.ownerId === session.actor.userId),
+                  );
                 return (
                   <tr key={sheetPath(r)} onClick={() => showSheet(r)}>
                     <td data-label="Account">
@@ -350,7 +352,9 @@ function Sheet({
   const optionsForStep = stepOptions(row);
   const [selected, select] = useState(props.actionId);
   const choice =
-    optionsForStep.find((o) => o.id === selected) || optionsForStep[0];
+    optionsForStep.find((o) => o.id === selected) ||
+    optionsForStep.find((o) => selected && o.sheet?.id === selected) ||
+    optionsForStep[0];
   const { record: linkedCase, sheet } = choice;
   const [version, base] = useState(sheet?.version);
   const [draft, set] = useState<Plan>(
@@ -574,57 +578,66 @@ function Sheet({
                 </button>
               )}
               <div className="rd-step">
-                <label>
-                  {step.stepDone ? "Completed step" : "Next step"}
-                  <input
-                    disabled={protectedStep}
-                    maxLength={500}
-                    required={
-                      !linkedCase && Boolean(step.dueDate || step.ownerId)
-                    }
-                    placeholder="What needs to happen next?"
-                    value={step.nextAction}
-                    onChange={(e) =>
-                      patchStep({ nextAction: e.target.value, stepDone: false })
-                    }
-                  />
-                </label>
-                <label>
-                  Owner
-                  <select
-                    disabled={protectedStep}
-                    value={step.ownerId || ""}
-                    onChange={(e) =>
-                      patchStep({ ownerId: e.target.value || null })
-                    }
-                  >
-                    <option value="">Unassigned</option>
-                    {members.map((m) => (
-                      <option value={m.id} key={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Due date
-                  <input
-                    disabled={protectedStep}
-                    type="date"
-                    value={step.dueDate || ""}
-                    onChange={(e) =>
-                      patchStep({ dueDate: e.target.value || null })
-                    }
-                  />
-                </label>
-                {writable && !protectedStep && step.nextAction && (
-                  <button
-                    className="agency-button"
-                    type="button"
-                    onClick={() => patchStep({ stepDone: !step.stepDone })}
-                  >
-                    {step.stepDone ? "Reopen step" : "Mark done"}
-                  </button>
+                {choice.planOnly ? (
+                  <p>Choose the renewal case above to change its next step.</p>
+                ) : (
+                  <>
+                    <label>
+                      {step.stepDone ? "Completed step" : "Next step"}
+                      <input
+                        disabled={protectedStep}
+                        maxLength={500}
+                        required={
+                          !linkedCase && Boolean(step.dueDate || step.ownerId)
+                        }
+                        placeholder="What needs to happen next?"
+                        value={step.nextAction}
+                        onChange={(e) =>
+                          patchStep({
+                            nextAction: e.target.value,
+                            stepDone: false,
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Owner
+                      <select
+                        disabled={protectedStep}
+                        value={step.ownerId || ""}
+                        onChange={(e) =>
+                          patchStep({ ownerId: e.target.value || null })
+                        }
+                      >
+                        <option value="">Unassigned</option>
+                        {members.map((m) => (
+                          <option value={m.id} key={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Due date
+                      <input
+                        disabled={protectedStep}
+                        type="date"
+                        value={step.dueDate || ""}
+                        onChange={(e) =>
+                          patchStep({ dueDate: e.target.value || null })
+                        }
+                      />
+                    </label>
+                    {writable && !protectedStep && step.nextAction && (
+                      <button
+                        className="agency-button"
+                        type="button"
+                        onClick={() => patchStep({ stepDone: !step.stepDone })}
+                      >
+                        {step.stepDone ? "Reopen step" : "Mark done"}
+                      </button>
+                    )}
+                  </>
                 )}
                 {writable && (
                   <button
@@ -771,7 +784,7 @@ function Sheet({
                 return (
                   <details
                     className="rd-market-wrap"
-                    key={i + "-" + markets.length}
+                    key={`${sheet?.id}-${version}-${i}-${markets.length}`}
                     open={i === markets.length - 1}
                   >
                     <summary>
