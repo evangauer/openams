@@ -30,7 +30,7 @@ export function parseDateSearch(input: string) {
   const plain = { prefix: "", hint: "" };
   const incomplete = {
     prefix: "",
-    hint: "Keep typing for a date search, or use the text matches below.",
+    hint: "Keep typing to search by date. Text search is still active.",
   };
   const invalid = {
     prefix: "",
