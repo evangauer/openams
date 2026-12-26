@@ -294,6 +294,11 @@ function assignment(data: unknown, email: string) {
 
 type Offices = ReturnType<typeof assignment>;
 
+const officesUnavailable = () => new IdentityError(503, "offices_unavailable", "Could not verify office access. Try again shortly.");
+function sourceUnavailable(error: unknown) {
+  return error instanceof IdentityError && error.code === "offices_unavailable";
+}
+
 // The optional source receives only explicitly enrolled subjects. Never send
 // general sign-in traffic or fall back to an old projection on a failed read.
 async function readOffices(r: ReturnType<typeof refs>, uid: string, email: string, tx?: Transaction): Promise<Offices> {
@@ -302,28 +307,28 @@ async function readOffices(r: ReturnType<typeof refs>, uid: string, email: strin
     const ref = r.assignments(uid);
     return assignment((await (tx ? tx.get(ref) : ref.get())).data(), email);
   }
-  const unavailable = () => new IdentityError(503, "offices_unavailable", "Could not verify office access. Try again shortly.");
-  if (!url || !key || key.length < 32 || !subjects) throw unavailable();
+
+  if (!url || !key || key.length < 32 || !subjects) throw officesUnavailable();
   const subject = createHmac("sha256", key).update(email).digest("hex");
   if (!subjects.split(",").some(id => id.trim() === subject)) return null;
   try {
     const endpoint = new URL(url);
     if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
-      throw unavailable();
+      throw officesUnavailable();
     const res = await fetch(endpoint, {
       method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000),
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       body: JSON.stringify({ subject }),
     });
-    if (!res.ok) throw unavailable();
+    if (!res.ok) throw officesUnavailable();
     const body = z.strictObject({
       subject: z.literal(subject), appId: MemberId, offices: z.unknown(),
     }).parse(await res.json());
     const result = assignment({ email, appId: body.appId, offices: body.offices }, email);
-    if (!result) throw unavailable();
+    if (!result) throw officesUnavailable();
     return result;
   } catch {
-    throw unavailable();
+    throw officesUnavailable();
   }
 }
 
@@ -752,9 +757,17 @@ export function firestoreMembers(
   return async (tenantId) => {
     const r = refs(db);
     const snapshot = await r.members(tenantId).limit(1000).get();
-    const members = await Promise.all(snapshot.docs.map(async (doc) => {
-      const member = memberOf(doc.data());
-      return { id: doc.id, ...member, active: member.active && await assigned(r, doc, tenantId) };
+    const members = await Promise.all(snapshot.docs.map(async (doc): Promise<AmsMember> => {
+      const member = { id: doc.id, ...memberOf(doc.data()) };
+      // Do not make a teammate's session depend on another person's source.
+      // This fallback is for display only. Authorization still requires proof.
+      try {
+        if (await assigned(r, doc, tenantId)) return member;
+        return { ...member, active: false, assignmentStatus: "removed" };
+      } catch (error) {
+        if (!sourceUnavailable(error)) throw error;
+        return { ...member, active: false, assignmentStatus: "unavailable" };
+      }
     }));
     return members.sort((a, b) => a.name.localeCompare(b.name));
   };
@@ -1245,7 +1258,8 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
     const tenantId = await deps.db.runTransaction(async tx => {
       const [user, source] = await Promise.all([tx.get(userRef), readOffices(r, uid, email, tx)]);
       const current = officeOffer(source, identity);
-      if (!current || current.offer !== input.offer) throw tenantRefused();
+      if (!current || current.offer !== input.offer)
+        throw new IdentityError(current ? 409 : 403, "offices_changed", "Your offices changed. Reload to review them.");
       const selected = current.offices.filter(o => input.ids.includes(o.id));
       if (selected.length !== input.ids.length) throw tenantRefused();
       const { tenantIds, activeTenantId } = tenantSelection(user);
@@ -1261,7 +1275,8 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         if (agency.exists || member.exists || previous.exists) {
           if (agency.get("officeId") !== id || agency.get("appId") !== appId ||
               !member.get("officeAssignment") || member.get("email") !== email || !member.get("active"))
-            throw tenantRefused();
+            throw new IdentityError(409, "office_conflict",
+              `Access changed for ${[name, city, street].filter(Boolean).join(", ")}. Reload or deselect this office.`);
         } else {
           const location = [city, street].filter(Boolean).join(", ");
           const label = location && current.offices.filter(o => o.city === city && o.street === street).length === 1
@@ -1294,7 +1309,19 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       const { uid, email } = response.locals.identity;
       const user = await r.user(uid).get();
       const selection = tenantSelection(user);
-      const offices = await officeAppEnabled() ? await readOffices(r, uid, email) : undefined;
+      let offices: Offices | undefined;
+      let unavailable = false;
+      if (await officeAppEnabled()) {
+        try {
+          offices = await readOffices(r, uid, email);
+        } catch (error) {
+          if (!sourceUnavailable(error) || request.header(TENANT_HEADER)?.startsWith("office_")) throw error;
+          // Hide only unverified assignments. An independent membership is
+          // still usable, but never silently switch away from an unavailable one.
+          offices = null;
+          unavailable = true;
+        }
+      }
       const offer = officeOffer(offices ?? null, response.locals.identity);
       const membership = await loadMembership(deps.db, uid, request.header(TENANT_HEADER), selection, email, offices);
       assertWorkspace(request, membership?.tenantId);
@@ -1309,6 +1336,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         if (!agency.exists) return null;
         return { ...entry, agencyName: String(agency.get("name") ?? ""), officeLabel: agency.get("officeLabel"), access };
       }));
+      if (unavailable && !agenciesForUser.some(entry => entry?.member.active)) throw officesUnavailable();
       const activeAgency = agenciesForUser.find((entry) => entry?.tenantId === membership?.tenantId);
       const access = activeAgency?.access ?? null;
       // Apps the member may open whatever the agency's core state (openWhilePending).
@@ -1350,6 +1378,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         uid,
         email,
         setupAvailable,
+        ...(unavailable ? { officesUnavailable: true } : {}),
         ...(offer && user.get("officeOffer") !== offer.offer && offer.offices.some(o => !selection.tenantIds.includes(o.tenantId)) ? { officeOffer: offer } : {}),
         signup,
         mfaRequired: requireMfa,

@@ -272,7 +272,7 @@ test("a verified owner accepts 15 isolated offices atomically and loses revoked 
   assert.equal((await accept({ acceptTerms: "old" })).status, 409);
   assert.equal((await accept({ ids: ["unknown"] })).status, 403);
   await source.update({ offices: offices.slice(1) });
-  assert.equal((await accept()).status, 403);
+  assert.equal((await json(await accept(), 409)).error, "offices_changed");
   await source.update({ offices });
   await user.set({ tenantIds: Array.from({ length: 6 }, (_, i) => `other_${i}`) });
   assert.equal((await accept()).status, 429);
@@ -347,7 +347,7 @@ test("a verified owner accepts 15 isolated offices atomically and loses revoked 
 
 test("remote offices are opt-in, rechecked at acceptance and never cached across requests", async (t) => {
   const email = "desk@marsh.example";
-  const { cookie } = await signIn(email);
+  const { uid, cookie } = await signIn(email);
   const other = await signIn("other@marsh.example");
   const key = randomUUID();
   const subject = createHmac("sha256", key).update(email).digest("hex");
@@ -382,7 +382,7 @@ test("remote offices are opt-in, rechecked at acceptance and never cached across
     ids: offices.map(o => o.id), offer: officeOffer.offer, acceptTerms: "v1",
   } });
   data.offices = offices.slice(1);
-  assert.equal((await accept()).status, 403);
+  assert.equal((await json(await accept(), 409)).error, "offices_changed");
   data.offices = offices;
   await json(await accept(), 200);
   reads = 0;
@@ -394,4 +394,26 @@ test("remote offices are opt-in, rechecked at acceptance and never cached across
   assert.equal((await call("/directory/identity/me", { cookie })).status, 503);
   data = null;
   assert.equal((await call("/directory/identity/me", { cookie })).status, 503);
+  const first = officeOffer.offices[0].tenantId;
+  const guest = { name: "Team", email: "other@marsh.example", active: true, role: "admin" };
+  await db().doc(`identity_users/${other.uid}`).set({ activeTenantId: first, tenantIds: [first] });
+  await db().doc(`identity_agencies/${first}/members/${other.uid}`).set(guest);
+  const list = await json(await call("/identity/members", { cookie: other.cookie }), 200);
+  const owner = list.members.find(m => m.id === uid);
+  assert.equal(owner.active, false);
+  assert.equal(owner.assignmentStatus, "unavailable");
+  await json(await call("/ams/session", { cookie: other.cookie }), 200);
+  assert.equal((await json(await call("/ams/session", { cookie }), 503)).error, "offices_unavailable");
+  const change = await call(`/identity/members/${other.uid}/role`, { cookie: other.cookie, body: { role: "manager" } });
+  assert.equal((await json(change, 503)).error, "offices_unavailable");
+  // A separate membership remains selectable without treating an outage as a revocation.
+  await db().doc("identity_agencies/independent").set({ name: "Independent", timeZone: "America/Chicago" });
+  await db().doc(`identity_agencies/independent/members/${uid}`).set({ ...guest, email });
+  await db().doc(`identity_users/${uid}`).update({ tenantIds: [first, "independent"] });
+  const partial = await me();
+  assert.equal(partial.officesUnavailable, true);
+  assert.deepEqual(partial.memberships.map(m => m.tenantId), ["independent"]);
+  assert.equal(partial.membership, null);
+  await json(await call("/identity/active-tenant", { cookie, body: { tenantId: "independent" } }), 200);
+  assert.equal((await me()).membership.tenantId, "independent");
 });

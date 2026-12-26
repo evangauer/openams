@@ -1285,7 +1285,10 @@ function OfficeReview({ me, offer, terms, reload, skip }: {
     </label>
     <button type="button" className="agency-button primary" disabled={busy || !ids.length || !agreed}
       onClick={() => void accept()}>{busy ? "Opening…" : `Manage ${count}`}</button>
-    {error && <p role="alert">{error}</p>}
+    {error && <>
+      <p role="alert">{error}</p>
+      <button type="button" className="agency-button quiet" disabled={busy} onClick={reload}>Reload offices</button>
+    </>}
     <button type="button" className="agency-button quiet" disabled={busy} onClick={skip}>Skip for now</button>
   </Card>;
 }
@@ -1503,7 +1506,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, s
         // A revoked office can leave a stale saved selection. Persist a valid
         // replacement before mounting anything that reads or writes records.
         const replacement = loaded.memberships?.find(m => m.officeLabel);
-        if (!loaded.membership && replacement && !loaded.officeOffer) {
+        if (!loaded.membership && replacement && !loaded.officeOffer && !loaded.officesUnavailable) {
           await activateTenant(replacement.tenantId, undefined, undefined, controller.signal);
           // A pending activation belonged to the office that was removed.
           setActivating(null);
@@ -1649,6 +1652,11 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, s
   const switcher = <AgencySwitcher key={membership?.tenantId} me={identity} switchTenant={switchTenant}
     addAgency={identity.signup === "open" && identity.setupAvailable ? () => setShowSetup(true) : undefined}
     showInvitations={identity.pendingInvitations.length ? () => setShowSetup(true) : undefined} />;
+  if (identity.officesUnavailable && !membership)
+    return <Card title="We couldn’t verify your offices" lead="Try again or choose another agency you have access to.">
+      {switcher}
+      <button className="agency-button primary" onClick={() => load()}>Try again</button>
+    </Card>;
   if (showSetup || !membership)
     return <JoinOrSetUp me={identity} reload={() => { setSuggestion(takeSetupSuggestion()); load(); }}
       welcomeApps={welcomeApps}

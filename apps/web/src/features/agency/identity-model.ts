@@ -39,6 +39,7 @@ export interface IdentityMe {
   } | null;
   membership: IdentityMembership | null;
   activeTenantId?: string | null;
+  officesUnavailable?: boolean;
   officeOffer?: {
     offer: string;
     offices: { id: string; appId: string; name: string; city?: string; street?: string }[];

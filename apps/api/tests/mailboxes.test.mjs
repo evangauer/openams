@@ -980,6 +980,12 @@ test(`${backend}: automation requires deployment opt-in, active manager consent 
   assert.equal(f.calls.pages.length, 0);
   f.advance(300_000);
   await workerFor(f, {
+    members: async (t) => (await f.deps.members(t)).map(m =>
+      m.id === manager.userId ? { ...m, active: false, assignmentStatus: "unavailable" } : m),
+  }).runDue(admit);
+  assert.ok((await worker.list(member)).items[0].automation.dueAt);
+  assert.equal(f.calls.pages.length, 0);
+  await workerFor(f, {
     members: async (t) =>
       (await f.deps.members(t)).filter((m) => m.id !== manager.userId),
   }).runDue(admit);

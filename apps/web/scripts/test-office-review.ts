@@ -147,6 +147,16 @@ const heading = (page: DomElement) => get(page, "h1").textContent;
   await unmount();
 }
 
+// A transient outage leaves a different membership available without selecting it.
+{
+  const api = serve([[ME, { body: { ...base, memberships: [mesa], officesUnavailable: true } }]]);
+  const { container: page, unmount } = await mount(createElement(HostedAgency));
+  await settle();
+  assert.match(page.textContent, /couldn’t verify your offices/);
+  assert.deepEqual(api.calls.map(c => c.path), [ME]);
+  await unmount();
+}
+
 // A saved office that was removed: another one is saved before the workspace asks for records.
 {
   const activated = later<Answer>();
