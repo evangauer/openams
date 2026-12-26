@@ -1357,6 +1357,7 @@ export const AmsRenewalSheetSchema = z.object({
     title: z.string().trim().min(1).max(200),
     from: z.enum(["client", "carrier", "agency"]),
     received: z.boolean(),
+    documentId: AmsId.optional(),
   }).strict()).max(100).default([]),
 }).strict();
 
@@ -1396,6 +1397,17 @@ export const AmsRenewalSchema = z
     notes: note,
   })
   .strict();
+/** Older renewal sheets copied the case action on first save. Retire a copy
+ * only if the entire unfinished step still matches its source. */
+export function copiesRenewalStep(
+  sheet: AmsData<"renewalsheets">,
+  renewal: AmsData<"renewals">,
+) {
+  return !sheet.stepDone &&
+    sheet.nextAction === renewal.nextAction &&
+    sheet.ownerId === renewal.ownerId &&
+    sheet.dueDate === renewal.followUpDate;
+}
 export const AmsTaskFollowUpSchema = z
   .object({
     reminderDaysBefore: z
@@ -2558,6 +2570,14 @@ export const AmsCommandSchema = z
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
     data: z.record(z.string(), z.unknown()).default({}),
+    /** A case action edited alongside its dated sheet. The case owns these fields. */
+    renewalStep: z.object({
+      id: AmsId,
+      expectedVersion: z.string().regex(/^[a-f0-9]{64}$/),
+      nextAction: z.string().trim().max(500),
+      ownerId: AmsId.nullable(),
+      followUpDate: AmsDate.nullable(),
+    }).strict().optional(),
     /** Vehicles, people and property saved with the policy or opportunity listing them. */
     items: z.array(AmsPolicyItemSchema).min(1).max(100).optional(),
     reason: z.string().trim().max(2000).default(""),

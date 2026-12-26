@@ -1,4 +1,5 @@
 "use client";
+import { DueSummary } from "./page-header";
 import { useState } from "react";
 import { ArrowRight, CalendarClock, ChevronRight, Search } from "lucide-react";
 import { dateLabel, today, type AgencySession, type Book } from "./model";
@@ -209,6 +210,7 @@ export function MyMarketFollowUps({
           View all <ArrowRight size={14} />
         </button>
       </div>
+      <DueSummary rows={due} day={day} />
       <div className="agency-work-list">
         {due.slice(0, 5).map(({ market, record, account, due }) => (
           <button

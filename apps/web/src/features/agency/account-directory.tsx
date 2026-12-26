@@ -1,6 +1,6 @@
 "use client";
 import type { Term } from "./account-dates";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { ArrowRight, Search } from "lucide-react";
 import {
   accountAttention,
@@ -19,7 +19,10 @@ import {
   type Book,
 } from "./model";
 
+export type DirectoryPosition = { id: string; top: number; size: number };
+
 export function AccountDirectory({
+  position,
   terms,
   records,
   book,
@@ -27,6 +30,7 @@ export function AccountDirectory({
   open,
   saved,
 }: {
+  position: RefObject<DirectoryPosition | null>;
   terms: Map<string, Term>;
   records: AmsRecord[];
   book: Book;
@@ -39,7 +43,25 @@ export function AccountDirectory({
     [book, session.readableKinds],
   );
   const date = today(session.timeZone);
-  const rows = useRowWindow(records);
+  const rows = useRowWindow(records, position.current?.size);
+  useLayoutEffect(() => {
+    const last = position.current;
+    if (!last) return;
+    position.current = null;
+    const opener = document.getElementById("directory-" + last.id);
+    if (opener) {
+      opener.focus({ preventScroll: true });
+      window.scrollTo({ top: last.top, behavior: "instant" });
+    }
+  }, [position]);
+  function showAccount(row: AmsRecord) {
+    position.current = {
+      id: row.id,
+      top: window.scrollY,
+      size: rows.shown.length,
+    };
+    open(row);
+  }
   const [selected, setSelected] = useState<string[]>([]);
   const [assigning, setAssigning] = useState<AmsRecord<"accounts">[] | null>(
     null,
@@ -161,8 +183,9 @@ export function AccountDirectory({
                     )}
                     <td>
                       <button
+                        id={"directory-" + row.id}
                         className="agency-record-link"
-                        onClick={() => open(row)}
+                        onClick={() => showAccount(row)}
                       >
                         <span className="agency-avatar">
                           {account.data.name.slice(0, 2).toUpperCase()}
@@ -186,25 +209,35 @@ export function AccountDirectory({
                       </button>
                     </td>
                     <td>
-                      <strong>
-                        {summary.activeCount} active{" "}
-                        {summary.activeCount === 1 ? "policy" : "policies"}
-                      </strong>
-                      <small>{money(summary.premiumCents)} term premium</small>
-                      {term && (
-                        <div className="account-term-dates">
+                      {term ? (
+                        <>
                           <strong>
-                            {term.expirationDate < date ? "Expired" : "Expires"}{" "}
+                            {term.status === "draft" ? "Draft · " : ""}
+                            {term.expirationDate < date
+                              ? "Expired"
+                              : "Expires"}{" "}
                             {dateLabel(term.expirationDate)}
                           </strong>
                           <small>
-                            Effective {dateLabel(term.effectiveDate)}
-                          </small>
-                          <small>
+                            Effective {dateLabel(term.effectiveDate)} ·{" "}
                             {term.line}
-                            {term.status === "draft" ? " · Draft" : ""}
                           </small>
-                        </div>
+                        </>
+                      ) : (
+                        !summary.activeCount && (
+                          <small>
+                            {account.data.status === "prospect"
+                              ? "No term yet"
+                              : "No active policies"}
+                          </small>
+                        )
+                      )}
+                      {summary.activeCount > 0 && (
+                        <small>
+                          {summary.activeCount} active{" "}
+                          {summary.activeCount === 1 ? "policy" : "policies"} ·{" "}
+                          {money(summary.premiumCents)}
+                        </small>
                       )}
                     </td>
                     <td className="account-directory-next">
@@ -233,7 +266,7 @@ export function AccountDirectory({
                       <button
                         className="agency-icon-button"
                         aria-label={`Open ${account.data.name}`}
-                        onClick={() => open(row)}
+                        onClick={() => showAccount(row)}
                       >
                         <ArrowRight size={16} />
                       </button>
@@ -249,7 +282,11 @@ export function AccountDirectory({
         <div className="agency-empty">
           <Search size={25} />
           <h2>No accounts found</h2>
-          <p>Create an account or adjust your search.</p>
+          <p>
+            {session.writableKinds.includes("accounts")
+              ? "Create an account or adjust your search."
+              : "Adjust your search or ask a teammate with editing access to add an account."}
+          </p>
         </div>
       )}
     </section>

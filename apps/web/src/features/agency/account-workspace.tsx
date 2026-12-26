@@ -74,6 +74,7 @@ import {
 } from "./model";
 
 type Props = {
+  activeTab?: string | null;
   account: AmsRecord<"accounts">;
   book: Book;
   session: AgencySession;
@@ -125,6 +126,7 @@ const addressLabel = (address: AmsRecord<"accounts">["data"]["address"]) =>
     .join(" · ");
 
 export function AccountWorkspace({
+  activeTab,
   account,
   book,
   session,
@@ -175,12 +177,13 @@ export function AccountWorkspace({
   const [emailVersion, setEmailVersion] = useState(0);
   const canEmail = session.outgoingMailEnabled && !account.archivedAt;
   const website = accountWebsiteHref(d.website);
-  const [tab, setTab] = useState<AccountTab>("overview");
   const showTab = (next: AccountTab) => {
     setQuery("");
     setBrowsing(false);
     setKind("all");
-    setTab(next);
+    const suffix = next === "overview" ? "" : "?tab=" + next;
+    window.history.replaceState(window.history.state, "", "#accounts/" + account.id + suffix);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
   const accountTabs: { id: AccountTab; label: string; count?: number }[] = [
     { id: "overview", label: "Overview" },
@@ -216,6 +219,7 @@ export function AccountWorkspace({
       : []),
     { id: "details", label: "Details" },
   ];
+  const tab = accountTabs.find(item => item.id === activeTab)?.id ?? "overview";
   // Renewals, requests, claims, certificates and endorsements. The overview shows only
   // the ones with something open; the Policies tab shows them all, with a way to add.
   const workKinds = (

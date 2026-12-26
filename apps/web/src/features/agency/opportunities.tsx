@@ -1,4 +1,5 @@
 "use client";
+import { DueSummary } from "./page-header";
 
 import { useState } from "react";
 import dynamic from "next/dynamic";
@@ -269,7 +270,7 @@ export function Opportunities(
         />
       ) : (
         <div className="op-panel">
-          <div className="op-scope">
+          <div className="op-scope portal-tabs">
             {(
               [
                 ["all", "All", business.length],
@@ -556,6 +557,7 @@ export function MyBindingReviews({
           View all <ChevronRight size={14} />
         </button>
       </div>
+      <DueSummary rows={rows} day={day} />
       <div className="agency-work-list">
         {rows.slice(0, 5).map(({ binding: b, id, due, account }) => (
           <button key={id} onClick={() => navigate(`opportunities/bind/${id}`)}>

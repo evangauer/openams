@@ -383,6 +383,7 @@ export function AgencyEditor({
     };
   }
   const touched = useRef(new Set<string>());
+  const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
   const form = useRef<HTMLFormElement>(null);
   // A new account starts with a search of the book, so the same client isn't added twice.
   const [lookup, setLookup] = useState(
@@ -869,6 +870,12 @@ export function AgencyEditor({
         className="agency-dialog"
         data-brand="openams"
         showClose={!busy && !uncertain}
+        onCloseAutoFocus={event => {
+          if (opener.current instanceof HTMLElement && opener.current.isConnected) {
+            event.preventDefault();
+            opener.current.focus();
+          }
+        }}
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

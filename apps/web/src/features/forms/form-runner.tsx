@@ -688,6 +688,7 @@ export function FormRunner({
               <button
                 type="button"
                 disabled={!reachable || index === step}
+                aria-label={title}
                 aria-current={index === step ? "step" : undefined}
                 onClick={() => move({ step: index })}
               >

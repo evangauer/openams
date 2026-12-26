@@ -1686,3 +1686,42 @@
   .account-date-view label {flex:1 1 130px}
   .account-date-view :is(input,select){width:100%}
 }
+
+.account-date-summary,
+.policy-changes .agency-detail-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.account-date-summary {
+  font-size: 14px;
+  margin: 0 0 12px;
+}
+.task-file-add > :not(summary) {
+  width: 100%;
+  margin-top: 10px;
+}
+.agency-dialog .task-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 16px;
+  padding-inline: clamp(20px, 4vw, 28px);
+  overflow-wrap: anywhere;
+}
+.agency-dialog .task-summary dt {
+  font-size: 12px;
+  color: var(--s-subtle, #535862);
+}
+.agency-dialog .task-summary dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
+.agency-dialog .policy-changes[open] { flex-basis: 100%; }
+.agency-dialog .policy-changes p { margin: 10px 0; }
+.agency-dialog summary.agency-button { cursor: pointer; }
+@media (max-width: 640px) {
+  .account-date-view :is(input, select, .account-text-button) { min-height: 44px; }
+  .account-workspace .account-tabs { flex-wrap: wrap; }
+}

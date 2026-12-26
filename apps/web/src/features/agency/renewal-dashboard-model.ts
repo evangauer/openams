@@ -1,3 +1,4 @@
+import { caseStep, emptyStep, sameStep } from "./renewal-steps";
 import {
   amsPolicyStatusAt,
   isRenewed,
@@ -16,6 +17,7 @@ export type Row = {
   policies: Policy[];
   cases: Case[];
   sheet?: AmsRecord<"renewalsheets">;
+  sheets: AmsRecord<"renewalsheets">[];
   prospect: boolean;
   waiting: boolean;
   active: boolean;
@@ -43,6 +45,7 @@ export function dashboardRows(book: Book, day: string) {
         )!,
         policies: [],
         cases: [],
+        sheets: [],
         prospect: account.data.status === "prospect",
         waiting: false,
         active: false,
@@ -101,7 +104,9 @@ export function dashboardRows(book: Book, day: string) {
     const a = accounts.get(s.data.accountId);
     if (!a || s.archivedAt) continue;
     const row = group(a, s.data.expirationDate);
+    row.sheets.push(s);
     if (!row.sheet || s.data.accountId === a.id) row.sheet = s;
+    row.active ||= Boolean(s.data.nextAction && !s.data.stepDone);
     row.waiting ||= s.data.items.some(
       (i) => !i.received && i.from === "client",
     );
@@ -120,18 +125,58 @@ export const countdown = (days: number) =>
     : Math.abs(days) +
       (Math.abs(days) === 1 ? " day" : " days") +
       (days < 0 ? " past" : " left");
+export function stepOptions(row: Row) {
+  const cases = row.cases.filter((c) => !c.closed).map((c) => c.record);
+  const choices = cases.map((record) => ({
+    id: record.id,
+    label: record.data.title,
+    planOnly: false,
+    record,
+    step: caseStep(record),
+    sheet: row.sheet,
+  }));
+  // Consolidation preserves each original sheet. Give each step its own
+  // target, even when two merged accounts had the same expiration date.
+  const plans = row.sheets.map((sheet, index) => {
+    const copied = cases.some((r) => sameStep(sheet, r));
+    const { nextAction, ownerId, dueDate } = sheet.data;
+    const planOnly =
+      cases.length > 0 && (copied || !(nextAction || ownerId || dueDate));
+    return {
+      id: sheet.id,
+      label:
+        row.sheets.length > 1
+          ? `Plan ${index + 1} · ${(!copied && nextAction) || sheet.data.broker || sheet.data.markets[0]?.carrier || "Market and checklist details"}`
+          : "Separate sheet step",
+      planOnly,
+      record: undefined,
+      sheet,
+      step: planOnly ? emptyStep : sheet.data,
+    };
+  });
+  if (!choices.length && !plans.length)
+    return [
+      {
+        id: "",
+        label: "Sheet step",
+        planOnly: false,
+        record: undefined,
+        sheet: undefined,
+        step: emptyStep,
+      },
+    ];
+  return [
+    ...plans.filter((p) => !p.planOnly && !p.step.stepDone),
+    ...choices,
+    ...plans.filter((p) => p.step.stepDone),
+    // The main plan is already accessible on each case. Secondary plans
+    // still have editable markets and checklists even without a step.
+    ...plans.filter((p) => p.planOnly && p.sheet.id !== row.sheet?.id),
+  ];
+}
+
 export function nextStep(row: Row) {
-  const c = row.cases.find((c) => !c.closed && c.record.data.nextAction)?.record
-    .data;
-  const d = row.sheet?.data;
-  return (
-    d ?? {
-      stepDone: false,
-      nextAction: c?.nextAction || "",
-      ownerId: c?.ownerId || null,
-      dueDate: c?.followUpDate || null,
-    }
-  );
+  return stepOptions(row)[0].step;
 }
 export function linkedMarkets(row: Row) {
   return row.cases.flatMap((c) =>

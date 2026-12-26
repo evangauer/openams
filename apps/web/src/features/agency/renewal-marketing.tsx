@@ -763,8 +763,18 @@ function CaseView({
           <p>
             {d.title} · {owner(d.ownerId)} · {status(current)}
           </p>
+          {!closed && d.nextAction && (
+            <p>{d.nextAction}{d.followUpDate && " · " + dateLabel(d.followUpDate)}</p>
+          )}
         </div>
         <div className="rm-actions">
+          {session.readableKinds.includes("renewalsheets") && (
+            <button className="agency-button" onClick={() =>
+              navigate(`renewals/sheet/${account.id}/${line.policy?.data.expirationDate || d.expirationDate}?step=${record.id}`)
+            }>
+              Renewal sheet
+            </button>
+          )}
           <button className="agency-button" onClick={() => open(record)}>
             Case details
           </button>

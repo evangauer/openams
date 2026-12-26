@@ -1,3 +1,4 @@
+import { sheetWork } from "./renewal-steps";
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
 import {
   amsPolicyStatusAt,
@@ -50,7 +51,7 @@ export function accountBook(
   readable: AmsKind[],
 ): Book {
   return Object.fromEntries(
-    accountRecordKinds
+    [...accountRecordKinds, "renewalsheets" as const]
       .filter((kind) => readable.includes(kind))
       .map((kind) => [
         kind,
@@ -66,7 +67,7 @@ export function accountBook(
 /** One pass over the book for the account directory, instead of one scan per row. */
 export function groupAccountBook(book: Book, readable: AmsKind[]) {
   const grouped = new Map<string, Book>();
-  for (const kind of accountRecordKinds) {
+  for (const kind of [...accountRecordKinds, "renewalsheets" as const]) {
     if (!readable.includes(kind) || isHistoryKind(kind)) continue;
     for (const record of book[kind] || []) {
       const id = canonicalAccountId(book, recordAccount(record));
@@ -114,6 +115,15 @@ export function accountAttention(book: Book, date: string): AccountAttention[] {
       date: d.followUpDate || d.expirationDate,
       ownerId: d.ownerId,
       urgent: false,
+    });
+  }
+  const planned = new Set<string>();
+  for (const record of sheetWork(book)) {
+    const d = record.data;
+    planned.add(d.expirationDate);
+    items.push({
+      record, title: d.nextAction, detail: "Renewal sheet",
+      date: d.dueDate || d.expirationDate, ownerId: d.ownerId, urgent: false,
     });
   }
   for (const record of (book.tasks || []) as AmsRecord<"tasks">[]) {
@@ -190,7 +200,7 @@ export function accountAttention(book: Book, date: string): AccountAttention[] {
       !cancellation &&
       !d.nonrenewal &&
       // A completed case also supersedes the automatic 90-day planning prompt.
-      (days > 90 || renewals.some((renewal) => isRenewalOf(renewal, record)))
+      (days > 90 || planned.has(d.expirationDate) || renewals.some((renewal) => isRenewalOf(renewal, record)))
     )
       continue;
     items.push({

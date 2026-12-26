@@ -1,4 +1,5 @@
-import { dashboardRows, nextStep, linkedMarkets } from "../src/features/agency/renewal-dashboard-model";
+import { dashboardRows, nextStep, linkedMarkets, stepOptions } from "../src/features/agency/renewal-dashboard-model";
+import { compareEdits, recoveryTarget } from "../src/features/agency/renewal-steps";
 import assert from "node:assert/strict";
 import {
   AmsAccountSchema,
@@ -389,3 +390,80 @@ assert.equal(
 console.log(
   "Renewal marketing queue, account links, quote changes, review and partial retention passed.",
 );
+
+// A saved checklist must not mask later edits in the marketing case.
+const fresh = { ...renewal, data: { ...renewal.data, nextAction: "Check limits" } };
+const blankPlan = { ...planned.sheet!, data: { ...planned.sheet!.data, nextAction: "" } };
+const [updated] = dashboardRows({ ...book, renewals: [fresh], renewalsheets: [blankPlan] }, "2027-01-31");
+assert.equal(nextStep(updated).nextAction, "Check limits");
+assert.equal(nextStep(updated).ownerId, fresh.data.ownerId);
+assert.equal(accountAttention({ renewalsheets: [planned.sheet!] }, "2027-01-31")[0].title, "Ask about the roof");
+
+// Both former accounts retain their own planning records and dated actions.
+const primarySheet = planned.sheet!;
+const previousSheet = {
+  ...primarySheet, id: "merged-sheet",
+  data: { ...primarySheet.data, accountId: "previous", nextAction: "Verify loss runs" },
+};
+const [joined] = dashboardRows({
+  ...prospects, renewalsheets: [primarySheet, previousSheet],
+}, "2027-01-31");
+assert.equal(joined.sheet?.id, primarySheet.id);
+assert.deepEqual(stepOptions(joined).map(x => [x.id, x.step.nextAction, x.sheet?.data.accountId]), [
+  [primarySheet.id, "Ask about the roof", account.id],
+  [previousSheet.id, "Verify loss runs", "previous"],
+]);
+
+// Concurrent non-overlapping changes are safe to reapply. Overlapping edits
+// must be shown for review, including a changed checklist or market list.
+const originalPlan = primarySheet.data;
+const edits = compareEdits(originalPlan,
+  { ...originalPlan, split: "50%", items: [] },
+  { ...originalPlan, broker: "Current broker", items: [{ ...originalPlan.items[0], received: true }] },
+);
+assert.deepEqual(edits.conflicts, ["items"]);
+assert.deepEqual(edits.result.items, []);
+assert.equal(edits.result.split, "50%");
+assert.equal(edits.result.broker, "Current broker");
+
+// An action and its completion status belong together in both directions.
+const completePlan = { ...originalPlan, stepDone: true };
+const newAction = { ...originalPlan, nextAction: "Verify revised terms", dueDate: "2027-02-28" };
+for (const [ours, theirs] of [[completePlan, newAction], [newAction, completePlan]]) {
+  const comparison = compareEdits(originalPlan, ours, theirs);
+  assert.equal(comparison.stepConflict, true);
+  assert.ok(comparison.conflicts.includes("stepDone"));
+  assert.deepEqual(comparison.result, ours);
+  assert.deepEqual(comparison.useSaved, theirs);
+}
+const nonoverlap = compareEdits(originalPlan, completePlan, { ...originalPlan, broker: "Updated" });
+assert.equal(nonoverlap.stepConflict, false);
+assert.equal(nonoverlap.result.broker, "Updated");
+assert.equal(nonoverlap.result.stepDone, true);
+assert.equal(edits.useSaved.split, "50%");
+assert.equal(edits.useSaved.items[0].received, true);
+
+// A case can own the only action without hiding a merged plan's checklist.
+const secondaryPlan = {
+  ...previousSheet, data: { ...previousSheet.data, nextAction: "", broker: "Second plan" },
+};
+const [withCase] = dashboardRows({
+  ...book, renewalsheets: [blankPlan, secondaryPlan],
+}, "2027-01-31");
+const options = stepOptions(withCase);
+assert.equal(options[0].record?.id, renewal.id);
+assert.equal(options.filter(option => !option.planOnly).length, 1);
+assert.equal(options.find(option => option.planOnly)?.sheet?.data.broker, "Second plan");
+
+// A closed case falls out of the action picker. Keep the draft paired with
+// its own sheet, even when another merged plan sorts first.
+const lostCase: Renewal = { ...renewal, data: { ...renewal.data, stage: "lost" } };
+const [afterClosure] = dashboardRows({
+  ...book, renewals: [lostCase], renewalsheets: [secondaryPlan, blankPlan],
+}, "2027-01-31");
+const afterOptions = stepOptions(afterClosure);
+assert.equal(afterOptions[0].sheet?.id, secondaryPlan.id);
+const target = recoveryTarget(lostCase, blankPlan);
+assert.equal(afterOptions.find(o => o.id === target)?.sheet?.id, blankPlan.id);
+assert.equal(recoveryTarget({ ...renewal, archivedAt: at }, blankPlan), blankPlan.id);
+assert.equal(recoveryTarget(renewal, blankPlan), renewal.id);

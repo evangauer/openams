@@ -27,7 +27,7 @@
 .fm-tabs {
   margin: -6px 0 22px;
 }
-.fm-tabs span[data-new] {
+.agency-app .fm-tabs button span[data-new] {
   background: var(--f-accent);
   color: var(--f-on-accent);
   font-weight: 650;

@@ -1,4 +1,5 @@
 "use client";
+import { DueSummary } from "./page-header";
 import { useMemo, useState } from "react";
 import { CalendarClock, ChevronRight, Search } from "lucide-react";
 import { marketingPath } from "./renewal-model";
@@ -38,6 +39,7 @@ export function MyServiceReviews({
           View all <ChevronRight size={14} />
         </button>
       </div>
+      <DueSummary rows={rows} day={day} />
       <div className="agency-work-list">
         {rows.slice(0, 5).map(({ term, title, due, renewalId }, i) => (
           <button

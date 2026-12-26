@@ -31,6 +31,8 @@ import { assignCarrierWork, respondCarrierWork, syncCarrierWork } from "./carrie
 import { applyBinding, guardBinding } from "./binding.js";
 import {
   amsBasisPoints,
+  copiesRenewalStep,
+  isRenewalClosed,
   amsPolicyStatusAt,
   amsCalendarDate,
   AmsTimeZone,
@@ -755,6 +757,12 @@ export class AmsService {
         "permission_denied",
         "Vehicles, people and property can't be saved with this change.",
       );
+    if (command.renewalStep && (
+      command.kind !== "renewalsheets" ||
+      !["create", "update"].includes(command.action) ||
+      !amsCanWrite(actor.role, "renewals")
+    ))
+      throw new AmsError(403, "permission_denied", "A renewal action can only accompany a sheet for that case.");
     const approvedTemplates = command.action.startsWith("certificate.")
       ? ((await this.deps.certificateTemplates?.(actor.tenantId)) ?? [])
       : [];
@@ -1202,6 +1210,14 @@ export class AmsService {
         }
         if (kind === "renewalsheets") {
           const sheet = data as AmsData<"renewalsheets">;
+          const prior = (previous as AmsRecord<"renewalsheets"> | undefined)?.data.items;
+          for (const item of sheet.items) {
+            if (!item.documentId) continue;
+            if (!item.received || !amsCanRead(actor.role, "documents"))
+              throw new AmsError(422, "sheet_file", "Link an accessible account file to a received item.");
+            await checkReference("documents", item.documentId,
+              prior?.some(old => old.documentId === item.documentId));
+          }
           await tx.unique(`renewal-sheet:${sheet.accountId}:${sheet.expirationDate}`, id);
         }
         if (kind === "statements") {
@@ -1251,6 +1267,10 @@ export class AmsService {
             );
         }
       };
+      // An older sheet may have inherited the case action on first save.
+      // Check the old values BEFORE changing the owner or clearing a closed case.
+      // The explicit sheet update, if any, must still produce just one revision.
+      let updatingCopyOf: AmsData<"renewals"> | undefined;
       const save = async <K extends AmsKind>(
         kind: K,
         value: unknown,
@@ -1267,6 +1287,10 @@ export class AmsService {
             previous as AmsRecord<"renewals"> | undefined,
             command.action, now, businessDate,
           );
+        }
+        if (kind === "renewalsheets" && updatingCopyOf && previous?.id === command.recordId &&
+          copiesRenewalStep(data as AmsData<"renewalsheets">, updatingCopyOf)) {
+          data = { ...data, nextAction: "", ownerId: null, dueDate: null };
         }
         if (Buffer.byteLength(JSON.stringify(data)) > 128_000)
           throw new AmsError(
@@ -1431,6 +1455,34 @@ export class AmsService {
         previousVersions.set(record, previous?.version ?? null);
         tx.put(record);
         records.push(record);
+        if (kind === "renewals" && previous) {
+          const before = previous.data as AmsData<"renewals">;
+          const after = data as AmsData<"renewals">;
+          if (!isRenewalClosed(before.stage) && !previous.archivedAt &&
+            (before.nextAction || before.ownerId || before.followUpDate) &&
+            (record.archivedAt || isRenewalClosed(after.stage) ||
+              before.nextAction !== after.nextAction || before.ownerId !== after.ownerId ||
+              before.followUpDate !== after.followUpDate)) {
+            const account = await canonicalAccount(before.accountId);
+            const policies = await Promise.all(before.policyIds.map(id => tx.get("policies", id)));
+            const dates = new Set(policies.map(p => p?.data.expirationDate || before.expirationDate));
+            for (const source of [account.id, ...account.data.consolidatedAccountIds]) {
+              for (const date of dates) {
+                const sheetId = await tx.keyOwner(`renewal-sheet:${source}:${date}`);
+                if (!sheetId) continue;
+                const copy = await tx.get("renewalsheets", sheetId);
+                if (!copy || copy.archivedAt || !copiesRenewalStep(copy.data, before)) continue;
+                if (command.kind === "renewalsheets" && command.recordId === copy.id) {
+                  updatingCopyOf = before;
+                } else {
+                  await save("renewalsheets", {
+                    ...copy.data, nextAction: "", ownerId: null, dueDate: null,
+                  }, copy);
+                }
+              }
+            }
+          }
+        }
         if (kind === "tasks" && scheduleChanged) {
           if (previousTask)
             for (const type of ["due", "escalation"] as const) {
@@ -1631,6 +1683,32 @@ export class AmsService {
             "stale_record",
             "Someone changed this record. Refresh it and review your changes before saving again.",
           );
+      }
+      // Both records participate in this command's version checks, audit and retry.
+      // Never copy an editable case action into a separately mutable planning step.
+      if (command.renewalStep) {
+        const { id, expectedVersion, ...step } = command.renewalStep;
+        const renewal = await requireRecord("renewals", id);
+        if (renewal.version !== expectedVersion)
+          throw new AmsError(409, "stale_record", "The renewal changed. Refresh before saving the sheet.");
+        const sheet = parseAms(AMS_DATA_SCHEMAS.renewalsheets, {
+          ...original?.data, ...command.data,
+        });
+        const d = renewal.data;
+        if (!(await sameAccount(d.accountId, sheet.accountId)))
+          throw new AmsError(422, "unrelated_renewal", "Choose a renewal for this account.");
+        let matches = false;
+        for (const policyId of d.policyIds) {
+          const policy = await tx.get("policies", policyId);
+          if (policy && !policy.archivedAt && policy.data.expirationDate === sheet.expirationDate) {
+            matches = true;
+            break;
+          }
+        }
+        if (!matches)
+          throw new AmsError(422, "unrelated_renewal", "Choose a renewal for this expiration.");
+        this.validateGenericUpdate(renewal, step);
+        await save("renewals", { ...d, ...step }, renewal);
       }
       const servicing = {
         tx,

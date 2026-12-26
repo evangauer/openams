@@ -71,7 +71,34 @@ export function useAccountDates(
     notify("");
   }
   const invalid = Boolean(view.from && view.to && view.from > view.to);
+  const [expanded, expand] = useState(false);
+  const dateFilter = Boolean(view.from || view.to || view.sort !== "default" || view.field !== initialDates.field);
+  const toggle = enabled && (
+    <button type="button" className="agency-button" aria-expanded={expanded}
+      aria-controls="account-date-controls" onClick={() => expand(!expanded)}>
+      Dates{dateFilter ? " •" : ""} {expanded ? "−" : "+"}
+    </button>
+  );
+  const clear = () => {
+    change(initialDates);
+    setQuery("");
+    setStatus("all");
+    notify("Filters cleared");
+  };
   const controls = enabled && (
+    <>
+    {!expanded && (dateFilter || hint || message) && (
+      <div className="account-date-summary">
+        <span role="status">{[
+          dateFilter && (view.field === "effectiveDate" ? "Effective" : "Expiration"),
+          view.from && "from " + view.from, view.to && "through " + view.to,
+          view.sort === "asc" ? "Earliest first" : view.sort === "desc" ? "Latest first" : "",
+          invalid ? "End date must be on or after the start date." : hint || message,
+        ].filter(Boolean).join(" · ")}</span>
+        {(dateFilter || hint) && <button className="account-text-button" onClick={clear}>Clear filters</button>}
+      </div>
+    )}
+    <div id="account-date-controls" hidden={!expanded}>
     <div className="account-date-view">
       <label>
         Filter and sort by
@@ -131,12 +158,7 @@ export function useAccountDates(
       </button>
       <button
         className="account-text-button"
-        onClick={() => {
-          change(initialDates);
-          setQuery("");
-          setStatus("all");
-          notify("Filters cleared");
-        }}
+        onClick={clear}
       >
         Clear filters
       </button>
@@ -174,6 +196,8 @@ export function useAccountDates(
               : message || "Search either date with Jan 2027 or 1/4/27."}
       </small>
     </div>
+    </div>
+    </>
   );
   function showArchived() {
     change(initialDates);
@@ -185,6 +209,7 @@ export function useAccountDates(
     terms,
     view: enabled ? view : initialDates,
     prefix,
+    toggle,
     controls,
     query,
     status,

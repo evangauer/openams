@@ -13,7 +13,8 @@ import {
 } from "@openams/contracts";
 import { exportRows } from "./csv-export";
 import { canViewRenewalReport, termsWithoutCase } from "./renewal-report-model";
-import { RenewalDashboard } from "./renewal-dashboard";
+import { planPath } from "./renewal-steps";
+import { RenewalDashboard, useRenewalList } from "./renewal-dashboard";
 import { followingTerms, isFollowed, marketingPath } from "./renewal-model";
 import { MyServiceReviews } from "./servicing-queue";
 import { servicingPath } from "./servicing-model";
@@ -110,7 +111,7 @@ import { AccountWorkspace } from "./account-workspace";
 import { useAccountDates } from "./account-date-view";
 import { orderAccounts, type Term } from "./account-dates";
 import { TaskFiles, TaskUploadProvider } from "./task-files";
-import { AccountDirectory } from "./account-directory";
+import { AccountDirectory, type DirectoryPosition } from "./account-directory";
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
 import { matchingAccountIds } from "./account-model";
 import { AccountHistory, HistoryProvider, HistoryStatus, useAccountHistory } from "./history";
@@ -560,7 +561,29 @@ export function AgencyWorkspace({
     onReady?: () => void;
   };
 }) {
-  const hash = useSyncExternalStore(subscribeHash, getHash, () => "#home");
+  // Read the active route from state so a browser history change can be
+  // declined before React unmounts an editor. No client drafts in web storage.
+  const [hash, setHash] = useState("#home");
+  const leaveSheet = useRef<(() => boolean) | null>(null);
+  function confirmExit() {
+    if (leaveSheet.current && !leaveSheet.current()) return false;
+    leaveSheet.current = null;
+    return true;
+  }
+  useEffect(() => {
+    let current = getHash();
+    setHash(current);
+    return subscribeHash(() => {
+      const next = getHash();
+      if (next === current) return;
+      if (leaveSheet.current && !leaveSheet.current()) {
+        window.history.pushState(null, "", current || "#home");
+        return;
+      }
+      current = next;
+      setHash(next);
+    });
+  }, []);
   const [routePath] = hash.replace(/^#\/?/, "").split("?");
   const [path, accountId, accountTab, termId] = routePath.split("/");
   const view: View = [
@@ -575,6 +598,22 @@ export function AgencyWorkspace({
     ? (path as View)
     : "home";
   const [session, setSession] = useState<AgencySession | null>(null);
+  useEffect(() => {
+    const title = nav.find(item => item.view === view)?.label || human(view);
+    const detail = view === "renewals" && accountId === "sheet" ? "Renewal sheet" : title;
+    if (session) document.title = detail + " · OpenAMS";
+  }, [view, accountId, session]);
+
+  useEffect(() => {
+    if (hash === "#settings/calendar" && session) {
+      const frame = requestAnimationFrame(() => {
+        const heading = document.getElementById("agency-calendar");
+        heading?.focus({ preventScroll: true });
+        heading?.scrollIntoView({ block: "center" });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [hash, Boolean(session)]);
   // Hosted: already narrowed by the agency's own rules (external access control).
   const allowedApps = connectedApps.filter(app => session && app.roles.includes(session.actor.role));
   const visibleNavigation = nav.filter(
@@ -662,6 +701,7 @@ export function AgencyWorkspace({
   const controller = useRef<AbortController | null>(null);
   const portalView = view === "portal";
   const refresh = useCallback((onLoaded?: (book: Book) => void) => {
+    if (leaveSheet.current && !leaveSheet.current()) return Promise.resolve();
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
@@ -725,6 +765,8 @@ export function AgencyWorkspace({
   // The whole agency's notes, email, files or reminders: read a page at a time.
   // The working directory view survives opening accounts and their tabs.
   const directory = activeKind === "accounts" && !accountId;
+  const renewalList = useRenewalList(session);
+  const directoryPosition = useRef<DirectoryPosition | null>(null);
   const dates = useAccountDates(session, book, directory);
   const {query, status, setQuery, setStatus} = directory ? dates : {
     query: listQuery, status: listStatus, setQuery: setListQuery, setStatus: setListStatus,
@@ -817,12 +859,13 @@ export function AgencyWorkspace({
       .catch(() => {});
   }, []);
   function navigate(next: string) {
+    if ("#" + next !== hash && !confirmExit()) return;
     setListQuery("");
     setListStatus("all");
     setSelected(null);
     openWorkspacePage(next);
   }
-  function saved(records: AmsRecord[]) {
+  function saved(records: AmsRecord[], announce = true) {
     const setup = records.find((r) => r.kind === "workspace") as
       AmsRecord<"workspace"> | undefined;
     if (setup)
@@ -871,7 +914,7 @@ export function AgencyWorkspace({
             record.id === previous?.id && record.kind === previous.kind,
         ) || previous,
     );
-    setMessage("Saved to your agency. Change history updated.");
+    if (announce) setMessage("Saved to your agency. Change history updated.");
     if (
       account &&
       records.some(
@@ -890,6 +933,9 @@ export function AgencyWorkspace({
     setSourceTaskId(selected?.kind === "tasks" && record.kind === "documents" ? selected.id : null);
     if (record.kind === "accounts" && !record.archivedAt)
       navigate(`accounts/${record.id}`);
+    else if (record.kind === "renewalsheets") {
+      navigate(planPath(book, record as AmsRecord<"renewalsheets">));
+    }
     else if (record.kind === "opportunities") navigate(`opportunities/${record.id}`);
     else setSelected(record);
   }
@@ -897,6 +943,7 @@ export function AgencyWorkspace({
     role: string,
     mode = session?.demo ? "demo" : "agency",
   ) {
+    if (!confirmExit()) return;
     setError("");
     try {
       await request("local-session", {
@@ -1266,7 +1313,7 @@ export function AgencyWorkspace({
               <button
                 className="agency-signout"
                 title="Sign out"
-                onClick={() => void hosted.signOut()}
+                onClick={() => { if (confirmExit()) void hosted.signOut(); }}
               >
                 <LogOut size={15} />
                 <span>Sign out</span>
@@ -1456,7 +1503,9 @@ export function AgencyWorkspace({
                 file={termId}
               />
             ) : view === "renewals" && (!accountId || accountId === "sheet") && hash !== "#renewals?records" ? (
-              <RenewalDashboard key={hash} book={book} session={session} saved={saved}
+              <RenewalDashboard key={JSON.stringify([session.actor.tenantId, session.actor.userId])}
+                listState={renewalList} leaveSheet={leaveSheet} book={book} session={session} saved={saved}
+                actionId={new URLSearchParams(hash.split("?")[1]).get("step") || undefined}
                 navigate={navigate} open={openRecord} accountId={accountTab} date={termId} />
             ) : view === "renewals" && accountId === "intake" ? (
               <RenewalIntake key={routePath} kind={accountTab} id={termId}
@@ -1617,6 +1666,7 @@ export function AgencyWorkspace({
               account &&
               (!accountTab || accountTab === "overview") ? (
               <AccountWorkspace
+                activeTab={new URLSearchParams(hash.split("?")[1]).get("tab")}
                 archive={(kind) => {
                   navigate(`accounts/${account.id}/${kind}`);
                   setListStatus("archived");
@@ -1717,7 +1767,7 @@ export function AgencyWorkspace({
                               ? "Agency-bill invoicing and a traceable record of receipts and remittances."
                               : searchKinds.includes(activeKind!)
                               ? "Search what was said, across every account."
-                              : `Manage your agency’s ${activeKind ? titles[activeKind].toLowerCase() : ""}.`
+                              : ""
                     }
                   >
                     {activeKind === "documents" &&
@@ -1828,6 +1878,7 @@ export function AgencyWorkspace({
                       />
                     ) : (
                       <RecordsTable
+                        navigate={navigate}
                         kind={activeKind}
                         records={rows}
                         count={count}
@@ -1868,7 +1919,7 @@ export function AgencyWorkspace({
                           aria-label={`Search ${titles[activeKind].toLowerCase()}`}
                           value={query}
                           onChange={(e) => setQuery(e.target.value)}
-                          placeholder={`Search ${titles[activeKind].toLowerCase()}…`}
+                          placeholder={directory ? "Client, contact, policy or date" : `Search ${titles[activeKind].toLowerCase()}…`}
                         />
                       </label>
                       <select
@@ -1895,13 +1946,16 @@ export function AgencyWorkspace({
                           ))}
                       </select>
                       <div className="agency-toolbar-spacer" />
+                      {dates.toggle}
                       <button
-                        className="agency-button quiet"
+                        aria-label="Export view"
+                        title="Export view"
+                        className={directory ? "agency-button quiet account-export" : "agency-button quiet"}
                         disabled={Boolean(dates.hint && !records.length)}
                         onClick={() => downloadCsv(records, book, dates.controls ? dates.terms : undefined)}
                       >
                         <ArrowDownToLine size={15} />
-                        Export view
+                        {!directory && "Export view"}
                       </button>
                       {newRecord}
                     </div>
@@ -1915,6 +1969,7 @@ export function AgencyWorkspace({
                     )}
                     {directory && dates.hint && !records.length ? null : directory ? (
                       <AccountDirectory
+                        position={directoryPosition}
                         terms={dates.terms}
                         saved={saved}
                         records={records}
@@ -1924,6 +1979,7 @@ export function AgencyWorkspace({
                       />
                     ) : (
                       <RecordsTable
+                        navigate={navigate}
                         kind={activeKind}
                         records={records}
                         book={book}
@@ -2027,9 +2083,9 @@ export function AgencyWorkspace({
               <button
                 className="agency-button primary"
                 disabled={demoBusy}
-                onClick={() =>
-                  void (publicDemo ? openSandbox() : startDemo(true))
-                }
+                onClick={() => {
+                  if (confirmExit()) void (publicDemo ? openSandbox() : startDemo(true));
+                }}
               >
                 {demoBusy ? "Preparing…" : "Start fresh demo"}
               </button>
@@ -2278,7 +2334,7 @@ function HomeView({
           </div>
           <button
             className="agency-button"
-            onClick={() => navigate("settings")}
+            onClick={() => navigate("settings/calendar")}
           >
             Open settings <ArrowRight size={14} />
           </button>
@@ -2492,7 +2548,7 @@ function HomeView({
     </>
   );
 }
-function Empty({ title, detail }: { title: string; detail: string }) {
+function Empty({ title, detail }: { title: string; detail: ReactNode }) {
   return (
     <div className="agency-empty">
       <FolderOpen size={27} />
@@ -2502,6 +2558,7 @@ function Empty({ title, detail }: { title: string; detail: string }) {
   );
 }
 function RecordsTable({
+  navigate,
   kind,
   records,
   count,
@@ -2509,6 +2566,7 @@ function RecordsTable({
   session,
   open,
 }: {
+  navigate: (view: string) => void;
   kind: AmsKind;
   records: AmsRecord[];
   /** Says what the rows are when they are not every match. */
@@ -2686,7 +2744,16 @@ function RecordsTable({
       ) : (
         <Empty
           title={`No ${titles[kind].toLowerCase()} here yet`}
-          detail="Create a record or adjust your search to get started."
+          detail={kind === "policychanges"
+            ? session.writableKinds.includes("policies")
+              ? <>To schedule an endorsement, open an active or scheduled policy in{" "}
+                  <button type="button" className="account-text-button" onClick={() => navigate("policies")}>
+                    Policy terms
+                  </button>{" "}and choose Record endorsement.</>
+              : "Ask a teammate with policy editing access to schedule an endorsement on the issued term."
+            : session?.writableKinds.includes(kind)
+              ? "Try another search or use the available actions above."
+              : "Try a different search or ask a teammate with editing access to add a record."}
         />
       )}
     </section>
@@ -2983,6 +3050,39 @@ function RecordDetail({
           (item) => item.data.taskId === record.id,
         )
       : undefined;
+  const rareAction = (action: string) =>
+    record.kind === "policies" && ["policy.void", "policy.cancel", "policy.nonrenew", "policy.correct", "policy.reinstate", "policy.returnPremium"].includes(action);
+  const actionButton = (action: (typeof actions)[number]) => (
+            <button
+              key={action}
+              className={`agency-button ${["policy.issue", "task.complete", "invoice.post", "certificate.issue"].includes(action) ? "primary" : ""}`}
+              onClick={() =>
+                edit({
+                  kind: record.kind,
+                  record,
+                  action,
+                  accountId:
+                    canonicalAccountId(book, recordAccount(record)) ||
+                    undefined,
+                  ...(action === "policyChange.review"
+                    ? {
+                        initial: {
+                          policyVersion: book.policies?.find(
+                            (p) => p.id === d.policyId,
+                          )?.version,
+                        },
+                      }
+                    : action === "commission.settle"
+                      ? { initial: { accepted: d.status !== "reconciled" } }
+                      : {}),
+                })
+              }
+            >
+              {actionLabel(action, {
+                accepted: d.status !== "reconciled",
+              })}
+            </button>
+  );
   return (
     <Dialog
       open
@@ -3157,6 +3257,14 @@ function RecordDetail({
             Open renewal review
           </button>
         )}
+        {task && (
+          <dl className="task-summary">
+            <div><dt>Account</dt><dd>{relatedAccount?.data.name || "Agency task"}</dd></div>
+            <div><dt>Due date</dt><dd>{task.dueDate ? dateLabel(task.dueDate) : "No due date"}</dd></div>
+            <div><dt>Owner</dt><dd>{session.members.find(m => m.id === task.ownerId)?.name || "Unassigned"}</dd></div>
+            <div><dt>Status</dt><dd>{human(task.status)}</dd></div>
+          </dl>
+        )}
         {record.kind === "tasks" && session.readableKinds.includes("documents") && (
           !history.ready ? (
             <HistoryStatus history={history} />
@@ -3286,37 +3394,14 @@ function RecordDetail({
               Edit record
             </button>
           )}
-          {actions.map((action) => (
-            <button
-              key={action}
-              className={`agency-button ${["policy.issue", "task.complete", "invoice.post", "certificate.issue"].includes(action) ? "primary" : ""}`}
-              onClick={() =>
-                edit({
-                  kind: record.kind,
-                  record,
-                  action,
-                  accountId:
-                    canonicalAccountId(book, recordAccount(record)) ||
-                    undefined,
-                  ...(action === "policyChange.review"
-                    ? {
-                        initial: {
-                          policyVersion: book.policies?.find(
-                            (p) => p.id === d.policyId,
-                          )?.version,
-                        },
-                      }
-                    : action === "commission.settle"
-                      ? { initial: { accepted: d.status !== "reconciled" } }
-                      : {}),
-                })
-              }
-            >
-              {actionLabel(action, {
-                accepted: d.status !== "reconciled",
-              })}
-            </button>
-          ))}
+          {actions.filter(action => !rareAction(action)).map(actionButton)}
+          {actions.some(rareAction) && (
+            <details className="policy-changes">
+              <summary className="agency-button">Other policy actions</summary>
+              <p>{String(d.number)} · Effective {dateLabel(d.effectiveDate)}</p>
+              <div className="agency-detail-actions">{actions.filter(rareAction).map(actionButton)}</div>
+            </details>
+          )}
           {record.kind === "documents" && (
             <a
               className="agency-button primary"
@@ -3405,7 +3490,7 @@ function RecordDetail({
             />
           )}
           <dl>
-            {shown.map(([key, value]) => (
+            {shown.filter(([key]) => !task || !["accountId", "title", "dueDate", "ownerId", "status"].includes(key)).map(([key, value]) => (
               <div key={key}>
                 <dt>{detailLabel(key)}</dt>
                 <dd>
@@ -3765,7 +3850,7 @@ function Settings({
       <BrandSchemePicker />
       <BrandSidebarSettings items={sidebarChoices} />
       <section className="agency-panel agency-settings">
-        <h2>Agency details and calendar</h2>
+        <h2 id="agency-calendar" tabIndex={-1}>Agency details and calendar</h2>
         <p>
           Policy status, due dates and financial dates follow{" "}
           {session.timeZone || "UTC"}.

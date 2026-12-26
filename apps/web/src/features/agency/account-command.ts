@@ -14,6 +14,7 @@ export function useAccountCommand(saved: (records: AmsRecord[]) => void) {
   const inFlight = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   async function run(make: () => AmsCommand): Promise<boolean> {
     if (inFlight.current) return false;
@@ -21,6 +22,7 @@ export function useAccountCommand(saved: (records: AmsRecord[]) => void) {
     inFlight.current = true;
     setBusy(true);
     setError("");
+    setConflict(false);
     try {
       const result = await command(pending.current);
       pending.current = null;
@@ -33,6 +35,10 @@ export function useAccountCommand(saved: (records: AmsRecord[]) => void) {
         failure.status >= 500 ||
         failure.status === 408;
       setUncertain(unknown);
+      setConflict(
+        failure instanceof AgencyRequestError &&
+          ["stale_record", "duplicate_record"].includes(failure.code),
+      );
       if (!unknown) pending.current = null;
       setError(
         failure instanceof AgencyRequestError && failure.code === "stale_record"
@@ -56,5 +62,10 @@ export function useAccountCommand(saved: (records: AmsRecord[]) => void) {
     busy,
     error,
     uncertain,
+    conflict,
+    clearConflict: () => {
+      setConflict(false);
+      setError("");
+    },
   };
 }

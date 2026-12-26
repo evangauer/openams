@@ -303,6 +303,21 @@ export function BrandNav({
   const tools = sidebar.entries.filter(
     (item) => !DEFAULT_SIDEBAR_VIEWS.includes(item.view) || !pins.includes(item.view),
   );
+  const groups = [
+    ["Client work", ["inbox", "notes", "forms", "documents", "portal"]],
+    ["Sales", ["opportunities", "carriers"]],
+    ["Policy service", ["services", "policies", "policychanges", "certificates", "claims"]],
+    ["Money and reporting", ["financials", "reports", "audit"]],
+    ["Agency", ["team", "suggestions", "settings"]],
+  ] as const;
+  const groupedTools: { heading: string; entries: typeof tools }[] = groups.map(([heading, keys]) => ({
+    heading, entries: tools.filter(item => keys.some(key => key === item.view)),
+  }));
+  groupedTools.unshift({
+    heading: "Other tools",
+    entries: tools.filter(item => !groups.some(([, keys]) => keys.some(key => key === item.view))),
+  });
+  const hoverOnly = useRef(false);
   const toolsCurrent = sidebar.rest.some((item) => isCurrent(item.view));
 
   function show() {
@@ -373,13 +388,16 @@ export function BrandNav({
       ref={panel}
       style={floating ? (position ?? undefined) : undefined}
       onMouseEnter={floating ? show : undefined}
-      onMouseLeave={floating ? hideSoon : undefined}
+      onMouseLeave={floating ? () => { if (hoverOnly.current) hideSoon(); } : undefined}
     >
       <p className="brand-tools-title">
         Tools <small>Pin the ones you use to the sidebar</small>
       </p>
-      <ul>
-        {tools.map(({ view, label, icon: Icon }) => {
+      {groupedTools.map(({heading, entries}) => entries.length > 0 && (
+        <section key={heading} className="brand-tools-section">
+          <h3>{heading}</h3>
+          <ul>
+        {entries.map(({ view, label, icon: Icon }) => {
           const isPinned = pins.includes(view);
           return (
             <li key={view} data-pinned={isPinned || undefined}>
@@ -408,7 +426,9 @@ export function BrandNav({
             </li>
           );
         })}
-      </ul>
+          </ul>
+        </section>
+      ))}
       {demo && (
         <div className="brand-tools-demo">
           <p>
@@ -492,8 +512,14 @@ export function BrandNav({
   const toolsButtonGroup = (<div key="tools"
         className="brand-tools"
         ref={toolsArea}
-        onMouseEnter={show}
-        onMouseLeave={hideSoon}
+        onPointerEnter={event => {
+          if (event.pointerType !== "mouse" || !window.matchMedia("(hover: hover)").matches) return;
+          window.clearTimeout(closeTimer.current);
+          if (open) return;
+          hoverOnly.current = true;
+          show();
+        }}
+        onMouseLeave={() => { if (hoverOnly.current) hideSoon(); }}
       >
         <button
           type="button"
@@ -504,8 +530,10 @@ export function BrandNav({
           aria-controls="brand-tools-panel"
           aria-current={toolsCurrent ? "page" : undefined}
           onClick={() => {
-            if (open) return setOpen(false);
-            focusPanel.current = true;
+            if (open && !hoverOnly.current) return setOpen(false);
+            hoverOnly.current = false;
+            if (open) panel.current?.querySelector<HTMLButtonElement>("button")?.focus();
+            else focusPanel.current = true;
             show();
           }}
         >
