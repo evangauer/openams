@@ -19,6 +19,10 @@ const months =
   "january february march april may june july august september october november december".split(
     " ",
   );
+function monthIndex(input: string) {
+  const name = input === "sept" ? "sep" : input;
+  return months.findIndex((m) => m === name || m.slice(0, 3) === name);
+}
 const pad = (n: number) => String(n).padStart(2, "0");
 
 export function parseDateSearch(input: string) {
@@ -26,7 +30,7 @@ export function parseDateSearch(input: string) {
   const plain = { prefix: "", hint: "" };
   const incomplete = {
     prefix: "",
-    hint: "Keep typing a date, for example Jan 2027 or 1/4/27.",
+    hint: "Keep typing for a date search, or use the text matches below.",
   };
   const invalid = {
     prefix: "",
@@ -51,14 +55,17 @@ export function parseDateSearch(input: string) {
       value,
     );
   if (named) {
-    const name = named[1] === "sept" ? "sep" : named[1];
-    const m = months.findIndex((n) => n === name || n.slice(0, 3) === name);
+    const m = monthIndex(named[1]);
     if (m >= 0)
-      return named[3].length === 4
+      return named[3].length === 4 || (named[2] && named[3].length === 2)
         ? date(named[3], m + 1, named[2])
         : incomplete;
   }
-  const iso = /^(\d{4})-(\d{2})(?:-(\d{2}))?$/.exec(value);
+  const partialDay = /^([a-z]+)\.?\s+\d{1,2}(?:st|nd|rd|th)?,?$/.exec(value);
+  if (partialDay && monthIndex(partialDay[1]) >= 0) return incomplete;
+  const iso =
+    /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(value) ??
+    /^(\d{4})-(\d{2})$/.exec(value);
   if (iso) return date(iso[1], +iso[2], iso[3]);
   const us = /^(\d{1,2})([/-])(?:(\d{1,2})\2(\d{2}|\d{4})|(\d{4}))$/.exec(
     value,

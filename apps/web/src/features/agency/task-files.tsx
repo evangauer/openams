@@ -1,4 +1,11 @@
-import { useState } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  type ReactNode,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { AmsDocumentSchema } from "@openams/contracts";
 import { Paperclip } from "lucide-react";
 import { DOCUMENT_TYPES, useFileTypes } from "../photo-types";
@@ -14,6 +21,37 @@ import {
 } from "./model";
 
 type Upload = { file: File; commandId: string; category: string };
+type Attempt = Upload & { uploading: boolean };
+type Attempts = Map<string, Attempt>;
+const TaskUploads = createContext<
+  [Attempts, Dispatch<SetStateAction<Attempts>>] | null
+>(null);
+
+// The enclosing workspace remounts on agency, user or role changes. Keep files
+// in memory only, independent of dialogs and account history reloads.
+export function TaskUploadProvider({ children }: { children: ReactNode }) {
+  const value = useState<Attempts>(() => new Map());
+  return <TaskUploads.Provider value={value}>{children}</TaskUploads.Provider>;
+}
+
+function useTaskUpload(taskId: string, accountId?: string) {
+  const store = useContext(TaskUploads);
+  if (!store) throw new Error("Task files require a workspace.");
+  const [attempts, update] = store;
+  const key = JSON.stringify([taskId, accountId]);
+  function hold(attempt: Upload, state: "uploading" | "retry" | "clear") {
+    update((current) => {
+      const previous = current.get(key);
+      if (previous && previous.commandId !== attempt.commandId) return current;
+      const next = new Map(current);
+      if (state === "clear") next.delete(key);
+      else next.set(key, { ...attempt, uploading: state === "uploading" });
+      return next;
+    });
+  }
+  return { pending: attempts.get(key), hold };
+}
+
 export function TaskFiles({
   task,
   book,
@@ -34,8 +72,8 @@ export function TaskFiles({
   const mutation = useAccountCommand(saved);
   const accept = useFileTypes(DOCUMENT_TYPES);
   const [category, choose] = useState("correspondence");
-  const [pending, hold] = useState<Upload | null>(null);
-  const [uploading, upload] = useState(false);
+  const { pending, hold } = useTaskUpload(task.id, accountId);
+  const uploading = pending?.uploading;
   const [error, fail] = useState("");
   const ids = task.data.documentIds || [];
   const docs = ((book.documents || []) as AmsRecord<"documents">[]).filter(
@@ -62,7 +100,7 @@ export function TaskFiles({
   }
   async function add(attempt: Upload) {
     const { file, commandId, category } = attempt;
-    upload(true);
+    hold(attempt, "uploading");
     fail("");
     try {
       const query = new URLSearchParams({
@@ -80,11 +118,12 @@ export function TaskFiles({
           body: file,
         },
       );
-      hold(null);
-      saved(result.records);
+
       const doc = result.records.find((r) => r.kind === "documents");
       if (!doc) throw new Error("Check account files before uploading again.");
-      if (!(await link([...ids, doc.id])))
+      saved(result.records);
+      hold(attempt, "clear");
+      if (!ids.includes(doc.id) && !(await link([...ids, doc.id])))
         fail("Upload saved to account files. The task link is unconfirmed.");
     } catch (e) {
       // A lost response can follow a committed upload. Replay its exact command.
@@ -93,20 +132,15 @@ export function TaskFiles({
         e.status >= 500 ||
         e.status === 408
       ) {
-        hold(attempt);
-        fail(
-          "Upload unconfirmed. Retry with the same file or check account files first.",
-        );
+        hold(attempt, "retry");
         return;
       }
-      hold(null);
+      hold(attempt, "clear");
       fail(
         e instanceof Error
           ? e.message
           : "Check account files before uploading again.",
       );
-    } finally {
-      upload(false);
     }
   }
   if (!accountId && !writable) return null;
@@ -178,7 +212,7 @@ export function TaskFiles({
                   <label>
                     Upload category
                     <select
-                      value={category}
+                      value={pending?.category ?? category}
                       disabled={busy}
                       onChange={(e) => choose(e.target.value)}
                     >
@@ -229,23 +263,34 @@ export function TaskFiles({
             </p>
           )}
           {pending && !uploading && (
-            <div className="task-file-row">
-              <button
-                className="agency-button"
-                onClick={() => void add(pending)}
-              >
-                Retry upload
-              </button>
-              <button
-                className="account-text-button"
-                onClick={() => {
-                  hold(null);
-                  fail("Check account files before starting another upload.");
-                }}
-              >
-                Cancel retry
-              </button>
-            </div>
+            <>
+              <p role="alert" style={{ overflowWrap: "anywhere" }}>
+                Upload unconfirmed for {pending.file.name}. Retry here before
+                reloading this page.
+              </p>
+              <div className="task-file-row">
+                <button
+                  className="agency-button"
+                  disabled={
+                    !writable ||
+                    !session.writableKinds.includes("documents") ||
+                    ids.length >= 10
+                  }
+                  onClick={() => void add(pending)}
+                >
+                  Retry upload
+                </button>
+                <button
+                  className="account-text-button"
+                  onClick={() => {
+                    hold(pending, "clear");
+                    fail("Check account files before starting another upload.");
+                  }}
+                >
+                  Cancel retry
+                </button>
+              </div>
+            </>
           )}
           {mutation.uncertain && (
             <button

@@ -109,7 +109,7 @@ import { MailboxInbox } from "./mailbox-inbox";
 import { AccountWorkspace } from "./account-workspace";
 import { useAccountDates } from "./account-date-view";
 import { orderAccounts, type Term } from "./account-dates";
-import { TaskFiles } from "./task-files";
+import { TaskFiles, TaskUploadProvider } from "./task-files";
 import { AccountDirectory } from "./account-directory";
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
 import { matchingAccountIds } from "./account-model";
@@ -741,11 +741,11 @@ export function AgencyWorkspace({
     return () => abort.abort();
   }, [activeKind, status, paged, accountId]);
   const mentions = useMentions(
-    activeKind === "accounts" && status !== "archived" && !dates.prefix && !dates.hint ? query : "",
+    activeKind === "accounts" && status !== "archived" && !dates.prefix ? query : "",
     session?.readableKinds || [],
   );
   const matchingAccounts =
-    activeKind === "accounts" && !dates.prefix && !dates.hint && query.trim()
+    activeKind === "accounts" && !dates.prefix && query.trim()
       ? matchingAccountIds(book, query, session?.readableKinds || [])
       : null;
   for (const id of mentions?.ids || [])
@@ -1130,6 +1130,7 @@ export function AgencyWorkspace({
       hosted={Boolean(hosted)}
       onResume={() => void refresh()}
     >
+      <TaskUploadProvider>
       <HistoryProvider book={book} setBook={setBook} session={session}>
       <div
         className="agency-app"
@@ -1896,7 +1897,7 @@ export function AgencyWorkspace({
                       <div className="agency-toolbar-spacer" />
                       <button
                         className="agency-button quiet"
-                        disabled={Boolean(dates.hint)}
+                        disabled={Boolean(dates.hint && !records.length)}
                         onClick={() => downloadCsv(records, book, dates.controls ? dates.terms : undefined)}
                       >
                         <ArrowDownToLine size={15} />
@@ -1912,7 +1913,7 @@ export function AgencyWorkspace({
                         {mentions.partial && ", from the newest matches only"}.
                       </p>
                     )}
-                    {directory && dates.hint ? null : directory ? (
+                    {directory && dates.hint && !records.length ? null : directory ? (
                       <AccountDirectory
                         terms={dates.terms}
                         saved={saved}
@@ -2045,6 +2046,7 @@ export function AgencyWorkspace({
         </Dialog>
       )}
       </HistoryProvider>
+      </TaskUploadProvider>
     </WorkspaceProviders>
   );
 }

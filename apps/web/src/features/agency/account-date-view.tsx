@@ -33,7 +33,15 @@ export function useAccountDates(
     : "";
   const [view, change] = useState<DateView>(initialDates);
   const [message, notify] = useState("");
+  const [opening, remember] = useState<z.infer<typeof savedView> | null>(null);
+  function apply({ query, status, ...dates }: z.infer<typeof savedView>) {
+    change(dates);
+    setQuery(query);
+    setStatus(status);
+    notify("Opening view applied");
+  }
   useEffect(() => {
+    remember(null);
     change(initialDates);
     setQuery("");
     setStatus("all");
@@ -44,11 +52,8 @@ export function useAccountDates(
         JSON.parse(localStorage.getItem(key) || "null"),
       );
       if (parsed.success) {
-        const { query, status, ...dates } = parsed.data;
-        change(dates);
-        setQuery(query);
-        setStatus(status);
-        notify("Opening view applied");
+        remember(parsed.data);
+        apply(parsed.data);
       }
     } catch {
       notify("Saved views unavailable in this browser");
@@ -113,10 +118,9 @@ export function useAccountDates(
         disabled={invalid || Boolean(query.trim() && !prefix)}
         onClick={() => {
           try {
-            localStorage.setItem(
-              key,
-              JSON.stringify({ ...view, query: query.trim(), status }),
-            );
+            const next = { ...view, query: query.trim(), status };
+            localStorage.setItem(key, JSON.stringify(next));
+            remember(next);
             notify("Opening view saved in this browser");
           } catch {
             notify("Could not save in this browser");
@@ -131,16 +135,35 @@ export function useAccountDates(
           change(initialDates);
           setQuery("");
           setStatus("all");
-          try {
-            localStorage.removeItem(key);
-            notify("Opening view cleared");
-          } catch {
-            notify("Could not clear saved view");
-          }
+          notify("Filters cleared");
         }}
       >
-        Reset view
+        Clear filters
       </button>
+      {opening && (
+        <>
+          <button
+            className="account-text-button"
+            onClick={() => apply(opening)}
+          >
+            Return to saved view
+          </button>
+          <button
+            className="account-text-button"
+            onClick={() => {
+              try {
+                localStorage.removeItem(key);
+                remember(null);
+                notify("Saved view deleted");
+              } catch {
+                notify("Could not delete saved view");
+              }
+            }}
+          >
+            Delete saved view
+          </button>
+        </>
+      )}
       <small role="status">
         {invalid
           ? "End date must be on or after the start date."

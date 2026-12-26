@@ -15,7 +15,15 @@ for (const value of ["1/4/27", "01/04/2027", "Jan 4, 2027", "2027-01-04"])
 assert.equal(datePrefix("Janet 2027"), "");
 for (const input of ["1/2027", "January, 2027", "Jan. 2027"])
   assert.equal(datePrefix(input), "2027-01");
-for (const input of ["1-4-27", "Jan 4th, 2027", "1/4/2027"])
+for (const input of [
+  "1-4-27",
+  "Jan 4th, 2027",
+  "1/4/2027",
+  "2027-1-4",
+  "2027-01-4",
+  "Jan 4 27",
+  "Jan 4th, 27",
+])
   assert.equal(datePrefix(input), "2027-01-04");
 assert.equal(datePrefix("Sept 2027"), "2027-09");
 assert.equal(datePrefix("2/29/28"), "2028-02-29");
@@ -31,7 +39,14 @@ for (const input of [
   assert.equal(datePrefix(input), "");
   assert.match(parseDateSearch(input).hint, /Not a valid date/);
 }
-for (const input of ["1/4", "Jan 202", "1/4/2", "2027-01-"])
+for (const input of [
+  "1/4",
+  "Jan 202",
+  "1/4/2",
+  "2027-01-",
+  "Jan 4,",
+  "Jan 4th",
+])
   assert.match(parseDateSearch(input).hint, /Keep typing/);
 for (const input of ["Juniper", "April Industries", "Janet 2027"])
   assert.equal(parseDateSearch(input).hint, "");
@@ -91,3 +106,7 @@ assert.equal(
   0,
 );
 assert.equal(accountTerms(book, day, view, "2027-05").size, 0);
+
+// Ambiguous numbers must remain eligible for ordinary directory text search.
+for (const value of ["1234-5", "24/7", "1-800", "12-345", "May 12", "1234-56"])
+  assert.equal(parseDateSearch(value).prefix, "");
