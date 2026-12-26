@@ -1297,7 +1297,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       if (previous.exists) return activeTenantId ?? selected[0].tenantId;
       const active = selected[0].tenantId;
       tx.create(receipt, { uid, email, at, terms, ids, offices: selected });
-      tx.set(userRef, { email, ...selectedTenantFields(tenantIds, active), officeOffer: input.offer, updatedAt: at }, { merge: true });
+      tx.set(userRef, { email, ...selectedTenantFields(tenantIds, active), updatedAt: at }, { merge: true });
       return active;
     });
     deps.sessions?.forgetUser(uid);
@@ -1325,6 +1325,9 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         }
       }
       const offer = officeOffer(offices ?? null, response.locals.identity);
+      // One answer per offer: an assignment that returns to an earlier list was already reviewed.
+      const offered = offer?.offices.some(o => !selection.tenantIds.includes(o.tenantId)) &&
+        !(await r.user(uid).collection("officeConsent").doc(offer.offer).get()).exists;
       const membership = await loadMembership(deps.db, uid, request.header(TENANT_HEADER), selection, email, offices);
       assertWorkspace(request, membership?.tenantId);
       const tenantIds = [...new Set([...selection.tenantIds, ...(membership ? [membership.tenantId] : [])])];
@@ -1381,7 +1384,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         email,
         setupAvailable,
         ...(unavailable ? { officesUnavailable: true } : {}),
-        ...(offer && user.get("officeOffer") !== offer.offer && offer.offices.some(o => !selection.tenantIds.includes(o.tenantId)) ? { officeOffer: offer } : {}),
+        ...(offer && offered ? { officeOffer: offer } : {}),
         signup,
         mfaRequired: requireMfa,
         terms,

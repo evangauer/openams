@@ -344,6 +344,19 @@ test("a verified owner accepts 15 isolated offices atomically and loses revoked 
   assert.equal((await otherMe()).officeOffer, undefined);
   assert.equal((await accept({ ...selection, ids: [pair[1].id] }, stranger.cookie)).status, 409);
   assert.equal((await db().doc(`identity_agencies/${otherOffer.offices[1].tenantId}`).get()).exists, false);
+
+  // Accepting a changed list, then returning to the first one, must not offer it again.
+  const third = { ...offices[2], id: "new-" + offices[2].id };
+  await other.update({ offices: [pair[0], third] });
+  const changed = (await otherMe()).officeOffer;
+  await json(await accept({ offer: changed.offer, ids: [pair[0].id, third.id] }, stranger.cookie), 200);
+  await other.update({ offices: pair });
+  assert.equal((await otherMe()).officeOffer, undefined);
+  // A list that has not been answered still offers the excluded office.
+  await other.update({ offices: [...pair, third] });
+  const wider = (await otherMe()).officeOffer;
+  await json(await accept({ offer: wider.offer, ids: [...pair, third].map(o => o.id) }, stranger.cookie), 200);
+  assert.equal((await otherMe()).memberships.length, 3);
 });
 
 test("remote offices are opt-in, rechecked at acceptance and never cached across requests", async (t) => {
