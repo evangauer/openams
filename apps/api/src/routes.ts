@@ -293,7 +293,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
       const setup = await deps
         .repository()
         .get(actor.tenantId, "workspace", "agency");
-      const [members, workspaceName, timeZone] = await Promise.all([
+      const [members, workspaceName, timeZone, carrierKeysPaused, waiting] = await Promise.all([
         (deps.sessionMembers ?? deps.members)(actor.tenantId),
         deps.workspaceName(actor.tenantId),
         setup
@@ -308,6 +308,9 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
                 throw error;
               },
             ),
+        // Beside the member list: both can wait for the same slow office lookup.
+        canManageFiles(deps, actor) ? pausedCarrierKeys(deps, actor.tenantId) : 0,
+        waitingFiles(deps, actor),
       ]);
       response.json({
         actor,
@@ -323,11 +326,9 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         chatEnabled: Boolean(deps.chat),
         carrierAssignmentsEnabled: actor.role === "member" && carrierWorkEnabled(actor.tenantId),
         carrierFilesEnabled: canManageFiles(deps, actor),
-        carrierKeysPaused: canManageFiles(deps, actor)
-          ? await pausedCarrierKeys(deps, actor.tenantId)
-          : 0,
+        carrierKeysPaused,
         // Only those that wait for a person. OpenAMS checks the others itself.
-        ...(await waitingFiles(deps, actor)),
+        ...waiting,
         productFeedbackTo: feedbackFor(actor)?.recipient,
         accessKeysEnabled: canManageKeys(deps, actor),
         mailboxReviewEnabled: Boolean(deps.mailboxes),

@@ -452,7 +452,18 @@ const StoredMember = z.object({
   name: z.string(),
   email: z.string(),
   active: z.boolean(),
-});
+  officeAssignment: z.boolean().optional(),
+  officeActive: z.boolean().optional(),
+}).transform(({ officeAssignment, officeActive, active, ...member }): MemberDoc => ({
+  ...member, active: officeAssignment ? officeActive === true : active,
+}));
+/**
+ * The stored active state. An assigned office is stored as inactive, with its real state
+ * beside it: a version that doesn't check assignments must refuse it, not treat a
+ * withdrawn owner as an ordinary administrator.
+ */
+const storedActive = (active: boolean, office: boolean) =>
+  office ? { active: false, officeActive: active } : { active };
 function memberOf(data: unknown): MemberDoc {
   return StoredMember.parse(data);
 }
@@ -550,6 +561,8 @@ export class SessionCache {
 interface Membership {
   tenantId: string;
   member: MemberDoc;
+  /** Held through an office assignment rather than an invitation. */
+  office: boolean;
 }
 
 function bearer(request: Request): string {
@@ -613,8 +626,8 @@ function tenantRefused() {
 // locally deactivated member or turn a revoked assignment into ordinary access.
 async function assigned(r: ReturnType<typeof refs>, snapshot: DocumentSnapshot, tenantId: string, tx?: Transaction, email?: string, current?: Offices) {
   if (!snapshot.get("officeAssignment")) return true;
-  if (email && snapshot.get("email") !== email) return false;
-  const offices = current === undefined ? await readOffices(r, snapshot.id, snapshot.get("email"), tx) : current;
+  // The account's verified email decides. The stored one is only for looking up someone else.
+  const offices = current === undefined ? await readOffices(r, snapshot.id, email ?? snapshot.get("email"), tx) : current;
   return offices?.some(office => office.tenantId === tenantId) ?? false;
 }
 
@@ -622,7 +635,16 @@ async function membershipFor(r: ReturnType<typeof refs>, uid: string, tenantId: 
   const snapshot = await r.member(tenantId, uid).get();
   if (!snapshot.exists || !await assigned(r, snapshot, tenantId, undefined, email, current)) return null;
   const member = StoredMember.safeParse(snapshot.data());
-  return member.success ? { tenantId, member: member.data } : null;
+  if (!member.success) return null;
+  const office = Boolean(snapshot.get("officeAssignment"));
+  if (office && email && member.data.email !== email) {
+    // Same account, new verified email, and the office is assigned to it. Keep the stored
+    // email current, because teammates' requests look the owner up by it.
+    member.data.email = email;
+    await snapshot.ref.update({ email, updatedAt: Timestamp.now() }, { lastUpdateTime: snapshot.updateTime! })
+      .catch(() => console.warn("An office owner's email couldn't be updated; the next request tries again."));
+  }
+  return { tenantId, member: member.data, office };
 }
 
 async function loadMembership(
@@ -1018,14 +1040,9 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
     tenantId: string,
     targetUid: string,
   ) {
-    const admins = await tx.get(
-      r
-        .members(tenantId)
-        .where("role", "==", "admin")
-        .where("active", "==", true),
-    );
+    const admins = await tx.get(r.members(tenantId).where("role", "==", "admin"));
     for (const doc of admins.docs) {
-      if (doc.id !== targetUid && await assigned(r, doc, tenantId, tx)) return;
+      if (doc.id !== targetUid && memberOf(doc.data()).active && await assigned(r, doc, tenantId, tx)) return;
     }
     throw new IdentityError(
       409,
@@ -1271,21 +1288,36 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       if (previous.exists && JSON.stringify(previous.get("ids")) !== JSON.stringify(ids))
         throw new IdentityError(409, "selection_changed", "Another tab completed setup. Reload to continue.");
       const existing = await tx.getAll(...selected.flatMap(o => [r.agency(o.tenantId), r.member(o.tenantId, uid)]));
+      // An office that already has a workspace changes hands only once nobody else is
+      // assigned to it. Read before the first write, as transactions require.
+      const taken = await Promise.all(selected.map(async ({ tenantId }, index) => {
+        if (!existing[index * 2].exists || existing[index * 2 + 1].get("officeAssignment")) return false;
+        const owners = await tx.get(r.members(tenantId).where("officeAssignment", "==", true));
+        return (await Promise.all(owners.docs.map(doc => assigned(r, doc, tenantId, tx)))).some(Boolean);
+      }));
       for (const [index, office] of selected.entries()) {
         const { tenantId, name, timeZone, id, appId, city, street } = office;
         const agency = existing[index * 2], member = existing[index * 2 + 1];
         if (agency.exists || member.exists || previous.exists) {
-          if (agency.get("officeId") !== id || agency.get("appId") !== appId ||
-              !member.get("officeAssignment") || member.get("email") !== email || !member.get("active"))
+          const held = member.exists ? memberOf(member.data()) : null;
+          const owner = Boolean(member.get("officeAssignment"));
+          if (agency.get("officeId") !== id || agency.get("appId") !== appId || taken[index] ||
+              (held && !held.active) || (previous.exists && !owner))
             throw new IdentityError(409, "office_conflict",
               `Access changed for ${[name, city, street].filter(Boolean).join(", ")}. Reload or deselect this office.`);
+          if (!owner) {
+            tx.set(member.ref, { role: "admin", ...storedActive(true, true), officeAssignment: true,
+              name: held?.name ?? emailName(email), email, createdAt: member.get("createdAt") ?? at, updatedAt: at });
+            audit(tx, tenantId, { actorUid: uid, action: "agency.owner_changed", targetUid: uid,
+              ...(held ? { beforeRole: held.role, beforeActive: held.active } : {}), afterRole: "admin", afterActive: true });
+          } else if (held?.email !== email) tx.update(member.ref, { email, updatedAt: at });
         } else {
           const location = [city, street].filter(Boolean).join(", ");
           const label = location && current.offices.filter(o => o.city === city && o.street === street).length === 1
             ? location : [location, id].filter(Boolean).join(" · ");
           tx.create(agency.ref, { name, timeZone, officeId: id, appId, officeLabel: label, createdAt: at, createdBy: uid,
             termsAccepted: { version: terms.version, uid, email, at } });
-          tx.create(member.ref, { role: "admin", active: true, officeAssignment: true, name: emailName(email),
+          tx.create(member.ref, { role: "admin", ...storedActive(true, true), officeAssignment: true, name: emailName(email),
             email, createdAt: at, updatedAt: at });
           audit(tx, tenantId, { actorUid: uid, action: "agency.created", targetUid: uid, afterRole: "admin", afterActive: true });
         }
@@ -1325,9 +1357,6 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         }
       }
       const offer = officeOffer(offices ?? null, response.locals.identity);
-      // One answer per offer: an assignment that returns to an earlier list was already reviewed.
-      const offered = offer?.offices.some(o => !selection.tenantIds.includes(o.tenantId)) &&
-        !(await r.user(uid).collection("officeConsent").doc(offer.offer).get()).exists;
       const membership = await loadMembership(deps.db, uid, request.header(TENANT_HEADER), selection, email, offices);
       assertWorkspace(request, membership?.tenantId);
       const tenantIds = [...new Set([...selection.tenantIds, ...(membership ? [membership.tenantId] : [])])];
@@ -1341,6 +1370,11 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
         if (!agency.exists) return null;
         return { ...entry, agencyName: String(agency.get("name") ?? ""), officeLabel: agency.get("officeLabel"), access };
       }));
+      // One answer per offer: an assignment that returns to an earlier list was already reviewed.
+      // An invited teammate who becomes the owner is offered the office too.
+      const held = new Set(agenciesForUser.flatMap(entry => entry?.office ? [entry.tenantId] : []));
+      const offered = offer?.offices.some(o => !held.has(o.tenantId)) &&
+        !(await r.user(uid).collection("officeConsent").doc(offer.offer).get()).exists;
       if (unavailable && !agenciesForUser.some(entry => entry?.member.active)) throw officesUnavailable();
       const activeAgency = agenciesForUser.find((entry) => entry?.tenantId === membership?.tenantId);
       const access = activeAgency?.access ?? null;
@@ -2222,7 +2256,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
           await assertAnotherActiveAdmin(tx, tenantId, targetUid);
         tx.update(ref, {
           role: next.role,
-          active: next.active,
+          ...storedActive(next.active, Boolean(snapshot.get("officeAssignment"))),
           updatedAt: Timestamp.fromDate(current),
         });
         audit(tx, tenantId, {

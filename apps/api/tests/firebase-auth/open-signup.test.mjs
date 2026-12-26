@@ -366,7 +366,70 @@ test("a verified owner accepts 15 isolated offices atomically and loses revoked 
   assert.equal((await otherMe()).memberships.length, 3);
 });
 
-test("remote offices are opt-in, rechecked at acceptance and never cached across requests", async (t) => {
+test("an office changes owner, follows its owner's email and fails closed on a rollback", async (t) => {
+  const old = process.env.AMS_OFFICE_APP;
+  t.after(() => { if (old === undefined) delete process.env.AMS_OFFICE_APP; else process.env.AMS_OFFICE_APP = old; });
+  process.env.AMS_OFFICE_APP = "directory";
+  const offices = ["one", "two"].map(n => ({ id: "cedar-" + n, name: "Cedar Agency", street: n + " Cedar Way", timeZone: "America/Chicago" }));
+  const person = async (email) => ({ email, ...await signIn(email) });
+  const give = (p, list) => db().doc(`officeAssignments/${p.uid}`).set({ email: p.email, appId: "directory", offices: list });
+  const me = async (p) => json(await call("/directory/identity/me", { cookie: p.cookie }), 200);
+  const accept = async (p, status = 200) => {
+    const { officeOffer } = await me(p);
+    return json(await call("/directory/identity/offices", { cookie: p.cookie, body: {
+      offer: officeOffer.offer, ids: officeOffer.offices.map(o => o.id), acceptTerms: "v1",
+    } }), status);
+  };
+  const open = async (p, tenant) => (await call("/ams/session", { cookie: p.cookie, headers: { "X-OpenAMS-Tenant": tenant } })).status;
+  const first = await person("first@cedar.example"), next = await person("next@cedar.example"), staff = await person("staff@cedar.example");
+  await give(first, offices);
+  const tenants = (await me(first)).officeOffer.offices.map(o => o.tenantId);
+  await accept(first);
+  const member = (p, tenant) => db().doc(`identity_agencies/${tenant}/members/${p.uid}`);
+  // A version that doesn't check assignments reads only `active`, and must refuse.
+  const stored = (await member(first, tenants[0]).get()).data();
+  assert.equal(stored.active, false);
+  assert.equal(stored.officeActive, true);
+  await json(await call("/ams/commands", { cookie: first.cookie, body: {
+    id: randomUUID(), kind: "accounts", action: "create", data: { name: "Cedar Test Bakery" }, reason: "Fixture",
+  } }), 200);
+
+  // Nobody takes an office while its owner is still assigned.
+  await give(next, offices.slice(0, 1));
+  assert.equal((await accept(next, 409)).error, "office_conflict");
+  assert.equal((await member(next, tenants[0]).get()).exists, false);
+  await give(first, offices.slice(1));
+  await accept(next);
+  assert.equal(await open(next, tenants[0]), 200);
+  assert.equal(await open(first, tenants[0]), 403);
+  assert.equal(await open(first, tenants[1]), 200);
+
+  // An invited teammate can become the owner, but not once deactivated here.
+  const invited = { name: "Cedar Staff", email: staff.email, role: "member", active: false };
+  await member(staff, tenants[1]).set(invited);
+  await db().doc(`identity_users/${staff.uid}`).set({ tenantIds: [tenants[1]], activeTenantId: tenants[1] });
+  await give(first, []);
+  await give(staff, offices.slice(1));
+  assert.equal((await accept(staff, 409)).error, "office_conflict");
+  await member(staff, tenants[1]).update({ active: true });
+  await accept(staff);
+  assert.equal((await me(staff)).membership.role, "admin");
+  assert.equal((await me(staff)).officeOffer, undefined);
+
+  // The same account keeps its office under a new verified email, only if it is assigned.
+  await getAuth(app).updateUser(next.uid, { email: "renamed@cedar.example", emailVerified: true });
+  const renamed = await person("renamed@cedar.example");
+  assert.equal(renamed.uid, next.uid);
+  assert.equal(await open(renamed, tenants[0]), 403);
+  await give(renamed, offices.slice(0, 1));
+  assert.equal(await open(renamed, tenants[0]), 200);
+  assert.equal((await member(renamed, tenants[0]).get()).get("email"), renamed.email);
+  assert.equal((await firestoreMembers(db())(tenants[0])).find(m => m.id === renamed.uid).active, true);
+  await give(renamed, []);
+  assert.equal(await open(renamed, tenants[0]), 403);
+});
+
+test("remote offices are opt-in, rechecked at acceptance and never cached across requests", { timeout: 30_000 }, async (t) => {
   const email = "desk@marsh.example";
   const { uid, cookie } = await signIn(email);
   const other = await signIn("other@marsh.example");
@@ -387,12 +450,14 @@ test("remote offices are opt-in, rechecked at acceptance and never cached across
   let data = { subject, appId: "directory", offices };
   const original = globalThis.fetch;
   let reads = 0;
+  let gate = null;
   t.mock.method(globalThis, "fetch", async (input, init) => {
     if (String(input) !== url) return original(input, init);
     reads++;
     assert.deepEqual(JSON.parse(init.body), { subject });
     assert.equal(init.headers.authorization, "Bearer " + key);
     assert.equal(init.redirect, "error");
+    if (gate) await new Promise((resolve) => gate.push(resolve));
     return data ? Response.json(data) : new Response(null, { status: 500 });
   });
   const me = async () => json(await call("/directory/identity/me", { cookie }), 200);
@@ -435,6 +500,14 @@ test("remote offices are opt-in, rechecked at acceptance and never cached across
     const session = await json(await call("/ams/session", { cookie: other.cookie }), 200);
     assert.equal(session.carrierFilesEnabled, role === "manager");
   }
+  // Both owner lookups are in flight together, so a slow source is waited for once.
+  gate = [];
+  const slow = call("/ams/session", { cookie: other.cookie });
+  while (gate.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+  const waiting = gate;
+  gate = null;
+  for (const release of waiting) release();
+  await json(await slow, 200);
   const upload = await call("/carrier-files", {
     cookie: carrier.key, body: "fixture", headers: { "content-type": "application/octet-stream", "x-file-name": "fixture.dat" },
   });

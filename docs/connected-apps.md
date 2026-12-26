@@ -430,8 +430,8 @@ importer can maintain the following server-only Firestore projection at
 
 Resolve the verified UID and email before onboarding. Publish the whole list
 atomically, up to 20 distinct IDs (letters, digits, hyphen or underscore, 1–128
-characters). City and street are optional. Never reuse IDs. Each ID has one
-initial owner. Other teammates use invitations. Remove a revoked ID immediately
+characters). City and street are optional. Never reuse IDs: an ID's records
+stay with it. Each ID has one owner at a time. Other teammates use invitations. Remove a revoked ID immediately
 or delete the projection. Access checks use the latest projection, so delays in
 the importer delay revocation. Removing an assignment preserves records and
 the membership slot. Independent team invitations remain separate.
@@ -450,3 +450,20 @@ terms URL and version, identity and time. Replaying the same selection is safe.
 Conflicting selections require reload. Exclusions apply to that offer. Publish
 an updated assignment to offer new offices. Existing workspace settings are
 preserved. This flow requires no sign-up request from the companion app.
+
+**Changing the owner.** Withdraw the office from the old owner first, then assign the
+same ID to the new one. When the new owner accepts, they become an administrator of the
+existing workspace, with its records and team. Acceptance is refused while anyone else
+is still assigned. An invited teammate who becomes the owner then holds access through
+the assignment, so withdrawing it later removes their access. If the same account
+changes its verified email, assign the offices to the new address. The membership
+follows on the owner's next visit.
+
+**Outages.** While the live source can't be reached, owners are refused. Invited
+teammates can open the workspace and read, but changes and scheduled work wait, because
+the team can't be verified.
+
+**Rolling back.** Office memberships are stored as inactive with their real state beside
+them, so a version without this feature refuses every office owner, current or
+withdrawn. Invited teammates keep their access. Returning to this version restores
+current owners. Don't reactivate an owner by hand while rolled back.
