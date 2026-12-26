@@ -1,4 +1,5 @@
 "use client";
+import type { Term } from "./account-dates";
 import { useMemo, useState } from "react";
 import { ArrowRight, Search } from "lucide-react";
 import {
@@ -19,12 +20,14 @@ import {
 } from "./model";
 
 export function AccountDirectory({
+  terms,
   records,
   book,
   session,
   open,
   saved,
 }: {
+  terms: Map<string, Term>;
   records: AmsRecord[];
   book: Book;
   session: AgencySession;
@@ -129,6 +132,7 @@ export function AccountDirectory({
                 const account = row as AmsRecord<"accounts">;
                 const scoped = grouped.get(row.id) || {};
                 const summary = accountSummary(scoped, date);
+                const term = terms.get(row.id);
                 const next = accountAttention(scoped, date)[0];
                 const manager = session.members.find(
                   (member) => member.id === account.data.serviceOwnerId,
@@ -187,6 +191,21 @@ export function AccountDirectory({
                         {summary.activeCount === 1 ? "policy" : "policies"}
                       </strong>
                       <small>{money(summary.premiumCents)} term premium</small>
+                      {term && (
+                        <div className="account-term-dates">
+                          <strong>
+                            {term.expirationDate < date ? "Expired" : "Expires"}{" "}
+                            {dateLabel(term.expirationDate)}
+                          </strong>
+                          <small>
+                            Effective {dateLabel(term.effectiveDate)}
+                          </small>
+                          <small>
+                            {term.line}
+                            {term.status === "draft" ? " · Draft" : ""}
+                          </small>
+                        </div>
+                      )}
                     </td>
                     <td className="account-directory-next">
                       {next ? (

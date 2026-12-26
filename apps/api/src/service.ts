@@ -1102,8 +1102,15 @@ export class AmsService {
                 "duplicate_reference",
                 "Select each related record once.",
               );
+            const taskFiles = kind === "tasks" && field === "documentIds";
+            if (taskFiles && ids.length && (!accountId || !amsCanRead(actor.role, "documents")))
+              throw new AmsError(422, "task_files", "Attach files only on a task with an accessible account.");
+            // An archived file must not prevent completing an existing task.
+            const retained = taskFiles
+              ? (previous?.data as AmsData<"tasks"> | undefined)?.documentIds
+              : undefined;
             for (const relatedId of ids)
-              await checkReference(relatedKind, relatedId);
+              await checkReference(relatedKind, relatedId, retained?.includes(relatedId));
           }
         }
         const itemsOf = (record: unknown): string[] =>
@@ -3699,6 +3706,7 @@ export class AmsService {
           ) {
             const next = await save("tasks", {
               ...task.data,
+              documentIds: [],
               dueDate,
               status: "open",
               completedAt: null,

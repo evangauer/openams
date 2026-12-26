@@ -107,10 +107,13 @@ import { EmailComposer } from "./email-composer";
 import type { EmailStart } from "./email-model";
 import { MailboxInbox } from "./mailbox-inbox";
 import { AccountWorkspace } from "./account-workspace";
+import { useAccountDates } from "./account-date-view";
+import { orderAccounts, type Term } from "./account-dates";
+import { TaskFiles, TaskUploadProvider } from "./task-files";
 import { AccountDirectory } from "./account-directory";
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
 import { matchingAccountIds } from "./account-model";
-import { AccountHistory, HistoryProvider, useAccountHistory } from "./history";
+import { AccountHistory, HistoryProvider, HistoryStatus, useAccountHistory } from "./history";
 import { HistoryList, useMentions } from "./history-list";
 import { HistoryResults } from "./history-results";
 import { inListOrder, listDate } from "./list-order";
@@ -628,9 +631,9 @@ export function AgencyWorkspace({
   const [login, setLogin] = useState(false);
   const [statementImport, setStatementImport] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [query, setQuery] = useState("");
+  const [listQuery, setListQuery] = useState("");
   const [said, setSaid] = useState("");
-  const [status, setStatus] = useState("all");
+  const [listStatus, setListStatus] = useState("all");
   const theme = useAgencyTheme();
   const [intent, openEditor] = useState<EditIntent | null>(null);
   const [payment, setPayment] = useState<PaymentStart | null>(null);
@@ -642,6 +645,10 @@ export function AgencyWorkspace({
     else openEditor(next);
   }
   const [selected, setSelected] = useState<AmsRecord | null>(null);
+  const [sourceTaskId, setSourceTaskId] = useState<string | null>(null);
+  const sourceTask = selected?.kind === "documents" && sourceTaskId
+    ? book.tasks?.find((r) => r.id === sourceTaskId)
+    : undefined;
   const [message, setMessage] = useState("");
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoError, setDemoError] = useState("");
@@ -716,6 +723,12 @@ export function AgencyWorkspace({
       "accounting",
     ].includes(activeKind);
   // The whole agency's notes, email, files or reminders: read a page at a time.
+  // The working directory view survives opening accounts and their tabs.
+  const directory = activeKind === "accounts" && !accountId;
+  const dates = useAccountDates(session, book, directory);
+  const {query, status, setQuery, setStatus} = directory ? dates : {
+    query: listQuery, status: listStatus, setQuery: setListQuery, setStatus: setListStatus,
+  };
   const paged = Boolean(activeKind && isHistoryKind(activeKind) && !accountId);
   useEffect(() => {
     if (status !== "archived" || !activeKind || paged) return;
@@ -728,11 +741,11 @@ export function AgencyWorkspace({
     return () => abort.abort();
   }, [activeKind, status, paged, accountId]);
   const mentions = useMentions(
-    activeKind === "accounts" && status !== "archived" ? query : "",
+    activeKind === "accounts" && status !== "archived" && !dates.prefix ? query : "",
     session?.readableKinds || [],
   );
   const matchingAccounts =
-    activeKind === "accounts" && query.trim()
+    activeKind === "accounts" && !dates.prefix && query.trim()
       ? matchingAccountIds(book, query, session?.readableKinds || [])
       : null;
   for (const id of mentions?.ids || [])
@@ -749,7 +762,7 @@ export function AgencyWorkspace({
         : [],
     [activeKind, status, archived, book, session?.timeZone],
   );
-  const records = listed.filter(
+  const filtered = listed.filter(
     (record) =>
       (!accountId || sameAccount(book, recordAccount(record), accountId)) &&
       !(
@@ -757,7 +770,7 @@ export function AgencyWorkspace({
         (record as AmsRecord<"accounts">).data.consolidation
       ) &&
       (status === "all" || statusOf(record, session?.timeZone) === status) &&
-      (!query ||
+      (!query || dates.prefix ||
         (activeKind === "accounts" && matchingAccounts?.has(record.id)) ||
         JSON.stringify(record.data)
           .toLowerCase()
@@ -769,6 +782,7 @@ export function AgencyWorkspace({
           ?.toLowerCase()
           .includes(query.toLowerCase())),
   );
+  const records = orderAccounts(filtered, dates.terms, dates.view, dates.prefix);
   const newRecord = activeKind && writable && (
     <button
       className="agency-button primary"
@@ -803,8 +817,8 @@ export function AgencyWorkspace({
       .catch(() => {});
   }, []);
   function navigate(next: string) {
-    setQuery("");
-    setStatus("all");
+    setListQuery("");
+    setListStatus("all");
     setSelected(null);
     openWorkspacePage(next);
   }
@@ -868,11 +882,12 @@ export function AgencyWorkspace({
       )
     ) {
       navigate("accounts");
-      setStatus("archived");
+      dates.showArchived();
       setMessage("Account archived. Its records and history are retained.");
     }
   }
   function openRecord(record: AmsRecord) {
+    setSourceTaskId(selected?.kind === "tasks" && record.kind === "documents" ? selected.id : null);
     if (record.kind === "accounts" && !record.archivedAt)
       navigate(`accounts/${record.id}`);
     else if (record.kind === "opportunities") navigate(`opportunities/${record.id}`);
@@ -1115,6 +1130,7 @@ export function AgencyWorkspace({
       hosted={Boolean(hosted)}
       onResume={() => void refresh()}
     >
+      <TaskUploadProvider>
       <HistoryProvider book={book} setBook={setBook} session={session}>
       <div
         className="agency-app"
@@ -1603,7 +1619,7 @@ export function AgencyWorkspace({
               <AccountWorkspace
                 archive={(kind) => {
                   navigate(`accounts/${account.id}/${kind}`);
-                  setStatus("archived");
+                  setListStatus("archived");
                 }}
                 key={`${account.id}:${session.actor.userId}:${session.actor.role}`}
                 account={account as AmsRecord<"accounts">}
@@ -1881,13 +1897,15 @@ export function AgencyWorkspace({
                       <div className="agency-toolbar-spacer" />
                       <button
                         className="agency-button quiet"
-                        onClick={() => downloadCsv(records, book)}
+                        disabled={Boolean(dates.hint && !records.length)}
+                        onClick={() => downloadCsv(records, book, dates.controls ? dates.terms : undefined)}
                       >
                         <ArrowDownToLine size={15} />
                         Export view
                       </button>
                       {newRecord}
                     </div>
+                    {dates.controls}
                     {mentions && mentions.ids.size > 0 && (
                       <p className="agency-history-status">
                         Includes accounts whose notes, email or files mention
@@ -1895,8 +1913,9 @@ export function AgencyWorkspace({
                         {mentions.partial && ", from the newest matches only"}.
                       </p>
                     )}
-                    {activeKind === "accounts" && !accountId ? (
+                    {directory && dates.hint && !records.length ? null : directory ? (
                       <AccountDirectory
+                        terms={dates.terms}
                         saved={saved}
                         records={records}
                         book={book}
@@ -1934,7 +1953,8 @@ export function AgencyWorkspace({
             record={selected}
             book={book}
             session={session}
-            close={() => setSelected(null)}
+            backToTask={sourceTask ? () => openRecord(sourceTask) : undefined}
+            close={() => sourceTask ? openRecord(sourceTask) : setSelected(null)}
             edit={setIntent}
             saved={saved}
             open={openRecord}
@@ -2026,6 +2046,7 @@ export function AgencyWorkspace({
         </Dialog>
       )}
       </HistoryProvider>
+      </TaskUploadProvider>
     </WorkspaceProviders>
   );
 }
@@ -2796,6 +2817,7 @@ function editable(record: AmsRecord, session: AgencySession) {
   );
 }
 function RecordDetail({
+  backToTask,
   navigate,
   drawer = false,
   record,
@@ -2808,6 +2830,7 @@ function RecordDetail({
 }: {
   navigate: (path: string) => void;
   drawer?: boolean;
+  backToTask?: () => void;
   record: AmsRecord;
   book: Book;
   session: AgencySession;
@@ -2817,7 +2840,7 @@ function RecordDetail({
   open: (record: AmsRecord) => void;
 }) {
   // Names the files and messages this record links to.
-  useAccountHistory(recordAccount(record));
+  const history = useAccountHistory(recordAccount(record));
   const [preparing, setPreparing] = useState(false);
   const [email, setEmail] = useState<EmailStart | null>(null);
   const returnFocus = useRef<HTMLElement | null>(
@@ -2905,6 +2928,7 @@ function RecordDetail({
   ).filter(
     ([key, value]) =>
       record.kind !== "correspondence" &&
+      !(record.kind === "tasks" && key === "documentIds") &&
       ![
         "rows",
         "storageKey",
@@ -2975,6 +2999,7 @@ function RecordDetail({
         }}
       >
         <DialogHeader>
+          {backToTask && <button className="account-text-button" onClick={backToTask}>← Back to task</button>}
           <DialogTitle>{recordTitle(record)}</DialogTitle>
           <DialogDescription>
             {titles[record.kind]} · Revision {record.revision} · Updated{" "}
@@ -3131,6 +3156,21 @@ function RecordDetail({
             onClick={() => navigate(marketingPath(reviewTask.renewalId!, reviewTask.policyId ?? undefined))}>
             Open renewal review
           </button>
+        )}
+        {record.kind === "tasks" && session.readableKinds.includes("documents") && (
+          !history.ready ? (
+            <HistoryStatus history={history} />
+          ) : (
+            <TaskFiles
+              task={record as AmsRecord<"tasks">}
+              book={book}
+              accountId={relatedAccount?.id}
+              readOnly={Boolean(archivedAccount || reviewTask)}
+              session={session}
+              open={open}
+              saved={saved}
+            />
+          )
         )}
         {record.kind === "tasks" && !reviewTask && (
           <TaskFollowUp
@@ -3803,16 +3843,17 @@ function Settings({
     </>
   );
 }
-function downloadCsv(records: AmsRecord[], book: Book) {
+function downloadCsv(records: AmsRecord[], book: Book, terms?: Map<string, Term>) {
   const keys = [
     ...new Set(records.flatMap((record) => Object.keys(record.data))),
   ].filter((key) => !["storageKey", "policySnapshots"].includes(key));
   const rows = [
-    ["ID", "Revision", "Account", ...keys.map(human)],
+    ["ID", "Revision", "Account", ...(terms ? ["Effective date", "Expiration date"] : []), ...keys.map(human)],
     ...records.map((record) => [
       record.id,
       record.revision,
       accountName(book, recordAccount(record)),
+      ...(terms ? [terms.get(record.id)?.effectiveDate || "", terms.get(record.id)?.expirationDate || ""] : []),
       ...keys.map((key) => dataOf(record)[key]),
     ]),
   ];
