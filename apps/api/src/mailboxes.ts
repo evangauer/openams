@@ -443,9 +443,6 @@ export class Mailboxes {
         const member = (await this.deps.members(job.tenant)).find(
           (m) => m.id === schedule.enabledBy,
         );
-        // A transient office lookup failure should defer a run, not permanently
-        // disable a previously authorized schedule.
-        if (member?.assignmentStatus === "unavailable") continue;
         const actor: AmsActor = {
           tenantId: job.tenant,
           userId: schedule.enabledBy,

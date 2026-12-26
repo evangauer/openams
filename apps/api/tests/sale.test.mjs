@@ -2,6 +2,8 @@
 // Runs on both storage adapters.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { AmsService } from "../dist/service.js";
+import { AmsError } from "../dist/repository.js";
 import { between, issued, july, office, opens, people, refused, tenant } from "./support/agency.mjs";
 
 test("a won quote becomes an issued policy, a client, expected commission and a renewal, in one save", async (t) => {
@@ -678,4 +680,19 @@ test("a scheduled run stops on time, and trouble with renewals never holds up re
   delete f.repository.linked;
   assert.equal((await f.service.processDueReminders(tenant)).more, false);
   assert.deepEqual(await state(), [["ready"], 1]);
+});
+
+test("an office outage leaves the reminder scheduled for recovery", async (t) => {
+  const f = await office(t);
+  const [task] = await f.run("tasks", "create", { title: "Review", ownerId: "member-1", dueDate: f.clock.day });
+  await f.run("tasks", "task.followUp", { reminderDaysBefore: 0 }, task);
+  const before = await f.list("reminders");
+  const unavailable = new AmsService({
+    repository: f.repository, now: () => new Date(f.clock.day + "T12:00:00Z"),
+    members: async () => { throw new AmsError(503, "offices_unavailable", "Try again"); },
+  });
+  await assert.rejects(unavailable.processDueReminders(tenant), { status: 503, code: "offices_unavailable" });
+  assert.deepEqual(await f.list("reminders"), before);
+  await f.service.processDueReminders(tenant);
+  assert.equal((await f.list("reminders"))[0].data.status, "ready");
 });

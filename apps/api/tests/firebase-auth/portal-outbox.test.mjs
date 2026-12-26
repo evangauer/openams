@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
+import { AmsError } from "../../dist/repository.js";
 import { FirestorePortal } from "../../dist/firebase/firestore-portal.js";
 import { FirestorePortalOutbox } from "../../dist/firebase/portal-outbox.js";
 import {
@@ -46,9 +47,10 @@ test("portal mail survives retries and rechecks every recipient without leaking 
     enabled: async (selected) => selected === tenant && !disabled,
     accountActive: async (_tenant, account) =>
       account === "account" && !archived,
-    members: async () => [
-      { id: "staff", email: "staff@example.test", role: "admin", active: true },
-    ],
+    members: async () => {
+      if (behavior === "unavailable") throw new AmsError(503, "offices_unavailable", "Try again");
+      return [{ id: "staff", email: "staff@example.test", role: "admin", active: true }];
+    },
     identityActive: proof.active,
     memberActive: async () => true,
     send: async (message) => {
@@ -128,6 +130,11 @@ test("portal mail survives retries and rechecks every recipient without leaking 
         store.create(tenant, grant.id, item),
       ]);
       const before = sent.length;
+      behavior = "unavailable";
+      await outbox.run([tenant]);
+      assert.equal(sent.length, before);
+      behavior = "accept";
+      now = new Date(now.getTime() + 121_000);
       await outbox.run([tenant]);
       assert.equal(sent.length, before + 1);
       assert.equal(sent.at(-1).to, "staff@example.test");

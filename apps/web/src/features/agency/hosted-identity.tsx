@@ -1654,7 +1654,7 @@ export function HostedAgency({ connectedApps = NO_CONNECTED_APPS, welcomeApps, s
     showInvitations={identity.pendingInvitations.length ? () => setShowSetup(true) : undefined} />;
   if (identity.officesUnavailable && !membership)
     return <Card title="We couldn’t verify your offices" lead="Try again or choose another agency you have access to.">
-      {switcher}
+      <AgencySwitcher me={identity} switchTenant={switchTenant} />
       <button className="agency-button primary" onClick={() => load()}>Try again</button>
     </Card>;
   if (showSetup || !membership)

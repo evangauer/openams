@@ -295,7 +295,7 @@ function assignment(data: unknown, email: string) {
 type Offices = ReturnType<typeof assignment>;
 
 const officesUnavailable = () => new IdentityError(503, "offices_unavailable", "Could not verify office access. Try again shortly.");
-function sourceUnavailable(error: unknown) {
+function sourceUnavailable(error: unknown): error is IdentityError {
   return error instanceof IdentityError && error.code === "offices_unavailable";
 }
 
@@ -751,21 +751,23 @@ export function firestoreMember(db: Firestore) {
     return { id, name, email, role, active };
   };
 }
+// Workers and commands must retry on uncertainty. Only the session and team
+// displays may substitute an unavailable row for an unverified assignment.
 export function firestoreMembers(
   db: Firestore,
+  mode: "strict" | "display" = "strict",
 ): (tenantId: string) => Promise<AmsMember[]> {
   return async (tenantId) => {
     const r = refs(db);
     const snapshot = await r.members(tenantId).limit(1000).get();
     const members = await Promise.all(snapshot.docs.map(async (doc): Promise<AmsMember> => {
       const member = { id: doc.id, ...memberOf(doc.data()) };
-      // Do not make a teammate's session depend on another person's source.
-      // This fallback is for display only. Authorization still requires proof.
       try {
         if (await assigned(r, doc, tenantId)) return member;
         return { ...member, active: false, assignmentStatus: "removed" };
       } catch (error) {
         if (!sourceUnavailable(error)) throw error;
+        if (mode === "strict") throw new AmsError(error.status, error.code, error.message);
         return { ...member, active: false, assignmentStatus: "unavailable" };
       }
     }));
@@ -2105,7 +2107,7 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
     sessionThen,
     requireMember(),
     route(async (_request, response) => {
-      const members = await firestoreMembers(deps.db)(response.locals.membership.tenantId);
+      const members = await firestoreMembers(deps.db, "display")(response.locals.membership.tenantId);
       // Who has an authenticator set up, for administrators and managers to follow up.
       // Best effort: the list still loads if the sign-in service can't be asked.
       let enrolled: Set<string> | null = null;

@@ -60,6 +60,7 @@ before(async () => {
       repository: () => repository,
       files: new LocalAmsFiles(join(dir, "files")),
       members: firestoreMembers(db),
+      sessionMembers: firestoreMembers(db, "display"),
       workspaceName: firestoreWorkspaceName(db),
       timeZone: firestoreTimeZone(db),
     }),
@@ -398,6 +399,7 @@ test("remote offices are opt-in, rechecked at acceptance and never cached across
   const guest = { name: "Team", email: "other@marsh.example", active: true, role: "admin" };
   await db().doc(`identity_users/${other.uid}`).set({ activeTenantId: first, tenantIds: [first] });
   await db().doc(`identity_agencies/${first}/members/${other.uid}`).set(guest);
+  await assert.rejects(firestoreMembers(db())(first), { status: 503, code: "offices_unavailable" });
   const list = await json(await call("/identity/members", { cookie: other.cookie }), 200);
   const owner = list.members.find(m => m.id === uid);
   assert.equal(owner.active, false);
