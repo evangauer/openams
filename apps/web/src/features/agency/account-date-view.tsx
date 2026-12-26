@@ -4,7 +4,8 @@ import { useAgencyDay } from "./exception-day";
 import {
   initialDates,
   accountTerms,
-  datePrefix,
+  parseDateSearch,
+  type Term,
   type DateView,
 } from "./account-dates";
 import type { AgencySession, Book } from "./model";
@@ -22,22 +23,21 @@ export function useAccountDates(
   session: AgencySession | null,
   book: Book,
   active: boolean,
-  query: string,
-  setQuery: (q: string) => void,
-  status: string,
-  setStatus: (s: string) => void,
 ) {
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("all");
   const day = useAgencyDay(session?.timeZone);
-  const key =
-    active && session?.readableKinds.includes("policies")
-      ? "ams.accountDates.v1." +
-        JSON.stringify([session.actor.tenantId, session.actor.userId])
-      : "";
+  const key = session?.readableKinds.includes("policies")
+    ? "ams.accountDates.v1." +
+      JSON.stringify([session.actor.tenantId, session.actor.userId])
+    : "";
   const [view, change] = useState<DateView>(initialDates);
   const [message, notify] = useState("");
   useEffect(() => {
-    if (!key) return;
     change(initialDates);
+    setQuery("");
+    setStatus("all");
+    if (!key) return;
     notify("");
     try {
       const parsed = savedView.safeParse(
@@ -53,21 +53,20 @@ export function useAccountDates(
     } catch {
       notify("Saved views unavailable in this browser");
     }
-  }, [key, setQuery, setStatus]);
-  const prefix = key ? datePrefix(query) : "";
+  }, [key]);
+  const enabled = active && Boolean(key);
+  const { prefix, hint } = parseDateSearch(enabled ? query : "");
   const terms = useMemo(
     () =>
-      key
-        ? accountTerms(book, day, view, prefix)
-        : new Map<string, import("./account-dates").Term>(),
-    [key, book, day, view, prefix],
+      enabled ? accountTerms(book, day, view, prefix) : new Map<string, Term>(),
+    [enabled, book, day, view, prefix],
   );
   function patch(p: Partial<DateView>) {
     change({ ...view, ...p });
     notify("");
   }
   const invalid = Boolean(view.from && view.to && view.from > view.to);
-  const controls = key && (
+  const controls = enabled && (
     <div className="account-date-view">
       <label>
         Filter and sort by
@@ -145,11 +144,36 @@ export function useAccountDates(
       <small role="status">
         {invalid
           ? "End date must be on or after the start date."
-          : query.trim() && !prefix
-            ? "Clear text search to save a date view."
-            : message || "Search either date with Jan 2027 or 1/4/27."}
+          : hint
+            ? hint
+            : query.trim() && !prefix
+              ? "Clear text search to save a date view."
+              : message || "Search either date with Jan 2027 or 1/4/27."}
       </small>
     </div>
   );
-  return { terms, view: key ? view : initialDates, prefix, controls };
+  function showArchived() {
+    change(initialDates);
+    setQuery("");
+    setStatus("archived");
+    notify("");
+  }
+  return {
+    terms,
+    view: enabled ? view : initialDates,
+    prefix,
+    controls,
+    query,
+    status,
+    showArchived,
+    setQuery: (value: string) => {
+      setQuery(value);
+      notify("");
+    },
+    setStatus: (value: string) => {
+      setStatus(value);
+      notify("");
+    },
+    hint,
+  };
 }

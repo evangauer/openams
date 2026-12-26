@@ -1,15 +1,19 @@
 import { useState } from "react";
+import { AmsDocumentSchema } from "@openams/contracts";
 import { Paperclip } from "lucide-react";
 import { DOCUMENT_TYPES, useFileTypes } from "../photo-types";
 import { sameAccount } from "./account-identity-model";
 import { useAccountCommand } from "./account-command";
 import {
   request,
+  human,
+  AgencyRequestError,
   type AgencySession,
   type AmsRecord,
   type Book,
 } from "./model";
 
+type Upload = { file: File; commandId: string; category: string };
 export function TaskFiles({
   task,
   book,
@@ -29,6 +33,8 @@ export function TaskFiles({
 }) {
   const mutation = useAccountCommand(saved);
   const accept = useFileTypes(DOCUMENT_TYPES);
+  const [category, choose] = useState("correspondence");
+  const [pending, hold] = useState<Upload | null>(null);
   const [uploading, upload] = useState(false);
   const [error, fail] = useState("");
   const ids = task.data.documentIds || [];
@@ -41,7 +47,7 @@ export function TaskFiles({
     !task.archivedAt &&
     task.data.status !== "done" &&
     session.writableKinds.includes("tasks");
-  const busy = mutation.busy || mutation.uncertain || uploading;
+  const busy = mutation.busy || mutation.uncertain || uploading || !!pending;
   async function link(documentIds: string[]) {
     fail("");
     return mutation.run(() => ({
@@ -54,13 +60,14 @@ export function TaskFiles({
       data: { documentIds },
     }));
   }
-  async function add(file: File) {
+  async function add(attempt: Upload) {
+    const { file, commandId, category } = attempt;
     upload(true);
     fail("");
     try {
       const query = new URLSearchParams({
-        commandId: crypto.randomUUID(),
-        category: "correspondence",
+        commandId,
+        category,
       });
       const result = await request<{ records: AmsRecord[] }>(
         `accounts/${accountId}/documents?${query}`,
@@ -73,12 +80,26 @@ export function TaskFiles({
           body: file,
         },
       );
+      hold(null);
       saved(result.records);
       const doc = result.records.find((r) => r.kind === "documents");
       if (!doc) throw new Error("Check account files before uploading again.");
       if (!(await link([...ids, doc.id])))
         fail("Upload saved to account files. The task link is unconfirmed.");
     } catch (e) {
+      // A lost response can follow a committed upload. Replay its exact command.
+      if (
+        !(e instanceof AgencyRequestError) ||
+        e.status >= 500 ||
+        e.status === 408
+      ) {
+        hold(attempt);
+        fail(
+          "Upload unconfirmed. Retry with the same file or check account files first.",
+        );
+        return;
+      }
+      hold(null);
       fail(
         e instanceof Error
           ? e.message
@@ -153,19 +174,42 @@ export function TaskFiles({
                 ))}
               </select>
               {session.writableKinds.includes("documents") && (
-                <label>
-                  Upload to account and attach
-                  <input
-                    type="file"
-                    accept={accept}
-                    disabled={busy}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = "";
-                      if (f) void add(f);
-                    }}
-                  />
-                </label>
+                <>
+                  <label>
+                    Upload category
+                    <select
+                      value={category}
+                      disabled={busy}
+                      onChange={(e) => choose(e.target.value)}
+                    >
+                      {AmsDocumentSchema.shape.category
+                        .removeDefault()
+                        .options.map((c) => (
+                          <option key={c} value={c}>
+                            {human(c)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label>
+                    Upload to account and attach
+                    <input
+                      type="file"
+                      accept={accept}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (f)
+                          void add({
+                            file: f,
+                            category,
+                            commandId: crypto.randomUUID(),
+                          });
+                      }}
+                    />
+                  </label>
+                </>
               )}
               <small>Unlinking keeps the file on the account.</small>
             </>
@@ -183,6 +227,25 @@ export function TaskFiles({
             <p role="alert">
               {error} {mutation.error}
             </p>
+          )}
+          {pending && !uploading && (
+            <div className="task-file-row">
+              <button
+                className="agency-button"
+                onClick={() => void add(pending)}
+              >
+                Retry upload
+              </button>
+              <button
+                className="account-text-button"
+                onClick={() => {
+                  hold(null);
+                  fail("Check account files before starting another upload.");
+                }}
+              >
+                Cancel retry
+              </button>
+            </div>
           )}
           {mutation.uncertain && (
             <button

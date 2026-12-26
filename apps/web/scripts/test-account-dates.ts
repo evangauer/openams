@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   accountTerms,
   datePrefix,
+  parseDateSearch,
   initialDates,
   orderAccounts,
 } from "../src/features/agency/account-dates";
@@ -12,6 +13,28 @@ for (const value of ["Jan 2027", "January 2027", "2027-01"])
 for (const value of ["1/4/27", "01/04/2027", "Jan 4, 2027", "2027-01-04"])
   assert.equal(datePrefix(value), "2027-01-04");
 assert.equal(datePrefix("Janet 2027"), "");
+for (const input of ["1/2027", "January, 2027", "Jan. 2027"])
+  assert.equal(datePrefix(input), "2027-01");
+for (const input of ["1-4-27", "Jan 4th, 2027", "1/4/2027"])
+  assert.equal(datePrefix(input), "2027-01-04");
+assert.equal(datePrefix("Sept 2027"), "2027-09");
+assert.equal(datePrefix("2/29/28"), "2028-02-29");
+for (const input of [
+  "13/45/27",
+  "2/30/27",
+  "2/29/27",
+  "2027-04-31",
+  "2027-00",
+  "0/2027",
+  "Jan 0, 2027",
+]) {
+  assert.equal(datePrefix(input), "");
+  assert.match(parseDateSearch(input).hint, /Not a valid date/);
+}
+for (const input of ["1/4", "Jan 202", "1/4/2", "2027-01-"])
+  assert.match(parseDateSearch(input).hint, /Keep typing/);
+for (const input of ["Juniper", "April Industries", "Janet 2027"])
+  assert.equal(parseDateSearch(input).hint, "");
 const policy = (
   accountId: string,
   expirationDate: string,
@@ -31,6 +54,7 @@ const book = {
     policy("old", "2027-01-04"),
     policy("a", "2027-05-01"),
     policy("b", "2027-03-02", "active"),
+    policy("b", "2028-03-02"),
     policy("c", "2027-01-04", "cancelled"),
     { ...policy("a", "2027-01-01"), archivedAt: "2026-10-01" },
   ],
