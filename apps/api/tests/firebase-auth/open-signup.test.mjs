@@ -17,6 +17,7 @@ import {
   createFirebaseAuthenticate,
   createIdentityRouter,
   SessionCache,
+  firestoreMember,
   firestoreMembers,
   firestoreTimeZone,
   firestoreWorkspaceName,
@@ -24,6 +25,7 @@ import {
 import { createAmsRouter } from "../../dist/routes.js";
 import { SqliteAmsRepository } from "../../dist/sqlite-repository.js";
 import { LocalAmsFiles } from "../../dist/files.js";
+import { SqliteCarrierStore } from "../../dist/carrier-store.js";
 
 const PROJECT = "demo-openams-auth";
 const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST;
@@ -63,6 +65,11 @@ before(async () => {
       sessionMembers: firestoreMembers(db, "display"),
       workspaceName: firestoreWorkspaceName(db),
       timeZone: firestoreTimeZone(db),
+      carrierFiles: {
+        store: new SqliteCarrierStore(repository),
+        issuer: firestoreMember(db),
+        guard: (_request, _response, next) => next(),
+      },
     }),
   );
   server = web.listen(0, "127.0.0.1");
@@ -402,6 +409,7 @@ test("remote offices are opt-in, rechecked at acceptance and never cached across
   reads = 0;
   assert.equal((await me()).memberships.length, 15);
   assert.equal(reads, 1);
+  const carrier = await json(await call("/ams/carrier-files/key", { cookie, body: {} }), 201);
   data.offices = [];
   assert.equal((await me()).memberships.length, 0);
   data.subject = "other";
@@ -419,6 +427,19 @@ test("remote offices are opt-in, rechecked at acceptance and never cached across
   assert.equal(owner.assignmentStatus, "unavailable");
   await json(await call("/ams/session", { cookie: other.cookie }), 200);
   assert.equal((await json(await call("/ams/session", { cookie }), 503)).error, "offices_unavailable");
+  // The owner's carrier key can't be verified in an outage. That must not lock out
+  // an invited manager, and the key itself must still be refused.
+  const otherMember = db().doc(`identity_agencies/${first}/members/${other.uid}`);
+  for (const role of ["member", "manager"]) {
+    await otherMember.update({ role });
+    const session = await json(await call("/ams/session", { cookie: other.cookie }), 200);
+    assert.equal(session.carrierFilesEnabled, role === "manager");
+  }
+  const upload = await call("/carrier-files", {
+    cookie: carrier.key, body: "fixture", headers: { "content-type": "application/octet-stream", "x-file-name": "fixture.dat" },
+  });
+  assert.equal(upload.status, 503);
+  await otherMember.update({ role: "admin" });
   const change = await call(`/identity/members/${other.uid}/role`, { cookie: other.cookie, body: { role: "manager" } });
   assert.equal((await json(change, 503)).error, "offices_unavailable");
   // A separate membership remains selectable without treating an outage as a revocation.
