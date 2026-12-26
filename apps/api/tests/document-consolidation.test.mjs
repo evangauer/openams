@@ -39,7 +39,7 @@ test("document uploads use reviewed consolidated account scope without changing 
     await rm(dir, { recursive: true, force: true });
   });
   const url = `http://127.0.0.1:${server.address().port}`;
-  async function command(kind, action, data, record) {
+  async function command(kind, action, data, record, expected = 200) {
     const response = await fetch(`${url}/ams/commands`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -55,7 +55,8 @@ test("document uploads use reviewed consolidated account scope without changing 
       }),
     });
     const result = await response.json();
-    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(response.status, expected, JSON.stringify(result));
+    if (expected !== 200) return result.error;
     return result.records;
   }
   const primary = (
@@ -146,6 +147,19 @@ test("document uploads use reviewed consolidated account scope without changing 
   });
   assert.equal(rejected.status, 422);
   assert.equal((await rejected.json()).error, "account_mismatch");
+  const taskData = { title: "Review schedule", dueDate: "2027-01-04" };
+  const [task] = await command("tasks", "create", { ...taskData, accountId: primary.id });
+  const link = (documentIds, previous = task, expected) =>
+    command("tasks", "update", { documentIds }, previous, expected);
+  assert.equal(await command("tasks", "create", { ...taskData, documentIds: [original.id] }, undefined, 422), "task_files");
+  const other = (await (await upload(unrelated)).json()).records[0];
+  assert.equal(await link([other.id], task, 422), "account_mismatch");
+  assert.equal(await link([original.id, original.id], task, 422), "duplicate_reference");
+  const [linked] = await link([original.id, replacement.id]);
+  assert.deepEqual(linked.data.documentIds, [original.id, replacement.id]);
+  assert.equal(await link([], task, 409), "stale_record");
+  const [removed] = await link([], linked);
+  assert.deepEqual(removed.data.documentIds, []);
   for (const document of [original, replacement]) {
     const downloaded = await fetch(
       `${url}/ams/documents/${document.id}/content`,

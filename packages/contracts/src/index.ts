@@ -1477,6 +1477,7 @@ export const AmsCorrespondenceSchema = z
 export const AmsTaskSchema = z
   .object({
     renewalReview: z.literal(true).optional(),
+    documentIds: z.array(AmsId).max(10).optional(),
     importOrigin,
     accountId: reference,
     policyId: reference,

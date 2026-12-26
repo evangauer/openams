@@ -1649,3 +1649,40 @@
 .agency-follow-up {
   margin: 12px 20px;
 }
+
+.account-date-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.account-date-view label, .task-files label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 0;
+}
+.account-date-view :is(input,select), .task-files :is(input,select) {
+  border: 1px solid var(--border, #ccd4dc);
+  border-radius: 7px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  min-height: 36px;
+  padding: 6px 9px;
+  min-width: 0;
+  max-width: 100%;
+}
+.account-date-view small {flex-basis:100%}
+.account-date-view .account-text-button {min-height:36px}
+.account-term-dates {margin-top:6px; font-size:12px}
+.task-files {display:grid; gap:10px; grid-template-columns:minmax(0,1fr)}
+.task-file-row {display:flex; justify-content:space-between; gap:10px}
+.task-file-row button {overflow-wrap:anywhere; text-align:left}
+@media(max-width:600px){
+  .account-date-view label {flex:1 1 130px}
+  .account-date-view :is(input,select){width:100%}
+}
