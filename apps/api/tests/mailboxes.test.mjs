@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AmsListSchema } from "@openams/contracts";
+import { AmsError } from "../dist/repository.js";
 import { AmsService } from "../dist/service.js";
 import { Mailboxes } from "../dist/mailboxes.js";
 import {
@@ -979,6 +980,11 @@ test(`${backend}: automation requires deployment opt-in, active manager consent 
   });
   assert.equal(f.calls.pages.length, 0);
   f.advance(300_000);
+  await workerFor(f, {
+    members: async () => { throw new AmsError(503, "offices_unavailable", "Try again"); },
+  }).runDue(admit);
+  assert.ok((await worker.list(member)).items[0].automation.dueAt);
+  assert.equal(f.calls.pages.length, 0);
   await workerFor(f, {
     members: async (t) =>
       (await f.deps.members(t)).filter((m) => m.id !== manager.userId),

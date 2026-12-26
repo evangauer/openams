@@ -75,6 +75,8 @@ export interface AmsRouterDependencies {
   /** Whether this deployment recognizes text in scans (docs/large-agencies.md). */
   scanText?: boolean;
   members: (tenantId: string) => Promise<AmsMember[]>;
+  /** Display-only roster. Never use for permission checks, writes or delivery. */
+  sessionMembers?: (tenantId: string) => Promise<AmsMember[]>;
   workspaceName: (tenantId: string) => Promise<string>;
   certificateTemplates?: (tenantId: string) => Promise<string[]>;
   timeZone?: (tenantId: string) => Promise<string>;
@@ -292,7 +294,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
         .repository()
         .get(actor.tenantId, "workspace", "agency");
       const [members, workspaceName, timeZone] = await Promise.all([
-        deps.members(actor.tenantId),
+        (deps.sessionMembers ?? deps.members)(actor.tenantId),
         deps.workspaceName(actor.tenantId),
         setup
           ? Promise.resolve(setup.data.timeZone)

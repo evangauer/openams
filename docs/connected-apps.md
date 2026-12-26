@@ -383,3 +383,70 @@ public display text and has no effect on access.
 ```json
 [{"id":"directory","summary":"Profiles and contacts","title":"Open your directory","lead":"Use your directory email."}]
 ```
+
+## Preassigned offices (optional)
+
+For hosted open sign-up, set `AMS_OFFICE_APP` to one registered app ID and configure
+`AMS_TERMS_URL` and `AMS_TERMS_VERSION`. Other deployments keep the usual setup.
+Choose one source for current assignments. Keep browser writes denied. Never give
+the external app database credentials.
+
+**Live source.** Use this for first sign-in when the verified user ID isn't
+known yet. Set these server-only settings together on the identity service.
+
+- `AMS_OFFICE_SOURCE_URL` is the trusted HTTPS endpoint, without query or
+  credentials. Redirects are refused.
+- `AMS_OFFICE_SOURCE_KEY` is a dedicated random bearer secret of at least 32
+  characters shared only with that service. Use different keys per deployment.
+- `AMS_OFFICE_SOURCE_SUBJECTS` is a comma-separated list of explicitly enrolled
+  subjects. Each is lowercase hex HMAC-SHA256 keyed by that secret over the
+  UTF-8 trimmed, lowercase verified email. Keep this list private.
+
+Only allowlisted subjects trigger a POST. The body is `{"subject":"…"}` with
+`Authorization: Bearer <key>`. Respond with the same subject, appId and offices
+as JSON, omitting email. The source must verify current ownership, return
+an empty array for withdrawn access, and fail on uncertainty. Keep IDs and
+ordering stable. The identity service checks the live list on review, acceptance
+and subsequent access, shares one read across the offices in a membership list,
+and refuses access on timeout or invalid responses. Remote verification and
+the local transaction are separate operations. Recheck authorization in the
+companion on every access. Withdraw assignments at the source before removing
+enrollment. Never leave old local assignments when switching sources.
+
+**Local projection.** With all three live settings absent, a trusted deployment
+importer can maintain the following server-only Firestore projection at
+`officeAssignments/{firebaseUid}`.
+
+```json
+{
+  "appId": "directory",
+  "email": "owner@juniper.example",
+  "offices": [
+    { "id": "bay-1", "name": "Juniper Bay Agency", "city": "Lake Vale",
+      "street": "100 Fern Street", "timeZone": "America/Chicago" }
+  ]
+}
+```
+
+Resolve the verified UID and email before onboarding. Publish the whole list
+atomically, up to 20 distinct IDs (letters, digits, hyphen or underscore, 1–128
+characters). City and street are optional. Never reuse IDs. Each ID has one
+initial owner. Other teammates use invitations. Remove a revoked ID immediately
+or delete the projection. Access checks use the latest projection, so delays in
+the importer delay revocation. Removing an assignment preserves records and
+the membership slot. Independent team invitations remain separate.
+
+The companion maps each listing to the agency in the existing verified app
+grant using `office_` followed by lowercase hex SHA-256 of UTF-8
+`JSON.stringify([appId, officeId])`. A matching identifier alone grants no
+access. Verify the grant, role and current assignment before allowing edits.
+Use the app authorization check for subsequent requests.
+
+The hosted review submits the selected IDs, current terms version and a digest
+of the displayed assignment and identity. The API rereads the assignment and
+writes workspaces, memberships and a receipt in one transaction. Receipts under
+`identity_users/{uid}/officeConsent/{offer}` include the exact covered list,
+terms URL and version, identity and time. Replaying the same selection is safe.
+Conflicting selections require reload. Exclusions apply to that offer. Publish
+an updated assignment to offer new offices. Existing workspace settings are
+preserved. This flow requires no sign-up request from the companion app.
