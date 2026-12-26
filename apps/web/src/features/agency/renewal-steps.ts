@@ -11,6 +11,14 @@ export const caseStep = ({ data }: Renewal) => ({
   dueDate: data.followUpDate,
   stepDone: false,
 });
+/** The recovered draft and its revision still belong to this exact sheet.
+ * A closed or archived case is no longer an option in the action picker. */
+export function recoveryTarget(renewal?: Renewal, sheet?: Sheet) {
+  return renewal && !renewal.archivedAt && !isRenewalClosed(renewal.data.stage)
+    ? renewal.id
+    : sheet?.id;
+}
+
 export function planPath(book: Book, sheet: Sheet) {
   const { accountId, expirationDate } = sheet.data;
   return `renewals/sheet/${canonicalAccountId(book, accountId)}/${expirationDate}?step=${sheet.id}`;

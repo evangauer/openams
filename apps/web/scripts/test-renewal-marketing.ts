@@ -1,5 +1,5 @@
 import { dashboardRows, nextStep, linkedMarkets, stepOptions } from "../src/features/agency/renewal-dashboard-model";
-import { compareEdits } from "../src/features/agency/renewal-steps";
+import { compareEdits, recoveryTarget } from "../src/features/agency/renewal-steps";
 import assert from "node:assert/strict";
 import {
   AmsAccountSchema,
@@ -454,3 +454,16 @@ const options = stepOptions(withCase);
 assert.equal(options[0].record?.id, renewal.id);
 assert.equal(options.filter(option => !option.planOnly).length, 1);
 assert.equal(options.find(option => option.planOnly)?.sheet?.data.broker, "Second plan");
+
+// A closed case falls out of the action picker. Keep the draft paired with
+// its own sheet, even when another merged plan sorts first.
+const lostCase: Renewal = { ...renewal, data: { ...renewal.data, stage: "lost" } };
+const [afterClosure] = dashboardRows({
+  ...book, renewals: [lostCase], renewalsheets: [secondaryPlan, blankPlan],
+}, "2027-01-31");
+const afterOptions = stepOptions(afterClosure);
+assert.equal(afterOptions[0].sheet?.id, secondaryPlan.id);
+const target = recoveryTarget(lostCase, blankPlan);
+assert.equal(afterOptions.find(o => o.id === target)?.sheet?.id, blankPlan.id);
+assert.equal(recoveryTarget({ ...renewal, archivedAt: at }, blankPlan), blankPlan.id);
+assert.equal(recoveryTarget(renewal, blankPlan), renewal.id);

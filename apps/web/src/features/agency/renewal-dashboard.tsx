@@ -34,7 +34,7 @@ import {
   type Plan,
 } from "./renewal-dashboard-model";
 import { RenewalConflict } from "./renewal-conflict";
-import { emptyStep, sameStep } from "./renewal-steps";
+import { emptyStep, recoveryTarget, sameStep } from "./renewal-steps";
 import { renewalDay } from "./sale-model";
 import "./renewal-dashboard.css";
 
@@ -671,7 +671,7 @@ function Sheet({
                   if (latest.sheet) updated.push(latest.sheet);
                   if (latest.renewal) updated.push(latest.renewal);
                   saved(updated, false);
-                  select(latest.renewal?.id || latest.sheet?.id);
+                  select(recoveryTarget(latest.renewal, latest.sheet));
                   base(latest.sheet?.version);
                   set(plan);
                   setEdit(action);
