@@ -163,3 +163,62 @@ test("a linked edit of an old copy writes one revision for each record", async t
   assert.equal((await f.get(s)).data.broker, "Sample");
   assert.equal((await f.get(r)).data.nextAction, "Verify limits");
 });
+
+test("broker letters stay with their policy term and leave legacy planning and coverage intact", async (t) => {
+  const f = await office(t);
+  const account = await f.account();
+  const first = await f.add(account.id);
+  const second = await f.add(account.id, { number: "TEST-02", line: "Auto" });
+  const other = await f.add((await f.account({ name: "Other fixture" })).id, { number: "TEST-03" });
+  const later = await f.add(account.id, { number: "TEST-04", expirationDate: "2027-08-01" });
+  const [sheet] = await f.run("renewalsheets", "create", {
+    accountId: account.id, expirationDate: first.data.expirationDate, brokerStatus: "ours",
+  });
+  assert.equal(sheet.data.brokerLetters, undefined);
+  const letter = (term, status = "sent") => ({ policyId: term.id, status });
+  const update = (brokerLetters, by) =>
+    f.run("renewalsheets", "update", { brokerLetters }, sheet, by);
+
+  await assert.rejects(update([letter(first), letter(other)]), { code: "account_mismatch" });
+  await assert.rejects(update([letter(later)]), { code: "broker_term" });
+  await assert.rejects(update([letter(first), letter(first, "signed")]));
+  await assert.rejects(update([letter(first, "bound")]));
+  await assert.rejects(update([letter(first)], "books-1"));
+  assert.equal((await f.get(sheet)).version, sheet.version);
+
+  const letters = [letter(first), letter(second, "signed")];
+  const [changed] = await update(letters);
+  assert.equal(changed.data.brokerStatus, "ours");
+  assert.deepEqual(changed.data.brokerLetters, letters);
+  await assert.rejects(update([letter(first, "submitted")]), { code: "stale_record" });
+  const [saved] = await f.run("renewalsheets", "update", { split: "Review" }, changed);
+  assert.deepEqual(saved.data.brokerLetters, letters);
+  assert.equal((await f.get(first)).version, first.version);
+  assert.equal((await f.get(second)).version, second.version);
+  assert.deepEqual(await f.list("tasks"), []);
+  assert.deepEqual(await f.list("documents"), []);
+});
+
+test("a broker workflow links its tasks to one term without changing letter status", async (t) => {
+  const f = await office(t);
+  const account = await f.account();
+  const term = await f.add(account.id);
+  const other = await f.account({ name: "Second fixture" });
+  const start = a => f.run("accounts", "account.startWorkflow", {
+    title: "Broker of record",
+    policyId: term.id,
+    steps: [
+      { title: "Review letter", ownerId: "member-1", dueDate: "2026-06-17" },
+      { title: "Collect signature", ownerId: "producer-1", dueDate: "2026-06-20" },
+    ],
+  }, a);
+  await assert.rejects(start(other), { code: "account_mismatch" });
+  assert.deepEqual(await f.list("tasks"), []);
+  await assert.rejects(start(account), { code: "stale_record" });
+  const tasks = (await start(await f.get(account))).filter(r => r.kind === "tasks");
+  assert.equal(tasks.length, 2);
+  assert.ok(tasks.every(r => r.data.policyId === term.id && r.data.accountId === account.id));
+  assert.deepEqual(tasks.map(r=>r.data.workflow.step), [1, 2]);
+  assert.deepEqual(await f.list("renewalsheets"), []);
+  assert.equal((await f.get(term)).version, term.version);
+});

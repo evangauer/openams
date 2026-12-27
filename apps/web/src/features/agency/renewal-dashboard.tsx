@@ -34,6 +34,7 @@ import {
   type Plan,
 } from "./renewal-dashboard-model";
 import { RenewalConflict } from "./renewal-conflict";
+import { BrokerProgress, BrokerTools } from "./broker-tools";
 import { emptyStep, recoveryTarget, sameStep } from "./renewal-steps";
 import { renewalDay } from "./sale-model";
 import "./renewal-dashboard.css";
@@ -309,14 +310,13 @@ export function RenewalDashboard(props: Props) {
                           )}
                         </div>
                       ))}
-                      {r.sheet &&
-                        ["sent", "signed", "submitted"].includes(
-                          r.sheet.data.brokerStatus,
-                        ) && (
-                          <small>
-                            Broker letter · {human(r.sheet.data.brokerStatus)}
-                          </small>
-                        )}
+                      {r.sheets.map((sheet) => (
+                        <BrokerProgress
+                          key={sheet.id}
+                          row={r}
+                          plan={sheet.data}
+                        />
+                      ))}
                     </td>
                     <td data-label="Current carrier">
                       {[...new Set(r.policies.map((p) => p.data.carrier))].join(
@@ -390,8 +390,8 @@ function Sheet({
   const review = linkedCase?.data.premiumReview;
   const protectedStep = Boolean(
     linkedCase &&
-    (!session.writableKinds.includes("renewals") ||
-      (review && review.status !== "reviewed")),
+      (!session.writableKinds.includes("renewals") ||
+        (review && review.status !== "reviewed")),
   );
   const caseOpens = renewalDay(book, row.date);
   const [dirty, change] = useState(false);
@@ -661,6 +661,7 @@ function Sheet({
             {notice && <p role="status">{notice}</p>}
             {mutation.conflict ? (
               <RenewalConflict
+                policies={row.policies}
                 session={session}
                 sheet={sheet}
                 renewal={linkedCase}
@@ -1072,25 +1073,6 @@ function Sheet({
                   />
                 </label>
                 <label>
-                  Letter status
-                  <select
-                    value={draft.brokerStatus}
-                    onChange={(e) =>
-                      patch({
-                        brokerStatus: e.target.value as Plan["brokerStatus"],
-                      })
-                    }
-                  >
-                    {AmsRenewalSheetSchema.shape.brokerStatus
-                      .removeDefault()
-                      .options.map((s) => (
-                        <option key={s} value={s}>
-                          {human(s)}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label>
                   Commission split
                   <input
                     maxLength={160}
@@ -1099,6 +1081,15 @@ function Sheet({
                     onChange={(e) => patch({ split: e.target.value })}
                   />
                 </label>
+                <BrokerTools
+                  row={row}
+                  book={book}
+                  session={session}
+                  saved={saved}
+                  open={open}
+                  plan={draft}
+                  patch={patch}
+                />
               </fieldset>
             </section>
             <section className="rd-card">

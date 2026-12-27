@@ -1210,13 +1210,22 @@ export class AmsService {
         }
         if (kind === "renewalsheets") {
           const sheet = data as AmsData<"renewalsheets">;
-          const prior = (previous as AmsRecord<"renewalsheets"> | undefined)?.data.items;
+          const prior = (previous as AmsRecord<"renewalsheets"> | undefined)?.data;
+          // Unchanged history must not block unrelated edits after a term
+          // is archived, corrected or moved out of a consolidated account.
+          for (const letter of sheet.brokerLetters || []) {
+            if (prior?.brokerLetters?.some(old =>
+              old.policyId === letter.policyId && old.status === letter.status)) continue;
+            const policy = await checkReference("policies", letter.policyId);
+            if (!policy || policy.data.expirationDate !== sheet.expirationDate)
+              throw new AmsError(422, "broker_term", "Choose a policy with this renewal date.");
+          }
           for (const item of sheet.items) {
             if (!item.documentId) continue;
             if (!item.received || !amsCanRead(actor.role, "documents"))
               throw new AmsError(422, "sheet_file", "Link an accessible account file to a received item.");
             await checkReference("documents", item.documentId,
-              prior?.some(old => old.documentId === item.documentId));
+              prior?.items.some(old => old.documentId === item.documentId));
           }
           await tx.unique(`renewal-sheet:${sheet.accountId}:${sheet.expirationDate}`, id);
         }

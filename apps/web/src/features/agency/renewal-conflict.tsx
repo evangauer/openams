@@ -22,10 +22,24 @@ function describe(
   key: keyof Plan,
   data: Partial<Plan>,
   session: AgencySession,
+  policies: AmsRecord<"policies">[] = [],
 ) {
   if (key === "ownerId")
     return (
       session.members.find((m) => m.id === data.ownerId)?.name || "Unassigned"
+    );
+  if (key === "brokerLetters")
+    return (
+      data.brokerLetters
+        ?.map((letter) => {
+          const policy = policies.find((p) => p.id === letter.policyId);
+          return (
+            (policy?.data.number || "Former policy") +
+            " · " +
+            human(letter.status)
+          );
+        })
+        .join(", ") || "None"
     );
   if (key === "items")
     return (
@@ -65,6 +79,7 @@ function describe(
 }
 
 export function RenewalConflict({
+  policies,
   session,
   sheet,
   renewal,
@@ -72,6 +87,7 @@ export function RenewalConflict({
   edit,
   resume,
 }: Snapshot & {
+  policies: AmsRecord<"policies">[];
   session: AgencySession;
   draft: Plan;
   edit?: Step;
@@ -179,9 +195,10 @@ export function RenewalConflict({
           )}
           {plan.changed.map((key) => (
             <p key={key}>
-              <b>{human(key)}</b> · Saved · {describe(key, saved, session)}
+              <b>{human(key)}</b> · Saved ·{" "}
+              {describe(key, saved, session, policies)}
               {plan.conflicts.includes(key) && (
-                <> · Your draft · {describe(key, draft, session)}</>
+                <> · Your draft · {describe(key, draft, session, policies)}</>
               )}
             </p>
           ))}

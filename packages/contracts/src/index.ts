@@ -1333,6 +1333,7 @@ const renewalFinding = z
     text: AmsText,
   })
   .strict();
+const brokerStatus = z.enum(["unknown", "not_requested", "not_needed", "ours", "sent", "signed", "submitted", "effective"]);
 // A planning record can exist before the agency controls a policy. It never
 // issues a term, submits a quote, changes a commission or closes a renewal.
 export const AmsRenewalSheetSchema = z.object({
@@ -1343,7 +1344,15 @@ export const AmsRenewalSheetSchema = z.object({
   ownerId: reference,
   dueDate: AmsDate.nullable().default(null),
   broker: z.string().trim().max(160).default(""),
-  brokerStatus: z.enum(["unknown", "not_requested", "not_needed", "ours", "sent", "signed", "submitted", "effective"]).default("unknown"),
+  // A legacy sheet-wide status is not evidence for any individual policy.
+  brokerStatus: brokerStatus.default("unknown"),
+  brokerLetters: z.array(z.object({
+    policyId: AmsId,
+    status: brokerStatus,
+  }).strict()).max(100).refine(
+    rows => new Set(rows.map(r => r.policyId)).size === rows.length,
+    "Keep one broker letter status per policy.",
+  ).optional(),
   split: z.string().trim().max(160).default(""),
   markets: z.array(z.object({
     carrier: z.string().trim().min(1).max(160),

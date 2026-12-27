@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { brokerWorkflowTitle } from "./broker-letter-model";
 import { useAccountCommand } from "./account-command";
 import { today, type AgencySession, type AmsRecord } from "./model";
 
@@ -27,6 +28,15 @@ export const workflowTemplates = {
       "Review received documents and prepare marketing",
       "Compare carrier terms and prepare client proposal",
       "Follow up on client decision and confirm issued terms",
+    ],
+  },
+  broker: {
+    title: brokerWorkflowTitle,
+    steps: [
+      "Check carrier instructions and prepare the broker letter",
+      "Collect the insured’s signature and file the signed letter",
+      "Submit the letter to the carrier and record submission",
+      "Confirm the effective date with the carrier and update the renewal sheet",
     ],
   },
   onboarding: {
@@ -84,16 +94,19 @@ export function AccountWorkflowLauncher({
     </>
   );
 }
-function WorkflowDialog({
+export function WorkflowDialog({
   account,
   session,
   saved,
   close,
+  policy,
 }: {
   account: AmsRecord<"accounts">;
   session: AgencySession;
   saved: (records: AmsRecord[]) => void;
   close: () => void;
+  /** A letter on a renewal sheet concerns one specific term. */
+  policy?: AmsRecord<"policies">;
 }) {
   const owner =
     account.data.serviceOwnerId ||
@@ -111,9 +124,10 @@ function WorkflowDialog({
       dueDate: today(session.timeZone),
       priority: "normal",
     }));
-  const [template, setTemplate] = useState<Template>("renewal");
-  const [title, setTitle] = useState<string>(workflowTemplates.renewal.title);
-  const [steps, setSteps] = useState<Step[]>(() => makeSteps("renewal"));
+  const initial = policy ? "broker" : "renewal";
+  const [template, setTemplate] = useState<Template>(initial);
+  const [title, setTitle] = useState<string>(workflowTemplates[initial].title);
+  const [steps, setSteps] = useState<Step[]>(() => makeSteps(initial));
   const mutation = useAccountCommand(saved);
   const setStep = (index: number, patch: Partial<Step>) =>
     setSteps((rows) =>
@@ -131,15 +145,21 @@ function WorkflowDialog({
         className="agency-dialog account-profile-dialog"
       >
         <DialogHeader>
-          <DialogTitle>Start an account workflow</DialogTitle>
+          <DialogTitle>
+            {policy
+              ? "Broker of record follow-ups"
+              : "Start an account workflow"}
+          </DialogTitle>
           <DialogDescription>
-            Review the steps, owners, and dates for {account.data.name}. Each
+            Review the steps, owners, and dates for {account.data.name}
+            {policy && ` · ${policy.data.line} · ${policy.data.number}`}. Each
             step becomes an assigned task in Next up.
           </DialogDescription>
         </DialogHeader>
         <form
           onSubmit={async (event) => {
             event.preventDefault();
+            event.stopPropagation();
             if (
               await mutation.run(() => ({
                 id: crypto.randomUUID(),
@@ -148,7 +168,7 @@ function WorkflowDialog({
                 recordId: account.id,
                 expectedVersion: account.version,
                 reason: "",
-                data: { title, steps },
+                data: { title, steps, ...(policy && { policyId: policy.id }) },
               }))
             )
               close();
@@ -158,38 +178,42 @@ function WorkflowDialog({
             className="account-profile-form"
             disabled={mutation.busy || mutation.uncertain}
           >
-            <label>
-              Starting template
-              <select
-                aria-label="Starting template"
-                value={template}
-                onChange={(e) => {
-                  const next = e.target.value as Template;
-                  setTemplate(next);
-                  setTitle(workflowTemplates[next].title);
-                  setSteps(makeSteps(next));
-                }}
-              >
-                {Object.entries(workflowTemplates).map(([id, item]) => (
-                  <option key={id} value={id}>
-                    {item.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Workflow title
-              <input
-                required
-                value={title}
-                maxLength={500}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </label>
+            {!policy && (
+              <label>
+                Starting template
+                <select
+                  aria-label="Starting template"
+                  value={template}
+                  onChange={(e) => {
+                    const next = e.target.value as Template;
+                    setTemplate(next);
+                    setTitle(workflowTemplates[next].title);
+                    setSteps(makeSteps(next));
+                  }}
+                >
+                  {Object.entries(workflowTemplates).map(([id, item]) => (
+                    <option key={id} value={id}>
+                      {item.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {!policy && (
+              <label>
+                Workflow title
+                <input
+                  required
+                  value={title}
+                  maxLength={500}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </label>
+            )}
             <p className="account-profile-help">
-              Set dates for your agency’s process. Completing these tasks
-              records work; it does not send messages, issue documents, or bind
-              coverage.
+              Set dates for your agency’s process. These tasks track work.
+              Sending messages, issuing documents and binding coverage are
+              separate steps.
             </p>
             <ol className="account-workflow-steps">
               {steps.map((step, index) => (
