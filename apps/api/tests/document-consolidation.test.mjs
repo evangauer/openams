@@ -167,4 +167,25 @@ test("document uploads use reviewed consolidated account scope without changing 
     assert.equal(downloaded.status, 200);
     assert.equal(await downloaded.text(), "Fictional immutable document");
   }
+
+  // The insured and the primary account have independent versions after a
+  // merge. The document transaction must reject changes to either or the term.
+  const versions = {
+    policyId: policy.id,
+    policyVersion: policy.version,
+    accountVersion: (await repository.get(actor.tenantId, "accounts", primary.id)).version,
+    insuredVersion: (await repository.get(actor.tenantId, "accounts", retained.id)).version,
+    category: "correspondence",
+  };
+  const letterId = randomUUID();
+  assert.equal((await upload(primary, versions, letterId)).status, 201);
+  for (const field of ["accountVersion", "insuredVersion", "policyVersion"]) {
+    const stale = await upload(primary, { ...versions, [field]: "0".repeat(64) });
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).error, "letter_source_changed");
+  }
+  await command("policies", "update", {number: "UPDATED-POL-1"}, policy);
+  assert.equal((await upload(primary, versions)).status, 409);
+  assert.equal((await upload(primary, versions, letterId)).status, 200,
+    "retry still returns the original receipt even if the policy changed");
 });

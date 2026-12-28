@@ -1,0 +1,279 @@
+.rd-broker-tools {
+  border-top: 1px solid var(--agency-line, #dce4dd);
+  margin-top: 4px;
+  padding-top: 10px;
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.rd .rd-broker-tools small {
+  margin: 0;
+}
+.rd .rd-broker-tools .rd-link {
+  text-decoration: none;
+}
+.rd .rd-broker-tools .rd-link:hover {
+  text-decoration: underline;
+}
+.rd .rd-broker-tools button:disabled {
+  cursor: not-allowed;
+}
+.ui-dialog-content.agency-dialog.bor-dialog {
+  max-width: 1000px !important;
+  display: flex;
+  flex-direction: column;
+  max-height: min(94dvh, 850px);
+  overflow: hidden;
+  color: #1e2c38;
+  background: #fff;
+}
+.bor-dialog > .ui-dialog-header {
+  padding: 20px 54px 18px 24px;
+  border-bottom: 1px solid #dfe6e6;
+  overflow-wrap: anywhere;
+  max-height: 23dvh;
+  overflow: auto;
+}
+.bor-dialog .ui-dialog-description {
+  color: #566672;
+}
+.bor-dialog form {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.bor-work {
+  display: grid;
+  grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.bor-work fieldset {
+  border: 0;
+  padding: 24px;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+.bor-work label {
+  color: #293b46;
+  font-weight: 600;
+  font-size: 13px;
+  display: block;
+  min-width: 0;
+}
+.bor-work :is(input, textarea) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 9px 10px;
+  margin-top: 5px;
+  border: 1px solid #cbd5db;
+  border-radius: 7px;
+  font:
+    400 14px/1.45 var(--font-body),
+    sans-serif;
+  color: #152731;
+  background: white;
+}
+.bor-work textarea {
+  resize: vertical;
+}
+.bor-work small {
+  font-size: 12px;
+  font-weight: 400;
+  color: #556875;
+}
+.bor-dates {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr);
+  gap: 12px;
+  align-items: end;
+}
+.bor-work fieldset p,
+.bor-dialog .ui-dialog-footer p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #546773;
+}
+.bor-preview {
+  background: #eff3f4;
+  padding: 24px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+.bor-paper {
+  width: 100%;
+  max-width: 540px;
+  min-width: 0;
+  background: #fff;
+  color: #192936;
+  padding: clamp(25px, 3.15vw, 46px);
+  border: 1px solid #dfe6e6;
+  box-shadow: 0 4px 12px #15382c0a;
+  font:
+    13px/1.5 Arial,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.bor-letterhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.bor-letterhead span {
+  font-size: 10px;
+  letter-spacing: 0.095em;
+  text-transform: uppercase;
+  font-weight: bold;
+  color: #16584e;
+}
+.bor-paper h3 {
+  margin: 18px 0 0;
+  padding-bottom: 14px;
+  font:
+    normal 28px/1.1 Georgia,
+    serif;
+  border-bottom: 1px solid #175c54;
+  letter-spacing: -0.025em;
+}
+.bor-paper dl {
+  margin: 0 0 18px;
+}
+.bor-paper dl div {
+  display: grid;
+  grid-template-columns: minmax(0, 36fr) minmax(0, 64fr);
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid #d8e0e4;
+}
+.bor-paper :is(dt, small, .bor-sign) {
+  color: #51616b;
+  font-size: 11px;
+}
+.bor-paper dd {
+  margin: 0;
+  font-weight: 600;
+}
+.bor-paper p {
+  white-space: pre-line;
+  margin: 0;
+}
+.bor-sign {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 24px;
+  margin: 46px 0 18px;
+}
+.bor-sign span {
+  border-top: 1px solid #788999;
+  padding-top: 4px;
+}
+.bor-name {
+  min-height: 22px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #788999;
+}
+.bor-dialog .ui-dialog-footer {
+  padding: 14px 24px;
+  flex-wrap: wrap;
+}
+.bor-dialog .ui-dialog-footer p {
+  margin-right: auto;
+  min-width: 0;
+  flex: 1 1 155px;
+}
+.bor-dialog .ui-dialog-footer [role="alert"] {
+  color: #9d3017;
+}
+.bor-dialog .ui-dialog-footer .rd-link {
+  color: #12554d;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding-block: 5px;
+}
+.bor-dialog .agency-button:is(.bor-mobile-edit, .bor-mobile-review) {
+  display: none;
+}
+@media (max-width: 960px) {
+  .bor-dates {
+    grid-template-columns: 1fr;
+  }
+  .bor-preview {
+    padding: 15px;
+  }
+  .bor-work fieldset {
+    padding: 18px;
+    gap: 12px;
+  }
+}
+@media (max-width: 760px) {
+  .ui-dialog-content.agency-dialog.bor-dialog {
+    width: calc(100% - 16px);
+    max-height: 96dvh;
+  }
+  .bor-dialog > .ui-dialog-header {
+    padding: 14px 48px 12px 16px;
+  }
+  .bor-work {
+    display: block;
+  }
+  .bor-work :is(input, textarea) {
+    font-size: 16px;
+  }
+  .bor-dialog .ui-dialog-footer {
+    padding: 12px;
+    gap: 7px;
+  }
+  .bor-dialog .ui-dialog-footer p {
+    flex-basis: 100%;
+  }
+  .agency-dialog.bor-dialog .ui-dialog-footer .agency-button {
+    padding-inline: 8px;
+    min-height: 44px;
+    font-size: 13px;
+  }
+  .bor-dialog .ui-dialog-footer .bor-export svg {
+    display: none;
+  }
+  .bor-dialog .bor-review .bor-export {
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+    line-height: 1.2;
+  }
+  .bor-dialog .ui-dialog-footer .bor-mobile-review {
+    width: 100%;
+  }
+  .bor-dialog form:not(.bor-review) .bor-preview,
+  .bor-dialog form:not(.bor-review) .bor-export,
+  .bor-dialog .bor-review fieldset {
+    display: none;
+  }
+  .bor-dialog form:not(.bor-review) .bor-mobile-review,
+  .bor-dialog .bor-review .bor-mobile-edit {
+    display: inline-flex;
+  }
+  .bor-preview {
+    padding: 10px;
+  }
+  .bor-paper {
+    padding: 21px 16px;
+  }
+  .bor-paper h3 {
+    font-size: 24px;
+  }
+  .bor-letterhead {
+    flex-wrap: wrap;
+  }
+}

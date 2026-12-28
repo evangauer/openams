@@ -65,6 +65,7 @@ function describe(
 }
 
 export function RenewalConflict({
+  policies,
   session,
   sheet,
   renewal,
@@ -72,6 +73,7 @@ export function RenewalConflict({
   edit,
   resume,
 }: Snapshot & {
+  policies: AmsRecord<"policies">[];
   session: AgencySession;
   draft: Plan;
   edit?: Step;
@@ -139,6 +141,10 @@ export function RenewalConflict({
   const overlap =
     plan.conflicts.length || (!dropStep && step?.conflicts.length);
   const actionConflict = plan.stepConflict || (!dropStep && step?.stepConflict);
+  const letterStatus = (source: Plan, id: string) =>
+    human(
+      source.brokerLetters?.find((l) => l.policyId === id)?.status || "unknown",
+    );
   return (
     <section className="rd-card rd-conflict" aria-labelledby="rd-conflict">
       <h2 tabIndex={-1} id="rd-conflict" ref={heading}>
@@ -177,14 +183,30 @@ export function RenewalConflict({
               {edit.dueDate || "No due date"}
             </p>
           )}
-          {plan.changed.map((key) => (
-            <p key={key}>
-              <b>{human(key)}</b> · Saved · {describe(key, saved, session)}
-              {plan.conflicts.includes(key) && (
-                <> · Your draft · {describe(key, draft, session)}</>
+          {plan.letters.changed.map((id) => (
+            <p key={id}>
+              <b>
+                BOR ·{" "}
+                {policies.find((p) => p.id === id)?.data.number ||
+                  "Former policy"}
+              </b>
+              {" · Saved · "}
+              {letterStatus(saved, id)}
+              {plan.letters.conflicts.includes(id) && (
+                <> · Your draft · {letterStatus(draft, id)}</>
               )}
             </p>
           ))}
+          {plan.changed
+            .filter((k) => k !== "brokerLetters")
+            .map((key) => (
+              <p key={key}>
+                <b>{human(key)}</b> · Saved · {describe(key, saved, session)}
+                {plan.conflicts.includes(key) && (
+                  <> · Your draft · {describe(key, draft, session)}</>
+                )}
+              </p>
+            ))}
           {latest.sheet?.archivedAt ? (
             <p role="alert">
               This sheet was archived. Your draft is still visible. Check the

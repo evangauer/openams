@@ -62,3 +62,35 @@ the current time. Entered times use the browser's local time zone.
 
 Sheets and notes stay with the original expiration date if a policy date is
 corrected. Use the account date selector to find the prior sheet.
+
+## Broker of record letters
+
+Open **Broker of record** on a renewal sheet. For multiple policies, choose
+the one the letter covers. After an account merge, use **Action to edit** to
+switch plans. Each policy keeps its original plan for that date when one
+exists. Otherwise its status lives on the primary plan or the first available
+merged plan. A previous **Sheet letter status** stays separate.
+
+1. Select **Prepare BOR letter** on an active or draft term before it expires.
+   Check the insured, agency, carrier, policy number and dates against the
+   carrier's instructions. Enter the requested effective date. A warning
+   appears for dates outside the term so you can double-check the request.
+2. Edit the text and optionally enter the signer's printed name and title.
+   On a small screen choose **Review letter**. **Download PDF** makes an
+   unsigned, one-page letter. **Save to Files** stores a copy on the account
+   linked to that policy. If the underlying records changed, select
+   **Load current details** in the letter. Review the updated policy and
+   insured name alongside your edits before exporting. The sheet draft stays
+   open. If filing is unconfirmed, **Retry filing** checks the same copy.
+   If the service asks you to wait, retry that copy again after a pause.
+3. Use **Start BOR workflow** to review the proposed tasks, owners and dates.
+   Creating the tasks adds them to **Next up**. **Open BOR follow-up** opens
+   the first unfinished task. Only one workflow can be open per policy.
+4. Arrange signatures and delivery separately. Update **Letter status** for
+   that policy and select **Save sheet** as each step actually occurs. Neither
+   creating a PDF nor completing a task sends the letter or changes coverage.
+
+The dashboard shows sent, signed, submitted and effective letters. Open the
+sheet to see the other recorded statuses. If a colleague saves first, edits
+to different policies are combined. When both of you change the same policy,
+review its number and both statuses before choosing which to keep.
