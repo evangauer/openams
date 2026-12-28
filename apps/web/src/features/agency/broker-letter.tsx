@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Download, FolderPlus, Check } from "lucide-react";
 import {
   Dialog,
@@ -13,6 +13,7 @@ import {
 import { workspaceRecord } from "./agency-profile";
 import {
   AgencyRequestError,
+  findAccount,
   request,
   today,
   type AgencySession,
@@ -25,6 +26,7 @@ import {
   letterFilename,
   letterProblem,
   letterView,
+  outsideTerm,
   type BrokerLetter,
   type LetterFields,
 } from "./broker-letter-model";
@@ -59,6 +61,19 @@ function Paper({ letter }: { letter: BrokerLetter }) {
 
 type Copy = { file: File; commandId: string };
 
+async function stillCurrent(records: AmsRecord[], signal?: AbortSignal) {
+  const current = await Promise.all(
+    records.map(async ({ kind, id, version }) => {
+      const { record } = await request<{ record: AmsRecord }>(
+        `records/${kind}/${id}`,
+        { signal },
+      );
+      return record.version === version;
+    }),
+  );
+  return current.every(Boolean);
+}
+
 export function BrokerLetterDialog({
   account,
   policy,
@@ -66,7 +81,9 @@ export function BrokerLetterDialog({
   book,
   saved,
   close,
+  returnFocus,
 }: {
+  returnFocus: RefObject<HTMLButtonElement | null>;
   account: AmsRecord<"accounts">;
   policy: Policy;
   session: AgencySession;
@@ -82,12 +99,40 @@ export function BrokerLetterDialog({
       today(session.timeZone),
     ),
   );
-  const [source] = useState({
-    account: account.version,
-    policy: policy.version,
-  });
+  const insured = findAccount(book, policy.data.accountId);
+  const [source] = useState(() => ({
+    account,
+    policy,
+    insured,
+    records: [
+      account,
+      policy,
+      ...(insured && insured.id !== account.id ? [insured] : []),
+    ],
+  }));
+  const [check, setCheck] = useState<"checking" | "ready" | "failed" | "stale">(
+    "checking",
+  );
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    stillCurrent(source.records, signal).then(
+      (current) => {
+        if (!signal.aborted) setCheck(current ? "ready" : "stale");
+      },
+      () => {
+        if (!signal.aborted) setCheck("failed");
+      },
+    );
+    return () => controller.abort();
+  }, [source, attempt]);
   const stale =
-    source.account !== account.version || source.policy !== policy.version;
+    check === "stale" ||
+    !source.insured ||
+    source.account.version !== account.version ||
+    source.policy.version !== policy.version ||
+    source.insured.version !== insured?.version;
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState<"file" | "download" | null>(null);
   const [filed, setFiled] = useState(false);
@@ -97,7 +142,8 @@ export function BrokerLetterDialog({
   const copy = useRef<Copy | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const work = useRef<HTMLDivElement>(null);
-  const letter = letterView(policy, fields);
+  const letter = letterView(source.policy, fields);
+  const outside = outsideTerm(source.policy, fields.effective);
   const canFile = session.writableKinds.includes("documents");
 
   function changeView(showPreview: boolean) {
@@ -148,7 +194,14 @@ export function BrokerLetterDialog({
   }
 
   async function exportLetter(action: "file" | "download") {
-    if (busy || stale || (action === "file" && (!canFile || filed))) return;
+    if (
+      busy ||
+      !source.insured ||
+      check !== "ready" ||
+      (stale && !retry) ||
+      (action === "file" && (!canFile || filed))
+    )
+      return;
     const problem = letterProblem(fields);
     if (problem) {
       setReview(false);
@@ -157,6 +210,7 @@ export function BrokerLetterDialog({
     }
     setBusy(action);
     setError("");
+    let filing = false;
     try {
       if (!copy.current) {
         const { brokerPdf } = await import("./broker-letter-pdf");
@@ -167,6 +221,12 @@ export function BrokerLetterDialog({
           }),
           commandId: crypto.randomUUID(),
         };
+      }
+      // An uncertain save must replay its original request. The server checks
+      // the receipt before comparing versions and will never file a stale copy.
+      if (!retry && !(await stillCurrent(source.records))) {
+        setCheck("stale");
+        return;
       }
       if (!form.current) return;
       const { file, commandId } = copy.current;
@@ -180,10 +240,14 @@ export function BrokerLetterDialog({
       } else {
         const query = new URLSearchParams({
           commandId,
-          policyId: policy.id,
+          policyId: source.policy.id,
+          policyVersion: source.policy.version,
+          accountVersion: source.account.version,
+          insuredVersion: source.insured.version,
           category: "correspondence",
           description: "Unsigned broker of record letter",
         });
+        filing = true;
         const result = await request<{ records: AmsRecord[] }>(
           "accounts/" + account.id + "/documents?" + query,
           {
@@ -205,9 +269,14 @@ export function BrokerLetterDialog({
     } catch (failure) {
       // A lost upload response can follow a successful save. Freeze this exact
       // PDF and command ID for the retry, including the PDF's internal date.
+      if (
+        failure instanceof AgencyRequestError &&
+        failure.code === "letter_source_changed"
+      ) {
+        setCheck("stale");
+      }
       const uncertain =
-        action === "file" &&
-        copy.current &&
+        filing &&
         (!(failure instanceof AgencyRequestError) ||
           failure.status >= 500 ||
           failure.status === 408);
@@ -235,6 +304,10 @@ export function BrokerLetterDialog({
         data-brand="openams"
         className="agency-dialog bor-dialog"
         guard={false}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          returnFocus.current?.focus();
+        }}
         onPointerDownOutside={(event) => {
           if (dirty || busy || retry) event.preventDefault();
         }}
@@ -257,7 +330,6 @@ export function BrokerLetterDialog({
               if (!issue) changeView(true);
               return;
             }
-            void exportLetter("download");
           }}
           className={review ? "bor-review" : undefined}
         >
@@ -308,11 +380,33 @@ export function BrokerLetterDialog({
             </div>
           </div>
           <DialogFooter>
-            {stale || error ? (
+            {stale && !retry ? (
               <p role="alert">
-                {stale
-                  ? "The account or policy changed. Reopen the letter to check the latest details."
-                  : error}
+                The account or policy changed. Refresh the sheet and review the
+                letter again.
+              </p>
+            ) : check === "failed" ? (
+              <p role="alert">
+                Could not verify the current details.{" "}
+                <button
+                  type="button"
+                  className="rd-link"
+                  onClick={() => {
+                    setCheck("checking");
+                    setAttempt((n) => n + 1);
+                  }}
+                >
+                  Check again
+                </button>
+              </p>
+            ) : error ? (
+              <p role="alert">{error}</p>
+            ) : check === "checking" ? (
+              <p role="status">Checking current details…</p>
+            ) : outside && !filed ? (
+              <p role="alert">
+                The requested date is outside this policy term. Check the date
+                before exporting.
               </p>
             ) : (
               <p role="status">
@@ -324,7 +418,7 @@ export function BrokerLetterDialog({
             <button
               type="submit"
               className="agency-button primary bor-mobile-review"
-              disabled={!!busy || stale}
+              disabled={!!busy || stale || check !== "ready"}
             >
               Review letter
             </button>
@@ -343,7 +437,9 @@ export function BrokerLetterDialog({
                 onClick={() => {
                   if (form.current?.reportValidity()) void exportLetter("file");
                 }}
-                disabled={!!busy || filed || stale}
+                disabled={
+                  !!busy || filed || (stale && !retry) || check !== "ready"
+                }
               >
                 {filed ? <Check size={15} /> : <FolderPlus size={15} />}
                 {busy === "file"
@@ -356,9 +452,13 @@ export function BrokerLetterDialog({
               </button>
             )}
             <button
-              type="submit"
+              type="button"
               className="agency-button primary bor-export"
-              disabled={!!busy || stale}
+              onClick={() => {
+                if (form.current?.reportValidity())
+                  void exportLetter("download");
+              }}
+              disabled={!!busy || stale || retry || check !== "ready"}
             >
               <Download size={15} />{" "}
               {busy === "download" ? "Preparing…" : "Download PDF"}

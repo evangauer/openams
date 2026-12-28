@@ -1,4 +1,5 @@
 import { completeReviewTask, guardPremiumReview, reviewPremium } from "./premium-review.js";
+import { checkBrokerPlan, checkLetterSource, guardBrokerWorkflow, type LetterVersions } from "./broker-of-record.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -317,6 +318,7 @@ export const IMPORT_SET = 50;
 /** What the calling workflow has already checked. Nothing here comes from a request. */
 interface Verified {
   document?: boolean;
+  letterVersions?: LetterVersions;
   import?: boolean;
   worker?: boolean;
   correspondence?: boolean;
@@ -353,10 +355,11 @@ export class AmsService {
   async createDocument(
     actor: AmsActor,
     input: AmsCommand,
+    letterVersions?: LetterVersions,
   ): Promise<AmsCommandResult> {
     if (input.action !== "create" || input.kind !== "documents")
       throw new AmsError(400, "invalid_upload", "Invalid document operation.");
-    return this.run(actor, input, { document: true });
+    return this.run(actor, input, { document: true, letterVersions });
   }
   /** Only a reviewed, rendered submission can create an opportunity output. */
   async fileOpportunityOutput(actor: AmsActor, input: AmsCommand) {
@@ -785,7 +788,9 @@ export class AmsService {
             "UTC")),
     );
     const createId = this.deps.createId ?? randomUUID;
-    const fingerprint = digest(command);
+    const fingerprint = digest(verified.letterVersions
+      ? { command, letterVersions: verified.letterVersions }
+      : command);
     // A consolidated account keeps its own portal conversations private, so an
     // open renewal that relies on one would lose its evidence mid-review.
     const portalRenewalIds: string[] = [];
@@ -1019,6 +1024,8 @@ export class AmsService {
           return related;
         };
         const linkedPolicy = await checkReference("policies", values.policyId);
+        if (kind === "documents" && verified.letterVersions && accountId)
+          await checkLetterSource(tx, verified.letterVersions, accountId, linkedPolicy);
         if (kind === "opportunities") {
           const deal = data as AmsData<"opportunities">;
           if (
@@ -1219,6 +1226,8 @@ export class AmsService {
             const policy = await checkReference("policies", letter.policyId);
             if (!policy || policy.data.expirationDate !== sheet.expirationDate)
               throw new AmsError(422, "broker_term", "Choose a policy with this renewal date.");
+            if (policy.data.accountId !== sheet.accountId)
+              await checkBrokerPlan(tx, await canonicalAccount(sheet.accountId), policy, sheet.accountId);
           }
           for (const item of sheet.items) {
             if (!item.documentId) continue;
@@ -1461,6 +1470,7 @@ export class AmsService {
               : options.archivedAt,
           data,
         });
+        if (kind === "tasks") await guardBrokerWorkflow(tx, record as AmsRecord<"tasks">);
         previousVersions.set(record, previous?.version ?? null);
         tx.put(record);
         records.push(record);

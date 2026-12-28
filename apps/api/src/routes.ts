@@ -1,5 +1,6 @@
 import { withoutRecognition } from "./document-text.js";
 import { documentCopy } from "./document-copy.js";
+import { letterVersions } from "./broker-of-record.js";
 import { randomUUID } from "node:crypto";
 import { mountSubmissionRoutes } from "./submission-routes.js";
 import { mountApplicationTemplates } from "./application-templates.js";
@@ -669,6 +670,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           .object({
             commandId: z.string().uuid(),
             policyId: AmsId.optional(),
+            ...letterVersions.partial().shape,
             category: z
               .enum([
                 "policy",
@@ -687,6 +689,9 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           .strict(),
         request.query,
       );
+      const versions = input.accountVersion || input.policyVersion || input.insuredVersion
+        ? parseAms(letterVersions, input)
+        : undefined;
       const bytes = requestFile(
         request,
         "Upload the file as application/octet-stream.",
@@ -739,7 +744,7 @@ export function createAmsRouter(deps: AmsRouterDependencies): Router {
           supersedesId: input.supersedesId ?? null,
           description: input.description,
         },
-      });
+      }, versions);
       response.status(result.replayed ? 200 : 201).json(result);
     })),
   );

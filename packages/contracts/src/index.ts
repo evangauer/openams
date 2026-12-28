@@ -1333,6 +1333,13 @@ const renewalFinding = z
     text: AmsText,
   })
   .strict();
+export const brokerWorkflowTitle = "Broker of record";
+// Merging accounts keeps each dated plan. Prefer the policy's original
+// plan, then the primary's, then surviving plans in consolidation order.
+export function brokerPlanOrder(policyAccountId: string, primaryId: string, consolidatedIds: string[]) {
+  return [...new Set([policyAccountId, primaryId, ...consolidatedIds])];
+}
+
 const brokerStatus = z.enum(["unknown", "not_requested", "not_needed", "ours", "sent", "signed", "submitted", "effective"]);
 // A planning record can exist before the agency controls a policy. It never
 // issues a term, submits a quote, changes a commission or closes a renewal.

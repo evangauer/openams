@@ -1,7 +1,7 @@
 "use client";
 
 import { AmsRenewalSheetSchema } from "@openams/contracts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { FileText, ListChecks } from "lucide-react";
 import { WorkflowDialog } from "./account-workflows";
 import { useAgencyDay } from "./exception-day";
@@ -15,18 +15,30 @@ import { BrokerLetterDialog } from "./broker-letter";
 import { human, type AgencySession, type AmsRecord, type Book } from "./model";
 import type { Row, Plan } from "./renewal-dashboard-model";
 
-export function BrokerProgress({ row, plan }: { row: Row; plan: Plan }) {
-  const visible = ["sent", "signed", "submitted", "effective"];
+export function BrokerProgress({
+  row,
+  plan,
+  detail = false,
+}: {
+  row: Row;
+  plan: Plan;
+  detail?: boolean;
+}) {
+  const visible = (status: Plan["brokerStatus"]) =>
+    detail
+      ? status !== "unknown"
+      : ["sent", "signed", "submitted", "effective"].includes(status);
+  const policies = brokerPolicies(row, plan.accountId);
   return (
     <>
-      {visible.includes(plan.brokerStatus) && (
+      {visible(plan.brokerStatus) && (
         <small>Broker letter · {human(plan.brokerStatus)} (sheet)</small>
       )}
       {plan.brokerLetters?.map((letter) => {
-        const policy = row.policies.find((p) => p.id === letter.policyId);
+        const policy = policies.find((p) => p.id === letter.policyId);
         return (
           policy &&
-          visible.includes(letter.status) && (
+          visible(letter.status) && (
             <small key={letter.policyId}>
               BOR · {policy.data.number} · {human(letter.status)}
             </small>
@@ -83,7 +95,9 @@ export function BrokerTools({
   open: (record: AmsRecord) => void;
 }) {
   const day = useAgencyDay(session.timeZone);
-  const policies = brokerPolicies(row);
+  const policies = brokerPolicies(row, plan.accountId);
+  const letterButton = useRef<HTMLButtonElement>(null);
+  const workflowButton = useRef<HTMLButtonElement>(null);
   const [selected, select] = useState("");
   const [dialog, show] = useState<"letter" | "workflow" | null>(null);
   const [created, setCreated] = useState<{ id: string; count: number }>();
@@ -96,13 +110,16 @@ export function BrokerTools({
     plan.brokerLetters?.find((l) => l.policyId === id)?.status || "unknown";
   const legacy = !policies.length || plan.brokerStatus !== "unknown";
   const prepare = !policy || canPrepare(policy, day);
-  if (!writable) return <BrokerProgress row={row} plan={plan} />;
+  if (!writable) return <BrokerProgress row={row} plan={plan} detail />;
   const allowTasks =
     session.writableKinds.includes("tasks") &&
     session.writableKinds.includes("accounts");
   const pending = policy && brokerFollowUp(book, policy.id);
   return (
     <div className="rd-broker-tools">
+      {row.sheets.length > 1 && policies.length < row.policies.length && (
+        <small>Use “Action to edit” to switch plans for other policies.</small>
+      )}
       {legacy && (
         <Status
           label="Sheet letter status"
@@ -151,6 +168,7 @@ export function BrokerTools({
             <button
               type="button"
               className="agency-button"
+              ref={letterButton}
               disabled={!policy}
               onClick={() => show("letter")}
             >
@@ -161,6 +179,7 @@ export function BrokerTools({
             <button
               type="button"
               className="rd-link"
+              ref={workflowButton}
               disabled={!policy}
               onClick={() => (pending ? open(pending) : show("workflow"))}
             >
@@ -179,6 +198,7 @@ export function BrokerTools({
       {policy && dialog === "letter" && (
         <BrokerLetterDialog
           key={policy.id}
+          returnFocus={letterButton}
           account={row.account}
           book={book}
           policy={policy}
@@ -189,6 +209,7 @@ export function BrokerTools({
       )}
       {policy && dialog === "workflow" && allowTasks && (
         <WorkflowDialog
+          returnFocus={workflowButton}
           account={row.account}
           policy={policy}
           session={session}

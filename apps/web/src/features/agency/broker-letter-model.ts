@@ -1,17 +1,29 @@
-import { AmsDate, amsPolicyStatusAt } from "@openams/contracts";
+import {
+  AmsDate,
+  amsPolicyStatusAt,
+  brokerPlanOrder,
+  brokerWorkflowTitle,
+} from "@openams/contracts";
 import { dateLabel, findAccount, type AmsRecord, type Book } from "./model";
 import type { Plan, Row } from "./renewal-dashboard-model";
 import type { Policy } from "./renewal-model";
 
 // A renewal can include several carriers and the terms of consolidated accounts.
 // Never assume one letter applies to all of them.
-export function brokerPolicies(row: Row) {
+export function brokerPolicies(row: Row, planAccountId = row.account.id) {
+  const plans = new Set(row.sheets.map((s) => s.data.accountId));
+  const { account } = row;
   return row.policies.filter(
     ({ archivedAt, data: p }) =>
       !archivedAt &&
       (p.accountId === row.account.id ||
         row.account.data.consolidatedAccountIds.includes(p.accountId)) &&
-      p.expirationDate === row.date,
+      p.expirationDate === row.date &&
+      (brokerPlanOrder(
+        p.accountId,
+        account.id,
+        account.data.consolidatedAccountIds,
+      ).find((id) => plans.has(id)) ?? account.id) === planAccountId,
   );
 }
 
@@ -23,8 +35,6 @@ export function canPrepare(policy: Policy, day: string) {
     amsPolicyStatusAt(p, day) !== "cancelled"
   );
 }
-
-export const brokerWorkflowTitle = "Broker of record";
 
 // Records come back in storage order, not workflow order.
 export function brokerFollowUp(book: Book, policyId: string) {
@@ -84,6 +94,14 @@ export function letterProblem(fields: LetterFields) {
   )
     return "Enter a letter date and a requested effective date.";
   return "";
+}
+
+// A renewal appointment can reasonably start at the expiration boundary.
+export function outsideTerm(policy: Policy, date: string) {
+  return (
+    AmsDate.safeParse(date).success &&
+    (date < policy.data.effectiveDate || date > policy.data.expirationDate)
+  );
 }
 
 // Only these fields go into the letter. Do not include notes, contact lists,

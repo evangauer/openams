@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { ListChecks, Plus, Trash2 } from "lucide-react";
 import {
   Dialog,
@@ -8,7 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { brokerWorkflowTitle } from "./broker-letter-model";
+import { brokerWorkflowTitle } from "@openams/contracts";
 import { useAccountCommand } from "./account-command";
 import { today, type AgencySession, type AmsRecord } from "./model";
 
@@ -77,14 +77,20 @@ export function AccountWorkflowLauncher({
   saved: (records: AmsRecord[]) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <button className="account-text-button" onClick={() => setOpen(true)}>
+      <button
+        ref={trigger}
+        className="account-text-button"
+        onClick={() => setOpen(true)}
+      >
         <ListChecks size={14} />
         Start workflow
       </button>
       {open && (
         <WorkflowDialog
+          returnFocus={trigger}
           account={account}
           session={session}
           saved={saved}
@@ -100,7 +106,9 @@ export function WorkflowDialog({
   saved,
   close,
   policy,
+  returnFocus,
 }: {
+  returnFocus: RefObject<HTMLButtonElement | null>;
   account: AmsRecord<"accounts">;
   session: AgencySession;
   saved: (records: AmsRecord[]) => void;
@@ -143,6 +151,10 @@ export function WorkflowDialog({
       <DialogContent
         data-brand="openams"
         className="agency-dialog account-profile-dialog"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          returnFocus.current?.focus();
+        }}
       >
         <DialogHeader>
           <DialogTitle>

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { PDFDocument } from "pdf-lib";
+import { readFile } from "node:fs/promises";
+import { PDFDocument, PDFDict, PDFName } from "pdf-lib";
 import {
   AmsAccountSchema,
   AmsPolicySchema,
@@ -14,6 +15,7 @@ import {
   letterFilename,
   letterProblem,
   letterView,
+  outsideTerm,
   setLetterStatus,
 } from "../src/features/agency/broker-letter-model";
 import { brokerPdf } from "../src/features/agency/broker-letter-pdf";
@@ -109,6 +111,10 @@ assert.equal(
 assert.equal(fields.effective, "");
 assert.ok(letterProblem(fields));
 fields.effective = date;
+assert.ok(outsideTerm(policy, "2026-02-28"));
+assert.ok(outsideTerm(policy, "2027-03-02"));
+for (const valid of ["", policy.data.effectiveDate, day, date])
+  assert.equal(outsideTerm(policy, valid), false);
 assert.ok(letterProblem({ ...fields, effective: "2027-02-29" }));
 assert.ok(letterProblem({ ...fields, agency: "   " }));
 assert.equal(letterProblem(fields), "");
@@ -141,7 +147,25 @@ await assert.rejects(
   brokerPdf({ ...letter, signer: "x".repeat(160) }),
   /too long/,
 );
-await assert.rejects(brokerPdf({ ...letter, signer: "例" }), /PDF font/);
+const font = () =>
+  readFile(new URL("../public/fonts/noto-sans-regular.ttf", import.meta.url));
+const multilingual = await brokerPdf(
+  letterView(policy, {
+    ...fields,
+    insured: "Łukasz Studio",
+    signer: "Nguyễn".normalize("NFD"),
+    agency: "Αθήνα",
+    request: "Підтвердіть.",
+  }),
+  font,
+);
+const doc = await PDFDocument.load(await multilingual.arrayBuffer());
+assert.equal(doc.getPageCount(), 1);
+assert.ok(
+  doc.getPage(0).node.Resources()!.lookup(PDFName.of("Font"), PDFDict).keys()
+    .length > 3,
+);
+await assert.rejects(brokerPdf({ ...letter, signer: "例" }, font), /PDF font/);
 
 const base = AmsRenewalSheetSchema.parse({
   accountId: account.id,
@@ -153,6 +177,22 @@ const sent = {
   brokerLetters: setLetterStatus(base, policy.id, "sent"),
 };
 const both = setLetterStatus(sent, second.id, "submitted");
+const grouped = dashboardRows(
+  {
+    ...book,
+    renewalsheets: [
+      { id: "primary-sheet", data: { ...base, brokerLetters: both } },
+      {
+        id: "other-sheet",
+        data: { ...base, accountId: second.data.accountId },
+      },
+    ] as AmsRecord<"renewalsheets">[],
+  },
+  day,
+)[0];
+assert.deepEqual(brokerPolicies(grouped, account.id), [policy]);
+assert.deepEqual(brokerPolicies(grouped, second.data.accountId), [second]);
+assert.deepEqual(brokerPolicies(row, account.id), [policy, second]);
 assert.deepEqual(both, [
   { policyId: policy.id, status: "sent" },
   { policyId: second.id, status: "submitted" },
@@ -169,6 +209,37 @@ const competing = {
 assert.deepEqual(compareEdits(base, sent, competing).conflicts, [
   "brokerLetters",
 ]);
+const two = { ...base, brokerLetters: both };
+const mine = {
+  ...base,
+  brokerLetters: setLetterStatus(two, policy.id, "signed"),
+};
+const theirs = {
+  ...base,
+  brokerLetters: setLetterStatus(two, second.id, "effective"),
+};
+const independent = compareEdits(two, mine, theirs);
+assert.deepEqual(independent.conflicts, []);
+assert.deepEqual(independent.result.brokerLetters, [
+  { policyId: policy.id, status: "signed" },
+  { policyId: second.id, status: "effective" },
+]);
+assert.deepEqual(independent.result, independent.useSaved);
+const clear = {
+  ...base,
+  brokerLetters: setLetterStatus(two, policy.id, "unknown"),
+};
+assert.deepEqual(compareEdits(two, clear, theirs).result.brokerLetters, [
+  { policyId: second.id, status: "effective" },
+]);
+const overlap = compareEdits(two, { ...base, brokerLetters: [] }, mine);
+assert.deepEqual(overlap.letters.conflicts, [policy.id]);
+assert.deepEqual(overlap.result.brokerLetters, []);
+assert.deepEqual(overlap.useSaved.brokerLetters, [
+  { policyId: policy.id, status: "signed" },
+]);
+assert.deepEqual(compareEdits(two, mine, clear).letters.conflicts, [policy.id]);
+assert.deepEqual(compareEdits(two, mine, mine).conflicts, []);
 assert.deepEqual(
   compareEdits(base, sent, { ...base, broker: "Earlier agency" }).result,
   { ...sent, broker: "Earlier agency" },

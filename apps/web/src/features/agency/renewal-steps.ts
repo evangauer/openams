@@ -69,12 +69,48 @@ export function sheetWork(book: Book) {
   );
 }
 
-/** Reapply only fields changed in this editor. Arrays are one field because
- * checklist and market rows have no stable IDs. Never guess which row won. */
+// Broker letters have stable policy IDs. A missing entry means the status was
+// cleared. Only a competing change to the same ID should require a choice.
+type Letters = Sheet["data"]["brokerLetters"];
+function mergeLetters(original: Letters, draft: Letters, current: Letters) {
+  const index = (rows: Letters) =>
+    new Map(rows?.map((r) => [r.policyId, r.status]));
+  const start = index(original),
+    ours = index(draft),
+    saved = index(current);
+  const result = new Map(saved),
+    useSaved = new Map(saved);
+  const changed: string[] = [],
+    conflicts: string[] = [];
+  for (const id of new Set([
+    ...start.keys(),
+    ...ours.keys(),
+    ...saved.keys(),
+  ])) {
+    const before = start.get(id),
+      mine = ours.get(id),
+      theirs = saved.get(id);
+    if (before !== theirs) changed.push(id);
+    if (mine === before || mine === theirs) continue;
+    if (mine) result.set(id, mine);
+    else result.delete(id);
+    if (before !== theirs) conflicts.push(id);
+    else if (mine) useSaved.set(id, mine);
+    else useSaved.delete(id);
+  }
+  const rows = (map: typeof result) =>
+    Array.from(map, ([policyId, status]) => ({ policyId, status }));
+  return { result: rows(result), useSaved: rows(useSaved), changed, conflicts };
+}
+
+/** Reapply only fields changed in this editor. Checklist and market rows
+ * have no stable IDs, so each of those lists remains a single field. */
 const actionKeys = ["nextAction", "ownerId", "dueDate", "stepDone"] as const;
 
 export function compareEdits<
-  T extends Pick<Sheet["data"], (typeof actionKeys)[number]>,
+  T extends Pick<Sheet["data"], (typeof actionKeys)[number]> & {
+    brokerLetters?: Letters;
+  },
 >(original: T, draft: T, current: T) {
   const result = { ...current };
   const useSaved = { ...current };
@@ -89,7 +125,23 @@ export function compareEdits<
     changedStep(draft) &&
     actionKeys.some((key) => current[key] !== draft[key]);
   const stepKeys: readonly (keyof T)[] = actionKeys;
-  for (const key of Object.keys(draft) as (keyof T)[]) {
+  const letters = mergeLetters(
+    original.brokerLetters,
+    draft.brokerLetters,
+    current.brokerLetters,
+  );
+  for (const key of new Set([
+    ...Object.keys(draft),
+    ...Object.keys(current),
+  ]) as Set<keyof T>) {
+    if (key === "brokerLetters") {
+      if (letters.changed.length) changed.push(key);
+      if (letters.conflicts.length) conflicts.push(key);
+      result.brokerLetters = letters.result;
+      useSaved.brokerLetters = letters.useSaved;
+      continue;
+    }
+    if (!Object.hasOwn(draft, key)) continue;
     if (stepConflict && stepKeys.includes(key)) {
       result[key] = draft[key];
       if (draft[key] !== current[key]) {
@@ -107,5 +159,5 @@ export function compareEdits<
     else useSaved[key] = draft[key];
     result[key] = draft[key];
   }
-  return { result, useSaved, changed, conflicts, stepConflict };
+  return { result, useSaved, changed, conflicts, stepConflict, letters };
 }

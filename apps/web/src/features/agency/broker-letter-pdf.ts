@@ -35,7 +35,13 @@ function lines(text: string, font: PDFFont, width: number) {
   return result;
 }
 
-export async function brokerPdf(letter: BrokerLetter) {
+async function loadFont() {
+  const response = await fetch("/fonts/noto-sans-regular.ttf");
+  if (!response.ok) throw new Error("Could not load the PDF font. Try again.");
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+export async function brokerPdf(letter: BrokerLetter, readFont = loadFont) {
   const pdf = await PDFDocument.create();
   pdf.setTitle("Broker of record letter");
   const [body, bold, display] = await Promise.all([
@@ -43,6 +49,37 @@ export async function brokerPdf(letter: BrokerLetter) {
     pdf.embedFont(StandardFonts.HelveticaBold),
     pdf.embedFont(StandardFonts.TimesRoman),
   ]);
+  // Keep ordinary letters small. Load the local Unicode font only for fields
+  // that need it, then embed only the glyphs used by this letter.
+  const standard = new Set(body.getCharacterSet());
+  const supported = (text: string, chars: Set<number>) =>
+    [...text.normalize("NFC")].every(
+      (c) => /\s/.test(c) || chars.has(c.codePointAt(0)!),
+    );
+  const values = [
+    ...letter.rows.map(([, v]) => v),
+    letter.request,
+    letter.signer,
+  ];
+  let unicode: PDFFont | undefined;
+  if (values.some((v) => !supported(v, standard))) {
+    const [kit, bytes] = await Promise.all([
+      import("@pdf-lib/fontkit"),
+      readFont(),
+    ]);
+    pdf.registerFontkit(kit.default);
+    unicode = await pdf.embedFont(bytes, {
+      subset: true,
+      features: { liga: false, clig: false },
+    });
+    const available = new Set(unicode.getCharacterSet());
+    if (values.some((v) => !supported(v, standard) && !supported(v, available)))
+      throw new Error(
+        "The PDF font cannot display a character in the letter. Check names and symbols.",
+      );
+  }
+  const fontFor = (value: string, normal: PDFFont) =>
+    unicode && !supported(value, standard) ? unicode : normal;
   const page = pdf.addPage([612, 792]);
   function write(
     text: string,
@@ -69,20 +106,23 @@ export async function brokerPdf(letter: BrokerLetter) {
   let y = 636;
   for (const [label, value] of letter.rows) {
     write(label, 54, y, body, 10, muted);
-    for (const row of lines(value, bold, 348)) {
-      write(row, 210, y, bold);
+    const font = fontFor(value, bold);
+    for (const row of lines(value.normalize("NFC"), font, 348)) {
+      write(row, 210, y, font);
       y -= 16;
     }
     rule(y + 4);
     y -= 17;
   }
   y -= 12;
-  const message = lines(letter.request, body, 504);
-  const signer = lines(letter.signer, body, 504);
+  const messageFont = fontFor(letter.request, body);
+  const signerFont = fontFor(letter.signer, body);
+  const message = lines(letter.request.normalize("NFC"), messageFont, 504);
+  const signer = lines(letter.signer.normalize("NFC"), signerFont, 504);
   if (y - 17 * (message.length + signer.length) < 180)
     throw new Error(overflow);
   for (const row of message) {
-    write(row, 54, y);
+    write(row, 54, y, messageFont);
     y -= 17;
   }
   y -= 53;
@@ -92,7 +132,7 @@ export async function brokerPdf(letter: BrokerLetter) {
   write("Date signed", 402, y - 15, body, 10, muted);
   y -= 52;
   for (const row of signer) {
-    write(row, 54, y);
+    write(row, 54, y, signerFont);
     y -= 17;
   }
   rule(y + 11, 54, 558, muted);

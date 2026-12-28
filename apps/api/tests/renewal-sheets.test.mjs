@@ -222,3 +222,49 @@ test("a broker workflow links its tasks to one term without changing letter stat
   assert.deepEqual(await f.list("renewalsheets"), []);
   assert.equal((await f.get(term)).version, term.version);
 });
+
+test("merged accounts retain one editable plan per broker letter on the same date", async (t) => {
+  const f = await office(t);
+  const a = await f.account();
+  const b = await f.account({ name: "Fictional Studio" });
+  const [policy] = await f.run("policies", "create", {
+    accountId: b.id, line: "Auto", carrier: "Example Mutual", number: "M-2",
+    premiumCents: 210000, effectiveDate: "2026-07-01", expirationDate: "2027-07-01",
+  });
+  const letter = status => ({ brokerLetters: [{policyId: policy.id, status}] });
+  const make = (account, data = {}) => f.run("renewalsheets", "create", {
+    accountId: account.id, expirationDate: policy.data.expirationDate, ...data,
+  });
+  const [first] = await make(a);
+  const [second] = await make(b, letter("signed"));
+  await f.act(b, "account.consolidate", {targetId:a.id,targetVersion:(await f.get(a)).version});
+  await assert.rejects(f.act(first, "update", letter("sent")), {code:"broker_plan"});
+  assert.deepEqual((await f.get(second)).data.brokerLetters,letter("signed").brokerLetters);
+  await f.act(second,"update",letter("submitted"));
+  assert.equal((await f.get(first)).data.brokerLetters, undefined);
+  assert.deepEqual((await f.get(second)).data.brokerLetters,letter("submitted").brokerLetters);
+});
+
+test("only one broker workflow can be open per policy, including racing starts and reopened steps", async (t) => {
+  const f = await office(t);
+  const a = await f.account();
+  const term = await f.add(a.id);
+  const account = await f.get(a);
+  const start = () => f.run("accounts","account.startWorkflow",{
+    title:"Broker of record", policyId:term.id,
+    steps:["Check instructions","Request signature","Submit","Confirm"].map(title => ({
+      title,ownerId:"member-1",dueDate:"2026-06-21"
+    })),
+  },account);
+  const starts = await Promise.allSettled([start(),start()]);
+  assert.deepEqual(starts.filter(r => r.status === "rejected").map(r => r.reason.code),["broker_workflow_open"]);
+  const tasks = await f.list("tasks");
+  assert.equal(tasks.length,4);
+  assert.equal(new Set(tasks.map(t => t.data.workflow.id)).size,1);
+  for(const task of tasks.slice(0,3)) await f.act(task,"task.complete");
+  await assert.rejects(start(), {code:"broker_workflow_open"});
+  await f.act(tasks[3],"task.complete");
+  await start();
+  assert.equal((await f.list("tasks")).filter(t => t.data.status === "open").length,4);
+  await assert.rejects(f.act(tasks[0],"task.reopen"), {code:"broker_workflow_open"});
+});
