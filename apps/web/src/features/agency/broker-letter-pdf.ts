@@ -78,7 +78,9 @@ export async function brokerPdf(letter: BrokerLetter, readFont = loadFont) {
   ];
   let unicode: PDFFont | undefined;
   let markFont: Font | undefined;
-  const features = { liga: false, clig: false, kern: false };
+  // Keep precomposed letters such as ị intact. Splitting them into a base
+  // and mark can move the dot and map plain i to ị when copying PDF text.
+  const features = { ccmp: false, liga: false, clig: false, kern: false };
   if (values.some((v) => !supported(v, standard))) {
     const [kit, bytes] = await Promise.all([
       import("@pdf-lib/fontkit"),

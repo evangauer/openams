@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import {
   AmsAccountSchema,
@@ -151,12 +152,14 @@ await assert.rejects(
 );
 const font = () =>
   readFile(new URL("../public/fonts/noto-sans-regular.ttf", import.meta.url));
+const insured = "Thị Bích · Saṅkhyā · Łukasz Studio";
+const agency = "Αθήνα · ǹ ḿ ṃ ṅ ṣ ẹ ị ọ ụ";
 const multilingual = await brokerPdf(
   letterView(policy, {
     ...fields,
-    insured: "Łukasz Studio · Ọ̀la",
-    signer: "Nguyễn".normalize("NFD"),
-    agency: "Αθήνα",
+    insured,
+    signer: "Ọ̀la Nguyễn".normalize("NFD"),
+    agency,
     request: "Підтвердіть.",
   }),
   font,
@@ -167,21 +170,25 @@ assert.equal(doc.getPageCount(), 1);
 // Text extraction still works when subsetting has removed visible glyphs.
 // Require the original font program on every platform, including minimal CI.
 const originalFont = await font();
+const streams = doc.context
+  .enumerateIndirectObjects()
+  .flatMap(([, obj]) =>
+    obj instanceof PDFRawStream
+      ? [Buffer.from(decodePDFRawStream(obj).decode())]
+      : [],
+  );
 assert.ok(
-  doc.context
-    .enumerateIndirectObjects()
-    .some(
-      ([, obj]) =>
-        obj instanceof PDFRawStream &&
-        originalFont.equals(decodePDFRawStream(obj).decode()),
-    ),
+  streams.some((stream) => originalFont.equals(stream)),
   "embed the complete Unicode font",
 );
-// When Poppler is installed, verify ink across the insured's name on the
-// rendered page, excluding the label and horizontal rules on either side.
-const page = spawnSync("pdftoppm", ["-singlefile", "-gray", "-r", "72", "-"], {
-  input: bytes,
-});
+// Render only the insured's name at four pixels per point. The higher
+// resolution distinguishes the dot below the i in Thị from the gap before it.
+const crop = ["-x", "840", "-y", "708", "-W", "720", "-H", "60"];
+const page = spawnSync(
+  "pdftoppm",
+  ["-singlefile", "-gray", "-r", "288", ...crop, "-"],
+  { input: bytes },
+);
 if (page.error && "code" in page.error && page.error.code === "ENOENT") {
   console.log(
     "PDF raster check skipped. Install pdftoppm to render the letter.",
@@ -189,13 +196,40 @@ if (page.error && "code" in page.error && page.error.code === "ENOENT") {
 } else {
   assert.ifError(page.error);
   assert.equal(page.status, 0);
-  const header = "P5\n612 792\n255\n";
+  const header = "P5\n720 60\n255\n";
   assert.equal(page.stdout.subarray(0, header.length).toString(), header);
   const pixels = page.stdout.subarray(header.length);
   const ink = new Set<number>();
-  for (let y = 178; y < 192; y++)
-    for (let x = 210; x < 300; x++) if (pixels[y * 612 + x] < 180) ink.add(x);
-  assert.ok(ink.size > 40, "the printed insured name must be legible");
+  for (let y = 0; y < 60; y++)
+    for (let x = 0; x < 720; x++) if (pixels[y * 720 + x] < 180) ink.add(x);
+  assert.ok(ink.size > 320, "the printed insured name must be legible");
+  assert.ok(
+    [...ink].some(
+      (x) =>
+        x >= 50 &&
+        x < 66 &&
+        pixels[36 * 720 + x] < 180 &&
+        pixels[53 * 720 + x] < 180,
+    ),
+    "the dot in Thị should align with the stem of the i",
+  );
+}
+// The full font uses glyph IDs directly. Check that the PDF keeps the
+// original glyphs even on CI machines without Poppler.
+const embedded = fontkit.create(originalFont);
+for (const value of [insured, agency]) {
+  const ids = [...value].map((c) =>
+    embedded
+      .glyphForCodePoint(c.codePointAt(0)!)
+      .id.toString(16)
+      .padStart(4, "0"),
+  );
+  assert.ok(
+    streams.some((stream) =>
+      stream.includes(`<${ids.join("").toUpperCase()}>`),
+    ),
+    `preserve the spelling of ${value}`,
+  );
 }
 await assert.rejects(brokerPdf({ ...letter, signer: "例" }, font), /PDF font/);
 
