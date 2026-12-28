@@ -91,7 +91,7 @@ export function BrokerTools({
   row: Row;
   book: Book;
   session: AgencySession;
-  saved: (records: AmsRecord[]) => void;
+  saved: (records: AmsRecord[], announce?: boolean) => void;
   open: (record: AmsRecord) => void;
 }) {
   const day = useAgencyDay(session.timeZone);

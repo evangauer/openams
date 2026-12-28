@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { PDFDocument, PDFDict, PDFName } from "pdf-lib";
+import { PDFDocument, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import {
   AmsAccountSchema,
   AmsPolicySchema,
+  AmsRenewalSchema,
   AmsRenewalSheetSchema,
   type AmsRecord,
 } from "@openams/contracts";
@@ -152,19 +154,49 @@ const font = () =>
 const multilingual = await brokerPdf(
   letterView(policy, {
     ...fields,
-    insured: "Łukasz Studio",
+    insured: "Łukasz Studio · Ọ̀la",
     signer: "Nguyễn".normalize("NFD"),
     agency: "Αθήνα",
     request: "Підтвердіть.",
   }),
   font,
 );
-const doc = await PDFDocument.load(await multilingual.arrayBuffer());
+const bytes = Buffer.from(await multilingual.arrayBuffer());
+const doc = await PDFDocument.load(bytes);
 assert.equal(doc.getPageCount(), 1);
+// Text extraction still works when subsetting has removed visible glyphs.
+// Require the original font program on every platform, including minimal CI.
+const originalFont = await font();
 assert.ok(
-  doc.getPage(0).node.Resources()!.lookup(PDFName.of("Font"), PDFDict).keys()
-    .length > 3,
+  doc.context
+    .enumerateIndirectObjects()
+    .some(
+      ([, obj]) =>
+        obj instanceof PDFRawStream &&
+        originalFont.equals(decodePDFRawStream(obj).decode()),
+    ),
+  "embed the complete Unicode font",
 );
+// When Poppler is installed, verify ink across the insured's name on the
+// rendered page, excluding the label and horizontal rules on either side.
+const page = spawnSync("pdftoppm", ["-singlefile", "-gray", "-r", "72", "-"], {
+  input: bytes,
+});
+if (page.error && "code" in page.error && page.error.code === "ENOENT") {
+  console.log(
+    "PDF raster check skipped. Install pdftoppm to render the letter.",
+  );
+} else {
+  assert.ifError(page.error);
+  assert.equal(page.status, 0);
+  const header = "P5\n612 792\n255\n";
+  assert.equal(page.stdout.subarray(0, header.length).toString(), header);
+  const pixels = page.stdout.subarray(header.length);
+  const ink = new Set<number>();
+  for (let y = 178; y < 192; y++)
+    for (let x = 210; x < 300; x++) if (pixels[y * 612 + x] < 180) ink.add(x);
+  assert.ok(ink.size > 40, "the printed insured name must be legible");
+}
 await assert.rejects(brokerPdf({ ...letter, signer: "例" }, font), /PDF font/);
 
 const base = AmsRenewalSheetSchema.parse({
@@ -192,6 +224,44 @@ const grouped = dashboardRows(
 )[0];
 assert.deepEqual(brokerPolicies(grouped, account.id), [policy]);
 assert.deepEqual(brokerPolicies(grouped, second.data.accountId), [second]);
+// Consolidation retains a live source account. Neither iteration order nor a
+// case linking both policies may split the row or hide its original plans.
+const retained = {
+  ...prior,
+  archivedAt: null,
+  data: { ...prior.data, consolidatedAccountIds: [] },
+};
+const renewal = {
+  id: "combined",
+  data: AmsRenewalSchema.parse({
+    accountId: account.id,
+    title: "Fixture renewal",
+    policyIds: [policy.id, second.id],
+    expirationDate: date,
+  }),
+} as AmsRecord<"renewals">;
+for (const accounts of [
+  [account, retained],
+  [retained, account],
+]) {
+  for (const renewals of [[], [renewal]]) {
+    const rows = dashboardRows(
+      {
+        accounts,
+        policies: book.policies,
+        renewals,
+        renewalsheets: grouped.sheets,
+      },
+      day,
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].account.id, account.id);
+    assert.equal(rows[0].sheets.length, 2);
+    assert.equal(rows[0].cases.length, renewals.length);
+    assert.deepEqual(brokerPolicies(rows[0], account.id), [policy]);
+    assert.deepEqual(brokerPolicies(rows[0], retained.id), [second]);
+  }
+}
 assert.deepEqual(brokerPolicies(row, account.id), [policy, second]);
 assert.deepEqual(both, [
   { policyId: policy.id, status: "sent" },

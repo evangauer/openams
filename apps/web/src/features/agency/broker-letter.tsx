@@ -22,6 +22,8 @@ import {
 } from "./model";
 import type { Policy } from "./renewal-model";
 import {
+  canPrepare,
+  insuredName,
   letterFields,
   letterFilename,
   letterProblem,
@@ -61,17 +63,36 @@ function Paper({ letter }: { letter: BrokerLetter }) {
 
 type Copy = { file: File; commandId: string };
 
-async function stillCurrent(records: AmsRecord[], signal?: AbortSignal) {
-  const current = await Promise.all(
-    records.map(async ({ kind, id, version }) => {
-      const { record } = await request<{ record: AmsRecord }>(
-        `records/${kind}/${id}`,
-        { signal },
-      );
-      return record.version === version;
-    }),
+type Source = {
+  account: AmsRecord<"accounts">;
+  policy: Policy;
+  insured?: AmsRecord<"accounts">;
+};
+
+async function currentDetails(source: Source, signal?: AbortSignal) {
+  async function read<K extends "accounts" | "policies">(kind: K, id: string) {
+    return (
+      await request<{ record: AmsRecord<K> }>(`records/${kind}/${id}`, {
+        signal,
+      })
+    ).record;
+  }
+  const ownerId = source.policy.data.accountId;
+  const primary = read("accounts", source.account.id);
+  const [account, policy, insured] = await Promise.all([
+    primary,
+    read("policies", source.policy.id),
+    ownerId === source.account.id ? primary : read("accounts", ownerId),
+  ]);
+  return { account, policy, insured };
+}
+
+function changed(source: Source, latest: Source) {
+  return (
+    source.account.version !== latest.account.version ||
+    source.policy.version !== latest.policy.version ||
+    source.insured?.version !== latest.insured?.version
   );
-  return current.every(Boolean);
 }
 
 export function BrokerLetterDialog({
@@ -88,7 +109,7 @@ export function BrokerLetterDialog({
   policy: Policy;
   session: AgencySession;
   book: Book;
-  saved: (records: AmsRecord[]) => void;
+  saved: (records: AmsRecord[], announce?: boolean) => void;
   close: () => void;
 }) {
   const [fields, setFields] = useState(() =>
@@ -100,51 +121,102 @@ export function BrokerLetterDialog({
     ),
   );
   const insured = findAccount(book, policy.data.accountId);
-  const [source] = useState(() => ({
-    account,
-    policy,
-    insured,
-    records: [
-      account,
-      policy,
-      ...(insured && insured.id !== account.id ? [insured] : []),
-    ],
-  }));
+  const [source, setSource] = useState<Source>({ account, policy, insured });
   const [check, setCheck] = useState<"checking" | "ready" | "failed" | "stale">(
     "checking",
   );
-  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (check !== "checking") return;
     const controller = new AbortController();
     const { signal } = controller;
-    stillCurrent(source.records, signal).then(
+    currentDetails(source, signal).then(
       (current) => {
-        if (!signal.aborted) setCheck(current ? "ready" : "stale");
+        if (!signal.aborted)
+          setCheck(changed(source, current) ? "stale" : "ready");
       },
       () => {
         if (!signal.aborted) setCheck("failed");
       },
     );
     return () => controller.abort();
-  }, [source, attempt]);
+  }, [source, check]);
   const stale =
     check === "stale" ||
     !source.insured ||
-    source.account.version !== account.version ||
-    source.policy.version !== policy.version ||
-    source.insured.version !== insured?.version;
+    changed(source, { account, policy, insured });
   const [review, setReview] = useState(false);
-  const [busy, setBusy] = useState<"file" | "download" | null>(null);
+  const [busy, setBusy] = useState<"file" | "download" | "refresh" | null>(
+    null,
+  );
   const [filed, setFiled] = useState(false);
   const [retry, setRetry] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const copy = useRef<Copy | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const work = useRef<HTMLDivElement>(null);
   const letter = letterView(source.policy, fields);
   const outside = outsideTerm(source.policy, fields.effective);
   const canFile = session.writableKinds.includes("documents");
+
+  async function loadCurrent() {
+    if (busy || retry) return;
+    setBusy("refresh");
+    setError("");
+    try {
+      const latest = await currentDetails(source);
+      const { account, policy, insured } = latest;
+      // Moving a term or merging its account can remove this sheet from the
+      // dashboard. Do not navigate away from an unsaved draft in that case.
+      if (
+        account.archivedAt ||
+        account.data.consolidation ||
+        account.data.status === "archived" ||
+        policy.archivedAt ||
+        !canPrepare(policy, today(session.timeZone)) ||
+        policy.data.expirationDate !== source.policy.data.expirationDate ||
+        policy.data.accountId !== insured.id ||
+        (account.id !== insured.id &&
+          !account.data.consolidatedAccountIds.includes(insured.id))
+      ) {
+        setError(
+          "This policy is no longer available on this sheet. Copy any edits you need before leaving.",
+        );
+        return;
+      }
+      const originalName = insuredName(source.insured);
+      const newName = insuredName(insured);
+      const customName = fields.insured !== originalName;
+      const next = customName ? fields : { ...fields, insured: newName };
+      const pdfChanged =
+        JSON.stringify(letterView(policy, next)) !== JSON.stringify(letter);
+      if (pdfChanged) {
+        copy.current = null;
+        setFiled(false);
+      }
+      // Refresh only the source records. Do not replace the sheet draft or
+      // announce a save for a read. A manual name override stays editable.
+      saved(
+        account.id === insured.id
+          ? [account, policy]
+          : [account, insured, policy],
+        false,
+      );
+      setFields(next);
+      setSource(latest);
+      setCheck("ready");
+      setNotice(
+        customName && originalName !== newName
+          ? `The insured on file is now ${newName}. Review the name you entered.`
+          : "Details updated. Review the letter before exporting.",
+      );
+    } catch {
+      setError("Could not load current details. Your edits are still here.");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   function changeView(showPreview: boolean) {
     setReview(showPreview);
@@ -186,6 +258,7 @@ export function BrokerLetterDialog({
       ) => {
         setFields({ ...fields, [key]: event.target.value });
         setError("");
+        setNotice("");
         setDirty(true);
         setFiled(false);
         copy.current = null;
@@ -210,6 +283,7 @@ export function BrokerLetterDialog({
     }
     setBusy(action);
     setError("");
+    setNotice("");
     let filing = false;
     try {
       if (!copy.current) {
@@ -224,7 +298,7 @@ export function BrokerLetterDialog({
       }
       // An uncertain save must replay its original request. The server checks
       // the receipt before comparing versions and will never file a stale copy.
-      if (!retry && !(await stillCurrent(source.records))) {
+      if (!retry && changed(source, await currentDetails(source))) {
         setCheck("stale");
         return;
       }
@@ -269,21 +343,28 @@ export function BrokerLetterDialog({
     } catch (failure) {
       // A lost upload response can follow a successful save. Freeze this exact
       // PDF and command ID for the retry, including the PDF's internal date.
-      if (
+      const sourceRejected =
         failure instanceof AgencyRequestError &&
-        failure.code === "letter_source_changed"
-      ) {
+        failure.code === "letter_source_changed";
+      if (sourceRejected) {
         setCheck("stale");
+        setRetry(false);
+        return;
       }
+      // A rejected retry (for example, rate limiting) says nothing about
+      // whether the original upload was accepted. Keep the exact copy locked.
       const uncertain =
-        filing &&
-        (!(failure instanceof AgencyRequestError) ||
-          failure.status >= 500 ||
-          failure.status === 408);
+        retry ||
+        (filing &&
+          (!(failure instanceof AgencyRequestError) ||
+            failure.status >= 500 ||
+            failure.status === 408));
       setRetry(Boolean(uncertain));
       setError(
         uncertain
-          ? "Filing is unconfirmed. Retry the same copy or check account Files."
+          ? failure instanceof AgencyRequestError && failure.status === 429
+            ? "Filing is unconfirmed. Wait a moment before retrying the same copy."
+            : "Filing is unconfirmed. Retry the same copy or check account Files."
           : failure instanceof Error
             ? failure.message
             : "Could not prepare the letter.",
@@ -382,8 +463,16 @@ export function BrokerLetterDialog({
           <DialogFooter>
             {stale && !retry ? (
               <p role="alert">
-                The account or policy changed. Refresh the sheet and review the
-                letter again.
+                {error ||
+                  "The account or policy changed. Your edits are still here."}{" "}
+                <button
+                  type="button"
+                  className="rd-link"
+                  disabled={!!busy}
+                  onClick={loadCurrent}
+                >
+                  {busy === "refresh" ? "Loading…" : "Load current details"}
+                </button>
               </p>
             ) : check === "failed" ? (
               <p role="alert">
@@ -391,10 +480,7 @@ export function BrokerLetterDialog({
                 <button
                   type="button"
                   className="rd-link"
-                  onClick={() => {
-                    setCheck("checking");
-                    setAttempt((n) => n + 1);
-                  }}
+                  onClick={() => setCheck("checking")}
                 >
                   Check again
                 </button>
@@ -412,7 +498,7 @@ export function BrokerLetterDialog({
               <p role="status">
                 {filed
                   ? "Unsigned PDF saved to account Files."
-                  : "Letter status stays unchanged."}
+                  : notice || "Letter status stays unchanged."}
               </p>
             )}
             <button

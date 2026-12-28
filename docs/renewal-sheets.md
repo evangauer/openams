@@ -78,9 +78,11 @@ merged plan. A previous **Sheet letter status** stays separate.
 2. Edit the text and optionally enter the signer's printed name and title.
    On a small screen choose **Review letter**. **Download PDF** makes an
    unsigned, one-page letter. **Save to Files** stores a copy on the account
-   linked to that policy. If the underlying records changed, refresh the
-   sheet and review the current details before exporting. If filing is
-   unconfirmed, use **Retry filing** to check the same copy.
+   linked to that policy. If the underlying records changed, select
+   **Load current details** in the letter. Review the updated policy and
+   insured name alongside your edits before exporting. The sheet draft stays
+   open. If filing is unconfirmed, **Retry filing** checks the same copy.
+   If the service asks you to wait, retry that copy again after a pause.
 3. Use **Start BOR workflow** to review the proposed tasks, owners and dates.
    Creating the tasks adds them to **Next up**. **Open BOR follow-up** opens
    the first unfinished task. Only one workflow can be open per policy.

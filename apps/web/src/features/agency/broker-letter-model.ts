@@ -66,15 +66,18 @@ export function setLetterStatus(
   return others;
 }
 
+export function insuredName(account?: AmsRecord<"accounts">) {
+  return account?.data.legalName || account?.data.name || "";
+}
+
 export function letterFields(
   book: Book,
   policy: Policy,
   agency: string,
   day: string,
 ) {
-  const source = findAccount(book, policy.data.accountId)?.data;
   return {
-    insured: source?.legalName || source?.name || "",
+    insured: insuredName(findAccount(book, policy.data.accountId)),
     agency,
     issued: day,
     effective: "",

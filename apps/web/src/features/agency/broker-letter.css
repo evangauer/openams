@@ -194,6 +194,14 @@
 .bor-dialog .ui-dialog-footer [role="alert"] {
   color: #9d3017;
 }
+.bor-dialog .ui-dialog-footer .rd-link {
+  color: #12554d;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding-block: 5px;
+}
 .bor-dialog .agency-button:is(.bor-mobile-edit, .bor-mobile-review) {
   display: none;
 }

@@ -1,5 +1,20 @@
 // Loaded on demand. The editor and preview never upload the letter.
-import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
+import type { Font } from "@pdf-lib/fontkit";
+import {
+  PDFDocument,
+  PDFHexString,
+  StandardFonts,
+  rgb,
+  type PDFFont,
+  beginText,
+  endText,
+  pushGraphicsState,
+  popGraphicsState,
+  setFontAndSize,
+  setFillingColor,
+  setTextMatrix,
+  showText,
+} from "pdf-lib";
 import type { BrokerLetter } from "./broker-letter-model";
 
 const ink = rgb(0.1, 0.16, 0.23);
@@ -49,8 +64,8 @@ export async function brokerPdf(letter: BrokerLetter, readFont = loadFont) {
     pdf.embedFont(StandardFonts.HelveticaBold),
     pdf.embedFont(StandardFonts.TimesRoman),
   ]);
-  // Keep ordinary letters small. Load the local Unicode font only for fields
-  // that need it, then embed only the glyphs used by this letter.
+  // Load the local font only when needed. Subsetting this font can leave
+  // blank glyphs in a rendered PDF even when text extraction looks correct.
   const standard = new Set(body.getCharacterSet());
   const supported = (text: string, chars: Set<number>) =>
     [...text.normalize("NFC")].every(
@@ -62,6 +77,8 @@ export async function brokerPdf(letter: BrokerLetter, readFont = loadFont) {
     letter.signer,
   ];
   let unicode: PDFFont | undefined;
+  let markFont: Font | undefined;
+  const features = { liga: false, clig: false, kern: false };
   if (values.some((v) => !supported(v, standard))) {
     const [kit, bytes] = await Promise.all([
       import("@pdf-lib/fontkit"),
@@ -69,9 +86,11 @@ export async function brokerPdf(letter: BrokerLetter, readFont = loadFont) {
     ]);
     pdf.registerFontkit(kit.default);
     unicode = await pdf.embedFont(bytes, {
-      subset: true,
-      features: { liga: false, clig: false },
+      subset: false,
+      features,
     });
+    if (values.some((v) => /\p{M}/u.test(v.normalize("NFC"))))
+      markFont = kit.default.create(bytes);
     const available = new Set(unicode.getCharacterSet());
     if (values.some((v) => !supported(v, standard) && !supported(v, available)))
       throw new Error(
@@ -89,6 +108,37 @@ export async function brokerPdf(letter: BrokerLetter, readFont = loadFont) {
     size = 11,
     color = ink,
   ) {
+    // Some accents remain separate even after NFC normalization. pdf-lib's
+    // drawText ignores mark offsets. Place those glyphs at the font's anchors.
+    if (font === unicode && markFont && /\p{M}/u.test(text)) {
+      const run = markFont.layout(text, features);
+      const scale = size / markFont.unitsPerEm;
+      const name = page.node.newFontDictionary(font.name, font.ref);
+      page.pushOperators(
+        pushGraphicsState(),
+        beginText(),
+        setFillingColor(color),
+        setFontAndSize(name, size),
+      );
+      for (const [index, pos] of run.positions.entries()) {
+        // The full TrueType font uses an identity mapping from CID to glyph.
+        const glyph = run.glyphs[index].id.toString(16).padStart(4, "0");
+        page.pushOperators(
+          setTextMatrix(
+            1,
+            0,
+            0,
+            1,
+            x + pos.xOffset * scale,
+            y + pos.yOffset * scale,
+          ),
+          showText(PDFHexString.of(glyph)),
+        );
+        x += pos.xAdvance * scale;
+      }
+      page.pushOperators(endText(), popGraphicsState());
+      return;
+    }
     page.drawText(text, { x, y, size, font, color });
   }
   function rule(y: number, from = 54, to = 558, color = line) {

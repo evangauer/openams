@@ -26,7 +26,10 @@ export type Row = {
 export function dashboardRows(book: Book, day: string) {
   const accounts = new Map<string, Row["account"]>();
   for (const a of (book.accounts || []) as Row["account"][]) {
-    if (a.archivedAt || a.data.status === "archived") continue;
+    // Only a primary may map IDs. A retained account can follow its primary
+    // in storage order and must never overwrite the consolidated mapping.
+    if (a.archivedAt || a.data.status === "archived" || a.data.consolidation)
+      continue;
     for (const id of [a.id, ...a.data.consolidatedAccountIds])
       accounts.set(id, a);
   }
