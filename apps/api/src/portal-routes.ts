@@ -231,8 +231,9 @@ async function snapshot(
     // Explicit field projections: never expose commission, internal notes, references or storage keys.
     policies: policies
       .filter((x) => ids.has(x.data.accountId) && x.data.status !== "draft")
-      .map(({ id, data: d }) => ({
+      .map(({ id, updatedAt, data: d }) => ({
         id,
+        recordUpdatedAt: updatedAt,
         accountId: d.accountId,
         line: d.line,
         number: d.number,

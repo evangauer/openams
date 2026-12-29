@@ -121,6 +121,8 @@ export type PortalAccount = {
 };
 export type PortalPolicy = {
   id: string;
+  /** Last edit to the agency record, independent of carrier verification. */
+  recordUpdatedAt?: string;
   accountId: string;
   line: string;
   number: string;

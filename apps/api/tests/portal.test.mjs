@@ -174,6 +174,8 @@ test("portal isolates accounts, projects only client fields, shares immutable fi
     read.policies.map((p) => p.id),
     [policy.id],
   );
+  assert.equal(read.policies[0].recordUpdatedAt, policy.updatedAt);
+  assert.ok(!Object.hasOwn(read.policies[0], "updatedBy"));
   assert.ok(!JSON.stringify(read).includes("INTERNAL"));
   assert.ok(!JSON.stringify(read).includes("commission"));
   assert.deepEqual(read.grants, []);

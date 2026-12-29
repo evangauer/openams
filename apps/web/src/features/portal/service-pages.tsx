@@ -767,8 +767,9 @@ export function AccessPage({
                 </label>
                 <div className="cp-callout">
                   <UserRound size={18} />
-                  This contact will see policies, portal requests, and shared
-                  documents for this account.
+                  Check that every policy belongs to this client. All invited
+                  contacts on this account can see all non-draft policies,
+                  shared files and client conversations, including other contacts’ messages.
                 </div>
                 {error && (
                   <p className="cp-error" role="alert">

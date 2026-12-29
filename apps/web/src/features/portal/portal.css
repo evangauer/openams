@@ -588,6 +588,20 @@
   color: var(--cp-muted);
   margin-top: 4px;
 }
+.cp-policy-name .cp-mobile-term {
+  display: none;
+}
+.cp-policy-source {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.cp-policy-source p {
+  margin: 0;
+  color: var(--cp-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
 .cp-policy-number {
   width: 110px;
   font-size: 12px;
@@ -1641,6 +1655,10 @@
   }
   .cp-policy-date {
     display: none;
+  }
+  .cp-policy-name .cp-mobile-term {
+    display: block;
+    font-size: 11px;
   }
   .cp-policy-row .cp-status {
     font-size: 10px;

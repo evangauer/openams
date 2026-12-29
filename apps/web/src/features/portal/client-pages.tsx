@@ -65,6 +65,7 @@ function PolicyRows({
             <div className="cp-policy-name">
               <strong>{p.line}</strong>
               <span>{p.carrier}</span>
+              <span className="cp-mobile-term">Term ends {date(p.expirationDate)}</span>
             </div>
             <div className="cp-policy-number">
               <span>{p.number}</span>
@@ -72,7 +73,7 @@ function PolicyRows({
             </div>
             <Status status={p.status} />
             <div className="cp-policy-date">
-              <small>{p.status === "active" ? "Renews" : "Term ends"}</small>
+              <small>Term ends</small>
               <span>{date(p.expirationDate)}</span>
             </div>
             <ChevronRight size={17} />
@@ -107,7 +108,25 @@ function PolicyDetail({
       onClose={onClose}
     >
       <div className="cp-drawer-body">
-        <Status status={policy.status} />
+        <div className="cp-policy-source">
+          <Status status={policy.status} />
+          <p>
+            Status comes from agency records. Your carrier may have more recent information.
+          </p>
+          {policy.recordUpdatedAt && (
+            <p>Agency record updated {date(policy.recordUpdatedAt)}</p>
+          )}
+          <button
+            className="cp-text-button"
+            onClick={() => {
+              onClose();
+              create({ kind: "message", policyId: policy.id, subject: "Please confirm my policy status" });
+            }}
+          >
+            <MessageCircle size={16} />
+            Ask about status
+          </button>
+        </div>
         <dl className="cp-facts">
           <div>
             <dt>Policy term</dt>
@@ -145,8 +164,7 @@ function PolicyDetail({
           </p>
         )}
         <div className="cp-callout">
-          These are your agency’s records. Your policy documents govern
-          coverage; a change request does not change or bind coverage.
+          Your policy documents govern coverage. A request alone does not change or bind coverage.
         </div>
         {idCard && (
           <button
