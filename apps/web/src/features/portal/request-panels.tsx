@@ -274,6 +274,7 @@ export function RequestComposer({
             Subject
             <input
               name="title"
+              defaultValue={input.subject}
               required
               maxLength={160}
               placeholder={

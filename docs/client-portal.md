@@ -134,6 +134,13 @@ stop on their own when the records behind them change.
   agency-issued cards are acceptable proof depends on the state and the carrier; the
   agency decides which policies to offer them for.
 
+Clients see the end date of each recorded policy term. That date does not
+promise a renewal. The policy detail shows when the agency record was edited
+and lets the client ask for a status check with that policy selected. The edit
+date does not indicate a carrier check. Before inviting a contact, review every
+non-draft policy linked to the account, the shared documents and conversations.
+The invitation covers the account as a whole.
+
 Staff sections load independently. Client access lets managers and administrators
 page through grants, search by exact contact email or account, and revoke a grant
 even when the agency is read-only. Each contact on an account can see the same

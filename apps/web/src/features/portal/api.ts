@@ -269,7 +269,7 @@ export type View =
   | "documents"
   | "requests"
   | "account";
-export type NewRequest = { kind: RequestKind; policyId?: string };
+export type NewRequest = { kind: RequestKind; policyId?: string; subject?: string };
 export type PortalActions = {
   navigate: (view: View) => void;
   create: (input: NewRequest) => void;
