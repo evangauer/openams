@@ -1,17 +1,22 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { PortalStaffPage } from "@openams/contracts";
 import { api } from "./api";
 
 export function AccountPicker({
   value,
+  selectedName,
   onChange,
+  onSearchChange,
   required = false,
 }: {
   value: string;
-  onChange: (id: string) => void;
+  selectedName?: string;
+  onChange: (id: string, name: string) => void;
+  onSearchChange?: (query: string) => void;
   required?: boolean;
 }) {
+  const selectId = useId();
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState("");
   const [rows, setRows] = useState<PortalStaffPage["accounts"]>([]);
@@ -49,7 +54,7 @@ export function AccountPicker({
     };
   }, [query, cursor]);
   return (
-    <div>
+    <div className="cp-access-picker">
       <label>
         Find an account
         <input
@@ -57,43 +62,52 @@ export function AccountPicker({
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
+            onSearchChange?.(e.target.value);
             setCursor("");
             setRows([]);
             setNext(null);
-            onChange("");
+            onChange("", "");
           }}
         />
       </label>
-      <label>
-        Account
+      <div className="cp-access-account">
+        <div>
+          <label htmlFor={selectId}>Account</label>
+          {next && (
+            <button
+              type="button"
+              className="cp-text-button"
+              disabled={loading}
+              onClick={() => setCursor(next)}
+            >
+              More accounts
+            </button>
+          )}
+        </div>
         <select
+          id={selectId}
           name="accountId"
-          required={required}
+          required={required || !!query}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => onChange(e.target.value, e.target.selectedOptions[0].text)}
         >
           <option value="">
-            {required ? "Choose an account" : "All accounts"}
+            {query && !loading && !rows.length
+              ? "No matching accounts"
+              : required || query
+                ? "Choose an account"
+                : "All accounts"}
           </option>
           {rows.map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
             </option>
           ))}
-          {value && !rows.some((a) => a.id === value) && (
-            <option value={value}>{value}</option>
+          {value && selectedName && !rows.some((a) => a.id === value) && (
+            <option value={value}>{selectedName}</option>
           )}
         </select>
-      </label>
-      {next && (
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => setCursor(next)}
-        >
-          More accounts
-        </button>
-      )}
+      </div>
       {error && <p role="alert">{error}</p>}
     </div>
   );

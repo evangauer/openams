@@ -910,47 +910,189 @@
   font-size: 12px;
 }
 /* Client access: find access by exact email or by account. */
-.cp-toolbar > form {
+.cp-access-bar {
+  container: access / inline-size;
   display: flex;
   align-items: flex-end;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 14px 20px;
   flex-wrap: wrap;
+  margin-bottom: 20px;
 }
-.cp-toolbar > form > div {
+.cp-access-filters {
+  display: grid;
+  flex: 1 1 540px;
+  grid-template-columns: 1.1fr 1fr 1.15fr auto;
+  align-items: end;
+  gap: 14px 12px;
+  min-width: 0;
+  max-width: 940px;
+}
+/* The account picker's fields join the same grid. */
+.cp-access-filters > .cp-access-picker {
   display: contents;
 }
-.cp-toolbar > form label {
+.cp-drawer .cp-access-picker {
   display: grid;
-  gap: 5px;
-  font-size: 11px;
+  gap: 20px;
+}
+.cp-access-account {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.cp-access-account > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 6px;
+}
+.cp-access-account .cp-text-button {
+  font-size: 12px;
+  line-height: 1.5;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.cp-access-filters label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
   font-weight: 600;
   color: var(--cp-muted);
 }
 /* The workspace styles the account list; the text fields match its height. */
-.cp-toolbar > form input,
-.cp-toolbar > form select {
+.cp-access-filters input,
+.cp-access-filters select {
   box-sizing: border-box;
-  width: 210px;
-  max-width: 100%;
+  width: 100%;
+  min-width: 0;
   font-weight: 400;
 }
-.cp-toolbar > form input {
+.cp-access-filters input {
   height: 42px;
   border: 1px solid #d6d2c9;
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 7px 12px;
   background: #fff;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--cp-ink);
 }
-.cp-toolbar > form > div > button {
+.cp-access-filters > div > p {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: #963c31;
+}
+.cp-access-actions {
+  display: flex;
+  gap: 8px;
+}
+.cp-access-bar .cp-button {
   min-height: 42px;
-  background: transparent;
-  font-size: 12px;
+}
+.cp-access-table td:not(.cp-nowrap) {
+  overflow-wrap: anywhere;
+}
+.cp-access-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  background: #fff;
+  border: 1px solid var(--cp-border);
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 20px;
+}
+.cp-access-setup > div {
+  flex: 1 1 280px;
+}
+.cp-access-setup p,
+.cp-access-empty p {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--cp-muted);
+  overflow-wrap: anywhere;
+}
+.cp-access-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 44px 24px;
+  border: 1px solid var(--cp-border);
+  border-radius: 12px;
+  background: #fff;
+  text-align: center;
+}
+.cp-access-empty p {
+  max-width: 460px;
+}
+.cp-access-empty h2 {
+  margin: 6px 0 4px;
+}
+.cp-access-empty .cp-button {
+  margin-top: 10px;
+}
+.cp-access-guide {
+  container: guide / inline-size;
+  margin: 28px 0;
+}
+.cp-access-guide dl {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 18px 28px;
+  margin: 18px 0 0;
+}
+.cp-access-guide dt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--cp-link);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: var(--cp-ink);
+}
+.cp-access-guide dd {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--cp-muted);
+}
+@container guide (max-width: 880px) {
+  .cp-access-guide dl {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@container guide (max-width: 510px) {
+  .cp-access-guide dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container access (max-width: 885px) {
+  .cp-access-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .cp-access-actions {
+    grid-column: 1 / -1;
+  }
+}
+@container access (max-width: 600px) {
+  .cp-access-filters {
+    flex-basis: 100%;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cp-access-filters input,
+  .cp-access-filters select {
+    font-size: 16px;
+  }
+  .cp-access-actions {
+    flex-wrap: wrap;
+  }
+  .cp-access-actions > .cp-button,
+  .cp-access-bar > .cp-button {
+    flex: 1 1 auto;
+  }
 }
 .cp-share-button {
   display: inline-flex;

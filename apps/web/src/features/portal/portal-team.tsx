@@ -118,7 +118,9 @@ export function PortalTeam({
     await refresh();
     setNotice(message);
   };
-  const clientAddress = data?.portal?.url ?? (hosted ? "" : "/portal");
+  const clientAddress = hosted
+    ? data?.portal?.brand.published && data.portal.url
+    : "/portal";
   return (
     <PortalAccent.Provider value="workspace">
       <PageHeader
@@ -130,8 +132,7 @@ export function PortalTeam({
             documents: "Choose exactly which files clients can see.",
             selfservice:
               "Decide what clients can get on their own, without waiting on a request.",
-            access:
-              "Invite clients to their own account. Stay in control of access.",
+            access: "Manage invitations and see who can open each account.",
             settings: "Make the client experience your own.",
             delivery: "Know which notifications need attention.",
           }[section]
@@ -144,7 +145,7 @@ export function PortalTeam({
             target="_blank"
             rel="noreferrer"
           >
-            Open the client's view
+            Open client portal
             <ArrowUpRight size={16} />
           </a>
         )}
@@ -204,6 +205,9 @@ export function PortalTeam({
           ) : section === "access" ? (
             <AccessPage
               data={data}
+              hosted={hosted}
+              hasPreviousPage={cursors.length > 0}
+              openSettings={() => open("settings")}
               changed={changed}
               lookup={lookup}
               search={(next) => {

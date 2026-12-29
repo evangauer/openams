@@ -5,11 +5,14 @@ import { useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
+  Clock3,
   Copy,
   Download,
   FileText,
   Link2,
   Plus,
+  Send,
+  Settings2,
   Upload,
   UserRound,
   X,
@@ -481,11 +484,17 @@ export function DocumentsPage({
 }
 export function AccessPage({
   data,
+  hosted,
+  hasPreviousPage,
+  openSettings,
   changed,
   lookup,
   search,
 }: {
   data: PortalStaffPage;
+  hosted: boolean;
+  hasPreviousPage: boolean;
+  openSettings: () => void;
   lookup: { email: string; accountId: string };
   search: (lookup: { email: string; accountId: string }) => void;
   changed: (message: string) => Promise<void>;
@@ -497,14 +506,21 @@ export function AccessPage({
   const [copied, setCopied] = useState(false);
   const [query, setQuery] = useState(lookup.email);
   const [filterAccount, setFilterAccount] = useState(lookup.accountId);
+  const [accountNameFilter, setAccountNameFilter] = useState("");
+  const [accountSearch, setAccountSearch] = useState("");
+  const [pickerKey, setPickerKey] = useState(0);
   const [inviteAccount, setInviteAccount] = useState("");
   const [reissue, setReissue] = useState<PortalGrantRow | null>(null);
   const [revoke, setRevoke] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<"manual" | "queued">("manual");
   const canManage = ["admin", "manager"].includes(data.actor?.role || "");
-  const canInvite = canManage && !data.portal?.readOnly;
+  // A hosted workspace has no portal metadata until its first brand save.
+  const needsSetup = hosted && !data.portal?.brand.published;
+  const canInvite = canManage && !needsSetup && !data.portal?.readOnly;
+  const canSetUp = data.actor?.role === "admin" && !data.portal?.readOnly;
   async function invite(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canInvite) return;
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
@@ -549,130 +565,273 @@ export function AccessPage({
     }
   }
   const grants = data.grants;
+  // The lookup is what this page was loaded with; the fields may hold an unsent change.
+  const filtered = Boolean(lookup.email || lookup.accountId);
+  const paged = hasPreviousPage || Boolean(data.nextCursor);
+  const neverInvited = !grants.length && !filtered && !paged;
+  const lookupText = [
+    lookup.email,
+    lookup.accountId && "the selected account",
+  ]
+    .filter(Boolean)
+    .join(" on ");
+  function clearFilters() {
+    setQuery("");
+    setFilterAccount("");
+    setAccountNameFilter("");
+    setAccountSearch("");
+    // The picker keeps its own search text, so start it over too.
+    setPickerKey((key) => key + 1);
+    if (filtered) search({ email: "", accountId: "" });
+  }
+  function startInvite() {
+    setReissue(null);
+    setInviteAccount(filterAccount);
+    setOpen(true);
+    setLink("");
+    setError("");
+    setCopied(false);
+  }
+  const clearButton = (
+    <button type="button" className="cp-button" onClick={clearFilters}>
+      Clear filters
+    </button>
+  );
+  const inviteButton = !needsSetup && (
+    <button
+      type="button"
+      className="cp-button cp-primary"
+      disabled={!canInvite}
+      title={
+        canInvite
+          ? undefined
+          : canManage
+            ? "New invitations are unavailable while your agency is read-only."
+            : "An administrator or manager manages client access."
+      }
+      onClick={startInvite}
+    >
+      <Plus size={17} />
+      Invite a client
+    </button>
+  );
   return (
     <>
-      <div className="cp-toolbar">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            search({ email: query.trim(), accountId: filterAccount });
-          }}
-        >
-          <label>
-            Contact email
-            <input
-              type="email"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Exact email address"
+      {needsSetup && (
+        <div className={neverInvited ? "cp-access-empty" : "cp-access-setup"}>
+          <span className="cp-big-icon">
+            <Settings2 size={26} aria-hidden="true" />
+          </span>
+          <div>
+            <h2>{data.portal ? "Your client portal is closed" : "Set up your client portal"}</h2>
+            <p>
+              {data.portal?.readOnly
+                ? "You can review and revoke access while your agency is read-only."
+                : !canSetUp
+                  ? "An administrator must open the portal before you can invite clients."
+                  : data.portal
+                    ? "Review existing access before reopening the portal. Previous invitations and access may still be valid."
+                    : "Choose your permanent portal address, add your agency details and open the portal before inviting clients."}
+            </p>
+          </div>
+          {canSetUp && (
+            <button type="button" className="cp-button cp-primary" onClick={openSettings}>
+              Open portal settings <ArrowRight size={16} />
+            </button>
+          )}
+        </div>
+      )}
+      {!neverInvited && (
+        <div className="cp-access-bar">
+          <form
+            className="cp-access-filters"
+            aria-label="Find client access"
+            onSubmit={(e) => {
+              e.preventDefault();
+              search({ email: query.trim(), accountId: filterAccount });
+            }}
+          >
+            <label>
+              Contact email
+              <input
+                type="email"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Exact email address"
+              />
+            </label>
+            <AccountPicker
+              key={pickerKey}
+              value={filterAccount}
+              selectedName={accountNameFilter}
+              onChange={(id, name) => {
+                setFilterAccount(id);
+                setAccountNameFilter(name);
+              }}
+              onSearchChange={setAccountSearch}
             />
-          </label>
-          <AccountPicker value={filterAccount} onChange={setFilterAccount} />
-          <button className="cp-button">Find access</button>
-        </form>
-        <button
-          className="cp-button cp-primary"
-          disabled={!canInvite}
-          title={
-            canManage
-              ? undefined
-              : "An administrator or manager manages client access."
-          }
-          onClick={() => {
-            setReissue(null);
-            setInviteAccount(filterAccount);
-            setOpen(true);
-            setLink("");
-            setError("");
-            setCopied(false);
-          }}
-        >
-          <Plus size={17} />
-          Invite a client
-        </button>
-      </div>
+            <span className="cp-access-actions">
+              <button className="cp-button">Find access</button>
+              {(query || accountSearch || filterAccount || filtered) &&
+                !(filtered && !grants.length) &&
+                clearButton}
+            </span>
+          </form>
+          {inviteButton}
+        </div>
+      )}
       {error && !open && !revoke && (
         <p className="cp-error" role="alert">
           {error}
         </p>
       )}
-      <div className="cp-table-wrap">
-        <table className="cp-table" data-narrow="stack">
-          <thead>
-            <tr>
-              <th>Client</th>
-              <th>Account</th>
-              <th>Access</th>
-              <th>Expires</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {grants.map((g) => (
-              <tr key={g.id}>
-                <td>
-                  <strong>{g.name}</strong>
-                  <small>{g.email}</small>
-                </td>
-                <td data-label="Account">{accountName(data, g.accountId)}</td>
-                <td data-label="Access">
-                  <Status status={g.state} />
-                </td>
-                <td className="cp-nowrap" data-label="Expires">
-                  {date(
-                    ["pending", "invite_expired"].includes(g.state)
-                      ? g.inviteExpiresAt
-                      : g.expiresAt,
-                  )}
-                </td>
-                <td>
-                  {canInvite &&
-                    ["invite_expired", "grant_expired"].includes(g.state) && (
+      {grants.length > 0 ? (
+        <div className="cp-table-wrap cp-access-table">
+          <table className="cp-table" data-narrow="stack">
+            <thead>
+              <tr>
+                <th>Client</th>
+                <th>Account</th>
+                <th>Access</th>
+                <th>Expires</th>
+                <th>
+                  <span className="cp-sr">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {grants.map((g) => (
+                <tr key={g.id}>
+                  <td>
+                    <strong>{g.name}</strong>
+                    <small>{g.email}</small>
+                  </td>
+                  <td data-label="Account">{accountName(data, g.accountId)}</td>
+                  <td data-label="Access">
+                    <Status status={g.state} />
+                  </td>
+                  <td className="cp-nowrap" data-label="Expires">
+                    {date(
+                      ["pending", "invite_expired"].includes(g.state)
+                        ? g.inviteExpiresAt
+                        : g.expiresAt,
+                    )}
+                  </td>
+                  <td>
+                    {canInvite &&
+                      ["invite_expired", "grant_expired"].includes(g.state) && (
+                        <button
+                          className="cp-text-button"
+                          onClick={() => {
+                            setReissue(g);
+                            setLink("");
+                            setCopied(false);
+                            setError("");
+                            setOpen(true);
+                          }}
+                        >
+                          Reissue invitation
+                        </button>
+                      )}
+                    {!g.revokedAt && canManage && (
                       <button
-                        className="cp-text-button"
-                        onClick={() => {
-                          setReissue(g);
-                          setLink("");
-                          setCopied(false);
-                          setError("");
-                          setOpen(true);
-                        }}
+                        className="cp-text-button cp-danger"
+                        onClick={() => setRevoke(g.id)}
                       >
-                        Reissue invitation
+                        Revoke access
                       </button>
                     )}
-                  {!g.revokedAt && canManage && (
-                    <button
-                      className="cp-text-button cp-danger"
-                      onClick={() => setRevoke(g.id)}
-                    >
-                      Revoke access
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!grants.length && (
-          <Empty title="No matching contacts on this page">
-            {data.nextCursor
-              ? "Continue to the next page to check more invitations."
-              : "Search by email or account, or invite a contact."}
-          </Empty>
-        )}
-      </div>
-      <p className="cp-help-text">
-        All invited contacts on an account can see its policies, shared files,
-        and client-visible conversations, including messages from other
-        contacts.{" "}
-        {data.portal
-          ? "Invitation links are single use and expire in 24 hours. Clients verify their email before accessing an account. Inviting the same email again replaces its previous access to that account. Access expires after one year; sessions after eight hours."
-          : "Invitation links are single use and expire in 24 hours. Local access expires after 30 days; sessions after 12 hours."}{" "}
-        {data.portal?.mail
-          ? "Invitation emails are queued for delivery; their status appears in Email delivery."
-          : "No invitation email is sent automatically."}
-      </p>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : neverInvited && needsSetup ? null : (
+        <div className="cp-access-empty">
+          {neverInvited ? (
+            <>
+              <span className="cp-big-icon">
+                <UserRound size={26} />
+              </span>
+              <h2>No clients invited yet</h2>
+              <p>
+                {canInvite
+                  ? "Choose an account and invite your first contact. Track their invitation and manage access here."
+                  : canManage
+                    ? "New invitations are unavailable while your agency is read-only."
+                    : "An administrator or manager can invite clients."}
+              </p>
+              {canInvite && inviteButton}
+            </>
+          ) : (
+            <>
+              <h2>
+                {paged
+                  ? "No matching contacts on this page"
+                  : "No matching contacts"}
+              </h2>
+              <p>
+                {filtered && (
+                  <>
+                    Looked for <strong>{lookupText}</strong>.{" "}
+                  </>
+                )}
+                {data.nextCursor
+                  ? "Check the next page for more invitations."
+                  : hasPreviousPage
+                    ? "Go back to review earlier results."
+                    : lookup.email
+                      ? "Email must match the full address exactly."
+                      : "No one has been invited to this account."}
+              </p>
+              {filtered && clearButton}
+            </>
+          )}
+        </div>
+      )}
+      <section
+        className="cp-access-guide"
+        aria-labelledby="client-access-guide"
+      >
+        <h2 id="client-access-guide">How client access works</h2>
+        <dl>
+          <div>
+            <dt><UserRound size={16} />What clients see</dt>
+            <dd>
+              Contacts on the same account see all non-draft policies, shared
+              files and each other’s client messages.
+            </dd>
+          </div>
+          <div>
+            <dt><Link2 size={16} />Invitation links</dt>
+            <dd>
+              Each link works once and expires in 24 hours.{" "}
+              {hosted
+                ? "Reinviting the same email replaces its access to that account."
+                : "It opens only on this computer, while the local app is running."}
+            </dd>
+          </div>
+          <div>
+            <dt><Send size={16} />Sending invitations</dt>
+            <dd>
+              {hosted && !data.portal
+                ? "Open your portal first. Creating a link requires a client account and a contact email."
+                : data.portal?.mail
+                  ? "Invitations enter the email queue. Check their status in Email delivery."
+                  : "Copy the link and send it directly to the contact. No email goes out automatically."}
+            </dd>
+          </div>
+          <div>
+            <dt><Clock3 size={16} />Signing in</dt>
+            <dd>
+              {hosted
+                ? "Clients verify their email. Access lasts one year. Each session lasts eight hours."
+                : "Local access lasts 30 days. Each session lasts 12 hours."}
+            </dd>
+          </div>
+        </dl>
+      </section>
       {open && (
         <Drawer
           title={
@@ -693,7 +852,7 @@ export function AccessPage({
                 <Link2 size={30} />
               </span>
               <p>
-                {data.portal
+                {hosted
                   ? "Share this single-use link with the invited contact. They must verify the invited email address to accept it."
                   : "Copy this single-use link. It opens on this computer while the local app is running."}
               </p>
@@ -739,6 +898,7 @@ export function AccessPage({
                   <AccountPicker
                     required
                     value={inviteAccount}
+                    selectedName={inviteAccount === filterAccount ? accountNameFilter : undefined}
                     onChange={setInviteAccount}
                   />
                 )}
@@ -785,7 +945,7 @@ export function AccessPage({
                 >
                   Cancel
                 </button>
-                <button className="cp-button cp-primary" disabled={busy}>
+                <button className="cp-button cp-primary" disabled={busy || !canInvite}>
                   {busy ? "Creating…" : "Create invitation"}
                   <ArrowRight size={16} />
                 </button>
