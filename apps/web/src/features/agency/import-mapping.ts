@@ -266,7 +266,8 @@ export function readImportTable(text: string): ImportTable {
   // Excel leaves out the empty cells at the end of 16 lines together, if all of them are.
   for (let from = 16; from < all.length; from += 16) {
     const lines = all.slice(from, from + 16).filter((line) => line.length > 1);
-    if (lines.every((line) => line.length === lines[0].length))
+    // A lone short row can also mean a missing delimiter between two fields.
+    if (lines.length > 1 && lines.every((line) => line.length === lines[0].length))
       for (const line of lines) while (line.length < headers.length) line.push("");
   }
   const rows = written.slice(1);
