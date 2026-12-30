@@ -451,6 +451,7 @@ for (const line of [16, 17, 18, 33]) {
   const full = Array(line - 2).fill("400,10,0");
   const csv = ["Premium,Client ID,Fee", ...full, "400,100"].join("\n");
   assert.deepEqual(readImportTable(csv).rows.at(-1), ["400", "100"]);
+  assert.deepEqual(readImportTable(csv + "\n,\n").rows.at(-1), ["400", "100"]);
 }
 // A blank line counts as one of the 16, and the file can end with some.
 assert.deepEqual(new Set(excel((line) => (line === 3 || line === 20 ? 0 : line < 16 ? 4 : line < 32 ? 2 : 3), "\n\n\n")), new Set([4]));
