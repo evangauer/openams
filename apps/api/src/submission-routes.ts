@@ -108,6 +108,7 @@ export function mountSubmissionRoutes(
           reviewHash,
           files,
           accountId,
+          staySource,
           accountVersion,
           workspaceVersion,
           deal,
@@ -226,7 +227,7 @@ export function mountSubmissionRoutes(
               },
             },
           },
-        });
+        }, staySource);
         res.status(result.replayed ? 200 : 201).json(result);
       } finally {
         rendering.delete(tenant);

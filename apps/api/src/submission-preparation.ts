@@ -16,6 +16,7 @@ import {
   interestLine,
   itemDetails,
   itemName,
+  MATCHING_COVERAGE,
   monthsLong,
   outstandingRequirements,
   priceBasis,
@@ -28,6 +29,7 @@ import {
   type AmsRecord,
   type AmsSubmissionPreview,
   type AmsSubmissionReview,
+  type RenewalPrice,
 } from "@openams/contracts";
 import {
   AmsError,
@@ -38,6 +40,7 @@ import {
 } from "./repository.js";
 
 type Document = AmsRecord<"documents">;
+export type StaySource = RenewalPrice["source"] & { accountEpoch: number };
 function invalid(message: string): never {
   throw new AmsError(422, "submission_incomplete", message);
 }
@@ -187,6 +190,7 @@ export async function reviewSubmission(
         : "For discussion only. Compare limits, deductibles and exclusions before choosing an option. Coverage requires separate confirmation.",
   };
   const files: Document[] = [];
+  let staySource: StaySource | undefined;
   const prep = d.preparation;
   const sources = formSources(deal, account, workspace, preview.agency, {
     contents,
@@ -355,6 +359,11 @@ export async function reviewSubmission(
     });
     const carriers = expiring ? await carriersOf(repository, tenant) : [];
     if (selection.stay) {
+      // A newly issued term can supersede an offer without editing the renewal.
+      // Cover the policy lookup through filing, not unrelated work between reviews.
+      const accountEpoch = await repository.transact(tenant, (tx) =>
+        tx.accountEpoch(account.id),
+      );
       const renewal = d.renewal && (await get("renewals", d.renewal.caseId));
       const price = renewalPrice(
         d,
@@ -366,8 +375,34 @@ export async function reviewSubmission(
         invalid(
           "Record the current carrier's renewal price again before you include it.",
         );
+      if (
+        (selection.stay.sourceVersion &&
+          selection.stay.sourceVersion !== price.source.version) ||
+        (price.coverage !== "matches" && selection.stay.terms === MATCHING_COVERAGE)
+      )
+        throw new AmsError(
+          409,
+          "review_changed",
+          "Refresh the renewal and review the current coverage and wording again.",
+        );
+      if (price.document) {
+        const file = await get("documents", price.document.id);
+        if (
+          !file ||
+          file.archivedAt ||
+          file.version !== price.document.version ||
+          !scope.includes(file.data.accountId) ||
+          (file.data.policyId && file.data.policyId !== expiring?.id)
+        )
+          throw new AmsError(
+            409,
+            "review_changed",
+            "Record the renewal offer again with a current document.",
+          );
+      }
       if (price.coverage === "changed" && !selection.stay.terms)
         invalid("Say what changes if the client stays with the current carrier.");
+      staySource = { ...price.source, accountEpoch };
       preview.options = [
         {
           carrier: price.carrier.replace(/\s+/g, " "),
@@ -410,11 +445,15 @@ export async function reviewSubmission(
     accountVersion,
     workspaceVersion,
     preview,
+    // The record version covers the coverage status and evidence even if the
+    // words, dates and price shown to the client are unchanged.
+    ...(staySource && { stayVersion: staySource.version }),
     attachments: files.map((f) => f.version),
     ...(form && { pdfHash: fileHash(form.pdf), origin: form.origin }),
   });
   return {
     form,
+    staySource,
     preview,
     reviewHash,
     files,

@@ -1,4 +1,5 @@
 import { completeReviewTask, guardPremiumReview, reviewPremium } from "./premium-review.js";
+import type { StaySource } from "./submission-preparation.js";
 import { checkBrokerPlan, checkLetterSource, guardBrokerWorkflow, type LetterVersions } from "./broker-of-record.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -318,6 +319,7 @@ export const IMPORT_SET = 50;
 /** What the calling workflow has already checked. Nothing here comes from a request. */
 interface Verified {
   document?: boolean;
+  staySource?: StaySource;
   letterVersions?: LetterVersions;
   import?: boolean;
   worker?: boolean;
@@ -362,7 +364,7 @@ export class AmsService {
     return this.run(actor, input, { document: true, letterVersions });
   }
   /** Only a reviewed, rendered submission can create an opportunity output. */
-  async fileOpportunityOutput(actor: AmsActor, input: AmsCommand) {
+  async fileOpportunityOutput(actor: AmsActor, input: AmsCommand, staySource?: StaySource) {
     if (
       input.action !== "opportunity.prepare" ||
       input.kind !== "opportunities"
@@ -372,7 +374,7 @@ export class AmsService {
         "invalid_output",
         "Invalid submission operation.",
       );
-    return this.run(actor, input, { document: true });
+    return this.run(actor, input, { document: true, staySource });
   }
   /** Only the PDF ingestion/rendering routes may attest to template bytes or a generated draft. */
   async registerPdfTemplate(actor: AmsActor, input: AmsCommand) {
@@ -3176,6 +3178,21 @@ export class AmsService {
             "stale_record",
             "Review the current account and opportunity again.",
           );
+        const stay = verified.staySource;
+        if (stay) {
+          const source = await tx.get(stay.kind, stay.id);
+          if (
+            !source ||
+            source.archivedAt ||
+            source.version !== stay.version ||
+            (await tx.accountEpoch(account.id)) !== stay.accountEpoch
+          )
+            throw new AmsError(
+              409,
+              "review_changed",
+              "The renewal changed during preparation. Review the latest comparison.",
+            );
+        }
         if (output.form)
           activeApplication(
             await requireRecord("applicationtemplates", output.form.templateId),

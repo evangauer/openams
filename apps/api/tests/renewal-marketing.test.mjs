@@ -644,6 +644,119 @@ test("the client's comparison starts with what it costs to stay", async (t) => {
   ]);
 });
 
+async function stayComparison(t, evidence = false) {
+  const f = await fixture(t);
+  let [r, d] = await f.ready();
+  d = await f.write(d, "update", f.quote(d));
+  const path = `opportunities/${d.id}/`;
+  const receive = async (over) => {
+    r = saved(await f.send(r, "renewal.review", offered(f.p, over)), "renewals");
+    return r.version;
+  };
+  const sourceVersion = await receive(
+    evidence ? { document: { id: f.doc.id, version: f.doc.version } } : {},
+  );
+  const input = (stay) => ({
+    expectedVersion: d.version,
+    selection: compared(d, stay, d.data.markets[1].id),
+  });
+  const review = (stay, status) => f.post(path + "review", input(stay), status);
+  const approve = async (stay) => ({
+    ...input(stay),
+    reviewHash: (await review(stay)).reviewHash,
+    commandId: randomUUID(),
+    reviewed: true,
+  });
+  const file = (body, status) => f.post(path + "prepare", body, status);
+  return { ...f, receive, review, approve, file, sourceVersion };
+}
+
+test("an offer revision invalidates suggested wording before review and after approval", async (t) => {
+  const f = await stayComparison(t);
+  const terms = "Same coverage as your current policy.";
+  const stay = { terms, sourceVersion: f.sourceVersion };
+  const approval = await f.approve(stay);
+  // Older clients don't send a version. Even unchanged custom wording must be reviewed again.
+  const legacy = await f.approve({ terms: "See the equipment schedule." });
+  const sourceVersion = await f.receive({ coverage: "changed", reference: "Revised" });
+  await f.review(stay, 409);
+  await f.review({ terms }, 409);
+  await f.review({ ...stay, terms: "Review limits" }, 409);
+  assert.equal((await f.file(approval, 409)).error, "review_changed");
+  assert.equal((await f.file(legacy, 409)).error, "review_changed");
+  const approved = await f.approve({ terms: "Higher deductible", sourceVersion });
+  const filed = await f.file(approved, 201);
+  const pdf = (await readPdfText(await f.download(filed.records[0]))).text;
+  assert.match(pdf, /Higher deductible/);
+  assert.doesNotMatch(pdf, /Same coverage/);
+  await f.receive({ reference: "Another offer" });
+  assert.equal((await f.file(approved, 200)).replayed, true);
+});
+
+test("an unavailable supporting file invalidates the offer even if the renewal is unchanged", async (t) => {
+  const f = await stayComparison(t, true);
+  const stay = { terms: "See the attached schedule", sourceVersion: f.sourceVersion };
+  const approved = await f.approve(stay);
+  // Uploaded documents are immutable. Simulate an unavailable record at the repository boundary.
+  const get = f.repository.get.bind(f.repository);
+  t.mock.method(f.repository, "get", async (tenant, kind, id) =>
+    kind === "documents" && id === f.doc.id ? null : get(tenant, kind, id),
+  );
+  assert.equal((await f.file(approved, 409)).error, "review_changed");
+  await f.review(stay, 409);
+});
+
+test("replacing the offer evidence requires a review even when the client wording is identical", async (t) => {
+  const f = await stayComparison(t, true);
+  const stay = { terms: "See the equipment schedule." };
+  const approved = await f.approve(stay);
+  const { id, version } = await f.upload("Revised schedule.pdf");
+  await f.receive({ document: { id, version } });
+  assert.equal((await f.file(approved, 409)).error, "review_changed");
+  const current = await f.approve(stay);
+  // A separate account upload between review and preparation does not change this comparison.
+  await f.upload("Unrelated account document.pdf");
+  await f.file(current, 201);
+});
+
+test("filing rejects both a revised offer and a new issued term during rendering", async (t) => {
+  for (const issueTerm of [false, true]) {
+    const f = await stayComparison(t);
+    const approved = await f.approve({ terms: "Check the schedule", sourceVersion: f.sourceVersion });
+    const put = f.files.put.bind(f.files);
+    let issued;
+    t.mock.method(f.files, "put", async (...args) => {
+      await put(...args);
+      if (!issueTerm) {
+        await f.receive({ reference: "Replacement evidence" });
+        return;
+      }
+      const draft = await f.command("policies", {
+        number: randomUUID(),
+        accountId: f.account.id,
+        previousPolicyId: f.p.id,
+        line: f.p.data.line,
+        carrier: f.p.data.carrier,
+        effectiveDate: next,
+        expirationDate: january(4),
+        premiumCents: 210000,
+      });
+      issued = await f.write(draft, "policy.issue", issue);
+    }, { times: 1 });
+    assert.equal((await f.file(approved, 409)).error, "review_changed");
+    const receipt = await f.repository.transact("fixture", (tx) => tx.receipt(approved.commandId));
+    assert.equal(receipt, null);
+    const documents = await f.repository.list("fixture", "documents", { limit: 10 });
+    assert.deepEqual(documents.items.map((doc) => doc.id), [f.doc.id]);
+    if (issueTerm) {
+      assert.ok(issued);
+      const terms = "Check the schedule";
+      await f.review({ terms, sourceVersion: f.sourceVersion }, 409);
+      await f.review({ terms, sourceVersion: issued.version });
+    }
+  }
+});
+
 test("a price to stay needs its wording when coverage changed, and a fresh offer when the policy did", async (t) => {
   const f = await fixture(t);
   let [r, d] = await f.ready();

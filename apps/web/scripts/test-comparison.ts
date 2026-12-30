@@ -76,12 +76,13 @@ const deal = {
   },
 } as unknown as Opportunity;
 const year = { effectiveDate: "2027-02-01", expirationDate: "2028-02-01" };
-const bookWith = (offer?: Record<string, unknown>): Book => ({
+const bookWith = (offer?: Record<string, unknown>, version = "offer-1"): Book => ({
   policies: [policy],
   opportunities: [deal],
   renewals: [
     {
       id: "case",
+      version,
       kind: "renewals",
       archivedAt: null,
       data: {
@@ -123,6 +124,7 @@ const withData = <T extends { data: object }>(record: T, data: object): T => ({
 const offered = bookWith({});
 const starting = startingComparison(offered, deal);
 assert.deepEqual(starting.stay, {
+  sourceVersion: "offer-1",
   terms: "Same coverage as your current policy.",
   months: null,
 });
@@ -152,19 +154,46 @@ const ready = (book: Book, terms?: string, months: number | null = 12) => {
   return comparisonReady(book, deal, {
     ...choice,
     options: [option],
-    ...(terms !== undefined && { stay: { terms, months } }),
+    ...(terms !== undefined && { stay: { ...choice.stay, terms, months } }),
   });
 };
 const changed = bookWith({ coverage: "changed" });
 assert.match(screen(changed), /What changes in the coverage/);
 assert.equal(ready(changed), false);
 assert.equal(ready(changed, "Wind deductible goes to 2%"), true);
+assert.equal(ready(changed, starting.stay!.terms), false);
 assert.equal(ready(bookWith({ coverage: "unknown" })), true);
 assert.equal(comparisonReady(offered, deal, starting), false, "no quote yet");
 
 // A price says how long it covers. The offer's own dates count over anything typed.
 const asked = /<span>Months covered<\/span>/g;
 const picked = { ...starting, options: [option] };
+for (const latest of [bookWith({ coverage: "changed" }, "offer-2"), bookWith()]) {
+  assert.equal(comparisonReady(latest, deal, picked), false);
+  assert.doesNotMatch(screen(latest, picked), /Same coverage as your current policy/);
+  assert.match(screen(latest, picked), /The renewal offer changed/);
+}
+const revised = bookWith({ coverage: "changed" }, "offer-2");
+let reselected = false;
+const refresh = await mount(
+  createElement(ComparisonSelection, {
+    record: deal,
+    book: revised,
+    selection: picked,
+    update: (next) => {
+      assert.deepEqual(next.stay, { sourceVersion: "offer-2", terms: "", months: null });
+      assert.deepEqual(next.options, picked.options);
+      assert.equal(comparisonReady(revised, deal, next), false);
+      reselected = true;
+    },
+  }),
+);
+await click(getAll(refresh.container, "input").find((box) => box.parentNode?.textContent.startsWith("Stay with"))!);
+assert.equal(reselected, true);
+await refresh.unmount();
+const missingFile = bookWith({ document: { id: "file", version: "old" } });
+assert.equal(startingComparison(missingFile, deal).stay, null);
+assert.match(screen(missingFile), /Record the offer again/);
 assert.equal(screen(offered, picked).match(asked)?.length, 1, "only the quote");
 const undated = bookWith({ effectiveDate: null, expirationDate: null });
 assert.equal(screen(undated, picked).match(asked)?.length, 2, "and the offer");

@@ -105,7 +105,14 @@ export function SubmissionPreparation({
     templateId,
     changes,
   );
-  const [review, setReview] = useState<Review>();
+  const [reviewed, setReview] = useState<Review>();
+  // A refreshed book can invalidate even a preview that arrived after the change.
+  const review =
+    reviewed?.selection.type === "comparison" &&
+    reviewed.selection.stay &&
+    reviewed.selection.stay.sourceVersion !== starting.stay?.sourceVersion
+      ? undefined
+      : reviewed;
   const [approved, setApproved] = useState(false);
   const [output, setOutput] = useState<AmsRecord<"documents">>();
   const [error, setError] = useState("");

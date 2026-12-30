@@ -771,6 +771,8 @@ export const AmsSubmissionReviewSchema = z
           /** Shows what the current carrier charges to renew, with these words beside it. */
           stay: z
             .object({
+              /** Version of the offer's renewal or issued policy when these terms were chosen. */
+              sourceVersion: submissionVersion.optional(),
               terms: z.string().trim().max(2000),
               /** Not used when the price on file has its dates. */
               months: covered,

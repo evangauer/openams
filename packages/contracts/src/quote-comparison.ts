@@ -28,7 +28,11 @@ export const termLength = (start: string | null, end: string | null) =>
     : monthsLong(wholeMonths(start, end)) ||
       count((Date.parse(end) - Date.parse(start)) / 86_400_000, "day");
 
+export const MATCHING_COVERAGE = "Same coverage as your current policy.";
+
 export type RenewalPrice = {
+  source: Pick<AmsRecord<"renewals" | "policies">, "kind" | "id" | "version">;
+  document?: RenewalOffer["document"];
   carrier: string;
   premiumCents: number;
   coverage: RenewalOffer["coverage"];
@@ -61,19 +65,22 @@ export function renewalPrice(
     sameCarrier(carrierIndex(carriers), next.data.carrier, carrier)
   )
     return {
+      source: { kind: "policies", id: next.id, version: next.version },
       carrier,
       premiumCents: next.data.premiumCents,
       coverage: "unknown",
       covers: termLength(next.data.effectiveDate, next.data.expirationDate),
       stale: false,
     };
-  const offer = renewals
-    .find((r) => r.id === source.caseId)
-    ?.data.premiumReview?.offers.find((o) => o.policyId === policy.id);
+  const renewal = renewals.find((r) => r.id === source.caseId && !r.archivedAt);
+  if (!renewal) return null;
+  const offer = renewal.data.premiumReview?.offers.find((o) => o.policyId === policy.id);
   // One taken from a market's quote is already in the list of quotes.
   return !offer?.premiumCents || offer.quote
     ? null
     : {
+        source: { kind: "renewals", id: renewal.id, version: renewal.version },
+        document: offer.document,
         carrier,
         premiumCents: offer.premiumCents,
         coverage: offer.coverage,

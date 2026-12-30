@@ -6,6 +6,7 @@ import {
   applicationTitle,
   carrierIndex,
   currentPrice,
+  MATCHING_COVERAGE,
   optionName,
   priceNotes,
   renewalPrice,
@@ -242,10 +243,17 @@ function staying(book: Book, { data }: Opportunity) {
     policies,
     carriers,
   );
+  const evidence = price?.document;
+  const outdated =
+    price?.stale ||
+    (evidence &&
+      !book.documents?.some(
+        (file) => file.id === evidence.id && !file.archivedAt && file.version === evidence.version,
+      ));
   return {
     policy,
-    price: price?.stale ? null : price,
-    outdated: price?.stale ? price : null,
+    price: outdated ? null : price,
+    outdated: outdated ? price : null,
     /** Its quotes, when its price came as one of those. */
     own,
   };
@@ -264,10 +272,8 @@ export function startingComparison(
     includeCurrentPremium: !!record.data.renewal,
     currentMonths: null,
     stay: price && {
-      terms:
-        price.coverage === "matches"
-          ? "Same coverage as your current policy."
-          : "",
+      sourceVersion: price.source.version,
+      terms: price.coverage === "matches" ? MATCHING_COVERAGE : "",
       months: null,
     },
     options:
@@ -287,8 +293,11 @@ export function comparisonReady(
     options.length > 0 &&
     options.every((o) => o.terms.trim() && o.months) &&
     (!stay ||
-      ((!!stay.terms.trim() || price?.coverage !== "changed") &&
-        !!(price?.covers || stay.months))) &&
+      (!!price &&
+        stay.sourceVersion === price.source.version &&
+        (!!stay.terms.trim() || price.coverage !== "changed") &&
+        (price.coverage === "matches" || stay.terms.trim() !== MATCHING_COVERAGE) &&
+        !!(price.covers || stay.months))) &&
     (!includeCurrentPremium || !!policy || !!currentMonths)
   );
 }
@@ -330,7 +339,8 @@ export function ComparisonSelection({
   const quotes = quotedMarkets(record.data.markets);
   const current = record.data.currentPremiumCents;
   const { policy, price, outdated, own } = staying(book, record);
-  const { stay } = selection;
+  const changed = selection.stay && (!price || selection.stay.sourceVersion !== price.source.version);
+  const stay = changed ? null : selection.stay;
   // One quote from the current carrier is what it costs to stay. The page can't tell which of two is.
   const chosen = stay ? [] : own.filter((m) => selection.options.some((o) => o.marketId === m.id));
   return (
@@ -343,9 +353,21 @@ export function ComparisonSelection({
       </p>
       {outdated && (
         <div className="sp-warning">
-          The policy changed after {outdated.carrier} offered{" "}
+          The policy or offer document changed after {outdated.carrier} offered{" "}
           {money(outdated.premiumCents)} to renew it. Record the offer again to
           show the client what it costs to stay.
+        </div>
+      )}
+      {changed && (
+        <div className="sp-warning" role="alert">
+          The renewal offer changed. {price && "Select the current price again or leave it out."}{" "}
+          <button
+            type="button"
+            className="agency-button quiet"
+            onClick={() => update({ ...selection, stay: null })}
+          >
+            Leave it out
+          </button>
         </div>
       )}
       {price && (
