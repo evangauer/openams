@@ -112,6 +112,9 @@ export class SqliteAmsRepository implements AmsRepository {
         `CREATE INDEX IF NOT EXISTS ams_link_${name} ON ams_records(tenant,${value}) WHERE kind='${kind}'`,
       );
     this.indexAuditRecords();
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS ams_account_changes ON ams_audit_records(tenant,sequence) WHERE record GLOB 'accounts/*'",
+    );
     this.indexAccountNames();
     // Read from the files themselves (document-text.ts). A PDF or picture
     // without a row is waiting.
@@ -489,6 +492,14 @@ export class SqliteAmsRepository implements AmsRepository {
               .get(tenant, id);
             return row ? JSON.parse(String(row.value)) : null;
           },
+          directoryEpoch: async () =>
+            Number(
+              this.db
+                .prepare(
+                  "SELECT MAX(sequence) AS latest FROM ams_audit_records WHERE tenant=? AND record GLOB 'accounts/*'",
+                )
+                .get(tenant)?.latest ?? 0,
+            ),
           accountEpoch: async (id) => epoch(id),
           advanceAccountEpoch: async (id) => {
             const next = epoch(id) + 1;

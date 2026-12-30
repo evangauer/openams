@@ -836,6 +836,10 @@ class BufferedAttempt {
         const doc = await this.read(this.refs.revision(key));
         return doc.exists ? hydrate(doc.get("value")) : null;
       },
+      directoryEpoch: async () => {
+        const doc = await this.read(this.refs.counters);
+        return Number(doc.exists ? (doc.get("accountSequence") ?? 0) : 0);
+      },
       accountEpoch: (id) => this.epoch(id),
       advanceAccountEpoch: async (id) => {
         const next = (await this.epoch(id)) + 1;
@@ -980,7 +984,15 @@ class BufferedAttempt {
         });
       const highest = Math.max(...this.audits.keys());
       if (highest > (this.storedSequence ?? 0))
-        tx.set(refs.counters, { auditSequence: highest });
+        tx.set(
+          refs.counters,
+          {
+            auditSequence: highest,
+            ...([...this.records.values()].some(({ record }) => record.kind === "accounts") &&
+              { accountSequence: highest }),
+          },
+          { merge: true },
+        );
     }
   }
 }

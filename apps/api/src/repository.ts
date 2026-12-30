@@ -43,6 +43,8 @@ export interface AmsTransaction {
   /** Read the same tenant's conversation in the transaction that records a staff handoff. */
   portalRequest?(id: string): Promise<PortalRequest | null>;
   consumeFormPromotion?(attempt: string, submissionId: string): Promise<void>;
+  /** Last change to the tenant's account directory, including new names. */
+  directoryEpoch(): Promise<number>;
   accountEpoch(id: string): Promise<number>;
   advanceAccountEpoch(id: string): Promise<number>;
   get<K extends AmsKind>(kind: K, id: string): Promise<AmsRecord<K> | null>;

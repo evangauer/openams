@@ -20,7 +20,7 @@ import {
   repeatableId,
   type AmsRepository,
 } from "./repository.js";
-import { AmsService, IMPORT_DIRECTORY, IMPORT_SET, parseAms } from "./service.js";
+import { AmsService, IMPORT_SET, parseAms } from "./service.js";
 
 /** Leaves room to answer before the web app stops waiting (60 seconds). */
 const APPLY_TIME_MS = 40_000;
@@ -96,7 +96,7 @@ async function saved(
     claimed.clear();
     // Read before the indexed lookup. A new matching account, a rename or a
     // consolidation after this point invalidates the write transaction.
-    if (names.length) directoryEpoch = await tx.accountEpoch(IMPORT_DIRECTORY);
+    if (names.length) directoryEpoch = await tx.directoryEpoch();
     await Promise.all([
       ...supplied.map(async (externalId) => {
         if (await tx.keyOwner(accountKey({ source, externalId }))) claimed.add(externalId);

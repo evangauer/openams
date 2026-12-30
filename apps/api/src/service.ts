@@ -316,9 +316,6 @@ export function answerFor(
 }
 /** The most reviewed import rows saved together. A set is saved whole or not at all. */
 export const IMPORT_SET = 50;
-// A colon cannot occur in a real account ID. This tenant-local counter protects
-// name lookups, including the absence of another account with the same name.
-export const IMPORT_DIRECTORY = "import:accounts";
 /** What the calling workflow has already checked. Nothing here comes from a request. */
 interface Verified {
   document?: boolean;
@@ -438,7 +435,7 @@ export class AmsService {
     return repository.transact(actor.tenantId, async (tx) => {
       if (
         directoryEpoch !== undefined &&
-        (await tx.accountEpoch(IMPORT_DIRECTORY)) !== directoryEpoch
+        (await tx.directoryEpoch()) !== directoryEpoch
       )
         throw new AmsError(
           409,
@@ -4750,8 +4747,6 @@ export class AmsService {
         accountIds.add(id);
         await tx.advanceAccountEpoch(id);
       }
-      if (records.some((record) => record.kind === "accounts"))
-        await tx.advanceAccountEpoch(IMPORT_DIRECTORY);
       const sequence = await tx.nextSequence();
       if (verified.carrierSequence !== undefined && sequence !== verified.carrierSequence + 1)
         throw new AmsError(409, "stale_record", "Records changed during the carrier check. Recheck the file.");
