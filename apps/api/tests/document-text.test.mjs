@@ -128,7 +128,7 @@ test("search finds files by what is inside them and says what it could not look 
     const contents = {
       loss: await pdf([["Loss run for the bakery", "Adjuster: (614) 555-0164"], ["Claim 88213: hail damage to the garage roof"]]),
       scan: await pdf([[]]),
-      dec: await pdf([["Declarations. Hail deductible 2 percent."]]),
+      dec: await pdf([["Declarations. Hail deductible 2 percent.", "Policy DEMO-24680135791234567 and 12-34-56-78"]]),
       old: await pdf([["Hail schedule from an archived term"]]),
       lost: await pdf([["Hail words nobody can open"]]),
     };
@@ -166,6 +166,8 @@ test("search finds files by what is inside them and says what it could not look 
 
     assert.deepEqual(ids(await search(repository, "file loss garag")), ["loss"], "one word from the name, others inside");
     assert.deepEqual(ids(await search(repository, "arage")), [], "word beginnings only");
+    for (const query of ["DEMO24680135791234567", "12345678"])
+      assert.deepEqual(ids(await search(repository, query)), ["dec"], query);
     const phone = await search(repository, "6145550164");
     assert.deepEqual(ids(phone), ["loss"], "a number, however it was typed or printed");
     assert.deepEqual(phone.texts.loss.passage.parts.filter((part) => part.hit).map((part) => part.text), ["614) 555-0164"]);

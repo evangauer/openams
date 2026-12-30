@@ -8,7 +8,7 @@ import { AmsListSchema } from "@openams/contracts";
 import { createAmsRouter } from "../dist/routes.js";
 import { planImport, applyImport } from "../dist/import.js";
 import { AmsService } from "../dist/service.js";
-import { importKey, matchesSearch, searchLookup, searchTokens, versioned } from "../dist/repository.js";
+import { IN_LIMIT, importKey, matchesSearch, searchLookup, searchTokens, versioned } from "../dist/repository.js";
 import { backend, openFiles, openRepository } from "./support/backend.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -180,6 +180,27 @@ test("search words", () => {
   assert.deepEqual(searchLookup("—"), []);
 });
 
+test("search index covers every split of an identifier within the file query budget", () => {
+  // Each bit inserts a word boundary. The last word may be longer than the search.
+  for (const search of ["A1B2C345", "987654321", "F20260123456"]) {
+    const lookup = searchLookup(search);
+    assert.ok(lookup.length * 2 <= IN_LIMIT, search);
+    for (let mask = 0; mask < 2 ** (search.length - 1); mask++) {
+      const written = [...search].map((c, i) => c + ((mask >> i) & 1 ? "-" : "")).join("") + "X";
+      const row = note("n", 1, "acct-a", written);
+      assert.ok(matchesSearch(row, search), written);
+      assert.ok(searchTokens(row).some((token) => lookup.includes(token)), written);
+    }
+  }
+  for (const search of ["F".repeat(160) + "-123456", "A1".repeat(100), "+1 (614) 555-0164"]) {
+    const lookup = searchLookup(search);
+    assert.ok(lookup.length * 2 <= IN_LIMIT, search);
+    const row = note("n", 1, "acct-a", search.replaceAll("-", ""));
+    assert.ok(matchesSearch(row, search), search);
+    assert.ok(searchTokens(row).some((token) => lookup.includes(token)), search);
+  }
+});
+
 test("a phone or policy number is found however it was typed or saved", async () => {
   const written = {
     phone: "Call 614-555-0164 about the roof",
@@ -201,6 +222,9 @@ test("a phone or policy number is found however it was typed or saved", async ()
     pairs: "Policy FIX 012 34 56 renews",
     ends: "Policy 60123-45-67 renews",
     year: "Policy FIX-2026-00123 renews",
+    extended: "Policy DEMO-24680135791234567",
+    shortGroups: "Policy 82-34-56-78",
+    mixedGroups: "Policy 8234-56-78-9",
     amount: "Paid $25.00, renews 11/2026",
     day: "Renews 11/2/2026",
     mail: "Write to fictional.assistant.to.dana2@example.test",
@@ -221,6 +245,8 @@ test("a phone or policy number is found however it was typed or saved", async ()
     "512345601": ["pieces"], "5-123-456-01": ["pieces"],
     FIX0123456: ["pairs"], "FIX 0123456": ["pairs"], "0123456": ["pairs"],
     "601234567": ["ends"], FIX202600123: ["year"], fix2026001: ["year"],
+    DEMO24680135791234567: ["extended"], "DEMO-24680135791234567": ["extended"],
+    "82345678": ["shortGroups", "mixedGroups"], "823456789": ["mixedGroups"],
     "2581234567": [], // ten digits are a phone number
     "2500": [], "1/1/2026": [], "1/12/2026": [], "11/2/2026": ["day"], "614-555-0199": [], "BOP-0012346": [],
   };

@@ -273,29 +273,33 @@ export function wordTokens(words: string[]): string[] {
   }
   return [...tokens];
 }
-/**
- * The most index entries looked up for one way to write a number. With the one for its
- * words that is half of IN_LIMIT, for a file is looked up by its name and by its text.
- */
-const LOOKUPS_MAX = 14;
 const longest = (words: string[]) =>
   words.reduce((most, word) => ([...word].length > [...most].length ? word : most));
-/** The beginnings of words, one of which is in every text with this word or number. */
+/** Cover every possible start of the word containing one chosen part of the number. */
 function phraseLookup(phrase: string): string[] {
   const parts = phrase.split("-");
-  const main = longest(parts);
-  const end = parts.indexOf(main) + 1;
-  const found =
-    parts.length === 1 || [...main].length >= SEARCH_PREFIX_MIN
-      ? // Its longest part, and with each part that may be in front of it without a dash.
-        parts.slice(0, end).map((_, at) => parts.slice(at, end).join(""))
-      : // It can be in any pieces. Look for one of three or more letters or digits with at
-        // most four after it: what is in front, such as a year, is in too many records.
-        parts
-          .map((_, at) => parts.slice(at).join(""))
-          .filter((rest) => rest.length >= SEARCH_PREFIX_MIN)
-          .map((rest) => rest.slice(0, Math.max(SEARCH_PREFIX_MIN, rest.length - 4)));
-  return found.map((entry) => [...entry].slice(0, PREFIX_MAX).join("")).slice(-LOOKUPS_MAX);
+  // Prefer a long, unbroken part. When every character can be separated, choose
+  // a part far enough from the end to form an indexed prefix even if the last
+  // word continues past the search. Limit the starts, never truncate the results.
+  const main = longest(parts.slice(0, PREFIX_MAX));
+  const pivot = [...main].length >= SEARCH_PREFIX_MIN
+    ? parts.indexOf(main)
+    : Math.max(0, Math.min(PREFIX_MAX - 1, parts.length - SEARCH_PREFIX_MIN));
+  const found: string[] = [];
+  for (let start = 0; start <= pivot; start++) {
+    // Short words are indexed whole. Include each possible ending until we
+    // have enough letters for a prefix, which covers all longer endings too.
+    let word = parts.slice(start, pivot).join("");
+    for (let end = pivot; end < parts.length; end++) {
+      word += parts[end];
+      const prefix = [...word].slice(0, PREFIX_MAX);
+      found.push(prefix.join(""));
+      if (prefix.length >= SEARCH_PREFIX_MIN) break;
+    }
+  }
+  // At most eight starts and three short endings, plus one ordinary word.
+  // A file looks up those keys twice (name and text) within IN_LIMIT.
+  return found;
 }
 /** The index entries to look up for a search, any of which will do: those of the longest thing typed. */
 export function searchLookup(search: string): string[] {

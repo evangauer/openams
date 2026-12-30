@@ -29,7 +29,8 @@ the text inside files and, where recognition is on, scans and photos.
 A phone or policy number is found with or without its dashes: `6145550164` finds
 "(614) 555-0164", `77001234` finds "7700-1234", and `DEMO-GL-1042` finds "DEMOGL1042". Ten
 digits typed together are taken as a phone number, so type a policy number of ten digits
-with its dashes. In a large book that is also the faster way to find any other.
+with its dashes. Short groups work too. For example, `12345678` finds `12-34-56-78`.
+Including the dashes can narrow the search faster in a large book.
 
 The account directory uses it too, so searching for something said in a note finds the
 account. When there are more than 200 matches of a type it uses the newest and says so.
@@ -181,8 +182,6 @@ that looks complete. The web server allows ten minutes for it.
   rows and 50 MB.
 - Working records are held in the browser. Opening time grows with them, not with history.
 - Notes, filed email and documents are searched separately, one tab each.
-- On Firestore, a number written in short pieces, such as 12-34-56-78 or 1234-56-78-9, is
-  found only when its dashes are typed.
 - A text of more than about 500,000 bytes or 15,000 different words is searched only up to
   there. A long Excel list can reach that, and its result says so.
 - Scans are recognized in English only. Handwriting is not recognized.
