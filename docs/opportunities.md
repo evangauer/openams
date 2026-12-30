@@ -186,7 +186,10 @@ obtain any required signatures and verify coverage themselves.
    proposal prepared elsewhere or a copy saved before wording was retained,
    choose **Other proposal or earlier copy** and enter the reference and
    agreed wording. Record who authorized the choice, when, where to find the
-   instructions and the requested term dates.
+   instructions and the requested effective date. When the comparison includes
+   a quote length, OpenAMS uses it to calculate the expiration date. Changing
+   the effective date keeps that length. For older comparisons or other
+   proposals without a saved length, check and enter both dates yourself.
 2. **Bind request**. Save a destination, optional instructions and the next
    review date. Add conditions with due dates. Decide which must be cleared
    before the request and which can wait until issued term review. Record

@@ -2,9 +2,11 @@ import {
   amsCalendarDate,
   bindingBlockers,
   bindingDraft,
+  monthsLong,
   relatedTerm,
   needsBindingResolution,
   outstandingRequirements,
+  wholeMonths,
   type AmsBinding,
   type AmsBindingAction,
   type AmsData,
@@ -128,6 +130,13 @@ async function select(
     )
       blocked(
         "The quote has changed since this comparison. Review a current proposal with the client.",
+      );
+    if (
+      option.months !== undefined &&
+      wholeMonths(input.effectiveDate, input.expirationDate) !== option.months
+    )
+      invalid(
+        `The selected quote covers ${monthsLong(option.months)}. Check the requested dates and the proposal the client reviewed.`,
       );
     comparison = {
       documentId: file.id,

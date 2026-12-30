@@ -113,9 +113,41 @@ async function fixture(t) {
   return { ...f, update, start, issue };
 }
 
+for (const [months, effectiveDate, wrongEnd, expirationDate] of [
+  [24, "2027-01-01", "2028-01-01", "2029-01-01"],
+  [12, "2028-02-29", "2028-08-29", "2029-02-28"],
+]) {
+  test(`client choice must match the comparison's ${months}-month quote`, async (t) => {
+    const f = await fixture(t);
+    const options = [{ ...comparison.options[0], months }];
+    const reviewed = await f.confirm({ ...comparison, options });
+    const file = (await f.prepare(reviewed)).records[0];
+    assert.deepEqual(file.data.submissionOutput.comparison.options, options);
+    const choice = {
+      ...selection,
+      effectiveDate,
+      expirationDate,
+      proposal: { source: "comparison", documentId: file.id },
+    };
+    const rejected = await f.post(
+      "commands",
+      message(f.deal, { ...choice, expirationDate: wrongEnd }),
+      422,
+    );
+    assert.equal(rejected.error, "binding_details");
+    assert.ok(rejected.message.includes(`${months} months`));
+    const selected = await f.update(f.deal, choice);
+    assert.equal(selected.data.binding.expirationDate, expirationDate);
+  });
+}
+
 test("client choice pins the reviewed comparison wording and latest quote without copying internal notes into instructions", async (t) => {
   const f = await fixture(t);
   const file = (await f.prepare(await f.confirm(comparison))).records[0];
+  assert.deepEqual(
+    file.data.submissionOutput.comparison.options,
+    comparison.options,
+  );
   const chosen = message(f.deal, {
     ...selection,
     proposal: { source: "comparison", documentId: file.id },

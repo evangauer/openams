@@ -210,10 +210,13 @@ export function mountSubmissionRoutes(
                 ...(selection.type === "comparison" && {
                   comparison: {
                     applicant: preview.applicant,
-                    options: selection.options.map(({ marketId, terms }) => ({
-                      marketId,
-                      terms,
-                    })),
+                    options: selection.options.map(
+                      ({ marketId, terms, months }) => ({
+                        marketId,
+                        terms,
+                        ...(months !== null && { months }),
+                      }),
+                    ),
                   },
                 }),
                 type: selection.type,

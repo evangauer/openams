@@ -1810,7 +1810,16 @@ export const AmsDocumentSchema = z
           .object({
             applicant: AmsText,
             options: z
-              .array(z.object({ marketId: AmsId, terms: bindingText }).strict())
+              .array(
+                z
+                  .object({
+                    marketId: AmsId,
+                    terms: bindingText,
+                    /** Absent on older comparisons and quotes with no stated length. */
+                    months: z.number().int().min(1).max(60).optional(),
+                  })
+                  .strict(),
+              )
               .max(30),
           })
           .strict()

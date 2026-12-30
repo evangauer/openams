@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { choose, click, get, getAll, mount, type DomElement } from "./dom";
+import { act, createElement } from "react";
 import {
   AmsBindingActionSchema,
   AmsOpportunitySchema,
@@ -9,6 +11,7 @@ import {
   type AmsMember,
   type AmsRecord,
 } from "@openams/contracts";
+import { Choice } from "../src/features/agency/binding-choice";
 import {
   bindingCommand,
   bindingDue,
@@ -248,4 +251,61 @@ assert.deepEqual(
   [added.issued?.number, added.policyId, added.policyVersion],
   ["FX-1", undefined, undefined],
 );
-console.log("Binding queue, request privacy and issued review passed.");
+
+// The quoted length follows the chosen market and proposal, even on a six-month renewal.
+const quote = data.markets[0]!;
+const option = (marketId: string, months?: number) => ({
+  marketId, terms: "Equipment only", months,
+});
+const saved = (id: string, ...options: ReturnType<typeof option>[]) =>
+  ({
+    id, createdAt: stamp.at,
+    data: { name: id, submissionOutput: { comparison: { options } } },
+  }) as AmsRecord<"documents">;
+const annual = saved("annual", option("other", 24), option(quote.id, 12));
+const choice = (files: AmsRecord<"documents">[], markets = [quote]) =>
+  mount(createElement(Choice, {
+    record: {
+      ...record,
+      data: {
+        ...data, binding: undefined, markets,
+        preparation: { ...data.preparation!, effectiveDate: "2027-01-01" },
+      },
+    },
+    files, day: today, timeZone: "UTC", contact: "", months: 6,
+  }));
+const single = await choice([annual]);
+const submitted = (container: DomElement) =>
+  new FormData(container as unknown as HTMLFormElement);
+assert.equal(submitted(single.container).get("expirationDate"), "2028-01-01");
+await single.unmount();
+
+const { container, unmount } = await choice(
+  [annual, saved("older", option(quote.id))],
+  [quote, { ...quote, id: "other", carrier: "Example West" }],
+);
+const end = () => submitted(container).get("expirationDate");
+const [east, west] = getAll(container, "input[type='radio']");
+await click(west!);
+assert.equal(end(), "2029-01-01");
+await click(east!);
+await choose(get(container, "select"), "annual");
+assert.equal(end(), "2028-01-01");
+await click(get(container, "[name='confirmed']"));
+const dateInput = (name: string) =>
+  get(container, `[name='${name}']`) as DomElement & { enter(date: string): void };
+assert.equal(dateInput("expirationDate").hasAttribute("readOnly"), true);
+await act(async () => dateInput("effectiveDate").enter("2028-02-29"));
+assert.equal(end(), "2029-02-28");
+assert.equal(submitted(container).has("confirmed"), false);
+await choose(get(container, "select"), "older");
+assert.equal(end(), "2028-08-29");
+assert.equal(dateInput("expirationDate").hasAttribute("readOnly"), false);
+await act(async () => dateInput("expirationDate").enter("2028-10-01"));
+assert.equal(end(), "2028-10-01");
+await choose(get(container, "select"), "annual");
+assert.equal(end(), "2029-02-28");
+await choose(get(container, "select"), "external");
+assert.equal(dateInput("expirationDate").hasAttribute("readOnly"), false);
+await unmount();
+console.log("Binding queue, comparison dates, request privacy and issued review passed.");

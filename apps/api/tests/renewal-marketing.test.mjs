@@ -640,7 +640,7 @@ test("the client's comparison starts with what it costs to stay", async (t) => {
     assert.ok(text.includes(words), words);
   // Choosing a quote later still finds it in this comparison.
   assert.deepEqual(filed.records[0].data.submissionOutput.comparison.options, [
-    { marketId: other, terms: "$1,000 deductible" },
+    { marketId: other, terms: "$1,000 deductible", months: 24 },
   ]);
 });
 
