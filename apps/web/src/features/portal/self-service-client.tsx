@@ -1,17 +1,29 @@
 "use client";
 // What a client can get without waiting: a certificate for a new holder, and ID cards.
-import { useState } from "react";
-import { ArrowRight, Check, Download, FileBadge, IdCard } from "lucide-react";
+import { useRef, useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  Download,
+  FileBadge,
+  IdCard,
+  Share,
+} from "lucide-react";
 import type {
   PortalCertificateOffer,
   PortalIdCardOffer,
 } from "@openams/contracts";
+import { typedIn } from "@/components/ui/typed";
 import {
   api,
+  canSend,
   date,
   download,
   downloadIdCards,
+  send,
+  type Holder,
   type NewRequest,
+  type PortalIssuedCertificate,
   type PortalSnapshot,
 } from "./api";
 import { Drawer } from "./primitives";
@@ -23,19 +35,66 @@ export const readyCertificates = (data: PortalSnapshot) =>
 export const readyIdCards = (data: PortalSnapshot) =>
   (data.idCards ?? []).filter((offer) => !offer.unavailable);
 
+/** Whether two certificates show the same lines, in whatever order they list them. */
+const sameLines = (a: { coverage: string }, b: { coverage: string }) => {
+  const lines = ({ coverage }: { coverage: string }) =>
+    coverage.split(", ").sort().join();
+  return lines(a) === lines(b);
+};
+/** What to start from: the one that says the same as the certificate being made again. */
+export function firstOffer(
+  offers: PortalCertificateOffer[],
+  from?: PortalIssuedCertificate,
+) {
+  if (!from) return offers[0];
+  const alike = offers.filter((offer) => sameLines(offer, from));
+  return (
+    offers.find(({ id }) => id === from.offerId) ??
+    (alike.length === 1 ? alike[0] : undefined) ??
+    // Other coverage or wording is the client's to choose, unless there is only one.
+    (offers.length === 1 ? offers[0] : undefined)
+  );
+}
+/** Tells apart two that show the same coverage, by who each was first made for. */
+export const offerNote = (
+  offer: PortalCertificateOffer,
+  offers: PortalCertificateOffer[],
+) =>
+  offers.some((other) => other !== offer && sameLines(other, offer))
+    ? `Worded like the one for ${offer.holderName}, reviewed ${date(offer.issuedAt)}`
+    : `Reviewed by your agency ${date(offer.issuedAt)}`;
+
+/** Hands what was typed so far to the agency, which makes the certificate instead. */
+export const requestFor = ({
+  holderName,
+  ...holderAddress
+}: { holderName: string } & Holder["holderAddress"]): NewRequest => ({
+  kind: "certificate",
+  holder:
+    holderName || Object.values(holderAddress).some(Boolean)
+      ? { holderName, holderAddress }
+      : undefined,
+});
+
 export function CertificateIssuer({
   offers,
+  from,
   onClose,
   request,
   issued,
 }: {
+  /** None once the agency stops offering copies, which can happen while this is open. */
   offers: PortalCertificateOffer[];
+  /** One from before, to make again for the same holder. */
+  from?: PortalIssuedCertificate;
   onClose: () => void;
   /** Hands over to an ordinary request when the client needs different wording. */
   request: (input: NewRequest) => void;
   issued: () => void;
 }) {
-  const [certificateId, setCertificateId] = useState(offers[0].id);
+  const [certificateId, setCertificateId] = useState(
+    () => firstOffer(offers, from)?.id,
+  );
   const [commandId, setCommandId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -44,40 +103,58 @@ export function CertificateIssuer({
     name: string;
     holder: string;
   } | null>(null);
-  const offer = offers.find((o) => o.id === certificateId) ?? offers[0];
+  const offer = offers.find((o) => o.id === certificateId);
+  const [before, setBefore] = useState(from);
+  const form = useRef<HTMLFormElement>(null);
+  /** The holder as the fields say it now. */
+  const entered = () => {
+    const values = new FormData(form.current!);
+    const text = (name: string) => String(values.get(name) || "").trim();
+    return {
+      holderName: text("holderName"),
+      line1: text("line1"),
+      line2: text("line2"),
+      city: text("city"),
+      state: text("state"),
+      postalCode: text("postalCode"),
+    };
+  };
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const text = (name: string) => String(form.get(name) || "");
+    if (!offer) return;
+    const details = entered();
     setBusy(true);
     setError("");
     try {
       const copy = await api<{ documentId: string; name: string }>(
         `/api/portal/certificates/${offer.id}/copy`,
-        {
-          id: commandId,
-          holderName: text("holderName"),
-          line1: text("line1"),
-          line2: text("line2"),
-          city: text("city"),
-          state: text("state"),
-          postalCode: text("postalCode"),
-        },
+        { id: commandId, ...details },
       );
-      setResult({ ...copy, holder: text("holderName") });
+      setResult({ ...copy, holder: details.holderName });
       issued();
-      await download(copy.documentId, false, copy.name).catch(() => {
-        /* The button below downloads it again. */
-      });
+      // Where it would open in place of this page, it waits for a tap.
+      if (!canSend())
+        await download(copy.documentId, false, copy.name).catch(() => {
+          /* The button below downloads it again. */
+        });
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
-  const differentWording = () => {
+  const askTeam = () => {
+    const input = { ...requestFor(entered()), typed: typedIn(form.current!) };
     onClose();
-    request({ kind: "certificate" });
+    request(input);
+  };
+  /** Hands over the finished file, or says why it couldn't. */
+  const get = (file: Promise<void>) => {
+    setBusy(true);
+    setError("");
+    void file
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(false));
   };
   if (result)
     return (
@@ -91,29 +168,53 @@ export function CertificateIssuer({
             <Check size={30} />
           </span>
           <p>
-            Send it to {result.holder} whenever you are ready. It is saved in
-            your Documents, and your agency has a record of it.
+            Send it to {result.holder} whenever you are ready. It is saved under
+            Certificates, and your agency has a record of it.
           </p>
           {error && (
             <p className="cp-error" role="alert">
               {error}
             </p>
           )}
-          <button
-            className="cp-button cp-primary"
-            onClick={() =>
-              void download(result.documentId, false, result.name).catch(
-                (e: Error) => setError(e.message),
-              )
-            }
-          >
-            <Download size={17} />
-            Download certificate
-          </button>
+          {canSend() ? (
+            <>
+              <button
+                className="cp-button cp-primary"
+                disabled={busy}
+                onClick={() => get(send(result.documentId, result.name))}
+              >
+                <Share size={17} />
+                {busy ? "Preparing…" : "Send or save"}
+              </button>
+              <button
+                className="cp-button"
+                disabled={busy}
+                onClick={() =>
+                  get(download(result.documentId, false, result.name))
+                }
+              >
+                <FileBadge size={17} />
+                View certificate
+              </button>
+            </>
+          ) : (
+            <button
+              className="cp-button cp-primary"
+              disabled={busy}
+              onClick={() =>
+                get(download(result.documentId, false, result.name))
+              }
+            >
+              <Download size={17} />
+              {busy ? "Preparing…" : "Download certificate"}
+            </button>
+          )}
           <button
             className="cp-button"
+            disabled={busy}
             onClick={() => {
               setResult(null);
+              setBefore(undefined);
               setCommandId(crypto.randomUUID());
             }}
           >
@@ -125,37 +226,48 @@ export function CertificateIssuer({
   return (
     <Drawer
       title="Get a certificate"
-      description="Proof of insurance for a new holder, ready in seconds."
-      onClose={() => {
-        if (!busy) onClose();
-      }}
+      description="Proof of insurance, made out to the person or business asking for it."
+      busy={busy}
+      onClose={onClose}
     >
       <form
+        ref={form}
         className="cp-drawer-form"
         onSubmit={(event) => void submit(event)}
         onChange={() => setCommandId(crypto.randomUUID())}
       >
-        <div className="cp-drawer-body">
-          {offers.length > 1 ? (
-            <label>
-              Coverage to show
-              <select
-                value={offer.id}
-                onChange={(e) => setCertificateId(e.target.value)}
-              >
-                {offers.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.coverage}
-                  </option>
-                ))}
-              </select>
-            </label>
+        <fieldset className="cp-drawer-body" disabled={busy}>
+          {!offers.length ? (
+            <div className="cp-callout" role="status">
+              Your agency isn't offering certificates to issue yourself right
+              now. Your team can still make this one. What you entered goes with
+              your request.
+            </div>
+          ) : offers.length > 1 || !offer ? (
+            <fieldset className="cp-choices">
+              <legend>Coverage to show</legend>
+              {offers.map((o) => (
+                <label key={o.id}>
+                  <input
+                    type="radio"
+                    name="coverage"
+                    required
+                    checked={o.id === certificateId}
+                    onChange={() => setCertificateId(o.id)}
+                  />
+                  <span>
+                    <strong>{o.coverage}</strong>
+                    <small>{offerNote(o, offers)}</small>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
           ) : (
             <div className="cp-offer">
               <FileBadge size={22} />
               <div>
                 <strong>{offer.coverage}</strong>
-                <span>Reviewed by your agency {date(offer.issuedAt)}</span>
+                <span>{offerNote(offer, offers)}</span>
               </div>
             </div>
           )}
@@ -163,6 +275,7 @@ export function CertificateIssuer({
             Certificate holder
             <input
               name="holderName"
+              defaultValue={before?.holderName}
               required
               minLength={2}
               maxLength={200}
@@ -172,21 +285,39 @@ export function CertificateIssuer({
           </label>
           <label>
             Street address
-            <input name="line1" required maxLength={200} autoComplete="off" />
+            <input
+              name="line1"
+              defaultValue={before?.holderAddress.line1}
+              required
+              maxLength={200}
+              autoComplete="off"
+            />
           </label>
           <label>
-            Suite or floor
-            <input name="line2" maxLength={200} autoComplete="off" />
+            Suite or floor (optional)
+            <input
+              name="line2"
+              defaultValue={before?.holderAddress.line2}
+              maxLength={200}
+              autoComplete="off"
+            />
           </label>
           <div className="cp-form-row cp-form-row-address">
             <label>
               City
-              <input name="city" required maxLength={100} autoComplete="off" />
+              <input
+                name="city"
+                defaultValue={before?.holderAddress.city}
+                required
+                maxLength={100}
+                autoComplete="off"
+              />
             </label>
             <label>
               State
               <input
                 name="state"
+                defaultValue={before?.holderAddress.state}
                 required
                 pattern="[A-Za-z]{2}"
                 maxLength={2}
@@ -199,6 +330,7 @@ export function CertificateIssuer({
               ZIP
               <input
                 name="postalCode"
+                defaultValue={before?.holderAddress.postalCode}
                 required
                 minLength={3}
                 maxLength={12}
@@ -207,24 +339,26 @@ export function CertificateIssuer({
               />
             </label>
           </div>
-          <div className="cp-callout">
-            This issues the certificate your agency reviewed, made out to this
-            holder. Nothing else on it changes. Need an additional insured, a
-            waiver or special wording?{" "}
-            <button
-              type="button"
-              className="cp-text-button"
-              onClick={differentWording}
-            >
-              Ask your team instead
-            </button>
-          </div>
+          {offers.length > 0 && (
+            <div className="cp-callout">
+              This issues the certificate your agency reviewed, made out to this
+              holder. Nothing else on it changes. Need an additional insured, a
+              waiver or special wording?{" "}
+              <button
+                type="button"
+                className="cp-text-button"
+                onClick={askTeam}
+              >
+                Ask your team instead
+              </button>
+            </div>
+          )}
           {error && (
             <p className="cp-error" role="alert">
               {error}
             </p>
           )}
-        </div>
+        </fieldset>
         <footer>
           <button
             className="cp-button"
@@ -234,10 +368,21 @@ export function CertificateIssuer({
           >
             Cancel
           </button>
-          <button className="cp-button cp-primary" disabled={busy}>
-            {busy ? "Issuing…" : "Issue certificate"}
-            <ArrowRight size={17} />
-          </button>
+          {offers.length ? (
+            <button className="cp-button cp-primary" disabled={busy}>
+              {busy ? "Issuing…" : "Issue certificate"}
+              <ArrowRight size={17} />
+            </button>
+          ) : (
+            <button
+              className="cp-button cp-primary"
+              type="button"
+              onClick={askTeam}
+            >
+              Ask your team
+              <ArrowRight size={17} />
+            </button>
+          )}
         </footer>
       </form>
     </Drawer>
@@ -268,7 +413,7 @@ export function IdCardPicker({
             <div>
               <strong>{offer.line}</strong>
               <span>
-                {offer.carrier} · {offer.number} · {offer.vehicles}{" "}
+                {offer.carrier}&nbsp;· {offer.number}&nbsp;· {offer.vehicles}{" "}
                 {offer.vehicles === 1 ? "vehicle" : "vehicles"}
               </span>
             </div>

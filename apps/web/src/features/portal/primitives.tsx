@@ -1,10 +1,13 @@
 "use client";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X, Search } from "lucide-react";
-import { useContext, useRef, type ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
+import { useReturnFocus } from "@/components/ui/focus";
 import { useTyped } from "@/components/ui/typed";
 import { PortalAccent } from "./portal-theme";
 import { statusLabels, type PortalRequest } from "./api";
+/** Policy statuses that read better in other words. */
+const policyLabels: Record<string, string> = { nonrenewed: "Not renewed" };
 export function Status({
   status,
   team = false,
@@ -17,6 +20,7 @@ export function Status({
       {(team && status === "waiting"
         ? "Waiting on client"
         : statusLabels[status as keyof typeof statusLabels]) ||
+        policyLabels[status] ||
         status.charAt(0).toUpperCase() + status.slice(1).replaceAll("_", " ")}
     </span>
   );
@@ -60,21 +64,27 @@ export function Drawer({
   title,
   description,
   onClose,
+  busy = false,
+  carried,
   children,
 }: {
   title: string;
   description: string;
   onClose: () => void;
+  /** While it sends something, which only its answer ends. */
+  busy?: boolean;
+  /** It opens with text someone typed in the panel before it. */
+  carried?: boolean;
   children: ReactNode;
 }) {
   const accent = useContext(PortalAccent);
-  const returnFocus = useRef<HTMLElement | null>(null);
-  const typed = useTyped(true);
+  const focus = useReturnFocus();
+  const typed = useTyped(true, { busy, carried });
   return (
     <Dialog.Root
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !busy) onClose();
       }}
     >
       <Dialog.Portal>
@@ -83,18 +93,7 @@ export function Drawer({
           className="cp-drawer"
           data-accent={accent}
           {...typed.content}
-          onOpenAutoFocus={() => {
-            returnFocus.current =
-              document.activeElement instanceof HTMLElement
-                ? document.activeElement
-                : null;
-          }}
-          onCloseAutoFocus={(event) => {
-            if (returnFocus.current?.isConnected) {
-              event.preventDefault();
-              returnFocus.current.focus();
-            }
-          }}
+          {...focus}
         >
           <header>
             <div>
@@ -104,12 +103,13 @@ export function Drawer({
             <Dialog.Close
               className="cp-icon-button"
               aria-label="Close panel"
-              onClick={typed.ask}
+              onClick={typed.leave}
             >
               <X size={20} />
             </Dialog.Close>
           </header>
           {children}
+          {typed.question}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

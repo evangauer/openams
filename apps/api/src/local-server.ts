@@ -100,7 +100,12 @@ const portal = process.env.AMS_PORTAL_LOCAL_ENABLED === "1" && !hostedPreview ? 
   timeZone: async () => process.env.AMS_LOCAL_TIME_ZONE || "America/Chicago",
 } : undefined;
 if (portal && !demo.info()) await demo.start({commandId:randomUUID(),restart:false,expectedTenantId:null});
-if (portal && demo.info()) await seedPortalDemo(portal.store,repository,files,demo.info()!,demoMembers);
+// Sample records are a convenience: without them, everything a person made still opens.
+if (portal && demo.info())
+  await seedPortalDemo(portal.store, repository, files, demo.info()!, demoMembers).catch(
+    (error: unknown) =>
+      console.warn("Some sample portal records could not be added.", error),
+  );
 /** In the demo agency the fictional teammates show as around, so chat feels lived in. */
 class LocalChat extends SqliteAmsChat {
   async seen(tenantId: string) {

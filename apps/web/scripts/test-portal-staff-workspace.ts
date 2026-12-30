@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { setWorkspaceTenant } from "../src/features/agency/workspace-tenant";
-import { api, attachFile, downloadIdCardPreview } from "../src/features/portal/api";
+import {
+  api,
+  attachFile,
+  downloadIdCardPreview,
+  downloadIdCards,
+} from "../src/features/portal/api";
+
+const attach = () =>
+  attachFile(
+    { accountId: "fixture-account", kind: "message", title: "Fixture" } as never,
+    "fixture-upload",
+    new File(["fixture"], "fixture.txt"),
+  );
 
 // A staff tab names the agency it displays on every client portal request, so the API
 // can refuse a tab left open across an agency switch. A client's requests never do.
@@ -24,14 +36,7 @@ try {
     /refused/,
   );
   await assert.rejects(downloadIdCardPreview("fixture-policy", "cards.pdf"), /refused/);
-  await assert.rejects(
-    attachFile(
-      { accountId: "fixture-account", kind: "message", title: "Fixture" } as never,
-      "fixture-upload",
-      new File(["fixture"], "fixture.txt"),
-    ),
-    /refused/,
-  );
+  await assert.rejects(attach(), /refused/);
   assert.equal(sent.length, 5);
   for (const call of sent)
     assert.equal(call.workspace, "fictional-agency-a", `${call.url} names the displayed agency`);
@@ -46,8 +51,22 @@ try {
   setWorkspaceTenant(null);
   await assert.rejects(api("/api/agency/portal/brand"), /refused/);
   assert.equal(sent[0]?.workspace, null);
+
+  // Without a connection, or when an error page answers, people read plain words.
+  globalThis.fetch = () => Promise.reject(new TypeError("Load failed"));
+  await assert.rejects(api("/api/portal/snapshot"), /Check your connection and try again/);
+  await assert.rejects(downloadIdCards("fixture-policy", "cards.pdf"), /Check your connection/);
+  await assert.rejects(attach(), /Check your connection/);
+  // The same when it drops halfway through an answer.
+  globalThis.fetch = async () =>
+    new Response(new ReadableStream({ pull: (body) => body.error(new TypeError("terminated")) }));
+  await assert.rejects(api("/api/portal/snapshot"), /Check your connection/);
+  await assert.rejects(downloadIdCards("fixture-policy", "cards.pdf"), /Check your connection/);
+  globalThis.fetch = async () => new Response("<!DOCTYPE html>", { status: 502 });
+  await assert.rejects(api("/api/portal/snapshot"), { status: 502, message: /^Something went wrong/ });
+  await assert.rejects(attach(), /fixture\.txt could not be attached/);
 } finally {
   globalThis.fetch = realFetch;
   setWorkspaceTenant(null);
 }
-console.log("Client portal staff requests name the displayed agency; client requests do not.");
+console.log("Client portal staff requests name the displayed agency; client requests do not. Failures read plainly.");

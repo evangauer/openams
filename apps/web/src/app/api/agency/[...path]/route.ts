@@ -10,10 +10,10 @@ export const dynamic = "force-dynamic";
 const id = "[A-Za-z0-9_-]{1,128}";
 const chatThread = `chat/(team|direct/${id})`;
 const readPath = new RegExp(
-  `^(access-keys|carrier-work|carrier-files(/direct|/layout|/open|/${id}/(content|preview|changes|read|found))?|(certificate|application)-templates/${id}/content|certificates/${id}/email-draft|session|audit|export|records/${id}(/${id}(/revisions/[1-9][0-9]*)?)?|documents/${id}/content|${chatThread}/messages|mailboxes|mailboxes/messages|mailboxes/messages/${id}(/original)?|mailboxes/${id}/events|outgoing-mail(/${id}/draft)?|form-submissions/${id}/files/[a-z][a-z0-9_]{0,39}|forms/address)$`,
+  `^(access-keys|carrier-work|carrier-files(/direct|/layout|/open|/${id}/(content|preview|changes|read|found))?|(certificate|application)-templates/${id}/content|certificate-templates/${id}/numbered|certificates/${id}/email-draft|session|audit|export|records/${id}(/${id}(/revisions/[1-9][0-9]*)?)?|documents/${id}/content|${chatThread}/messages|mailboxes|mailboxes/messages|mailboxes/messages/${id}(/original)?|mailboxes/${id}/events|outgoing-mail(/${id}/draft)?|form-submissions/${id}/files/[a-z][a-z0-9_]{0,39}|forms/address)$`,
 );
 const writePath = new RegExp(
-  `^(access-keys(/${id}/revoke)?|carrier-files(/(key|revoke|file|layout(/(arrival|remove))?|direct(/(revoke|check|replace))?|${id}/(review|preview|record)))?|(certificate|application)-templates|certificates/${id}/prepare|opportunities/${id}/(review|prepare)|commands|product-feedback|import/(validate|apply)|accounts/${id}/(documents|emails)|reminders/process|demo/start|chat/pulse|${chatThread}/(messages|read|reactions)|outgoing-mail(/(connect|templates(/${id}/remove)?|senders/${id}/(signature|disconnect)|${id}/(send|resolve|file|discard)))?|mailboxes/connect|mailboxes/authorize/(gmail|microsoft365)|mailboxes/${id}/(folders|select-folder|sync|schedule|disconnect|reset)|mailboxes/messages/${id}/(file|dismiss|retry)|forms/${id}/publish|forms/address)$`,
+  `^(access-keys(/${id}/revoke)?|carrier-files(/(key|revoke|file|layout(/(arrival|remove))?|direct(/(revoke|check|replace))?|${id}/(review|preview|record)))?|(certificate|application)-templates|certificate-templates/(standard|${id}/preview)|certificates/(make|${id}/prepare)|opportunities/${id}/(review|prepare)|commands|product-feedback|import/(validate|apply)|accounts/${id}/(documents|emails)|reminders/process|demo/start|chat/pulse|${chatThread}/(messages|read|reactions)|outgoing-mail(/(connect|templates(/${id}/remove)?|senders/${id}/(signature|disconnect)|${id}/(send|resolve|file|discard)))?|mailboxes/connect|mailboxes/authorize/(gmail|microsoft365)|mailboxes/${id}/(folders|select-folder|sync|schedule|disconnect|reset)|mailboxes/messages/${id}/(file|dismiss|retry)|forms/${id}/publish|forms/address)$`,
 );
 async function proxy(
   request: Request,
@@ -29,7 +29,7 @@ async function proxy(
         !process.env.AMS_PREVIEW)) &&
     (request.method === "GET"
       ? /^portal\/(snapshot|sections\/(inbox|documents|access|accounts|settings|delivery|selfservice)|brand|deliveries|accounts\/[A-Za-z0-9_-]+\/self-service|id-cards\/[A-Za-z0-9_-]+\/preview)$/
-      : /^portal\/(brand|invitations|invitations\/[A-Za-z0-9_-]+\/revoke|requests\/[A-Za-z0-9_-]+\/(update|notes)|documents\/[A-Za-z0-9_-]+\/share|certificates\/[A-Za-z0-9_-]+\/self-service|id-cards\/[A-Za-z0-9_-]+|deliveries\/[A-Za-z0-9_-]+\/(retry|report|resume))$/
+      : /^portal\/(brand|invitations|invitations\/[A-Za-z0-9_-]+\/revoke|requests\/[A-Za-z0-9_-]+\/(update|notes)|documents\/[A-Za-z0-9_-]+\/share|certificates\/[A-Za-z0-9_-]+\/self-service|policies\/[A-Za-z0-9_-]+\/visibility|id-cards\/[A-Za-z0-9_-]+|deliveries\/[A-Za-z0-9_-]+\/(retry|report|resume))$/
     ).test(path);
   if (
     !portalPath &&
@@ -206,9 +206,9 @@ export async function POST(request: Request, context: { params: Promise<{ path: 
   // Every route whose file body this proxy buffers shares the one upload capacity.
   if (
     path[0] === "accounts" ||
-    path[0] === "certificate-templates" ||
-    path[0] === "application-templates" ||
-    path.join("/") === "carrier-files"
+    ["certificate-templates", "application-templates", "carrier-files"].includes(
+      path.join("/"),
+    )
   )
     return withUploadCapacity(() => proxy(request, context));
   return proxy(request, context);

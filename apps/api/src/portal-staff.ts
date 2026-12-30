@@ -94,7 +94,7 @@ export async function staffPage(
     nextCursor: null,
   };
   if (section === "settings" || section === "delivery") return page;
-  if (section === "accounts" || section === "selfservice") {
+  if (section === "accounts") {
     const result = await deps.repository.list(tenant, "accounts", {
       limit: 30,
       includeArchived: "false",
@@ -106,7 +106,15 @@ export async function staffPage(
     return page;
   }
   let ids: string[];
-  if (section === "access") {
+  if (section === "selfservice") {
+    // The page starts with accounts whose clients can open the portal, the latest
+    // invited first. Any other account is found by searching "accounts".
+    const { items } = await deps.store.grantPage(tenant, {});
+    ids = items
+      .filter((g) => g.state === "accepted" || g.state === "pending")
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((g) => g.accountId);
+  } else if (section === "access") {
     if (!["admin", "manager"].includes(actor.role))
       throw new AmsError(
         403,
@@ -132,6 +140,7 @@ export async function staffPage(
     const docs = await deps.repository.list(tenant, "documents", {
       limit: 25,
       includeArchived: "false",
+      order: "recent",
       cursor,
       accountId,
     });
@@ -140,6 +149,7 @@ export async function staffPage(
       docs.items.map(async ({ id, data, createdAt }) => ({
         id,
         accountId: data.accountId,
+        policyId: data.policyId,
         name: data.name,
         category: data.category,
         bytes: data.bytes,

@@ -84,17 +84,19 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import { useKeptFocus } from "@/components/ui/focus";
+import { useKeyboardSpace } from "@/components/ui/keyboard";
+import { leavePage } from "@/components/ui/typed";
 import {
   amsBasisPoints,
   amsPolicyStatusAt,
   type AmsAudit,
   type AmsPage,
 } from "@openams/contracts";
-import {
-  CertificatePreparation,
-  CertificateServicing,
-  CertificateTemplates,
-} from "./certificates";
+import { CertificateBuilder } from "./certificate-builder";
+import type { Certificate, CertificateStart } from "./certificate-model";
+import { CertificateTemplates } from "./certificate-templates";
+import { CertificateServicing } from "./certificates";
 import { PolicyHistory, PolicyRenewal } from "./policy-history";
 import { interestRequest } from "./contents-model";
 import { ContentsView } from "./policy-contents";
@@ -475,7 +477,7 @@ const accountKinds: AmsKind[] = [
   "payments",
   "journals",
 ];
-const subscribeHash = (callback: () => void) => {
+const subscribeHash = (callback: (event: HashChangeEvent) => void) => {
   window.addEventListener("hashchange", callback);
   return () => window.removeEventListener("hashchange", callback);
 };
@@ -562,6 +564,8 @@ export function AgencyWorkspace({
     onReady?: () => void;
   };
 }) {
+  useKeptFocus();
+  useKeyboardSpace();
   // Read the active route from state so a browser history change can be
   // declined before React unmounts an editor. No client drafts in web storage.
   const [hash, setHash] = useState("#home");
@@ -574,15 +578,21 @@ export function AgencyWorkspace({
   useEffect(() => {
     let current = getHash();
     setHash(current);
-    return subscribeHash(() => {
+    return subscribeHash(({ isTrusted }) => {
       const next = getHash();
       if (next === current) return;
-      if (leaveSheet.current && !leaveSheet.current()) {
-        window.history.pushState(null, "", current || "#home");
-        return;
-      }
-      current = next;
-      setHash(next);
+      const stay = () => window.history.pushState(null, "", current || "#home");
+      if (leaveSheet.current && !leaveSheet.current()) return stay();
+      const leave = () => {
+        current = next;
+        setHash(next);
+        // The page it was opened from is gone. Its own guard has asked about unsaved work.
+        setCertificate(null);
+      };
+      // The workspace opens a page itself after a window has saved, with the window and
+      // what was typed in it still there. Only the browser's own changes ask.
+      if (isTrusted) leavePage(leave, stay);
+      else leave();
     });
   }, []);
   const [routePath] = hash.replace(/^#\/?/, "").split("?");
@@ -678,10 +688,13 @@ export function AgencyWorkspace({
   const [intent, openEditor] = useState<EditIntent | null>(null);
   const [payment, setPayment] = useState<PaymentStart | null>(null);
   const [transferring, setTransferring] = useState(false);
-  /** Opens the form for an action. A payment has a screen of its own. */
+  const [certificate, setCertificate] = useState<CertificateStart | null>(null);
+  /** Opens the form for an action. Payments and certificates have screens of their own. */
   function setIntent(next: EditIntent | null) {
     if (next?.action === "payment.record" && next.record?.kind === "invoices")
       setPayment({ invoice: next.record as AmsRecord<"invoices"> });
+    else if (next?.kind === "certificates" && !next.action && !next.record)
+      setCertificate({ accountId: next.accountId, initial: next.initial });
     else openEditor(next);
   }
   const [selected, setSelected] = useState<AmsRecord | null>(null);
@@ -701,8 +714,8 @@ export function AgencyWorkspace({
   const demoFlight = useRef(false);
   const controller = useRef<AbortController | null>(null);
   const portalView = view === "portal";
-  const refresh = useCallback((onLoaded?: (book: Book) => void) => {
-    if (leaveSheet.current && !leaveSheet.current()) return Promise.resolve();
+  const refresh = useCallback((onLoaded?: (book: Book) => void, inPlace = false) => {
+    if (!inPlace && leaveSheet.current && !leaveSheet.current()) return Promise.resolve();
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
@@ -711,7 +724,8 @@ export function AgencyWorkspace({
         if (abort.signal.aborted) return;
         setSession(nextSession);
         setLoading(true);
-        setBookReady(false);
+        // In place, what is open stays open while its records are read again.
+        if (!inPlace) setBookReady(false);
         const nextBook = portalView ? {} : await readBook(nextSession, abort.signal);
         if (abort.signal.aborted) return;
         setBook(nextBook);
@@ -840,7 +854,9 @@ export function AgencyWorkspace({
         ? "Import statement"
         : activeKind === "documents"
           ? "Upload document"
-          : `New ${singular[activeKind]}`}
+          : activeKind === "certificates"
+            ? "New certificate"
+            : `New ${singular[activeKind]}`}
     </button>
   );
   /** Brings the counts of waiting carrier files up to date without loading the book. */
@@ -1176,7 +1192,13 @@ export function AgencyWorkspace({
       key={`${session.actor.tenantId}:${session.actor.userId}:${session.actor.role}`}
       session={session}
       hosted={Boolean(hosted)}
-      onResume={() => void refresh()}
+      // Signed in again, and that window is gone. Any other one stays as they left it.
+      onResume={() =>
+        window.setTimeout(() => {
+          if (!leaveSheet.current && !document.querySelector("[role=dialog][data-state=open]"))
+            void refresh(undefined, true);
+        })
+      }
     >
       <TaskUploadProvider>
       <HistoryProvider book={book} setBook={setBook} session={session}>
@@ -1645,6 +1667,14 @@ export function AgencyWorkspace({
                 role={session.actor.role}
                 route={accountId || ""}
                 navigate={navigate}
+                certificate={
+                  session.writableKinds.includes("certificates")
+                    ? (start) => {
+                        navigate("certificates");
+                        setCertificate(start);
+                      }
+                    : undefined
+                }
                 hosted={Boolean(hosted)}
               />
             ) : view === "team" ? (
@@ -1853,6 +1883,7 @@ export function AgencyWorkspace({
                     book={book}
                     session={session}
                     saved={saved}
+                    leaveSheet={leaveSheet}
                   />
                 )}
                 {activeKind && paged && (
@@ -2014,6 +2045,7 @@ export function AgencyWorkspace({
             backToTask={sourceTask ? () => openRecord(sourceTask) : undefined}
             close={() => sourceTask ? openRecord(sourceTask) : setSelected(null)}
             edit={setIntent}
+            certificate={setCertificate}
             saved={saved}
             open={openRecord}
           />
@@ -2059,9 +2091,47 @@ export function AgencyWorkspace({
             book={book}
             session={session}
             close={() => setIntent(null)}
-            saved={saved}
+            saved={(records) => {
+              saved(records);
+              // A reissue goes straight on to the new certificate.
+              const next =
+                intent.action === "certificate.reissue" &&
+                records.find((r) => r.kind === "certificates" && r.id !== intent.record?.id);
+              if (next) {
+                setSelected(null);
+                setCertificate({ record: next as Certificate });
+              }
+            }}
             refresh={refresh}
             openAccount={(id) => navigate(`accounts/${id}`)}
+          />
+        )}
+        {/* A request from the client portal opens this before the agency's records load. */}
+        {certificate && book.accounts && (
+          <CertificateBuilder
+            start={certificate}
+            book={book}
+            session={session}
+            saved={saved}
+            refresh={(loaded) => {
+              // It stays open while the records are read, so there is nothing to ask.
+              const ask = leaveSheet.current;
+              leaveSheet.current = null;
+              const done = refresh(loaded);
+              leaveSheet.current = ask;
+              return done;
+            }}
+            close={() => setCertificate(null)}
+            navigate={navigate}
+            recordOnly={({ accountId, ...initial }) => {
+              setCertificate(null);
+              openEditor({
+                kind: "certificates",
+                accountId: accountId || undefined,
+                initial,
+              });
+            }}
+            leaveSheet={leaveSheet}
           />
         )}
       </div>
@@ -2896,6 +2966,7 @@ function RecordDetail({
   session,
   close,
   edit,
+  certificate,
   saved,
   open,
 }: {
@@ -2907,12 +2978,12 @@ function RecordDetail({
   session: AgencySession;
   close: () => void;
   edit: (intent: EditIntent) => void;
+  certificate: (start: CertificateStart) => void;
   saved: (records: AmsRecord[]) => void;
   open: (record: AmsRecord) => void;
 }) {
   // Names the files and messages this record links to.
   const history = useAccountHistory(recordAccount(record));
-  const [preparing, setPreparing] = useState(false);
   const [email, setEmail] = useState<EmailStart | null>(null);
   const returnFocus = useRef<HTMLElement | null>(
     typeof document === "undefined"
@@ -3209,16 +3280,6 @@ function RecordDetail({
           />
           </AccountHistory>
         )}
-        {preparing && record.kind === "certificates" && (
-          <CertificatePreparation
-            timeZone={session.timeZone}
-            record={record as AmsRecord<"certificates">}
-            book={book}
-            agency={session.workspaceName}
-            close={() => setPreparing(false)}
-            saved={saved}
-          />
-        )}
         {record.kind === "policies" && Boolean(d.cancellationDate || d.nonrenewal) && (
           <p className="agency-form-note">
             {d.cancellationDate
@@ -3353,19 +3414,17 @@ function RecordDetail({
               <button
                 className="agency-button"
                 onClick={() =>
-                  edit({
-                    kind: "certificates",
+                  certificate({
                     accountId: String(d.accountId),
+                    asked: String(d.description || ""),
                     initial: {
                       serviceId: record.id,
-                      description: d.description,
                       policyIds: d.policyId ? [String(d.policyId)] : [],
-                      requestedDate: today(session.timeZone),
                     },
                   })
                 }
               >
-                Start certificate request
+                Make the certificate
               </button>
             )}
 
@@ -3374,10 +3433,10 @@ function RecordDetail({
             !record.archivedAt &&
             ["requested", "review"].includes(String(d.status)) && (
               <button
-                className="agency-button"
-                onClick={() => setPreparing(true)}
+                className="agency-button primary"
+                onClick={() => certificate({ record: record as Certificate })}
               >
-                Prepare certificate
+                Finish certificate
               </button>
             )}
           {record.kind === "certificates" &&

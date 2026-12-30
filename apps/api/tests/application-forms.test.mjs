@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { unzipSync } from "fflate";
 import { PDFDocument, PDFName } from "pdf-lib";
+import { printed } from "./support/printed.mjs";
 import { setup, application } from "./support/submission-fixture.mjs";
 
 async function blank(change) {
@@ -191,21 +192,13 @@ test("a filed application matches the reviewed bytes and is selectable only on i
   const input = { expectedVersion: record.version, selection };
   const review = await f.post(f.path + "review", input);
   const bytes = Buffer.from(review.formPdf, "base64");
-  const pdf = await PDFDocument.load(bytes);
-  const fields = pdf.getForm();
-  assert.equal(fields.getTextField("Applicant").getText(), f.account.data.name);
-  assert.equal(fields.getTextField("Start date").getText(), "01/01/2027");
-  assert.equal(
-    fields.getTextField("Additional details").getText(),
-    "Manual details",
-  );
-  assert.ok(!fields.getTextField("Signature").getText());
-  assert.ok(fields.getCheckBox("Option").isChecked());
-  for (const field of fields.getFields()) {
-    assert.ok(field.isReadOnly());
-    for (const widget of field.acroField.getWidgets())
-      assert.ok(widget.getAppearances()?.normal);
-  }
+  assert.deepEqual(await printed(await blank(), bytes), {
+    Applicant: f.account.data.name,
+    "Start date": "01/01/2027",
+    "Additional details": "Manual details",
+    Signature: "",
+    Option: true,
+  });
   const command = {
     ...input,
     commandId: randomUUID(),
@@ -327,8 +320,11 @@ test("required checkboxes need an explicit choice, including an intentional unch
     selection,
     expectedVersion: updated.version,
   });
-  const pdf = await PDFDocument.load(Buffer.from(review.formPdf, "base64"));
-  assert.equal(pdf.getForm().getCheckBox("Option").isChecked(), false);
+  const { Option } = await printed(
+    await blank(),
+    Buffer.from(review.formPdf, "base64"),
+  );
+  assert.equal(Option, false);
 });
 
 test("a second form can share a packet but it cannot replace another edition's saved answers", async (t) => {

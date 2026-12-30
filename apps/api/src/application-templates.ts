@@ -70,7 +70,7 @@ export function mountApplicationTemplates(
         res.json({ ...prior.result, replayed: true });
         return;
       }
-      const inspected = await processCertificatePdf(pdf, undefined, true);
+      const inspected = await processCertificatePdf(pdf, undefined, "application");
       const storageKey = `ams-documents/${tenant}/applications/${commandId}/${sha256}`;
       const data = parseAms(applicationTemplate, {
         number,

@@ -1,18 +1,19 @@
 "use client";
 import type { PortalGrantRow, PortalStaffPage } from "@openams/contracts";
 import { AccountPicker } from "./account-picker";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
   ArrowRight,
   Check,
+  Clock3,
   Copy,
   Download,
   FileText,
   Link2,
   Plus,
-  Upload,
+  Send,
+  Settings2,
   UserRound,
-  X,
 } from "lucide-react";
 import {
   api,
@@ -20,21 +21,20 @@ import {
   date,
   download,
   kindLabels,
-  sendClientFile,
+  statusLabel,
   statusLabels,
   type PortalRequest,
   type PortalSnapshot,
 } from "./api";
-import { DOCUMENT_TYPES, isHeicName, useFileTypes } from "../photo-types";
+import { isHeicName } from "../photo-types";
 import { Drawer, Empty, SearchBox, Status } from "./primitives";
 
+/** Requests from every client, a page at a time. */
 export function RequestsPage({
   data,
-  team,
   select,
 }: {
   data: PortalSnapshot;
-  team: boolean;
   select: (request: PortalRequest) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -50,11 +50,8 @@ export function RequestsPage({
   return (
     <>
       <div className="cp-toolbar">
-        <div className="cp-tabs" aria-label="Request status">
-          {[
-            ["all", team ? "All on this page" : "All requests"],
-            ...Object.entries(statusLabels),
-          ].map(([key, label]) => (
+        <div className="cp-tabs" role="group" aria-label="Request status">
+          {["all", ...Object.keys(statusLabels)].map((key) => (
             <button
               key={key}
               aria-pressed={filter === key}
@@ -63,7 +60,7 @@ export function RequestsPage({
                 setLimit(20);
               }}
             >
-              {team && key === "waiting" ? "Waiting on client" : label}
+              {key === "all" ? "All on this page" : statusLabel(key, true)}
               <span>
                 {
                   data.requests.filter((r) => key === "all" || r.status === key)
@@ -76,22 +73,17 @@ export function RequestsPage({
         <SearchBox
           value={query}
           onChange={setQuery}
-          placeholder={
-            team ? "Search this page of requests" : "Search requests"
-          }
+          placeholder="Search this page of requests"
         />
       </div>
       <div className="cp-table-wrap">
-        <table
-          className={`cp-table ${team ? "" : "cp-phone-requests"}`}
-          data-narrow={team ? "stack" : undefined}
-        >
+        <table className="cp-table" data-narrow="stack">
           <thead>
             <tr>
               <th>Request</th>
-              {team && <th>Account</th>}
+              <th>Account</th>
               <th>Status</th>
-              <th>{team ? "Assigned to" : "With"}</th>
+              <th>Assigned to</th>
               <th>Updated</th>
               <th>
                 <span className="cp-sr">Open</span>
@@ -106,19 +98,16 @@ export function RequestsPage({
                     {r.title}
                   </button>
                   <small>
-                    {kindLabels[r.kind]}
-                    {team && ` · ${r.clientName}`}
+                    {kindLabels[r.kind]}&nbsp;· {r.clientName}
                   </small>
                 </td>
-                {team && (
-                  <td data-label="Account">{accountName(data, r.accountId)}</td>
-                )}
+                <td data-label="Account">{accountName(data, r.accountId)}</td>
                 <td data-label="Status">
-                  <Status status={r.status} team={team} />
+                  <Status status={r.status} team />
                 </td>
-                <td data-label={team ? "Assigned to" : "With"}>
+                <td data-label="Assigned to">
                   {data.members.find((m) => m.id === r.ownerId)?.name ||
-                    (team ? "Unassigned" : "Your agency team")}
+                    "Unassigned"}
                 </td>
                 <td className="cp-nowrap" data-label="Updated">
                   {date(r.updatedAt)}
@@ -161,27 +150,26 @@ export function RequestsPage({
     </>
   );
 }
+/** Every account's files, newest first, with the choice of which its clients can open. */
 export function DocumentsPage({
   data,
-  team,
   changed,
+  accountId,
+  chooseAccount,
 }: {
   data: PortalSnapshot;
-  team: boolean;
   changed: (message: string) => Promise<void>;
+  /** The account the listed files belong to; empty for every account. */
+  accountId: string;
+  chooseAccount: (accountId: string) => void;
 }) {
-  const fileTypes = useFileTypes(DOCUMENT_TYPES);
   const [query, setQuery] = useState("");
-  const [account, setAccount] = useState("");
+  const [account, setAccount] = useState({ id: accountId, name: "" });
   const [category, setCategory] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
-  const [file, setFile] = useState<File | null>(null);
-  const [uploadStatus, setUploadStatus] = useState("");
-  const uploadId = useRef(crypto.randomUUID());
   const docs = data.documents.filter(
     (d) =>
-      (!account || d.accountId === account) &&
       (!category || d.category === category) &&
       `${d.name} ${accountName(data, d.accountId)}`
         .toLowerCase()
@@ -198,112 +186,47 @@ export function DocumentsPage({
       setBusy("");
     }
   }
-  async function upload() {
-    if (!file) return;
-    await run("upload", async () => {
-      const outcome = await sendClientFile(
-        uploadId.current,
-        file,
-        undefined,
-        setUploadStatus,
-      );
-      setFile(null);
-      uploadId.current = crypto.randomUUID();
-      await changed(
-        outcome === "checking"
-          ? "File received. It will appear after the security scan completes."
-          : "Your file was uploaded and is available to your agency.",
-      );
-    });
-  }
   return (
     <>
-      <div className="cp-toolbar">
-        <SearchBox
-          value={query}
-          onChange={setQuery}
-          placeholder={
-            team ? "Find a document on this page" : "Find a document"
-          }
-        />
-        <div className="cp-filters">
-          {team && (
+      <div className="cp-access-bar">
+        <div className="cp-access-filters cp-file-filters">
+          <AccountPicker
+            value={account.id}
+            selectedName={account.name}
+            onChange={(id, name) => {
+              setAccount({ id, name });
+              if (id === accountId) return;
+              setCategory("");
+              chooseAccount(id);
+            }}
+          />
+          <label>
+            File name
+            <input
+              type="search"
+              value={query}
+              placeholder="On this page"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <label>
+            Type
             <select
-              aria-label="Filter by account"
-              value={account}
-              onChange={(e) => setAccount(e.target.value)}
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
             >
-              <option value="">
-                {team ? "All accounts on this page" : "All accounts"}
-              </option>
-              {data.accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
+              <option value="">All types</option>
+              {Array.from(new Set(data.documents.map((d) => d.category))).map(
+                (c) => (
+                  <option key={c} value={c}>
+                    {c.charAt(0).toUpperCase() + c.slice(1)}
+                  </option>
+                ),
+              )}
             </select>
-          )}
-          <select
-            aria-label="Filter by document type"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-          >
-            <option value="">All document types</option>
-            {Array.from(new Set(data.documents.map((d) => d.category))).map(
-              (c) => (
-                <option key={c} value={c}>
-                  {c.charAt(0).toUpperCase() + c.slice(1)}
-                </option>
-              ),
-            )}
-          </select>
-          {!team &&
-            !data.portal?.readOnly &&
-            (!data.portal || data.portal.uploads) && (
-              <label className="cp-button cp-upload-label">
-                <Upload size={16} />
-                Choose a file
-                <input
-                  type="file"
-                  disabled={busy === "upload"}
-                  accept={fileTypes}
-                  onChange={(e) => {
-                    setFile(e.target.files?.[0] || null);
-                    uploadId.current = crypto.randomUUID();
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-            )}
+          </label>
         </div>
       </div>
-      {file && (
-        <div className="cp-upload-ready">
-          <FileText size={18} />
-          <span>
-            {file.name} · {(file.size / 1024).toFixed(0)} KB
-          </span>
-          <button
-            className="cp-button cp-primary"
-            disabled={Boolean(busy) || file.size > 20 * 1024 * 1024}
-            onClick={() => void upload()}
-          >
-            {busy === "upload"
-              ? uploadStatus || "Uploading…"
-              : file.size > 20 * 1024 * 1024
-                ? "Maximum 20 MB"
-                : "Upload file"}
-          </button>
-          <button
-            className="cp-icon-button"
-            aria-label="Cancel upload"
-            disabled={busy === "upload"}
-            onClick={() => setFile(null)}
-          >
-            <X size={18} />
-          </button>
-        </div>
-      )}
       {error && (
         <p role="alert" className="cp-error">
           {error}
@@ -313,68 +236,59 @@ export function DocumentsPage({
         <section className="cp-upload-activity" aria-label="Upload activity">
           <h2>Upload activity</h2>
           <p className="cp-help-text">
-            Files become available after scanning. Refresh the portal to check
-            progress. Showing the latest 50 uploads awaiting review or removal.
+            Files clients sent become available after a security scan. Showing
+            the latest 50 uploads awaiting review or removal.
           </p>
           <div className="cp-table-wrap">
-            <table
-              className="cp-table"
-              data-narrow={team ? "stack" : undefined}
-            >
+            <table className="cp-table" data-narrow="stack">
               <thead>
                 <tr>
                   <th>File</th>
-                  {team && <th>Account</th>}
+                  <th>Account</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody>
-                {data
-                  .pendingUploads!.filter(
-                    (row) => !account || row.accountId === account,
-                  )
-                  .map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.name}</td>
-                      {team && (
-                        <td data-label="Account">
-                          {accountName(data, row.accountId)}
-                        </td>
-                      )}
-                      <td data-label="Status">
+                {data.pendingUploads!.map((row) => (
+                  <tr key={row.id}>
+                    <td>{row.name}</td>
+                    <td data-label="Account">
+                      {accountName(data, row.accountId)}
+                    </td>
+                    <td data-label="Status">
+                      {
                         {
-                          {
-                            uploading:
-                              "Interrupted upload — select the file again",
-                            queued: "Waiting for scan",
-                            processing: "Scanning",
-                            rejected: "File rejected — contact your agency",
-                            failed: "Scan unavailable — contact your agency",
-                            cancelled: "Upload cancelled",
-                            recovering: "Removing incomplete upload",
-                            published: "Available",
-                          }[row.state]
-                        }
-                      </td>
-                    </tr>
-                  ))}
+                          uploading: "The client's upload did not finish",
+                          queued: "Waiting for scan",
+                          processing: "Scanning",
+                          rejected: "File rejected",
+                          failed: "Scan unavailable",
+                          cancelled: "Upload cancelled",
+                          recovering: "Removing incomplete upload",
+                          published: "Available",
+                        }[row.state]
+                      }
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         </section>
       )}
+      <p className="cp-help-text cp-help-lead">
+        Clients see only the files you share here. Unsharing a file also stops
+        them downloading it.
+      </p>
       <div className="cp-table-wrap">
-        <table
-          className={`cp-table ${team ? "" : "cp-phone-documents"}`}
-          data-narrow={team ? "stack" : undefined}
-        >
+        <table className="cp-table" data-narrow="stack">
           <thead>
             <tr>
               <th>Document</th>
-              {team && <th>Account</th>}
+              <th>Account</th>
               <th>Type</th>
               <th>Added</th>
-              <th>{team ? "Client visibility" : "Size"}</th>
+              <th>Client visibility</th>
               <th>
                 <span className="cp-sr">Download</span>
               </th>
@@ -395,7 +309,7 @@ export function DocumentsPage({
                           aria-label={`Download ${d.name} as JPEG`}
                           onClick={() =>
                             void run(d.id, () =>
-                              download(d.id, team, d.name, true),
+                              download(d.id, true, d.name, true),
                             )
                           }
                         >
@@ -405,40 +319,33 @@ export function DocumentsPage({
                     </div>
                   </div>
                 </td>
-                {team && (
-                  <td data-label="Account">{accountName(data, d.accountId)}</td>
-                )}
+                <td data-label="Account">{accountName(data, d.accountId)}</td>
                 <td className="cp-capitalize" data-label="Type">
                   {d.category}
                 </td>
                 <td className="cp-nowrap" data-label="Added">
                   {date(d.createdAt)}
                 </td>
-                <td data-label={team ? "Client visibility" : "Size"}>
-                  {team ? (
-                    <button
-                      className={`cp-share-button ${d.shared ? "cp-shared" : ""}`}
-                      disabled={Boolean(busy)}
-                      onClick={() =>
-                        void run(d.id, async () => {
-                          await api(
-                            `/api/agency/portal/documents/${d.id}/share`,
-                            { shared: !d.shared },
-                          );
-                          await changed(
-                            d.shared
-                              ? "This file is now private to your team."
-                              : "This file is now available to the client.",
-                          );
-                        })
-                      }
-                    >
-                      {d.shared ? <Check size={14} /> : <Plus size={14} />}{" "}
-                      {d.shared ? "Shared with client" : "Share with client"}
-                    </button>
-                  ) : (
-                    `${Math.max(1, Math.round(d.bytes / 1024))} KB`
-                  )}
+                <td data-label="Client visibility">
+                  <button
+                    className={`cp-share-button ${d.shared ? "cp-shared" : ""}`}
+                    disabled={Boolean(busy)}
+                    onClick={() =>
+                      void run(d.id, async () => {
+                        await api(`/api/agency/portal/documents/${d.id}/share`, {
+                          shared: !d.shared,
+                        });
+                        await changed(
+                          d.shared
+                            ? "This file is now private to your team."
+                            : "This file is now available to the client.",
+                        );
+                      })
+                    }
+                  >
+                    {d.shared ? <Check size={14} /> : <Plus size={14} />}{" "}
+                    {d.shared ? "Shared with client" : "Share with client"}
+                  </button>
                 </td>
                 <td>
                   <button
@@ -446,7 +353,7 @@ export function DocumentsPage({
                     disabled={Boolean(busy)}
                     aria-label={`Download ${d.name}`}
                     onClick={() =>
-                      void run(d.id, () => download(d.id, team, d.name))
+                      void run(d.id, () => download(d.id, true, d.name))
                     }
                   >
                     <Download size={18} />
@@ -459,33 +366,35 @@ export function DocumentsPage({
         {!docs.length && (
           <Empty
             title={
-              query || category || account
-                ? "No matching documents"
-                : "Your documents will live here"
+              query || category
+                ? "No matching files on this page"
+                : accountId
+                  ? "No files on this account"
+                  : "No files yet"
             }
           >
-            Files your agency shares and files you upload will appear in this
-            space.
+            {accountId
+              ? "Add a file on the account, then share it with its clients here."
+              : "Files on your accounts appear here, so you can choose which ones clients can open."}
           </Empty>
         )}
       </div>
-      <p className="cp-help-text">
-        {team
-          ? "Only files explicitly shared here are visible to clients. Unsharing also removes download access."
-          : data.portal && !data.portal.uploads
-            ? "Need to send a file? Contact your agency for its secure upload instructions."
-            : "PDF, images, text, CSV, email, Word, and Excel files · Up to 20 MB each"}
-      </p>
     </>
   );
 }
 export function AccessPage({
   data,
+  hosted,
+  hasPreviousPage,
+  openSettings,
   changed,
   lookup,
   search,
 }: {
   data: PortalStaffPage;
+  hosted: boolean;
+  hasPreviousPage: boolean;
+  openSettings: () => void;
   lookup: { email: string; accountId: string };
   search: (lookup: { email: string; accountId: string }) => void;
   changed: (message: string) => Promise<void>;
@@ -497,14 +406,21 @@ export function AccessPage({
   const [copied, setCopied] = useState(false);
   const [query, setQuery] = useState(lookup.email);
   const [filterAccount, setFilterAccount] = useState(lookup.accountId);
+  const [accountNameFilter, setAccountNameFilter] = useState("");
+  const [accountSearch, setAccountSearch] = useState("");
+  const [pickerKey, setPickerKey] = useState(0);
   const [inviteAccount, setInviteAccount] = useState("");
   const [reissue, setReissue] = useState<PortalGrantRow | null>(null);
   const [revoke, setRevoke] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<"manual" | "queued">("manual");
   const canManage = ["admin", "manager"].includes(data.actor?.role || "");
-  const canInvite = canManage && !data.portal?.readOnly;
+  // A hosted workspace has no portal metadata until its first brand save.
+  const needsSetup = hosted && !data.portal?.brand.published;
+  const canInvite = canManage && !needsSetup && !data.portal?.readOnly;
+  const canSetUp = data.actor?.role === "admin" && !data.portal?.readOnly;
   async function invite(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canInvite) return;
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
@@ -549,130 +465,274 @@ export function AccessPage({
     }
   }
   const grants = data.grants;
+  // The lookup is what this page was loaded with; the fields may hold an unsent change.
+  const filtered = Boolean(lookup.email || lookup.accountId);
+  const paged = hasPreviousPage || Boolean(data.nextCursor);
+  const neverInvited = !grants.length && !filtered && !paged;
+  const lookupText = [
+    lookup.email,
+    lookup.accountId && "the selected account",
+  ]
+    .filter(Boolean)
+    .join(" on ");
+  function clearFilters() {
+    setQuery("");
+    setFilterAccount("");
+    setAccountNameFilter("");
+    setAccountSearch("");
+    // The picker keeps its own search text, so start it over too.
+    setPickerKey((key) => key + 1);
+    if (filtered) search({ email: "", accountId: "" });
+  }
+  function startInvite() {
+    setReissue(null);
+    setInviteAccount(filterAccount);
+    setOpen(true);
+    setLink("");
+    setError("");
+    setCopied(false);
+  }
+  const clearButton = (
+    <button type="button" className="cp-button" onClick={clearFilters}>
+      Clear filters
+    </button>
+  );
+  const inviteButton = !needsSetup && (
+    <button
+      type="button"
+      className="cp-button cp-primary"
+      disabled={!canInvite}
+      title={
+        canInvite
+          ? undefined
+          : canManage
+            ? "New invitations are unavailable while your agency is read-only."
+            : "An administrator or manager manages client access."
+      }
+      onClick={startInvite}
+    >
+      <Plus size={17} />
+      Invite a client
+    </button>
+  );
   return (
     <>
-      <div className="cp-toolbar">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            search({ email: query.trim(), accountId: filterAccount });
-          }}
-        >
-          <label>
-            Contact email
-            <input
-              type="email"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Exact email address"
+      {needsSetup && (
+        <div className={neverInvited ? "cp-access-empty" : "cp-access-setup"}>
+          <span className="cp-big-icon">
+            <Settings2 size={26} aria-hidden="true" />
+          </span>
+          <div>
+            <h2>{data.portal ? "Your client portal is closed" : "Set up your client portal"}</h2>
+            <p>
+              {data.portal?.readOnly
+                ? "You can review and revoke access while your agency is read-only."
+                : !canSetUp
+                  ? "An administrator must open the portal before you can invite clients."
+                  : data.portal
+                    ? "Review existing access before reopening the portal. Previous invitations and access may still be valid."
+                    : "Choose your permanent portal address, add your agency details and open the portal before inviting clients."}
+            </p>
+          </div>
+          {canSetUp && (
+            <button type="button" className="cp-button cp-primary" onClick={openSettings}>
+              Open portal settings <ArrowRight size={16} />
+            </button>
+          )}
+        </div>
+      )}
+      {!neverInvited && (
+        <div className="cp-access-bar">
+          <form
+            className="cp-access-filters"
+            aria-label="Find client access"
+            onSubmit={(e) => {
+              e.preventDefault();
+              search({ email: query.trim(), accountId: filterAccount });
+            }}
+          >
+            <label>
+              Contact email
+              <input
+                type="email"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Exact email address"
+              />
+            </label>
+            <AccountPicker
+              key={pickerKey}
+              value={filterAccount}
+              selectedName={accountNameFilter}
+              onChange={(id, name) => {
+                setFilterAccount(id);
+                setAccountNameFilter(name);
+              }}
+              onSearchChange={setAccountSearch}
             />
-          </label>
-          <AccountPicker value={filterAccount} onChange={setFilterAccount} />
-          <button className="cp-button">Find access</button>
-        </form>
-        <button
-          className="cp-button cp-primary"
-          disabled={!canInvite}
-          title={
-            canManage
-              ? undefined
-              : "An administrator or manager manages client access."
-          }
-          onClick={() => {
-            setReissue(null);
-            setInviteAccount(filterAccount);
-            setOpen(true);
-            setLink("");
-            setError("");
-            setCopied(false);
-          }}
-        >
-          <Plus size={17} />
-          Invite a client
-        </button>
-      </div>
+            <span className="cp-access-actions">
+              <button className="cp-button">Find access</button>
+              {(query || accountSearch || filterAccount || filtered) &&
+                !(filtered && !grants.length) &&
+                clearButton}
+            </span>
+          </form>
+          {inviteButton}
+        </div>
+      )}
       {error && !open && !revoke && (
         <p className="cp-error" role="alert">
           {error}
         </p>
       )}
-      <div className="cp-table-wrap">
-        <table className="cp-table" data-narrow="stack">
-          <thead>
-            <tr>
-              <th>Client</th>
-              <th>Account</th>
-              <th>Access</th>
-              <th>Expires</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {grants.map((g) => (
-              <tr key={g.id}>
-                <td>
-                  <strong>{g.name}</strong>
-                  <small>{g.email}</small>
-                </td>
-                <td data-label="Account">{accountName(data, g.accountId)}</td>
-                <td data-label="Access">
-                  <Status status={g.state} />
-                </td>
-                <td className="cp-nowrap" data-label="Expires">
-                  {date(
-                    ["pending", "invite_expired"].includes(g.state)
-                      ? g.inviteExpiresAt
-                      : g.expiresAt,
-                  )}
-                </td>
-                <td>
-                  {canInvite &&
-                    ["invite_expired", "grant_expired"].includes(g.state) && (
+      {grants.length > 0 ? (
+        <div className="cp-table-wrap cp-access-table">
+          <table className="cp-table" data-narrow="stack">
+            <thead>
+              <tr>
+                <th>Client</th>
+                <th>Account</th>
+                <th>Access</th>
+                <th>Expires</th>
+                <th>
+                  <span className="cp-sr">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {grants.map((g) => (
+                <tr key={g.id}>
+                  <td>
+                    <strong>{g.name}</strong>
+                    <small>{g.email}</small>
+                  </td>
+                  <td data-label="Account">{accountName(data, g.accountId)}</td>
+                  <td data-label="Access">
+                    <Status status={g.state} />
+                  </td>
+                  <td className="cp-nowrap" data-label="Expires">
+                    {date(
+                      ["pending", "invite_expired"].includes(g.state)
+                        ? g.inviteExpiresAt
+                        : g.expiresAt,
+                    )}
+                  </td>
+                  <td>
+                    {canInvite &&
+                      ["invite_expired", "grant_expired"].includes(g.state) && (
+                        <button
+                          className="cp-text-button"
+                          onClick={() => {
+                            setReissue(g);
+                            setLink("");
+                            setCopied(false);
+                            setError("");
+                            setOpen(true);
+                          }}
+                        >
+                          Reissue invitation
+                        </button>
+                      )}
+                    {!g.revokedAt && canManage && (
                       <button
-                        className="cp-text-button"
-                        onClick={() => {
-                          setReissue(g);
-                          setLink("");
-                          setCopied(false);
-                          setError("");
-                          setOpen(true);
-                        }}
+                        className="cp-text-button cp-danger"
+                        onClick={() => setRevoke(g.id)}
                       >
-                        Reissue invitation
+                        Revoke access
                       </button>
                     )}
-                  {!g.revokedAt && canManage && (
-                    <button
-                      className="cp-text-button cp-danger"
-                      onClick={() => setRevoke(g.id)}
-                    >
-                      Revoke access
-                    </button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!grants.length && (
-          <Empty title="No matching contacts on this page">
-            {data.nextCursor
-              ? "Continue to the next page to check more invitations."
-              : "Search by email or account, or invite a contact."}
-          </Empty>
-        )}
-      </div>
-      <p className="cp-help-text">
-        All invited contacts on an account can see its policies, shared files,
-        and client-visible conversations, including messages from other
-        contacts.{" "}
-        {data.portal
-          ? "Invitation links are single use and expire in 24 hours. Clients verify their email before accessing an account. Inviting the same email again replaces its previous access to that account. Access expires after one year; sessions after eight hours."
-          : "Invitation links are single use and expire in 24 hours. Local access expires after 30 days; sessions after 12 hours."}{" "}
-        {data.portal?.mail
-          ? "Invitation emails are queued for delivery; their status appears in Email delivery."
-          : "No invitation email is sent automatically."}
-      </p>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : neverInvited && needsSetup ? null : (
+        <div className="cp-access-empty">
+          {neverInvited ? (
+            <>
+              <span className="cp-big-icon">
+                <UserRound size={26} />
+              </span>
+              <h2>No clients invited yet</h2>
+              <p>
+                {canInvite
+                  ? "Choose an account and invite your first contact. Track their invitation and manage access here."
+                  : canManage
+                    ? "New invitations are unavailable while your agency is read-only."
+                    : "An administrator or manager can invite clients."}
+              </p>
+              {canInvite && inviteButton}
+            </>
+          ) : (
+            <>
+              <h2>
+                {paged
+                  ? "No matching contacts on this page"
+                  : "No matching contacts"}
+              </h2>
+              <p>
+                {filtered && (
+                  <>
+                    Looked for <strong>{lookupText}</strong>.{" "}
+                  </>
+                )}
+                {data.nextCursor
+                  ? "Check the next page for more invitations."
+                  : hasPreviousPage
+                    ? "Go back to review earlier results."
+                    : lookup.email
+                      ? "Email must match the full address exactly."
+                      : "No one has been invited to this account."}
+              </p>
+              {filtered && clearButton}
+            </>
+          )}
+        </div>
+      )}
+      <section
+        className="cp-access-guide"
+        aria-labelledby="client-access-guide"
+      >
+        <h2 id="client-access-guide">How client access works</h2>
+        <dl>
+          <div>
+            <dt><UserRound size={16} />What clients see</dt>
+            <dd>
+              Contacts on the same account see its policies past draft, its
+              shared files and each other’s messages. You can hide a policy
+              under Policies & self-service.
+            </dd>
+          </div>
+          <div>
+            <dt><Link2 size={16} />Invitation links</dt>
+            <dd>
+              Each link works once and expires in 24 hours.{" "}
+              {hosted
+                ? "Reinviting the same email replaces its access to that account."
+                : "It opens only on this computer, while the local app is running."}
+            </dd>
+          </div>
+          <div>
+            <dt><Send size={16} />Sending invitations</dt>
+            <dd>
+              {hosted && !data.portal
+                ? "Open your portal first. Creating a link requires a client account and a contact email."
+                : data.portal?.mail
+                  ? "Invitations enter the email queue. Check their status in Email delivery."
+                  : "Copy the link and send it directly to the contact. No email goes out automatically."}
+            </dd>
+          </div>
+          <div>
+            <dt><Clock3 size={16} />Signing in</dt>
+            <dd>
+              {hosted
+                ? "Clients verify their email. Access lasts one year. Each session lasts eight hours."
+                : "Local access lasts 30 days. Each session lasts 12 hours."}
+            </dd>
+          </div>
+        </dl>
+      </section>
       {open && (
         <Drawer
           title={
@@ -683,9 +743,8 @@ export function AccessPage({
                 : "Invite a client"
           }
           description="Each invitation opens one account and only its shared information."
-          onClose={() => {
-            if (!busy) setOpen(false);
-          }}
+          busy={busy}
+          onClose={() => setOpen(false)}
         >
           {link ? (
             <div className="cp-drawer-body">
@@ -693,7 +752,7 @@ export function AccessPage({
                 <Link2 size={30} />
               </span>
               <p>
-                {data.portal
+                {hosted
                   ? "Share this single-use link with the invited contact. They must verify the invited email address to accept it."
                   : "Copy this single-use link. It opens on this computer while the local app is running."}
               </p>
@@ -739,6 +798,7 @@ export function AccessPage({
                   <AccountPicker
                     required
                     value={inviteAccount}
+                    selectedName={inviteAccount === filterAccount ? accountNameFilter : undefined}
                     onChange={setInviteAccount}
                   />
                 )}
@@ -785,7 +845,7 @@ export function AccessPage({
                 >
                   Cancel
                 </button>
-                <button className="cp-button cp-primary" disabled={busy}>
+                <button className="cp-button cp-primary" disabled={busy || !canInvite}>
                   {busy ? "Creating…" : "Create invitation"}
                   <ArrowRight size={16} />
                 </button>
@@ -798,9 +858,8 @@ export function AccessPage({
         <Drawer
           title="Revoke client access?"
           description="The invitation and all sessions for this contact will stop working immediately."
-          onClose={() => {
-            if (!busy) setRevoke(null);
-          }}
+          busy={busy}
+          onClose={() => setRevoke(null)}
         >
           <div className="cp-drawer-body">
             <p>

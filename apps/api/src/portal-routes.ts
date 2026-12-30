@@ -48,6 +48,11 @@ import {
   mountClientSelfService,
   mountTeamSelfService,
 } from "./portal-self-service.js";
+import {
+  clientNotice,
+  clientSeesPolicy,
+  hiddenPolicies,
+} from "./portal-visibility.js";
 
 export type PortalDependencies = {
   store: PortalPersistence;
@@ -205,10 +210,24 @@ async function snapshot(
     (x) => !x.data.consolidation && x.data.status !== "archived",
   );
   const ids = new Set(visibleAccounts.map((x) => x.id));
+  const today = amsCalendarDate(new Date(), setup?.data.timeZone || "UTC");
+  // The team sees every policy here. Only a client's view leaves out what was hidden.
+  const hidden = access
+    ? await hiddenPolicies(deps, tenant, policies, shared)
+    : new Set<string>();
+  const visiblePolicies = policies.filter(
+    (x) => ids.has(x.data.accountId) && clientSeesPolicy(x, hidden),
+  );
+  const policyIds = new Set(visiblePolicies.map((x) => x.id));
   return {
     ...(deps.hosted ? { portal: await portalInfo(deps, tenant) } : {}),
     ...(access
-      ? await clientSelfService(deps, tenant, access.accountId, shared)
+      ? await clientSelfService(deps, tenant, access.accountId, {
+          shared,
+          hidden,
+          policies,
+          documents,
+        })
       : {}),
     agencyName: setup?.data.name || (await deps.workspaceName(tenant)),
     client: access ? { name: access.name, email: access.email } : null,
@@ -229,9 +248,10 @@ async function snapshot(
         .join(", "),
     })),
     // Explicit field projections: never expose commission, internal notes, references or storage keys.
-    policies: policies
-      .filter((x) => ids.has(x.data.accountId) && x.data.status !== "draft")
-      .map(({ id, updatedAt, data: d }) => ({
+    policies: visiblePolicies.map((policy) => {
+      const { id, updatedAt, data: d } = policy;
+      const notice = clientNotice(policy, shared, today);
+      return {
         id,
         recordUpdatedAt: updatedAt,
         accountId: d.accountId,
@@ -240,10 +260,7 @@ async function snapshot(
         carrier: d.carrier,
         effectiveDate: d.effectiveDate,
         expirationDate: d.expirationDate,
-        status: amsPolicyStatusAt(
-          d,
-          amsCalendarDate(new Date(), setup?.data.timeZone || "UTC"),
-        ),
+        status: amsPolicyStatusAt(d, today),
         premiumCents: d.premiumCents,
         billing: d.billing,
         coverages: d.coverages.map((c) => ({
@@ -251,18 +268,22 @@ async function snapshot(
           limit: c.limit,
           deductible: c.deductible,
         })),
-      })),
+        ...(notice ? { notice } : {}),
+      };
+    }),
     documents: documents
       .filter((d) => ids.has(d.data.accountId) && (actor || shared.has(d.id)))
       .map(({ id, data: d, createdAt }) => ({
         id,
         accountId: d.accountId,
+        policyId: d.policyId && policyIds.has(d.policyId) ? d.policyId : null,
         name: d.name,
         category: d.category,
         bytes: d.bytes,
         createdAt,
         shared: shared.has(id),
-      })),
+      }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     requests: requests
       .filter((r) => ids.has(r.accountId))
       .map((r) => (actor ? r : clientPortalRequest(r)))
@@ -608,7 +629,8 @@ function finishPortalRouter(router: Router, deps: PortalDependencies) {
           !policy ||
           policy.archivedAt ||
           policy.data.status === "draft" ||
-          policy.data.accountId !== a.accountId
+          policy.data.accountId !== a.accountId ||
+          (await hiddenPolicies(deps, a.tenantId, [policy])).size
         )
           throw notFound();
       }

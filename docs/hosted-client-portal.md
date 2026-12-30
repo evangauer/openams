@@ -68,15 +68,22 @@ are visibly marked staff-only and excluded by the server from client snapshots, 
 and mutation retries. They do not notify clients. All account contacts with accepted
 grants share the account's client-visible conversations and documents.
 
+Policies past draft are visible to the account's contacts unless the agency hides them, and
+a coming cancellation or non-renewal stays private until the agency shows it
+([what clients see](client-portal.md#what-clients-see-of-their-policies)). Review both under
+**Policies & self-service** before inviting anyone.
+
 Documents require explicit sharing. Each download rechecks the account, share, storage
 prefix, byte count and hash, then records an access audit. Clients can export their
 account details, policies, document metadata and public conversations as JSON, including
 while the agency is read-only. Files are downloaded individually. Internal AMS notes,
 commission, storage keys, invitation capabilities and staff-only notes never enter that export.
 
-Requests do not bind coverage, issue certificates, report claims to carriers, or move
-money. The portal inbox is linked from the AMS workspace; automatic conversion into
-native service tasks and carrier/payment integrations are separate work.
+Requests do not bind coverage, report claims to carriers, or move money. Asking for a
+certificate does not issue one: staff make it, or the client copies one the agency allowed
+([certificates](certificates.md#6-copies-a-client-issues-in-the-portal)). The portal inbox
+is linked from the AMS workspace; automatic conversion into native service tasks and
+carrier/payment integrations are separate work.
 
 ## Agency-branded mail
 

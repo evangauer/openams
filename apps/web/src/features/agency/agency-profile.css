@@ -7,6 +7,7 @@
   min-width: 0;
 }
 .agency-setup-form > label,
+.agency-setup-address,
 .agency-setup-pair > label {
   display: grid;
   gap: 7px;

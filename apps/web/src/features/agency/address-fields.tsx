@@ -1,6 +1,13 @@
-import { human } from "./model";
-
 type Address = Partial<Record<string, unknown>>;
+
+/** Each box by its everyday name, shown in it and read out by screen readers. */
+const boxes = {
+  line1: "Street",
+  line2: "Suite or unit",
+  city: "City",
+  state: "State",
+  postalCode: "ZIP",
+};
 
 /** A mailing address typed in five boxes. */
 export function AddressFields({
@@ -16,15 +23,11 @@ export function AddressFields({
 }) {
   return (
     <div id={id} className="agency-address">
-      {["line1", "line2", "city", "state", "postalCode"].map((key) => (
+      {Object.entries(boxes).map(([key, name]) => (
         <input
           key={key}
-          aria-label={`${label} ${human(key)}`}
-          placeholder={
-            { line1: "Street", line2: "Suite or unit", postalCode: "ZIP" }[
-              key
-            ] || human(key)
-          }
+          aria-label={`${label}: ${name}`}
+          placeholder={name}
           maxLength={key === "state" ? 2 : 200}
           value={String(value?.[key] || "")}
           onChange={(e) =>

@@ -234,9 +234,8 @@ export function DeliveryPage({ data }: { data: PortalSnapshot }) {
                 : "Review this notification"
           }
           description="Only an administrator or manager can make this audited change."
-          onClose={() => {
-            if (!busy) setReview(null);
-          }}
+          busy={busy}
+          onClose={() => setReview(null)}
         >
           <form onSubmit={(event) => void submit(event)}>
             <div className="cp-drawer-body cp-request-form">

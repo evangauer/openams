@@ -18,6 +18,7 @@ import {
   PortalCertificateCopyInput,
   type AmsActor,
   type AmsCommandResult,
+  type AmsData,
   type AmsKind,
   type AmsRecord,
   type PortalCertificateOffer,
@@ -26,10 +27,27 @@ import {
 import { AmsError, digest } from "./repository.js";
 import { AmsService, parseAms } from "./service.js";
 import { fileHash } from "./files.js";
+import {
+  copyFields,
+  copyPlan,
+  copyWording,
+  type CopyPlan,
+} from "./certificate-copies.js";
+import { certificateFileName } from "./certificate-routes.js";
 import { processCertificatePdf } from "./certificate-renderer.js";
 import { IdCardTooLong, renderIdCards } from "./portal-id-card.js";
 import type { PortalAccess } from "./portal-persistence.js";
 import type { PortalDependencies } from "./portal-routes.js";
+import {
+  clientSeesPolicy,
+  hiddenPolicies,
+  hiddenShare,
+  issuedCertificates,
+  noticeShare,
+  policyVisibility,
+  shownShare,
+  upcomingEnd,
+} from "./portal-visibility.js";
 
 /** Recorded beside shared documents: the agency's standing choice for one record. */
 export const certificateShare = (id: string) => `selfcert_${id}`;
@@ -37,10 +55,6 @@ export const idCardShare = (id: string) => `idcard_${id}`;
 
 const CLIENT_UNAVAILABLE =
   "Your agency is updating this certificate. Send a request and your team will issue it.";
-/** The certificate's own date on common fillable forms. Policy dates are never touched. */
-const DATE_FIELDS = new Set(["date", "date top", "certificate date"]);
-const usDate = (date: string) =>
-  `${date.slice(5, 7)}/${date.slice(8, 10)}/${date.slice(0, 4)}`;
 const uuidFrom = (value: string) => {
   const hex = createHash("sha256").update(value).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
@@ -95,24 +109,12 @@ type CertificateReady = {
   template: AmsRecord<"certificatetemplates">;
   account: AmsRecord<"accounts">;
   policies: AmsRecord<"policies">[];
-  /** The one field that holds the holder's name and address, and nothing else. */
-  holderKey: string;
+  plan: CopyPlan;
 };
-/** Letters and digits only, so "Named Holder, Inc." and "named holder inc" compare equal. */
-const words = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-/** Wording that gives whoever holds the certificate a status of their own. */
-const HOLDER_STATUS =
-  /certificate\s+holder|additional(ly)?\s+insured|waiver|subrogation|loss\s+payee|mortgagee|lender/i;
-const STATUS_BOX = /addl|additional|insd|insured|subr|wvd|waiv|payee/i;
 /**
  * Whether a copy for a new holder can be produced from this issued certificate, or the
- * reason (for staff) it cannot. A copy reuses every reviewed field, so anything that
- * could make those fields wrong, or that speaks about the holder, rules it out until
- * staff issue a fresh certificate.
+ * reason (for staff) it cannot. The records it was reviewed against must still say the
+ * same, and still be in force.
  */
 async function certificateState(
   deps: PortalDependencies,
@@ -135,6 +137,9 @@ async function certificateState(
     ),
     deps.members(tenant),
   ]);
+  const found = policies.filter((policy) => policy !== null);
+  if ((await hiddenPolicies(deps, tenant, found)).size)
+    return "A policy on it is hidden from the client. Show that policy to offer copies.";
   if (
     !template ||
     template.archivedAt ||
@@ -148,74 +153,45 @@ async function certificateState(
     account.version !== preparation.accountVersion
   )
     return "The account changed after this certificate was reviewed. Issue a fresh certificate to offer copies again.";
-  const current = policies.filter(
-    (policy): policy is AmsRecord<"policies"> =>
-      Boolean(policy) &&
-      !policy!.archivedAt &&
+  const current = found.filter(
+    (policy) =>
+      !policy.archivedAt &&
       preparation.policyVersions.some(
         (reviewed) =>
-          reviewed.id === policy!.id && reviewed.version === policy!.version,
+          reviewed.id === policy.id && reviewed.version === policy.version,
       ) &&
-      amsPolicyStatusAt(policy!.data, date) === "active",
+      amsPolicyStatusAt(policy.data, date) === "active",
   );
   if (current.length !== policies.length)
     return "A policy on it changed or is no longer active. Issue a fresh certificate to offer copies again.";
+  // It prints the policy's full term, which a new holder would take at its word.
+  if (current.some(({ data }) => upcomingEnd(data, date)?.kind === "cancellation"))
+    return "A policy on it has a cancellation coming, so clients can’t issue copies. Send new certificates yourself.";
   // A copy keeps the original's owner, who must still be on the team.
   if (
     certificate.data.ownerId &&
     !members.some((m) => m.id === certificate.data.ownerId && m.active)
   )
     return "Its owner is no longer an active teammate. Issue a fresh certificate to offer copies again.";
-  const { holderName, holderAddress } = certificate.data;
-  const name = words(holderName);
-  const street = words(holderAddress.line1);
-  if (!name || !street)
-    return "It needs a holder with a street address before copies can be offered.";
-  const block = words(
-    [
-      holderName,
-      holderAddress.line1,
-      holderAddress.line2,
-      holderAddress.city,
-      holderAddress.state,
-      holderAddress.postalCode,
-    ].join(" "),
+  const { name, legalName, dba } = account.data;
+  const plan = copyPlan(
+    template.data,
+    certificate.data,
+    preparation.fields,
+    [name, legalName, dba],
   );
-  const text = Object.entries(preparation.fields).filter(
-    (entry): entry is [string, string] => typeof entry[1] === "string",
-  );
-  // Exactly one field, holding the holder's name and address and nothing more. A form
-  // that splits the holder across fields, or repeats it, is not refilled.
-  const holders = text.filter(([, value]) => words(value) === block);
-  if (holders.length !== 1)
-    return "The holder's name and address are not together in a single field of this form, so they cannot be replaced safely.";
-  const holderKey = holders[0][0];
-  const rest = text.filter(([key]) => key !== holderKey);
-  if (
-    rest.some(([, value]) => {
-      const other = ` ${words(value)} `;
-      return other.includes(` ${name} `) || other.includes(` ${street} `);
-    })
-  )
-    return "Its wording names the original holder, so a copy for someone else would be wrong. Issue one without holder-specific wording to offer copies.";
-  if (
-    rest.some(([, value]) => HOLDER_STATUS.test(value)) ||
-    Object.entries(preparation.fields).some(
-      ([key, value]) => value === true && STATUS_BOX.test(key),
-    )
-  )
-    return "It gives the certificate holder a status of their own (additional insured, waiver, loss payee), which a copy would extend to any holder. Those go through a request.";
-  return { template, account, policies: current, holderKey };
+  return typeof plan === "string"
+    ? plan
+    : { template, account, policies: current, plan };
 }
 async function certificateOffer(
   deps: PortalDependencies,
   tenant: string,
   certificate: AmsRecord<"certificates">,
+  state: CertificateReady | string,
   shared: Set<string>,
-  date: string,
   forClient: boolean,
 ): Promise<PortalCertificateOffer> {
-  const state = await certificateState(deps, tenant, certificate, date);
   const policies =
     typeof state === "string"
       ? await Promise.all(
@@ -235,6 +211,56 @@ async function certificateOffer(
     enabled: shared.has(certificateShare(certificate.id)),
     unavailable:
       typeof state !== "string" ? "" : forClient ? CLIENT_UNAVAILABLE : state,
+  };
+}
+
+/**
+ * The certificates a client may copy, last reviewed first. Those that would print the same
+ * copy are one choice, so approving each one an agency issues doesn't repeat it.
+ */
+async function clientOffers(
+  deps: PortalDependencies,
+  tenant: string,
+  certificates: AmsRecord<"certificates">[],
+  shared: Set<string>,
+  date: string,
+) {
+  const issued = ({ data, createdAt }: AmsRecord<"certificates">) =>
+    data.issuedAt ?? createdAt;
+  const rows = await Promise.all(
+    [...certificates]
+      .sort((a, b) => issued(b).localeCompare(issued(a)))
+      .map(async (row) => ({
+        row,
+        state: await certificateState(deps, tenant, row, date),
+      })),
+  );
+  const latest = new Map<string, string>();
+  /** Each certificate's choice: itself, or a later one that says the same. */
+  const choices = new Map<string, string>();
+  for (const { row, state } of rows) {
+    if (typeof state === "string") continue;
+    const says = JSON.stringify([
+      state.template.id,
+      [...row.data.policyIds].sort(),
+      copyWording(
+        state.template.data,
+        state.plan,
+        row.data.preparation!.fields,
+      ),
+    ]);
+    if (!latest.has(says)) latest.set(says, row.id);
+    choices.set(row.id, latest.get(says)!);
+  }
+  return {
+    choices,
+    offers: await Promise.all(
+      rows
+        .filter(({ row }) => (choices.get(row.id) ?? row.id) === row.id)
+        .map(({ row, state }) =>
+          certificateOffer(deps, tenant, row, state, shared, true),
+        ),
+    ),
   };
 }
 
@@ -342,6 +368,12 @@ async function issueCertificateCopy(
   const agency = await agencyProfile(deps, tenant);
   const state = await certificateState(deps, tenant, original, agency.date);
   if (typeof state === "string") throw unavailable();
+  if (address.line2 && !state.plan.suite)
+    throw new AmsError(
+      422,
+      "holder_unprintable",
+      "This form has no separate place for a suite or unit. Add it to the street address, or send a request.",
+    );
   const service = new AmsService({
     repository: deps.repository,
     members: deps.members,
@@ -352,22 +384,12 @@ async function issueCertificateCopy(
   const requestedDate = started
     ? (await copyOf(started)).data.requestedDate
     : agency.date;
-  const fields = Object.fromEntries(
-    Object.entries(original.data.preparation!.fields).map(([key, value]) => [
-      key,
-      key === state.holderKey
-        ? [
-            input.holderName,
-            input.line1,
-            input.line2,
-            `${input.city}, ${address.state} ${input.postalCode}`,
-          ]
-            .filter(Boolean)
-            .join("\n")
-        : typeof value === "string" && DATE_FIELDS.has(key.trim().toLowerCase())
-          ? usDate(requestedDate)
-          : value,
-    ]),
+  const fields = copyFields(
+    state.template.data,
+    state.plan,
+    original.data.preparation!.fields,
+    { holderName: input.holderName, holderAddress: address, holderEmail: "" },
+    requestedDate,
   );
   // Rendered before anything is recorded: a holder the form cannot print leaves no trace.
   let pdf: Buffer | null = null;
@@ -377,13 +399,18 @@ async function issueCertificateCopy(
     try {
       pdf = Buffer.from((await processCertificatePdf(source, fields)).bytes!);
     } catch (error) {
-      if (error instanceof AmsError && error.status === 422)
-        throw new AmsError(
-          422,
-          "holder_unprintable",
-          "That name or address cannot be printed on this form. Use plain letters and numbers and a shorter name, or send a request.",
-        );
-      throw error;
+      if (!(error instanceof AmsError)) throw error;
+      throw error.code === "invalid_template"
+        ? new AmsError(
+            422,
+            "holder_unprintable",
+            "That name or address cannot be printed on this form. Use plain letters and numbers and a shorter name, or send a request.",
+          )
+        : new AmsError(
+            503,
+            "certificate_not_made",
+            "Your certificate could not be made just now. Try again in a minute, or send a request.",
+          );
     }
   }
 
@@ -432,10 +459,7 @@ async function issueCertificateCopy(
       reason,
       data: {
         accountId: state.account.id,
-        name: `Certificate - ${input.holderName
-          .replace(/[\\/:*?"<>|]/g, " ")
-          .slice(0, 80)
-          .trim()}.pdf`,
+        name: certificateFileName(input.holderName),
         mediaType: "application/pdf",
         bytes: bytes.length,
         sha256,
@@ -557,7 +581,7 @@ async function idCardOffer(
   deps: PortalDependencies,
   tenant: string,
   policy: AmsRecord<"policies">,
-  shared: Set<string>,
+  { shared, hidden }: Choices,
   date: string,
   forClient: boolean,
 ): Promise<PortalIdCardOffer> {
@@ -570,8 +594,13 @@ async function idCardOffer(
     carrier: policy.data.carrier,
     vehicles: typeof state === "string" ? 0 : state.length,
     enabled: shared.has(idCardShare(policy.id)),
-    unavailable:
-      typeof state !== "string" ? "" : forClient ? CARD_UNAVAILABLE : state,
+    unavailable: hidden.has(policy.id)
+      ? "This policy is hidden from the client."
+      : typeof state !== "string"
+        ? ""
+        : forClient
+          ? CARD_UNAVAILABLE
+          : state,
   };
 }
 const CARD_UNAVAILABLE = "Ask your team for a current ID card.";
@@ -642,29 +671,81 @@ const idCardName = (policy: AmsRecord<"policies">) =>
 
 /* -------------------------------------------------------- snapshot & routes */
 
-/** What this client can get on their own; only what the agency turned on is listed. */
+/** What the agency chose for an account: what is shared or on, and the policies it hid. */
+interface Choices {
+  shared: Set<string>;
+  hidden: Set<string>;
+}
+/**
+ * What this client was given and can get on their own; only what the agency shared or
+ * turned on is listed.
+ */
 export async function clientSelfService(
   deps: PortalDependencies,
   tenant: string,
   accountId: string,
-  shared: Set<string>,
+  { policies, documents, ...choices }: Choices & {
+    policies: AmsRecord<"policies">[];
+    documents: AmsRecord<"documents">[];
+  },
 ) {
-  const { date } = await agencyProfile(deps, tenant);
-  const [certificates, policies] = await Promise.all([
+  const { shared, hidden } = choices;
+  const [{ date }, certificates] = await Promise.all([
+    agencyProfile(deps, tenant),
     all(deps, tenant, "certificates", accountId),
-    all(deps, tenant, "policies", accountId),
   ]);
-  return {
-    certificates: await Promise.all(
-      certificates
-        .filter((row) => shared.has(certificateShare(row.id)))
-        .map((row) => certificateOffer(deps, tenant, row, shared, date, true)),
+  // A certificate can list a policy still filed under an account merged into this one.
+  const own = new Set(policies.map(({ id }) => id));
+  const others = (
+    await Promise.all(
+      [...new Set(certificates.flatMap(({ data }) => data.policyIds))]
+        .filter((id) => !own.has(id))
+        .map((id) => deps.repository.get(tenant, "policies", id)),
+    )
+  ).filter((policy) => policy !== null);
+  const { offers, choices: offered } = await clientOffers(
+    deps,
+    tenant,
+    certificates.filter(
+      (row) =>
+        shared.has(certificateShare(row.id)) &&
+        !row.data.policyIds.some((id) => hidden.has(id)),
     ),
+    shared,
+    date,
+  );
+  /** What to start from to make a certificate again: a client's own copy says what its original does. */
+  const again = new Map(
+    certificates.map(({ id, createdBy, data }) => [
+      id,
+      offered.get(
+        (createdBy.startsWith("portal_") && data.previousCertificateId) || id,
+      ),
+    ]),
+  );
+  return {
+    certificates: offers,
     idCards: await Promise.all(
       policies
-        .filter((row) => autoPolicy(row) && shared.has(idCardShare(row.id)))
-        .map((row) => idCardOffer(deps, tenant, row, shared, date, true)),
+        .filter(
+          (row) =>
+            autoPolicy(row) &&
+            shared.has(idCardShare(row.id)) &&
+            clientSeesPolicy(row, hidden),
+        )
+        .map((row) => idCardOffer(deps, tenant, row, choices, date, true)),
     ),
+    issuedCertificates: issuedCertificates(
+      {
+        certificates,
+        policies: [...policies, ...others].filter(
+          (policy) => !policy.archivedAt,
+        ),
+        documents,
+      },
+      shared,
+      date,
+    ).map((row) => ({ ...row, offerId: again.get(row.id) })),
   };
 }
 
@@ -702,7 +783,8 @@ export function mountClientSelfService(
         policy.archivedAt ||
         policy.data.accountId !== access.accountId ||
         !autoPolicy(policy) ||
-        !(await deps.store.shared(access.tenantId, idCardShare(id)))
+        !(await deps.store.shared(access.tenantId, idCardShare(id))) ||
+        (await hiddenPolicies(deps, access.tenantId, [policy])).size
       )
         throw notFound();
       const bytes = await idCardPdf(deps, access.tenantId, policy, true);
@@ -751,6 +833,7 @@ export function mountTeamSelfService(
         all(deps, tenant, "certificates", accountId),
         all(deps, tenant, "policies", accountId),
       ]);
+      const hidden = await hiddenPolicies(deps, tenant, policies, shared);
       res.json({
         certificates: await Promise.all(
           certificates
@@ -764,16 +847,86 @@ export function mountTeamSelfService(
               (b.data.issuedAt ?? "").localeCompare(a.data.issuedAt ?? ""),
             )
             .slice(0, 50)
-            .map((row) =>
-              certificateOffer(deps, tenant, row, shared, date, false),
+            .map(async (row) =>
+              certificateOffer(
+                deps,
+                tenant,
+                row,
+                await certificateState(deps, tenant, row, date),
+                shared,
+                false,
+              ),
             ),
         ),
         idCards: await Promise.all(
           policies
             .filter(autoPolicy)
-            .map((row) => idCardOffer(deps, tenant, row, shared, date, false)),
+            .map((row) =>
+              idCardOffer(deps, tenant, row, { shared, hidden }, date, false),
+            ),
         ),
+        policies: policyVisibility(policies, { shared, hidden }, date),
       });
+    }),
+  );
+  router.post(
+    "/ams/portal/policies/:id/visibility",
+    handle(async (req, res, actor) => {
+      const id = parseAms(AmsId, req.params.id);
+      const { part, shown } = parseAms(
+        z
+          .object({ part: z.enum(["policy", "notice"]), shown: z.boolean() })
+          .strict(),
+        req.body,
+      );
+      const policy = await deps.repository.get(actor.tenantId, "policies", id);
+      if (!policy || policy.archivedAt || policy.data.status === "draft")
+        throw notFound();
+      await account(actor.tenantId, policy.data.accountId);
+      const share = (key: string, on: boolean) =>
+        deps.store.share(
+          actor.tenantId,
+          actor.userId,
+          key,
+          on,
+          policy.data.accountId,
+        );
+      if (part === "policy") {
+        // Only this term changes. One that already renewed it keeps what it had from it.
+        const { accountId } = policy.data;
+        const [policies, shared] = await Promise.all([
+          all(deps, actor.tenantId, "policies", accountId),
+          sharedFor(actor.tenantId, accountId),
+        ]);
+        const hidden = await hiddenPolicies(
+          deps,
+          actor.tenantId,
+          policies,
+          shared,
+        );
+        for (const term of policies) {
+          const choices = [hiddenShare(term.id), shownShare(term.id)];
+          if (
+            term.data.previousPolicyId === id &&
+            term.data.status !== "draft" &&
+            !choices.some((choice) => shared.has(choice))
+          )
+            await share(choices[hidden.has(term.id) ? 0 : 1], true);
+        }
+        await share(shown ? shownShare(id) : hiddenShare(id), true);
+        await share(shown ? hiddenShare(id) : shownShare(id), false);
+      } else {
+        const { date } = await agencyProfile(deps, actor.tenantId);
+        const end = upcomingEnd(policy.data, date);
+        if (!end)
+          throw new AmsError(
+            409,
+            "no_notice",
+            "This policy has no coming cancellation or non-renewal on its record.",
+          );
+        await share(noticeShare(id, end), shown);
+      }
+      res.json({ ok: true });
     }),
   );
   const enabled = (req: Request) =>

@@ -15,7 +15,7 @@
 - [Hosted preview](hosted-preview.md): disposable fictional-data preview behind IAP.
 - [Public demo](public-demo.md): the same build open to anyone, with a private sandbox per visitor.
 - [What a policy covers](policy-contents.md): coverages, vehicles, drivers, property, interests and forms, entered once and reused on certificates and applications.
-- [Certificate servicing](certificates.md): authorized templates, holders, reviewed PDFs, delivery records and reissue.
+- [Certificates](certificates.md): choose or upload a form, make a certificate from the policies on record, read it, issue it, deliver it and reissue it.
 - [Accounting](accounting.md): invoices, returns, payments, the trust account, direct-bill commission statements, producer pay, month close and the QuickBooks export.
 - [Agency-bill reconciliation](agency-bill-reconciliation.md): the report that checks invoices, payments and the ledger against each other.
 - [Architecture](architecture.md): application and adapter boundaries.

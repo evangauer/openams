@@ -1,5 +1,10 @@
-import type { PortalRequest, PortalSnapshot } from "@openams/contracts";
+import type {
+  PortalIssuedCertificate,
+  PortalRequest,
+  PortalSnapshot,
+} from "@openams/contracts";
 import { workspaceHeaders } from "../agency/workspace-tenant";
+import { isAppleMobile } from "../photo-types";
 export type {
   PortalRequest,
   PortalSnapshot,
@@ -7,6 +12,7 @@ export type {
   PortalDocument,
   PortalAccount,
   PortalUpload,
+  PortalIssuedCertificate,
 } from "@openams/contracts";
 export const kindLabels = {
   certificate: "Certificate",
@@ -36,6 +42,12 @@ export const eventText = (body: string, team: boolean) => {
     .replace(" ", "_");
   return status ? `Status: ${statusLabel(status, team)}` : body;
 };
+/** The agency as its clients know it. The demo workspace carries a suffix of its own. */
+export const agencyOf = (name: string) => name.replace(/\s*·\s*Demo$/, "").trim();
+export const fileSize = (bytes: number) =>
+  bytes < 1024 * 1024
+    ? `${Math.max(1, Math.round(bytes / 1024))}\u00a0KB`
+    : `${(bytes / 1024 / 1024).toFixed(1)}\u00a0MB`;
 export const initials = (name: string) =>
   name
     .split(/\s+/)
@@ -50,6 +62,8 @@ export const date = (value: string) =>
     day: "numeric",
     year: "numeric",
   });
+/** A date in a line of details, which goes to the next line whole. */
+export const day = (value: string) => date(value).replaceAll(" ", "\u00a0");
 export const money = (cents: number) =>
   new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -71,23 +85,39 @@ export class PortalApiError extends Error {
  */
 const staffHeaders = (url: string, headers?: HeadersInit) =>
   url.startsWith("/api/agency/") ? workspaceHeaders(headers) : headers;
-export async function api<T>(url: string, input?: unknown): Promise<T> {
-  const res = await fetch(portalUrl(url), {
-    method: input === undefined ? "GET" : "POST",
-    headers: staffHeaders(
-      url,
-      input === undefined ? undefined : { "Content-Type": "application/json" },
-    ),
-    body: input === undefined ? undefined : JSON.stringify(input),
-    cache: "no-store",
-  });
-  const data = await res.json();
-  if (!res.ok)
-    throw new PortalApiError(
-      data.message || "The request could not be completed.",
-      res.status,
+/** Puts a failure in plain words, never the browser's own or those of a server's error page. */
+async function call<T>(
+  url: string,
+  init: RequestInit,
+  read: (res: Response) => Promise<T>,
+  /** For a refusal that gives no reason. */
+  failed = "Something went wrong. Try again in a moment.",
+) {
+  const unreachable = () => {
+    throw new Error(
+      "The portal couldn't be reached. Check your connection and try again.",
     );
-  return data as T;
+  };
+  const res = await fetch(portalUrl(url), init).catch(unreachable);
+  // The connection can also drop halfway through the answer.
+  if (res.ok) return read(res).catch(unreachable);
+  const { message } = await res.json().catch(() => ({}));
+  throw new PortalApiError(message || failed, res.status);
+}
+export async function api<T>(url: string, input?: unknown): Promise<T> {
+  return call(
+    url,
+    {
+      method: input === undefined ? "GET" : "POST",
+      headers: staffHeaders(
+        url,
+        input === undefined ? undefined : { "Content-Type": "application/json" },
+      ),
+      body: input === undefined ? undefined : JSON.stringify(input),
+      cache: "no-store",
+    },
+    (res) => res.json(),
+  );
 }
 export async function download(
   id: string,
@@ -122,7 +152,8 @@ export async function attachFile(
     description: `Sent with a reply to the client portal request "${request.title}".`,
     ...(request.policyId ? { policyId: request.policyId } : {}),
   });
-  const res = await fetch(
+  const failed = `${file.name} could not be attached.`;
+  const { records } = await call<{ records?: { id: string; kind: string }[] }>(
     `/api/agency/accounts/${request.accountId}/documents?${query}`,
     {
       method: "POST",
@@ -132,13 +163,11 @@ export async function attachFile(
       }),
       body: file,
     },
+    (res) => res.json(),
+    failed,
   );
-  const result = await res.json().catch(() => ({}));
-  const document = (
-    result.records as { id: string; kind: string }[] | undefined
-  )?.find((record) => record.kind === "documents");
-  if (!res.ok || !document)
-    throw new Error(result.message || `${file.name} could not be attached.`);
+  const document = records?.find((record) => record.kind === "documents");
+  if (!document) throw new Error(failed);
   return document.id;
 }
 const unconfirmedUpload =
@@ -237,16 +266,43 @@ export async function downloadIdCardPreview(policyId: string, name: string) {
 export async function downloadAccount() {
   return downloadFile("/api/portal/export", "client-portal-export.json");
 }
-async function downloadFile(path: string, name: string) {
-  const res = await fetch(portalUrl(path), { headers: staffHeaders(path) });
-  if (!res.ok) {
-    const data = await res.json();
-    throw new Error(data.message || "This file is no longer available.");
+/**
+ * iPhones and iPads don't download a PDF: they open it in place of the portal, without
+ * its name. There a certificate goes to the device's own menu, which sends, saves or
+ * prints it.
+ */
+export const canSend = () =>
+  isAppleMobile(navigator) &&
+  Boolean(
+    navigator.canShare?.({
+      files: [new File([], "file.pdf", { type: "application/pdf" })],
+    }),
+  );
+export async function send(id: string, name: string) {
+  const file = await fetchFile(`/api/portal/documents/${id}/content`, name);
+  try {
+    await navigator.share({ files: [file] });
+  } catch (e) {
+    // They closed the menu, or it is open already. It also stays shut when the file took
+    // too long after the tap, and then the file opens instead.
+    if (!["AbortError", "InvalidStateError"].includes((e as Error).name))
+      save(file);
   }
-  const url = URL.createObjectURL(await res.blob());
+}
+async function downloadFile(path: string, name: string) {
+  save(await fetchFile(path, name));
+}
+async function fetchFile(path: string, name: string) {
+  const content = await call(path, { headers: staffHeaders(path) }, (res) =>
+    res.blob(),
+  );
+  return new File([content], name, { type: content.type });
+}
+function save(file: File) {
+  const url = URL.createObjectURL(file);
   const a = document.createElement("a");
   a.href = url;
-  a.download = name;
+  a.download = file.name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -266,10 +322,24 @@ export type RequestKind = keyof typeof kindLabels;
 export type View =
   | "overview"
   | "policies"
+  | "certificates"
   | "documents"
   | "requests"
   | "account";
-export type NewRequest = { kind: RequestKind; policyId?: string; subject?: string };
+/** Who a certificate is made out to. */
+export type Holder = Pick<
+  PortalIssuedCertificate,
+  "holderName" | "holderAddress"
+>;
+export type NewRequest = {
+  kind: RequestKind;
+  policyId?: string;
+  subject?: string;
+  /** Fills in a certificate request for someone the client has sent one to before. */
+  holder?: Holder;
+  /** The client typed the holder on the way here, so closing the request asks first. */
+  typed?: boolean;
+};
 export type PortalActions = {
   navigate: (view: View) => void;
   create: (input: NewRequest) => void;

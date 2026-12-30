@@ -10,7 +10,9 @@ import { createAmsRouter } from "../dist/routes.js";
 import { processCertificatePdf } from "../dist/certificate-renderer.js";
 import { createAccessControl } from "../dist/firebase/external-access.js";
 import { digest } from "../dist/repository.js";
+import { endlessPdf } from "./support/heavy-pdf.mjs";
 import { portalBackend } from "./support/portal-backend.mjs";
+import { printed } from "./support/printed.mjs";
 
 /** A fictional fillable form with the fields a certificate copy touches. */
 async function formPdf() {
@@ -42,9 +44,6 @@ async function formPdf() {
   }
   return Buffer.from(await pdf.save());
 }
-const textOf = async (bytes, key) =>
-  (await PDFDocument.load(bytes)).getForm().getTextField(key).getText();
-
 test("staff attach files to replies, and clients issue certificate copies and ID cards only as the agency allows", async (t) => {
   // The local store, or the hosted one when tests/firebase-auth loads this file.
   const backend = await portalBackend();
@@ -216,8 +215,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
   const stranger = await sessionFor(other.id, "stranger@example.test");
 
   // An agency-authorized form and a staff-issued certificate prepared from it.
-  const template = await (async () => {
-    const bytes = await formPdf();
+  const register = async (bytes, fields) => {
     const sha256 = fileHash(bytes);
     const id = randomUUID();
     const storageKey = `ams-documents/${tenant}/templates/${id}/${sha256}`;
@@ -237,12 +235,15 @@ test("staff attach files to replies, and clients issue certificate copies and ID
           storageKey,
           sha256,
           bytes: bytes.length,
-          fields: (await processCertificatePdf(bytes)).fields,
+          fields,
           requestFingerprint: digest({ id, sha256 }),
         },
       })
     ).records[0];
-  })();
+  };
+  const blank = await formPdf();
+  const { fields: formFields } = await processCertificatePdf(blank);
+  const template = await register(blank, formFields);
   const holderAt = {
     line1: "77 Holder Street",
     city: "Albany",
@@ -250,6 +251,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     postalCode: "12207",
   };
   const issue = async (holderName, description, options = {}) => {
+    const { form = template } = options;
     const current = await repository.get(tenant, "accounts", account.id);
     let certificate = await create("certificates", {
       accountId: account.id,
@@ -307,8 +309,8 @@ test("staff attach files to replies, and clients issue certificate copies and ID
           documentId: document.id,
           preparation: {
             formId: "Test form",
-            templateId: template.id,
-            templateSha256: template.data.sha256,
+            templateId: form.id,
+            templateSha256: form.data.sha256,
             accountVersion: current.version,
             policyVersions: [{ id: liability.id, version: liability.version }],
             fields,
@@ -422,8 +424,8 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     ).message;
   assert.match(await refused(generic), /status of their own/);
   // The holder must sit alone in one field: not also the insured, not split up.
-  assert.match(await refused(insuredAsHolder), /single field/);
-  assert.match(await refused(split), /single field/);
+  assert.match(await refused(insuredAsHolder), /fields of their own/);
+  assert.match(await refused(split), /fields of their own/);
   await post(
     `/ams/portal/id-cards/${fleet.id}`,
     "staff",
@@ -451,6 +453,20 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     [[auto.id, 1]],
   );
   assert.deepEqual((await get("/portal/snapshot", stranger)).certificates, []);
+  // Approving another that would print the same copy adds no second choice.
+  const allow = (certificate, enabled = true) =>
+    post(`/ams/portal/certificates/${certificate.id}/self-service`, "staff", {
+      enabled,
+    });
+  const choices = async () =>
+    (await get("/portal/snapshot", client)).certificates.map((c) => c.id);
+  await allow(owned);
+  assert.deepEqual(await choices(), [owned.id], "the one reviewed last");
+  const reworded = await issue("Reworded Holder LLC", "Operations at a warehouse.");
+  await allow(reworded);
+  assert.deepEqual(await choices(), [reworded.id, owned.id]);
+  await allow(owned, false);
+  assert.deepEqual(await choices(), [reworded.id, original.id]);
 
   // Another account's client reaches neither.
   await post(
@@ -463,6 +479,15 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     (await call(`/portal/id-cards/${auto.id}`, stranger)).status,
     404,
   );
+
+  // A form the server can't get through says nothing about the holder they typed.
+  const stuck = await issue("Stuck Holder LLC", "Operations on the water.", {
+    form: await register(endlessPdf(), formFields),
+  });
+  await allow(stuck);
+  const notMade = await post(`/portal/certificates/${stuck.id}/copy`, client, copyInput(), 503);
+  assert.match(notMade.message, /could not be made just now. Try again in a minute/);
+  await allow(stuck, false);
 
   // The copy: same reviewed fields, the new holder, today's date; filed as issued.
   const input = copyInput();
@@ -482,16 +507,17 @@ test("staff attach files to replies, and clients issue certificate copies and ID
       await call(`/portal/documents/${copy.documentId}/content`, client)
     ).arrayBuffer(),
   );
-  assert.equal(
-    await textOf(pdf, "holder"),
-    "New Holder Co\n9 Example Plaza\nTroy, NY 12180",
+  const { date, ...rest } = await printed(
+    await files.get(template.data.storageKey),
+    pdf,
   );
-  assert.equal(
-    await textOf(pdf, "insured"),
-    "Example Workshop\n1 Example Road",
-  );
-  assert.equal(await textOf(pdf, "description"), "Operations at job sites.");
-  assert.notEqual(await textOf(pdf, "date"), "06/01/2026");
+  assert.deepEqual(rest, {
+    holder: "New Holder Co\n9 Example Plaza\nTroy, NY 12180",
+    insured: "Example Workshop\n1 Example Road",
+    description: "Operations at job sites.",
+  });
+  assert.match(date, /^\d\d\/\d\d\/\d{4}$/);
+  assert.notEqual(date, "06/01/2026");
   assert.equal(
     (await call(`/portal/documents/${copy.documentId}/content`, stranger))
       .status,
@@ -517,6 +543,15 @@ test("staff attach files to replies, and clients issue certificate copies and ID
     "First Holder LLC",
     "the original is untouched",
   );
+  // Making it again starts from what it was made from, or a later one that says the same.
+  const again = async () =>
+    (await get("/portal/snapshot", client)).issuedCertificates.find(
+      (c) => c.documentId === copy.documentId,
+    ).offerId;
+  assert.equal(await again(), original.id);
+  await allow(owned);
+  assert.equal(await again(), owned.id);
+  for (const certificate of [owned, reworded]) await allow(certificate, false);
   // A client's own copy is not offered onward.
   assert.equal(
     (
@@ -565,7 +600,7 @@ test("staff attach files to replies, and clients issue certificate copies and ID
   await post(
     `/portal/certificates/${original.id}/copy`,
     client,
-    { ...copyInput(), holderName: "W".repeat(200) },
+    { ...copyInput(), holderName: "Łódź Holder" },
     422,
   );
   assert.equal(await drafts(), before, "no unfinished certificate is left");

@@ -380,17 +380,44 @@ const itemDeductible =
       ),
     );
   };
-const block = (name: string, address: AmsItem["data"]["address"]) =>
-  [
-    name,
-    address.line1,
-    address.line2,
-    [address.city, [address.state, address.postalCode].filter(Boolean).join(" ")]
-      .filter(Boolean)
-      .join(", "),
-  ]
+type Address = AmsItem["data"]["address"];
+/** The last line of an address: "Albany, NY 12207". */
+const cityLine = ({ city, state, postalCode }: Address) =>
+  [city, [state, postalCode].filter(Boolean).join(" ")]
+    .filter(Boolean)
+    .join(", ");
+const block = (name: string, address: Address) =>
+  [name, address.line1, address.line2, cityLine(address)]
     .filter(Boolean)
     .join("\n");
+/** The parts of an address, for forms with a box for each. */
+const PARTS: readonly (readonly [
+  key: string,
+  label: string,
+  value: (address: Address) => string,
+])[] = [
+  ["line1", "Street", (address) => address.line1],
+  ["line2", "Suite or unit", (address) => address.line2],
+  ["city", "City", (address) => address.city],
+  ["state", "State", (address) => address.state],
+  ["postalCode", "Postal code", (address) => address.postalCode],
+  ["cityLine", "City, state and postal code", cityLine],
+];
+/** A name and address: together, apart, and each part of the address. */
+const party = (
+  prefix: string,
+  group: string,
+  [both, name, address]: readonly [both: string, name: string, address: string],
+): FormSource[] => [
+  { key: both, group, label: "Name and address" },
+  { key: name, group, label: "Name" },
+  { key: address, group, label: "Address" },
+  ...PARTS.map(([part, label]) => ({ key: `${prefix}.${part}`, group, label })),
+];
+const partValues = (prefix: string, address: Address) =>
+  Object.fromEntries(
+    PARTS.map(([part, , value]) => [`${prefix}.${part}`, value(address)]),
+  );
 /** Lenders and owners. An additional insured has no claim on the item itself. */
 const lender = (item: AmsItem, { contents }: FormContents) =>
   contents.interests
@@ -679,6 +706,8 @@ export function requestValues(line: string, on: FormContents) {
 /* ------------------------------------------------------------------ certificates */
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
+/** Rows on a form that take any policy, in the order they are listed. */
+const POLICY_ROOM = 6;
 const policyFacts: readonly (readonly [
   key: string,
   label: string,
@@ -689,27 +718,44 @@ const policyFacts: readonly (readonly [
   ["effective", "Effective date", (policy) => formDate(policy.effectiveDate)],
   ["expires", "Expiration date", (policy) => formDate(policy.expirationDate)],
 ];
-const OTHER = { key: "other", label: "Another policy" };
-export const certificateSources: readonly FormSource[] = [
-  ...(
+/** Everything about one policy, for a place that takes any line. */
+const wholePolicy = (key: string, group: string, item?: string): FormSource[] =>
+  (
     [
-      ["cert.date", "Certificate", "Date"],
-      ["cert.holder", "Certificate", "Holder’s name and address"],
-      ["cert.holderName", "Certificate", "Holder’s name"],
-      ["cert.holderAddress", "Certificate", "Holder’s address"],
-      ["cert.holderEmail", "Certificate", "Holder’s email"],
-      ["cert.description", "Certificate", "Description of operations"],
-      ["agency", "Agency", "Name"],
-      ["agencyPhone", "Agency", "Phone"],
-      ["agencyEmail", "Agency", "Email"],
-      ["insured", "Insured", "Name and address"],
-      ["insured.name", "Insured", "Name"],
-      ["insured.address", "Insured", "Address"],
-      ["insured.dba", "Insured", "Trade name"],
-      ["insured.phone", "Insured", "Phone"],
-      ["insured.email", "Insured", "Email"],
+      ["line", "Line of business"],
+      ["carrier", "Insurer"],
+      ["naic", "Insurer’s NAIC number"],
+      ...policyFacts,
+      ["coverages", "Coverages and limits, one line each"],
     ] as const
-  ).map(([key, group, label]) => ({ key, group, label })),
+  ).map(([name, label]) => ({
+    key: `${key}.${name}`,
+    group,
+    ...(item && { item }),
+    label,
+  }));
+const OTHER = { key: "other", label: "Another policy" };
+const HOLDER = "cert.holder";
+export const certificateSources: readonly FormSource[] = [
+  { key: "cert.date", group: "Certificate", label: "Date" },
+  {
+    key: "cert.description",
+    group: "Certificate",
+    label: "Description of operations",
+  },
+  ...party(HOLDER, "Holder", [HOLDER, "cert.holderName", "cert.holderAddress"]),
+  { key: "cert.holderEmail", group: "Holder", label: "Email" },
+  // "agency" has always been the name alone.
+  ...party("agency", "Agency", ["agency.block", "agency", "agency.address"]),
+  { key: "agencyPhone", group: "Agency", label: "Phone" },
+  { key: "agencyEmail", group: "Agency", label: "Email" },
+  ...party("insured", "Insured", ["insured", "insured.name", "insured.address"]),
+  { key: "insured.dba", group: "Insured", label: "Trade name" },
+  { key: "insured.phone", group: "Insured", label: "Phone" },
+  { key: "insured.email", group: "Insured", label: "Email" },
+  ...Array.from({ length: POLICY_ROOM }, (_, index) => String(index + 1)).flatMap(
+    (item) => wholePolicy(`policy.${item}`, "Policy", item),
+  ),
   ...LETTERS.flatMap((item) => [
     { key: `insurer.${item}.name`, group: "Insurer", item, label: "Name" },
     { key: `insurer.${item}.naic`, group: "Insurer", item, label: "NAIC number" },
@@ -722,17 +768,7 @@ export const certificateSources: readonly FormSource[] = [
     })),
     ...coverageSources(section),
   ]),
-  { key: "other.line", group: OTHER.label, label: "Line of business" },
-  ...policyFacts.map(([key, label]) => ({
-    key: `other.${key}`,
-    group: OTHER.label,
-    label,
-  })),
-  {
-    key: "other.coverages",
-    group: OTHER.label,
-    label: "Coverages and limits, one line each",
-  },
+  ...wholePolicy(OTHER.key, OTHER.label),
   ...itemSources(["vehicle", "property", "equipment"]),
 ];
 const certificateKeys = new Set([
@@ -741,6 +777,33 @@ const certificateKeys = new Set([
 ]);
 export const isCertificateSource = (key: string) => certificateKeys.has(key);
 
+/** Policies as certificates list them: liability first, then the rest as given. */
+export const certificateOrder = <T extends { line: string }>(
+  policies: readonly T[],
+) => {
+  const place = ({ line }: T) => {
+    const at = SECTIONS.findIndex(({ lines }) =>
+      lines.some((name) => sameLine(name, line)),
+    );
+    return at < 0 ? SECTIONS.length : at;
+  };
+  return [...policies].sort((a, b) => place(a) - place(b));
+};
+/** What the holder's boxes say. A copy for someone else changes only these. */
+export const holderValues = ({
+  holderName,
+  holderAddress,
+  holderEmail,
+}: Pick<
+  AmsData<"certificates">,
+  "holderName" | "holderAddress" | "holderEmail"
+>): Record<string, string> => ({
+  [HOLDER]: block(holderName, holderAddress),
+  "cert.holderName": holderName,
+  "cert.holderAddress": block("", holderAddress),
+  "cert.holderEmail": holderEmail,
+  ...partValues(HOLDER, holderAddress),
+});
 /** The policy a section of the form is about, unless more than one could be. */
 function sectionPolicy(section: Section, policies: Policy[]) {
   const inLine = (lines: readonly string[] = []) =>
@@ -778,19 +841,24 @@ export function certificateValues({
   date: string;
 }) {
   const insured = account.legalName || account.name;
+  const office = workspace?.name || agency;
   const values: Record<string, string> = {
     "cert.date": formDate(date),
-    "cert.holder": block(certificate.holderName, certificate.holderAddress),
-    "cert.holderName": certificate.holderName,
-    "cert.holderAddress": block("", certificate.holderAddress),
-    "cert.holderEmail": certificate.holderEmail,
     "cert.description": certificate.description,
-    agency: workspace?.name || agency,
+    ...holderValues(certificate),
+    agency: office,
+    "agency.block": office,
     agencyPhone: workspace?.phone || "",
     agencyEmail: workspace?.email || "",
+    ...(workspace?.address && {
+      "agency.block": block(office, workspace.address),
+      "agency.address": block("", workspace.address),
+      ...partValues("agency", workspace.address),
+    }),
     insured: block(insured, account.address),
     "insured.name": insured,
     "insured.address": block("", account.address),
+    ...partValues("insured", account.address),
     "insured.dba": account.dba,
     "insured.phone": account.phone,
     "insured.email": account.email,
@@ -816,11 +884,16 @@ export function certificateValues({
     for (const [key, , value] of policyFacts)
       values[`${section}.${key}`] = value(policy, letter);
   };
+  /** Where each policy's own facts went. */
+  const places = new Map<Policy, string[]>(
+    policies.map((policy) => [policy, []]),
+  );
   const placed = new Set<Policy>();
   for (const section of SECTIONS) {
     const { found, policy } = sectionPolicy(section, policies);
     for (const one of found) placed.add(one);
     if (!policy) continue;
+    places.get(policy)!.push(section.key);
     describe(section.key, policy);
     for (const coverage of section.coverages)
       values[`${section.key}.${coverage.key}`] = coverageValue(
@@ -834,17 +907,41 @@ export function certificateValues({
     interests: policies.flatMap((policy) => policy.interests ?? []),
   };
   const on = { contents, items: listedItems(contents.exposureIds, items) };
-  const others = policies.filter((policy) => !placed.has(policy));
-  if (others.length === 1) {
-    const [policy] = others;
-    describe(OTHER.key, policy);
-    values["other.line"] = policy.line;
-    values["other.coverages"] = coverageList({
+  const describeAll = (place: string, policy: Policy) => {
+    places.get(policy)!.push(place);
+    describe(place, policy);
+    values[`${place}.line`] = policy.line;
+    values[`${place}.carrier`] = policy.carrier;
+    values[`${place}.naic`] = policy.carrierNaic;
+    values[`${place}.coverages`] = coverageList({
       contents: { ...contents, coverages: policy.coverages },
       items: listedItems(policy.exposureIds, items),
     });
-  }
-  return { values: { ...itemValues(on), ...values }, on };
+  };
+  for (const [index, policy] of policies.slice(0, POLICY_ROOM).entries())
+    describeAll(`policy.${index + 1}`, policy);
+  const others = policies.filter((policy) => !placed.has(policy));
+  if (others.length === 1) describeAll(OTHER.key, others[0]);
+  return { values: { ...itemValues(on), ...values }, on, places };
+}
+/**
+ * Chosen policies whose number the form has no place for. A form that prints policy
+ * numbers must not read as if the others were on it.
+ */
+export function unprintedPolicies<T>(
+  sources: Iterable<string>,
+  places: ReadonlyMap<T, readonly string[]>,
+) {
+  const used = new Set(sources);
+  const rows = [
+    ...SECTIONS.map(({ key }) => key),
+    OTHER.key,
+    ...Array.from({ length: POLICY_ROOM }, (_, index) => `policy.${index + 1}`),
+  ];
+  if (!rows.some((key) => used.has(`${key}.number`))) return [];
+  return [...places].flatMap(([policy, where]) =>
+    where.some((key) => used.has(`${key}.number`)) ? [] : [policy],
+  );
 }
 
 /** A fact as a PDF field can hold it: one line, unless the field takes several. */

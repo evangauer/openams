@@ -12,6 +12,7 @@ import {
 } from "@openams/contracts";
 import { AmsService } from "../dist/service.js";
 import { openRepository } from "./support/backend.mjs";
+import { printed } from "./support/printed.mjs";
 import { setup } from "./support/submission-fixture.mjs";
 
 const tenant = "fictional-contents";
@@ -205,10 +206,6 @@ async function practiceForm(keys) {
   });
   return Buffer.from(await pdf.save());
 }
-const printed = async (bytes) => {
-  const form = (await PDFDocument.load(bytes)).getForm();
-  return Object.fromEntries(form.getFields().map((field) => [field.getName(), field.getText?.() ?? ""]));
-};
 
 test("a sale carries what was asked for into the policy, with a vehicle added on the way", async (t) => {
   const f = await office(t);
@@ -250,7 +247,8 @@ test("the policy entered once fills a certificate and a carrier application", as
 
   // The certificate: an agency maps its own form once.
   const certificateFields = { holder: "cert.holder", what: "cert.description", number: "auto.number", expires: "auto.expires", limit: "auto.combined", insurer: "insurer.A.naic", glNumber: "gl.number", vehicle: "vehicle.1.vin", lender: "vehicle.1.interest", note: "manual" };
-  const blank = await template("certificate-templates", { name: "Fictional certificate", edition: "Test 1", authorization: "Original practice form" }, await practiceForm(Object.keys(certificateFields)));
+  const certificatePage = await practiceForm(Object.keys(certificateFields));
+  const blank = await template("certificate-templates", { name: "Fictional certificate", edition: "Test 1", authorization: "Original practice form" }, certificatePage);
   const map = (mapping, status, headers = manager) =>
     send({ kind: "certificatetemplates", action: "template.map", recordId: blank.id, expectedVersion: blank.version, data: { mapping } }, status, headers);
   const mapping = Object.values(certificateFields);
@@ -270,7 +268,7 @@ test("the policy entered once fills a certificate and a carrier application", as
     commandId: randomUUID(), expectedVersion: certificate.version, templateId: mapped.id, accountVersion: f.account.version,
     policyVersions: [{ id: policy.id, version: policy.version }], fields,
   });
-  assert.deepEqual(await printed(await f.download(prepared.records.find((r) => r.kind === "documents"))), {
+  assert.deepEqual(await printed(certificatePage, await f.download(prepared.records.find((r) => r.kind === "documents"))), {
     holder: "Fictional Lending Bank\n1 Lender Plaza\nSampleton, NY 10002",
     what: "Fictional van, loan LOAN-77", number: "CA-100", expires: "07/01/2027", limit: "1,000,000", insurer: "99999",
     glNumber: "", vehicle: "TESTVIN0000000001", lender: "Fictional Lending Bank", note: "",
@@ -278,7 +276,8 @@ test("the policy entered once fills a certificate and a carrier application", as
 
   // The application: the request starts from the same policy.
   const applicationFields = { applicant: "applicant", vin1: "vehicle.1.vin", collision1: "vehicle.1.collision", vin2: "vehicle.2.vin", collision2: "vehicle.2.collision", born: "driver.1.dateOfBirth", license: "driver.1.licenseNumber", limit: "auto.combined", loan: "interest.1.reference", item: "interest.1.items", all: "coverage.all" };
-  const form = await template("application-templates", { number: "TEST", edition: "2026-01" }, await practiceForm(Object.keys(applicationFields)));
+  const applicationPage = await practiceForm(Object.keys(applicationFields));
+  const form = await template("application-templates", { number: "TEST", edition: "2026-01" }, applicationPage);
   const approve = (source, status = 200) => send({ kind: "applicationtemplates", action: "template.approve", recordId: form.id, expectedVersion: form.version, data: {
     confirmed: true, authorization: "Original practice form",
     mapping: Object.values(applicationFields).map((key, index) => ({ source: index ? key : source, required: index < 2 })),
@@ -293,7 +292,7 @@ test("the policy entered once fills a certificate and a carrier application", as
   const selection = { type: "form", templateId: approved.id, templateVersion: approved.version };
   const review = async (choice, expectedVersion) => f.post(f.path + "review", { selection: choice, expectedVersion });
   const { formPdf } = await review(selection, deal.version);
-  assert.deepEqual(await printed(Buffer.from(formPdf, "base64")), {
+  assert.deepEqual(await printed(applicationPage, Buffer.from(formPdf, "base64")), {
     applicant: "Fictional Workshop", vin1: "TESTVIN0000000001", collision1: "500", vin2: "TESTVIN0000000002", collision2: "1,000",
     born: "04/09/1988", license: "TEST-100", limit: "1,000,000", loan: "LOAN-77",
     item: "2022 Fictional Cargo Van, VIN TESTVIN0000000001",

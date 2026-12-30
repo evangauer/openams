@@ -39,6 +39,23 @@ const mailRoutes = [
   method: method.toUpperCase(),
   path: path.replace(":id", "record_1"),
 }));
+const certificates = readFileSync(
+  new URL("../../api/src/certificate-routes.ts", import.meta.url),
+  "utf8",
+);
+const certificateRoutes = [
+  ...certificates.matchAll(
+    /router\.(get|post)\(\s*"\/ams\/(certificate[^"]*)"/g,
+  ),
+].map(([, method, path]) => ({
+  method: method.toUpperCase(),
+  path: path.replace(":id", "record_1"),
+}));
+assert.equal(
+  certificateRoutes.length,
+  (certificates.match(/router\.(get|post)\(/g) ?? []).length,
+);
+assert.ok(certificateRoutes.length >= 8, `found ${certificateRoutes.length} certificate routes`);
 assert.equal(mailRoutes.length, (mail.match(/router\.(get|post)\(/g) ?? []).length);
 assert.ok(mailRoutes.length >= 12, `found ${mailRoutes.length} outgoing email routes`);
 assert.ok(routes.length >= 17, `found ${routes.length} carrier file routes`);
@@ -78,7 +95,7 @@ const agency = await import("../src/app/api/agency/[...path]/route");
 const origin = "http://localhost:4600";
 async function send(method: string, path: string) {
   const post = method === "POST";
-  const upload = path === "carrier-files";
+  const upload = path === "carrier-files" || path === "certificate-templates";
   const request = new Request(`${origin}/api/agency/${path}`, {
     method,
     headers: {
@@ -98,7 +115,7 @@ async function send(method: string, path: string) {
   const response = await (post ? agency.POST : agency.GET)(request, context);
   return { status: response.status, forwarded: received.at(-1) };
 }
-for (const { method, path } of [...routes, ...mailRoutes]) {
+for (const { method, path } of [...routes, ...mailRoutes, ...certificateRoutes]) {
   const result = await send(method, path);
   assert.deepEqual(
     result,
@@ -120,6 +137,14 @@ for (const [method, path] of [
   ["GET", "outgoing-mail/connect"],
   ["POST", "outgoing-mail/record_1/draft"],
   ["POST", "outgoing-mail/record_1/anything"],
+  ["GET", "certificates"],
+  ["POST", "certificates"],
+  ["GET", "certificates/make"],
+  ["GET", "certificate-templates/standard"],
+  ["GET", "certificate-templates/record_1/preview"],
+  ["POST", "certificate-templates/record_1/content"],
+  ["POST", "certificate-templates/record_1/numbered"],
+  ["POST", "certificates/record_1/anything"],
 ])
   assert.deepEqual(await send(method, path), {
     status: 404,
@@ -127,5 +152,5 @@ for (const [method, path] of [
   });
 api.close();
 console.log(
-  `The web app forwards all ${routes.length} carrier file and ${mailRoutes.length} outgoing email routes and refuses other paths under them.`,
+  `The web app forwards all ${routes.length} carrier file, ${mailRoutes.length} outgoing email and ${certificateRoutes.length} certificate routes and refuses other paths under them.`,
 );

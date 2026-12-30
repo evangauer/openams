@@ -1,8 +1,14 @@
 import { PortalStore } from "./portal-store.js";
-import type { AmsDemoInfo } from "./local-demo.js";
+import { demoOffice, type AmsDemoInfo } from "./local-demo.js";
 import { AmsService } from "./service.js";
+import { calendarDays } from "./task-follow-up.js";
 import {
   amsCalendarDate,
+  amsPolicyStatusAt,
+  certificateOrder,
+  certificateValues,
+  fieldText,
+  type AmsData,
   type AmsMember,
   type AmsRecord,
   type PortalBrand,
@@ -12,10 +18,11 @@ import { createHash } from "node:crypto";
 import { declarations } from "./demo-documents.js";
 import { renderDemoPdf } from "./demo-files.js";
 import { fileHash, verifiedFile, type AmsFiles } from "./files.js";
+import { standardCertificate } from "./certificate-form.js";
 import { processCertificatePdf } from "./certificate-renderer.js";
+import { certificateFileName } from "./certificate-routes.js";
 import { certificateShare, idCardShare } from "./portal-self-service.js";
 import { digest, type AmsRepository } from "./repository.js";
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { portalDemoLogo } from "./portal-demo-logo.js";
 
 /**
@@ -39,6 +46,14 @@ export function portalDemoBrand(agencyName: string): PortalBrand {
   };
 }
 
+/** Who the fictional records come from. */
+const fixtureActor = (tenantId: string, members: AmsMember[]) => ({
+  tenantId,
+  userId: members.find((m) => m.role === "admin")!.id,
+  name: "Alex Morgan",
+  role: "admin" as const,
+});
+
 /** Fictional local starter conversations. Run once per demo; never reset user work. */
 export async function seedPortalDemo(
   store: PortalStore,
@@ -53,18 +68,14 @@ export async function seedPortalDemo(
       (r) => r.id === id,
     )
   ) {
+    await seedComingCancellation(repository, info, members);
     await seedPortalDocuments(store, repository, files, info, members);
     await seedPortalSelfService(store, repository, files, info, members);
     return;
   }
   const now = new Date().toISOString();
   const owner = members.find((m) => m.role === "manager")!;
-  const actor = {
-    tenantId: info.tenantId,
-    userId: members.find((m) => m.role === "admin")!.id,
-    name: "Alex Morgan",
-    role: "admin" as const,
-  };
+  const actor = fixtureActor(info.tenantId, members);
   const policy = await repository.get(info.tenantId, "policies", info.policyId);
   if (policy) {
     const service = new AmsService({
@@ -241,6 +252,7 @@ export async function seedPortalDemo(
     .filter((d) => ["policy", "certificate"].includes(d.data.category))
     .slice(0, 3))
     await store.share(info.tenantId, "fixture", doc.id, true);
+  await seedComingCancellation(repository, info, members);
   await seedPortalDocuments(store, repository, files, info, members);
   await seedPortalSelfService(store, repository, files, info, members);
 }
@@ -265,12 +277,7 @@ async function seedPortalDocuments(
   ]);
   if (!account) return;
   const service = new AmsService({ repository, members: async () => members });
-  const actor = {
-    tenantId,
-    userId: members.find((m) => m.role === "admin")!.id,
-    name: "Alex Morgan",
-    role: "admin" as const,
-  };
+  const actor = fixtureActor(tenantId, members);
   const { address } = account.data;
   for (const policy of policies.items) {
     const p = policy.data;
@@ -336,88 +343,110 @@ const fixtureId = (key: string) => {
     .digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 };
-const SAMPLE_FORM = "Certificate of insurance (sample form)";
-const SAMPLE_HOLDER = "Riverbend Commons LLC";
+/** Who the fictional client gave a certificate to. Copies are offered from the first. */
+const SAMPLE_HOLDERS = [
+  {
+    holderName: "Riverbend Commons LLC",
+    holderAddress: {
+      line1: "400 Example Plaza",
+      city: "Albany",
+      state: "NY",
+      postalCode: "12207",
+    },
+    description:
+      "Operations of the named insured at its job sites in New York State.",
+  },
+  {
+    holderName: "Cedar Point Property Group LLC",
+    holderAddress: {
+      line1: "18 Sample Street",
+      line2: "Suite 200",
+      city: "Yonkers",
+      state: "NY",
+      postalCode: "10701",
+    },
+    description: "Interior renovation at 18 Sample Street, Yonkers, NY.",
+  },
+];
 
-/** A plain fillable form of the agency's own, so the evaluation needs no licensed form. */
-async function sampleCertificateForm() {
-  const pdf = await PDFDocument.create();
-  const at = new Date("2026-01-01T00:00:00Z");
-  pdf.setTitle(SAMPLE_FORM);
-  pdf.setCreationDate(at);
-  pdf.setModificationDate(at);
-  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const regular = await pdf.embedFont(StandardFonts.Helvetica);
-  const page = pdf.addPage([612, 792]);
-  const muted = rgb(0.36, 0.38, 0.44);
-  page.drawText("CERTIFICATE OF INSURANCE", {
-    x: 40,
-    y: 736,
-    size: 17,
-    font: bold,
+/** Nothing is added to a sample client someone has since archived or merged. */
+const openAccount = (
+  account: AmsRecord<"accounts"> | null,
+): account is AmsRecord<"accounts"> =>
+  Boolean(account && !account.archivedAt && !account.data.consolidation);
+
+/**
+ * A policy with a cancellation coming, so the agency can try showing the client the
+ * notice, or not. Safe to repeat: an existing policy is kept.
+ */
+async function seedComingCancellation(
+  repository: AmsRepository,
+  { tenantId, accountId }: AmsDemoInfo,
+  members: AmsMember[],
+) {
+  const number = "DEMO-IM-4417";
+  const [account, { items }] = await Promise.all([
+    repository.get(tenantId, "accounts", accountId),
+    repository.list(tenantId, "policies", {
+      accountId,
+      limit: 200,
+      includeArchived: "true",
+    }),
+  ]);
+  if (!openAccount(account) || items.some(({ data }) => data.number === number))
+    return;
+  const service = new AmsService({ repository, members: async () => members });
+  const actor = fixtureActor(tenantId, members);
+  const reason = "Fictional local portal fixture";
+  const today = new Date().toISOString().slice(0, 10);
+  const { records } = await service.execute(actor, {
+    id: fixtureId(`equipment:${tenantId}`),
+    kind: "policies",
+    action: "create",
+    reason,
+    data: {
+      accountId,
+      number,
+      line: "Inland marine",
+      carrier: "Lakeshore Mutual",
+      effectiveDate: calendarDays(today, -200),
+      expirationDate: calendarDays(today, 165),
+      premiumCents: 96000,
+      coverages: [
+        {
+          name: "Contractors equipment",
+          limit: "$85,000",
+          deductible: "$1,000",
+        },
+      ],
+    },
   });
-  page.drawText(
-    "Sample form for a local evaluation. The agency, insured, holder and policies are fictional.",
-    { x: 40, y: 718, size: 8.5, font: regular, color: muted },
-  );
-  const form = pdf.getForm();
-  const field = (
-    key: string,
-    label: string,
-    box: { x: number; y: number; width: number; height: number },
-    lines = 1,
-  ) => {
-    page.drawText(label, {
-      x: box.x,
-      y: box.y + box.height + 5,
-      size: 7.5,
-      font: bold,
-      color: muted,
-    });
-    const input = form.createTextField(key);
-    if (lines > 1) input.enableMultiline();
-    input.setMaxLength(lines > 1 ? 1200 : 60);
-    input.addToPage(page, { ...box, borderWidth: 0.6 });
-  };
-  field("date", "DATE", { x: 452, y: 728, width: 120, height: 20 });
-  field("agency", "AGENCY", { x: 40, y: 622, width: 258, height: 64 }, 4);
-  field("insured", "INSURED", { x: 314, y: 622, width: 258, height: 64 }, 4);
-  field(
-    "policies",
-    "POLICIES IN FORCE",
-    { x: 40, y: 430, width: 532, height: 164 },
-    10,
-  );
-  field(
-    "description",
-    "DESCRIPTION OF OPERATIONS, LOCATIONS AND VEHICLES",
-    { x: 40, y: 318, width: 532, height: 84 },
-    5,
-  );
-  field(
-    "holder",
-    "CERTIFICATE HOLDER",
-    { x: 40, y: 208, width: 300, height: 82 },
-    5,
-  );
-  for (const [index, line] of [
-    "Issued for information only. This certificate does not change the coverage",
-    "provided by the policies listed, which is governed by their own terms.",
-  ].entries())
-    page.drawText(line, {
-      x: 40,
-      y: 176 - index * 12,
-      size: 8.5,
-      font: regular,
-      color: muted,
-    });
-  return Buffer.from(await pdf.save());
+  let policy = records[0];
+  for (const [action, data, why] of [
+    ["policy.issue", {}, reason],
+    [
+      "policy.cancel",
+      { effectiveDate: calendarDays(today, 30) },
+      "Nonpayment of premium (fictional)",
+    ],
+  ] as const)
+    policy = (
+      await service.execute(actor, {
+        id: fixtureId(`equipment-${action}:${tenantId}`),
+        kind: "policies",
+        action,
+        recordId: policy.id,
+        expectedVersion: policy.version,
+        reason: why,
+        data: { ...data, sourceReference: reason },
+      })
+    ).records.find(({ kind }) => kind === "policies")!;
 }
 
 /**
- * What the fictional client can get on their own: a reviewed certificate they may issue
- * to new holders. Runs through the same template, preparation and issuance steps staff
- * use. Safe to repeat: an existing template or certificate is kept.
+ * The certificates the fictional client was given, and one they may issue to new holders
+ * on their own. Runs through the same form, preparation and issuance steps staff use.
+ * Safe to repeat: an existing form or certificate is kept.
  */
 async function seedPortalSelfService(
   store: PortalStore,
@@ -427,186 +456,180 @@ async function seedPortalSelfService(
   members: AmsMember[],
 ) {
   const { tenantId, accountId } = info;
-  const filter = { accountId, limit: 200, includeArchived: "false" as const };
-  const [account, policies, certificates, templates, setup] = await Promise.all(
-    [
+  const filter = { accountId, limit: 200, includeArchived: "true" as const };
+  const [account, policies, certificates, exposures, templates, workspace] =
+    await Promise.all([
       repository.get(tenantId, "accounts", accountId),
       repository.list(tenantId, "policies", filter),
       repository.list(tenantId, "certificates", filter),
+      repository.list(tenantId, "exposures", filter),
       repository.list(tenantId, "certificatetemplates", {
         limit: 200,
         includeArchived: "false",
       }),
       repository.get(tenantId, "workspace", "agency"),
-    ],
-  );
-  const timeZone = setup?.data.timeZone || "America/New_York";
+    ]);
+  const timeZone = workspace?.data.timeZone || "America/New_York";
   const today = amsCalendarDate(new Date(), timeZone);
-  const active = policies.items.filter((p) => p.data.status === "active");
-  if (
-    !account ||
-    !active.length ||
-    certificates.items.some((c) => c.data.holderName === SAMPLE_HOLDER)
-  )
-    return;
+  const active = certificateOrder(
+    policies.items
+      // In force today, and not about to be cancelled.
+      .filter(
+        ({ data, archivedAt }) =>
+          !archivedAt &&
+          data.status === "active" &&
+          amsPolicyStatusAt(data, today) === "active",
+      )
+      .map((record) => ({ line: record.data.line, record })),
+  ).map(({ record }) => record);
+  const missing = SAMPLE_HOLDERS.filter(
+    ({ holderName }) =>
+      !certificates.items.some(({ data }) => data.holderName === holderName),
+  );
+  if (!openAccount(account) || !active.length || !missing.length) return;
   const service = new AmsService({
     repository,
     members: async () => members,
     timeZone: async () => timeZone,
   });
-  const actor = {
-    tenantId,
-    userId: members.find((m) => m.role === "admin")!.id,
-    name: "Alex Morgan",
-    role: "admin" as const,
-  };
+  const actor = fixtureActor(tenantId, members);
   const reason = "Fictional local portal fixture";
+  let office = workspace?.data;
+  if (workspace && !workspace.data.address?.line1) {
+    const configured = await service.execute(actor, {
+      id: fixtureId(`office:${tenantId}`),
+      kind: "workspace",
+      action: "workspace.configure",
+      recordId: workspace.id,
+      expectedVersion: workspace.version,
+      reason,
+      data: {
+        ...workspace.data,
+        address: demoOffice,
+        calendarAcknowledged: true,
+      },
+    });
+    office = configured.records[0].data as AmsData<"workspace">;
+  }
+
+  const { bytes: blank, ...form } = await standardCertificate();
   let template = templates.items.find(
-    (t) => t.data.name === SAMPLE_FORM && !t.data.revokedAt,
+    ({ data }) => !data.revokedAt && data.sha256 === fileHash(blank),
   );
   if (!template) {
-    const bytes = await sampleCertificateForm();
-    const sha256 = fileHash(bytes);
-    const id = fixtureId(`template:${tenantId}`);
+    const sha256 = fileHash(blank);
+    const id = fixtureId(`standard-form:${tenantId}:${sha256}`);
     const storageKey = `ams-documents/${tenantId}/templates/${id}/${sha256}`;
-    await files.put(storageKey, bytes, "application/pdf");
+    await files.put(storageKey, blank, "application/pdf");
     const registered = await service.registerPdfTemplate(actor, {
       id,
       action: "create",
       kind: "certificatetemplates",
       reason,
       data: {
-        name: SAMPLE_FORM,
-        edition: "Evaluation 2026",
-        authorization: "The agency's own sample form; fictional fixture",
+        ...form,
         authorizedBy: actor.userId,
         authorizedAt: new Date().toISOString(),
         storageKey,
         sha256,
-        bytes: bytes.length,
-        fields: (await processCertificatePdf(bytes)).fields,
+        bytes: blank.length,
         requestFingerprint: digest({ operation: "template", id, sha256 }),
       },
     });
     template = registered.records[0] as AmsRecord<"certificatetemplates">;
   }
-  const us = (date: string) =>
-    `${date.slice(5, 7)}/${date.slice(8, 10)}/${date.slice(0, 4)}`;
-  const { address } = account.data;
-  const created = await service.execute(actor, {
-    id: fixtureId(`certificate:${tenantId}`),
-    kind: "certificates",
-    action: "create",
-    reason,
-    data: {
-      accountId,
-      holderName: SAMPLE_HOLDER,
-      holderAddress: {
-        line1: "400 Example Plaza",
-        city: "Albany",
-        state: "NY",
-        postalCode: "12207",
+
+  for (const holder of missing) {
+    const step = (name: string) =>
+      fixtureId(`${name}:${tenantId}:${holder.holderName}`);
+    const created = await service.execute(actor, {
+      id: step("certificate"),
+      kind: "certificates",
+      action: "create",
+      reason,
+      data: {
+        accountId,
+        ...holder,
+        policyIds: active.map(({ id }) => id),
+        requestedDate: today,
       },
-      description: "Evidence of coverage for work at the insured's job sites.",
-      policyIds: active.map((p) => p.id),
-      requestedDate: today,
-    },
-  });
-  let certificate = created.records[0];
-  const fields = {
-    date: us(today),
-    agency: [
-      (setup?.data.name || "Harbor Agency").replace(/\s*·\s*Demo$/, ""),
-      "White Plains, NY",
-      "555-0100",
-    ].join("\n"),
-    insured: [
-      account.data.legalName || account.data.name,
-      address.line1,
-      [address.city, address.state, address.postalCode]
-        .filter(Boolean)
-        .join(" "),
-    ]
-      .filter(Boolean)
-      .join("\n"),
-    policies: active
-      .map((p) =>
-        [
-          `${p.data.line} - ${p.data.carrier} - ${p.data.number}`,
-          `   ${us(p.data.effectiveDate)} to ${us(p.data.expirationDate)}: ${p.data.coverages
-            .map((c) => [c.name, c.limit].filter(Boolean).join(" "))
-            .join("; ")}`,
-        ].join("\n"),
-      )
-      .join("\n"),
-    description:
-      "Operations of the named insured at its job sites in New York State.",
-    holder: [SAMPLE_HOLDER, "400 Example Plaza", "Albany, NY 12207"].join("\n"),
-  };
-  const bytes = Buffer.from(
-    (
-      await processCertificatePdf(
-        await files.get(template!.data.storageKey),
-        fields,
-      )
-    ).bytes!,
-  );
-  const sha256 = fileHash(bytes);
-  const documentId = fixtureId(`certificate-pdf:${tenantId}`);
-  const storageKey = `ams-documents/${tenantId}/${documentId}/${sha256}`;
-  await files.put(storageKey, bytes, "application/pdf");
-  const filed = await service.createDocument(actor, {
-    id: documentId,
-    action: "create",
-    kind: "documents",
-    reason,
-    data: {
-      accountId,
-      name: `Certificate - ${SAMPLE_HOLDER}.pdf`,
-      mediaType: "application/pdf",
-      bytes: bytes.length,
-      sha256,
-      storageKey,
-      category: "certificate",
-      description: `Generated from ${SAMPLE_FORM} (Evaluation 2026).`,
-    },
-  });
-  const document = filed.records.find((r) => r.kind === "documents")!;
-  const prepared = await service.prepareCertificate(actor, {
-    id: fixtureId(`certificate-prepare:${tenantId}`),
-    kind: "certificates",
-    action: "certificate.prepare",
-    recordId: certificate.id,
-    expectedVersion: certificate.version,
-    reason,
-    data: {
-      documentId: document.id,
-      preparation: {
-        formId: SAMPLE_FORM,
-        templateId: template!.id,
-        templateSha256: template!.data.sha256,
-        accountVersion: account.version,
-        policyVersions: active.map((p) => ({ id: p.id, version: p.version })),
-        fields,
+    });
+    const requested = created.records[0] as AmsRecord<"certificates">;
+    const { values } = certificateValues({
+      certificate: requested.data,
+      account: account.data,
+      workspace: office,
+      agency: "Harbor Agency",
+      policies: active.map(({ data }) => data),
+      items: exposures.items,
+      date: today,
+    });
+    const fields: Record<string, string> = {
+      "Authorized representative": actor.name,
+    };
+    form.fields.forEach(({ pdfKey, multiline }, index) => {
+      const value = values[form.mapping[index]];
+      if (value) fields[pdfKey] = fieldText(value, multiline);
+    });
+    const pdf = Buffer.from((await processCertificatePdf(blank, fields)).bytes!);
+    const sha256 = fileHash(pdf);
+    const documentId = step("certificate-pdf");
+    const storageKey = `ams-documents/${tenantId}/${documentId}/${sha256}`;
+    await files.put(storageKey, pdf, "application/pdf");
+    const filed = await service.createDocument(actor, {
+      id: documentId,
+      action: "create",
+      kind: "documents",
+      reason,
+      data: {
+        accountId,
+        name: certificateFileName(holder.holderName),
+        mediaType: "application/pdf",
+        bytes: pdf.length,
+        sha256,
+        storageKey,
+        category: "certificate",
+        description: `Generated from ${form.name} (${form.edition}).`,
       },
-    },
-  });
-  certificate = prepared.records.find((r) => r.kind === "certificates")!;
-  await service.execute(actor, {
-    id: fixtureId(`certificate-issue:${tenantId}`),
-    kind: "certificates",
-    action: "certificate.issue",
-    recordId: certificate.id,
-    expectedVersion: certificate.version,
-    reason,
-    data: { documentId: document.id, reviewed: true },
-  });
-  await store.share(tenantId, "fixture", document.id, true, accountId);
-  await store.share(
-    tenantId,
-    "fixture",
-    certificateShare(certificate.id),
-    true,
-    accountId,
-  );
+    });
+    const document = filed.records.find((r) => r.kind === "documents")!;
+    const prepared = await service.prepareCertificate(actor, {
+      id: step("certificate-prepare"),
+      kind: "certificates",
+      action: "certificate.prepare",
+      recordId: requested.id,
+      expectedVersion: requested.version,
+      reason,
+      data: {
+        documentId: document.id,
+        preparation: {
+          formId: form.name,
+          templateId: template.id,
+          templateSha256: template.data.sha256,
+          accountVersion: account.version,
+          policyVersions: active.map(({ id, version }) => ({ id, version })),
+          fields,
+        },
+      },
+    });
+    const certificate = prepared.records.find((r) => r.kind === "certificates")!;
+    await service.execute(actor, {
+      id: step("certificate-issue"),
+      kind: "certificates",
+      action: "certificate.issue",
+      recordId: certificate.id,
+      expectedVersion: certificate.version,
+      reason,
+      data: { documentId: document.id, reviewed: true },
+    });
+    await store.share(tenantId, "fixture", document.id, true, accountId);
+    if (holder === SAMPLE_HOLDERS[0])
+      await store.share(
+        tenantId,
+        "fixture",
+        certificateShare(certificate.id),
+        true,
+        accountId,
+      );
+  }
 }

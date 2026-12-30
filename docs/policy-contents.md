@@ -54,13 +54,14 @@ it is off that policy.
 
 ## Fill certificates and applications
 
-Each agency maps the fields of its own forms once per edition. A field can be filled from a
-limit by line, from the first, second or later vehicle, driver, property or interest, or
+Each agency matches the fields of its own forms once per edition. A field can be filled from
+a limit by line, from the first, second or later vehicle, driver, property or interest, or
 with a list of all of them. OpenAMS includes no licensed forms and no field maps for them.
+It draws one [certificate form of its own](certificates.md#1-choose-a-form), already matched.
 
-1. Map a certificate under **Certificates → Certificate templates → Map fields**, and an
-   application under **Prepare submission → ACORD forms → Manage templates**.
-2. On the policy, **Request certificate** beside a lienholder starts a request with their
+1. Match a certificate under **Certificates → Certificate templates → Match its fields**, and
+   an application under **Prepare submission → ACORD forms → Manage templates**.
+2. On the policy, **Request certificate** beside a lienholder starts a certificate with their
    address, the policy, the vehicle and the loan number. On an opportunity, **Start from a
    policy on this account** copies what a policy covers into the request.
 3. Prepare the PDF and check every field against the carrier's documents.
