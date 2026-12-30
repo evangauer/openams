@@ -688,7 +688,8 @@ body:has(> .cp-app, > .cp-login) {
   font-size: 13px;
 }
 /* The workspace restyles the lists it holds; in ours the arrow has to survive that. */
-:is(.cp-app, .cp-drawer, .agency-app .cp-embedded[data-accent]) select {
+:is(.cp-app, .cp-drawer, .agency-app .cp-embedded[data-accent]) select,
+.cp-drawer .cp-policy-value {
   padding-right: 34px;
   appearance: none;
   background-image: var(--cp-chevron);
@@ -1204,7 +1205,8 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
   font-size: 13px;
   font-weight: 600;
 }
-.cp-drawer :is(input, select, textarea) {
+.cp-drawer :is(input, select, textarea),
+.cp-policy-value {
   width: 100%;
   min-width: 0;
   padding: 10px 12px;
@@ -1219,6 +1221,20 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
 .cp-drawer select {
   padding-right: 34px;
   text-overflow: ellipsis;
+}
+/* A native select truncates the last digits on a phone. Let the selected
+   text wrap over it, leaving the native control and focus ring in place. */
+.cp-policy-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.cp-policy-choice > * {
+  grid-area: 1 / 1;
+  align-self: stretch;
+}
+.cp-policy-value {
+  pointer-events: none;
+  overflow-wrap: anywhere;
 }
 .cp-drawer textarea {
   min-height: 75px;
@@ -2498,7 +2514,8 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
 }
 /* Phones, held either way, zoom the page when a smaller field takes focus. */
 @media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
-  :is(.cp-app, .cp-drawer) :is(input, select, textarea) {
+  :is(.cp-app, .cp-drawer) :is(input, select, textarea),
+  .cp-drawer .cp-policy-value {
     font-size: 16px;
   }
 }

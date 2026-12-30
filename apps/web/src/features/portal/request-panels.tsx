@@ -178,7 +178,8 @@ export function RequestComposer({
   const [policyId, setPolicyId] = useState(input.policyId ?? "");
   // A snapshot can change while someone types. Never silently send a
   // policy-specific question as a general request if the option disappears.
-  const unavailable = Boolean(policyId) && !policies.some((p) => p.id === policyId);
+  const policy = policies.find((p) => p.id === policyId);
+  const unavailable = Boolean(policyId) && !policy;
   const [busy, setBusy] = useState(false);
   const [uploadStatus, setUploadStatus] = useState("");
   const [error, setError] = useState("");
@@ -277,27 +278,34 @@ export function RequestComposer({
           </label>
           <label>
             Related policy
-            <select
-              name="policyId"
-              value={policyId}
-              onChange={(e) => setPolicyId(e.target.value)}
-              aria-invalid={unavailable}
-              required={kind === "claim"}
-            >
-              {unavailable && (
-                <option value={policyId} disabled>Policy no longer available</option>
-              )}
-              <option value="">
-                {kind === "claim"
-                  ? "Choose a policy"
-                  : "General account request"}
-              </option>
-              {policies.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.line} · {p.number}
+            <span className="cp-policy-choice">
+              <select
+                name="policyId"
+                value={policyId}
+                onChange={(e) => setPolicyId(e.target.value)}
+                aria-invalid={unavailable}
+                required={kind === "claim"}
+              >
+                {unavailable && (
+                  <option value={policyId} disabled>Policy no longer available</option>
+                )}
+                <option value="">
+                  {kind === "claim"
+                    ? "Choose a policy"
+                    : "General account request"}
                 </option>
-              ))}
-            </select>
+                {policies.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.line} · {p.number}
+                  </option>
+                ))}
+              </select>
+              {policy && (
+                <span className="cp-policy-value" aria-hidden="true">
+                  {policy.line}&nbsp;· <span className="cp-number">{policy.number}</span>
+                </span>
+              )}
+            </span>
           </label>
           {unavailable && (
             <p className="cp-error" role="alert">
