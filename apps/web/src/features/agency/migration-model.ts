@@ -1,5 +1,6 @@
 import { amsCanWrite, type AmsRole } from "@openams/contracts";
 import { sourceClients } from "./import-clients";
+import { canonicalIds } from "./account-identity-model";
 import {
   dateLabel,
   human,
@@ -181,6 +182,13 @@ export function reconcileMigration(
     );
   const policyKeys = new Map(policies.map((p) => [p.id, keyOfPolicy(p)]));
   const byPolicy = group(policies, keyOfPolicy);
+  // A draft on another retained ID may be outside this source or batch.
+  const canonical = canonicalIds(book);
+  const clientTerm = ({ data: p }: Policy) =>
+    term(canonical(p.accountId), p.carrier, p.number, p.effectiveDate);
+  const byClientTerm = group(
+    ((book.policies ?? []) as Policy[]).filter((p) => !p.archivedAt), clientTerm,
+  );
   const members = new Map(session.members.map((m) => [m.id, m]));
   const rows: MigrationRow[] = [];
   const totals = [];
@@ -287,6 +295,8 @@ export function reconcileMigration(
       )
         checks.push("Incomplete policy link");
       if (record) {
+        if (record.kind === "policies" && (byClientTerm.get(clientTerm(record as Policy))?.length ?? 0) > 1)
+          checks.push("Duplicate term on joined accounts");
         if (
           "accountId" in record.data &&
           record.data.accountId !== account[0]?.id

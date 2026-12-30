@@ -952,8 +952,23 @@ export class AmsService {
         // Money still settles for a client the agency no longer works with.
         const settling =
           AMS_FINANCIAL_KINDS.includes(kind) && command.action !== "create";
-        if (kind !== "accounts" && kind !== "reminders" && accountId)
-          await canonicalAccount(accountId, settling);
+        if (kind !== "accounts" && kind !== "reminders" && accountId) {
+          const client = await canonicalAccount(accountId, settling);
+          // Another draft can appear under a retained ID after import review.
+          // Check the same keys inside the write, including at bulk acceptance.
+          if (kind === "policies" && (verified.import || command.action === "policy.issueMany")) {
+            const policy = data as AmsData<"policies">;
+            for (const other of [client.id, ...client.data.consolidatedAccountIds]) {
+              if (other === accountId) continue;
+              const key = termKey({ ...policy, accountId: other });
+              const owner = await tx.keyOwner(key);
+              const prior = owner && await tx.get("policies", owner);
+              if (prior && !prior.archivedAt && termKey(prior.data) === key)
+                throw new AmsError(409, "joined_policy_term",
+                  "A joined account already has this policy term. Review the existing term before continuing.");
+            }
+          }
+        }
         if (
           kind === "accounts" &&
           values.email &&

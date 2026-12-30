@@ -854,6 +854,12 @@ test("a policy replay cannot create a second term after clients are joined", asy
   const plan = await planImport(actor, original, repository);
   assert.equal((await applyImport(actor, original, repository, service, plan.fingerprint)).created, 1);
   const kept = await create("1002");
+  const createDraft = async (accountId, number) => (await service.execute(actor, {
+    id: randomUUID(), kind: "policies", action: "create",
+    data: { accountId, number, line: "Property", carrier: "Fixture Mutual", premiumCents: 10000,
+      effectiveDate: "2026-01-01", expirationDate: "2027-01-01", sourceReference: "Fixture list" },
+  })).records[0];
+  const beforeJoin = [await createDraft(first.id, "FX-3"), await createDraft(kept.id, "FX-3")];
   await service.execute(actor, {
     id: randomUUID(), kind: "accounts", action: "account.consolidate",
     recordId: first.id, expectedVersion: first.version, reason: "Duplicate fictional client",
@@ -868,7 +874,25 @@ test("a policy replay cannot create a second term after clients are joined", asy
     (error) => error.code === "import_invalid");
   const both = input(policy("1002", "FX-2"), policy("1001", "FX-2"));
   assert.equal((await planImport(actor, both, repository)).errors, 1);
-  assert.equal((await repository.list(actor.tenantId, "policies", AmsListSchema.parse({}))).items.length, 1);
+  // Two drafts prepared before the join require review, even in separate batches.
+  await assert.rejects(service.execute(actor, {
+    id: randomUUID(), kind: "policies", action: "policy.issueMany",
+    recordId: beforeJoin[0].id, expectedVersion: beforeJoin[0].version, reason: "Fixture review",
+    data: { policies: beforeJoin.map(({ id, version }) => ({ id, version })) },
+  }), (error) => error.code === "joined_policy_term");
+  // Another writer can create a draft after lookup but before the import commits.
+  const racing = input(policy("1001", "FX-4"));
+  const concurrent = { saveImport: async (...args) => {
+    await createDraft(kept.id, "FX-4");
+    return service.saveImport(...args);
+  } };
+  const { fingerprint } = await planImport(actor, racing, repository);
+  const result = await applyImport(actor, racing, repository, concurrent, fingerprint);
+  assert.deepEqual([result.created, result.errors], [0, 1]);
+  assert.match(result.outcomes[0].message, /joined/);
+  const saved = await repository.list(actor.tenantId, "policies", AmsListSchema.parse({}));
+  assert.equal(saved.items.length, 4);
+  assert.ok(saved.items.every(({ data }) => data.status === "draft"));
 });
 
 test("a client ID and name must agree through validation and save", async (t) => {

@@ -473,6 +473,14 @@ for (const name of ["Fixture Park East", "Fixture River"]) {
   }, session, "Old list", [{ kind: "policies", name: "terms.csv", rows: [eastRow] }], "batch")!;
   assert.equal(acceptableDrafts(report.rows).length, Number(name === east.data.name));
 }
+// The other draft may be outside the batch being compared.
+const joinedEast = { ...east, data: { ...east.data, consolidation: { targetId: west.id } } };
+const anotherDraft = { ...draft, id: "other", data: { ...draft.data, accountId: west.id } };
+const joinedReport = reconcileMigration({
+  accounts: [joinedEast, west], policies: [draft, anotherDraft],
+} as Book, session, "Old list", [{ kind: "policies", name: "terms.csv", rows: [eastRow] }], "batch")!;
+assert.equal(acceptableDrafts(joinedReport.rows).length, 0);
+assert.match(joinedReport.rows[0].checks.join(" "), /joined/i);
 const compared = reconcileMigration(book, session, "Old list", [
   { kind: "accounts", name: "clients.csv", rows: [{ externalId: "1001", name: "Fixture Bakery" }] },
   { kind: "policies", name: "policies.csv", rows: read("policies", policies("Fixture Bakery"), { clients }).map((row) => row.values!) },
