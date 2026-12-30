@@ -67,7 +67,7 @@ import {
  *   {root}/{tenantId}/audit/{sequence:016}          { sequence, value, accounts, records }  (create-only)
  *   {root}/{tenantId}/keys/{sha256(key)}            { key, recordId }    (create-only)
  *   {root}/{tenantId}/epochs/{i_<id> | h_<sha>}     { id, epoch }
- *   {root}/{tenantId}/meta/counters                 { auditSequence }
+ *   {root}/{tenantId}/meta/counters                 { auditSequence, accountSequence }
  *   {root}/{tenantId}/meta/record-index             { version }
  *
  * `value` is the exact JSON the SQLite adapter stores, so records round-trip
@@ -769,7 +769,6 @@ class BufferedAttempt {
   private epochs = new Map<string, number>();
   private storedEpochs = new Map<string, number>();
   private storedKeys = new Map<string, string | null>();
-  private storedSequence: number | null = null;
   constructor(
     private tx: Transaction,
     private refs: Refs,
@@ -781,6 +780,15 @@ class BufferedAttempt {
     let read = this.reads.get(ref.path);
     if (!read) this.reads.set(ref.path, (read = this.tx.get(ref)));
     return read;
+  }
+  private async counters() {
+    const doc = await this.read(this.refs.counters);
+    const auditSequence = Number(doc.get("auditSequence") ?? 0);
+    // Earlier writers replace this document with just the audit sequence.
+    // Any such write could have changed the directory. Carry that sequence
+    // forward until the next account write so other import batches stay valid.
+    const accountSequence = Number(doc.get("accountSequence") ?? auditSequence);
+    return { auditSequence, accountSequence };
   }
   private async epoch(id: string) {
     const buffered = this.epochs.get(id);
@@ -842,10 +850,7 @@ class BufferedAttempt {
         const doc = await this.read(this.refs.revision(key));
         return doc.exists ? hydrate(doc.get("value")) : null;
       },
-      directoryEpoch: async () => {
-        const doc = await this.read(this.refs.counters);
-        return Number(doc.exists ? (doc.get("accountSequence") ?? 0) : 0);
-      },
+      directoryEpoch: async () => (await this.counters()).accountSequence,
       accountEpoch: (id) => this.epoch(id),
       advanceAccountEpoch: async (id) => {
         const next = (await this.epoch(id)) + 1;
@@ -895,15 +900,8 @@ class BufferedAttempt {
           );
         this.receipts.set(id, JSON.stringify(value));
       },
-      nextSequence: async () => {
-        if (this.storedSequence === null) {
-          const doc = await this.read(this.refs.counters);
-          this.storedSequence = Number(
-            doc.exists ? (doc.get("auditSequence") ?? 0) : 0,
-          );
-        }
-        return Math.max(this.storedSequence, ...this.audits.keys()) + 1;
-      },
+      nextSequence: async () =>
+        Math.max((await this.counters()).auditSequence, ...this.audits.keys()) + 1,
       keyOwner: (key) => this.keyOwner(key),
       unique: async (key, recordId) => {
         const existing = await this.keyOwner(key);
@@ -943,12 +941,7 @@ class BufferedAttempt {
    */
   async flush() {
     const { tx, refs } = this;
-    if (this.audits.size && this.storedSequence === null) {
-      const doc = await this.read(refs.counters);
-      this.storedSequence = Number(
-        doc.exists ? (doc.get("auditSequence") ?? 0) : 0,
-      );
-    }
+    const counters = this.audits.size ? await this.counters() : null;
     if (this.consumedPromotion) tx.delete(this.consumedPromotion);
     for (const { record, value } of this.records.values())
       tx.set(
@@ -970,7 +963,7 @@ class BufferedAttempt {
         { merge: record.kind === "documents" },
       );
     // An agency's first change: nothing was stored before it, so nothing lacks the fields.
-    if (this.audits.size && !this.storedSequence)
+    if (counters && !counters.auditSequence)
       tx.set(refs.recordIndex, { version: RECORD_INDEX_VERSION });
     for (const [key, value] of this.revisions)
       tx.create(refs.revision(key), { value });
@@ -981,7 +974,7 @@ class BufferedAttempt {
       tx.create(refs.key(key), { key, recordId });
     for (const [id, epoch] of this.epochs)
       tx.set(refs.epoch(id), { id, epoch });
-    if (this.audits.size) {
+    if (counters) {
       for (const [sequence, value] of this.audits)
         tx.create(refs.audit(sequence), {
           sequence,
@@ -989,16 +982,13 @@ class BufferedAttempt {
           ...auditFields(JSON.parse(value) as AmsAudit),
         });
       const highest = Math.max(...this.audits.keys());
-      if (highest > (this.storedSequence ?? 0))
-        tx.set(
-          refs.counters,
-          {
-            auditSequence: highest,
-            ...([...this.records.values()].some(({ record }) => record.kind === "accounts") &&
-              { accountSequence: highest }),
-          },
-          { merge: true },
-        );
+      if (highest > counters.auditSequence) {
+        const changed = [...this.records.values()].some(({ record }) => record.kind === "accounts");
+        tx.set(refs.counters, {
+          auditSequence: highest,
+          accountSequence: changed ? highest : counters.accountSequence,
+        }, { merge: true });
+      }
     }
   }
 }
