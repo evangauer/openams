@@ -355,15 +355,8 @@ function ChatPanel({
   // On a phone the panel covers the page (team-chat.css), so Back leaves it too: a
   // conversation first, then the list of them.
   const [narrow] = useState(() => window.matchMedia("(max-width: 640px)"));
-  const [covers, setCovers] = useState(narrow.matches);
-  useEffect(() => {
-    const resized = () => setCovers(narrow.matches);
-    narrow.addEventListener("change", resized);
-    resized();
-    return () => narrow.removeEventListener("change", resized);
-  }, [narrow]);
-  useBackCloses(close, covers);
-  useBackCloses(() => setThread(null), covers && !!thread);
+  useBackCloses(close, true, narrow);
+  useBackCloses(() => setThread(null), !!thread, narrow);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

@@ -74,7 +74,9 @@ globalThis.fetch = (async (url: string) =>
 const { visit } = await import("../src/components/ui/back");
 const { TeamChatProvider, useTeamChat } = await import("../src/features/agency/team-chat");
 const Page = () => createElement("button", { onClick: useTeamChat()!.toggle }, "Chat");
-for (const [initial, phone] of [[true, true], [false, false], [false, true], [true, false]]) {
+for (const [initial, phone, first] of [
+  [true, true], [false, false], [false, true], [true, false], [false, true, true],
+]) {
   const listeners = new Set<() => void>();
   const screen = {
     matches: initial,
@@ -94,15 +96,24 @@ for (const [initial, phone] of [[true, true], [false, false], [false, true], [tr
     await press("Tab");
     visit(address);
   };
-  await go("#home");
-  await go("#tasks");
+  history.replaceState({}, "", first ? "#tasks" : "#home");
+  if (!first) await go("#tasks");
   await open();
-  // Rotate with a conversation open. Back should follow the current layout.
-  if (initial !== phone) await act(async () => {
-    screen.matches = phone;
-    for (const changed of [...listeners]) changed();
-  });
-  await goBack();
+  // Rotate long after the click that opened chat. Back should follow the current layout
+  // without trying to push a history entry on the resize.
+  const now = Date.now;
+  const length = history.length;
+  try {
+    Date.now = () => now() + 60_000;
+    if (initial !== phone) await act(async () => {
+      screen.matches = phone;
+      for (const changed of [...listeners]) changed();
+    });
+    assert.equal(history.length, length);
+    await goBack();
+  } finally {
+    Date.now = now;
+  }
   assert.deepEqual([shown(), location.hash], phone ? [["Team chat"], "#tasks"] : [["Jordan Example"], "#home"]);
   if (phone) {
     await goBack();
@@ -114,6 +125,11 @@ for (const [initial, phone] of [[true, true], [false, false], [false, true], [tr
     await open();
     await goForward();
     assert.deepEqual([shown(), location.hash], [[], "#next"]);
+  } else {
+    // Interacting with a sidebar after Back must leave Forward available.
+    await click(get(container, "[aria-label='Close team chat']"));
+    await goForward();
+    assert.deepEqual([shown(), location.hash], [[], "#tasks"]);
   }
   await unmount();
   assert.equal(listeners.size, 0);

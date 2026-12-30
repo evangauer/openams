@@ -12,7 +12,10 @@ import { flushSync } from "react-dom";
  * Browsers' Back buttons skip an entry that a page added without a press, and the rest of
  * the app with it. So a step is only added after a press.
  */
-const open: (() => void)[] = [];
+type Layer = { close: () => void; media?: MediaQueryList };
+const open: Layer[] = [];
+// A resize can change which layer covers the page at the time of Back.
+const topLayer = () => open.findLast((layer) => layer.media?.matches ?? true);
 type Entry = {
   /** On a step, and on the page it belongs to. */
   openamsStep?: string;
@@ -58,8 +61,9 @@ function look() {
 }
 
 /** Gives what is open its step, unless we are on one already. */
-function addStep() {
-  if (!open.length || closing || entry()?.openamsStep || Date.now() - pressed > PRESS_COUNTS) return;
+function addStep(reserve = false) {
+  if (closing || entry()?.openamsStep || Date.now() - pressed > PRESS_COUNTS) return;
+  if (!reserve && !topLayer()) return;
   const { history } = window;
   const id = crypto.randomUUID();
   history.replaceState({ ...history.state, openamsPage: id }, "");
@@ -91,29 +95,33 @@ function moved() {
     return;
   }
   const back = place(last) < before.place;
+  const top = topLayer();
   if (step && last?.openamsPage === step) {
     // The page can change its own address on the step, such as to another tab.
     if (address !== before.address) {
       history.replaceState({ openamsPage: step, openamsAt: place(last) }, "", before.address);
       look();
     }
-    if (!open.length) {
+    if (!top) {
       history.scrollRestoration = "auto";
       history.back();
       return;
     }
     closing = { ...before, place: place(last) };
-  } else if (!closing && step && open.length)
+  } else if (!closing && !step && back && top?.media)
+    // A sidebar now covers the page. Close it and return to this page without
+    // adding a history entry on resize, which would lack a user gesture.
+    closing = { ...before, gone: true };
+  else if (!closing && step && top)
     // Forward, or another page chosen from the browser's list.
     closing = { ...before, place: before.place - 1, leave: true };
   // Forward from a page to its own step, with nothing on it.
-  else if (!closing && page && last?.openamsStep === page && !open.length) history.forward();
+  else if (!closing && page && last?.openamsStep === page && !top) history.forward();
   if (!closing) return;
   // Pressed again before we were on the step: that closes the next one, and the page stays.
-  const top = open.at(-1);
-  if (back && !closing.leave && top !== closing.asked) {
-    closing.asked = top;
-    top?.();
+  if (back && !closing.leave && top?.close !== closing.asked) {
+    closing.asked = top?.close;
+    top?.close();
   }
   if (closing && !returning) timer = setTimeout(settle);
 }
@@ -127,13 +135,13 @@ function settle() {
   // Another page was chosen. All of it closes, from the top, up to one that stays. Closing
   // one can show another again, such as the task a document was opened from.
   if (leave && !now.asked)
-    for (let next = open.at(-1); next; next = open.at(-1)) {
-      now.asked = next;
-      flushSync(next);
+    for (let next = topLayer(); next; next = topLayer()) {
+      now.asked = next.close;
+      flushSync(next.close);
       if (open.includes(next)) break;
     }
   if (closing !== now) return;
-  const stays = open.length > 0 && !now.gone;
+  const stays = !!topLayer() && !now.gone;
   const end = stays ? page + 1 : leave ? place(last) : page;
   if (end !== place(last)) {
     history.go(end - place(last));
@@ -207,8 +215,8 @@ export function backOr(list: string, then: () => void = () => {}) {
   then();
 }
 
-/** While this is `on`, Back calls `close` instead of leaving the page. */
-export function useBackCloses(close: () => void, on = true) {
+/** While open and covering the page, Back calls `close` instead of leaving. */
+export function useBackCloses(close: () => void, on = true, media?: MediaQueryList) {
   const latest = useRef(close);
   useEffect(() => {
     latest.current = close;
@@ -216,11 +224,13 @@ export function useBackCloses(close: () => void, on = true) {
   useLayoutEffect(() => {
     look();
     if (!on) return;
-    const mine = () => latest.current();
+    const mine = { close: () => latest.current(), media };
     open.push(mine);
-    addStep();
+    // Only the first page needs a step even for a sidebar, since a resize
+    // could cover the page and Back would leave the app altogether.
+    addStep(place(entry()) === 0);
     return () => {
       open.splice(open.indexOf(mine), 1);
     };
-  }, [on]);
+  }, [on, media]);
 }
