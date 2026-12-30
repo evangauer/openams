@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type { AmsMember } from "@openams/contracts";
-import { human, type AgencySession } from "./model";
+import { AgencyRequestError, type AgencySession } from "./model";
 import {
   canAssignRole,
   identityRequest,
@@ -39,6 +39,7 @@ const initials = (name: string) =>
     .slice(0, 2)
     .toUpperCase();
 
+type InvitationResult = { invitation: IdentityInvitation; emailed?: boolean; token?: string };
 type ManualInvitation = { invite: IdentityInvitation; link: string; copied?: boolean };
 
 export function TeamManagement({
@@ -116,11 +117,27 @@ export function TeamManagement({
   function dismiss(id: string) {
     setFresh((links) => links.filter(({ invite }) => invite.id !== id));
   }
+  function removeInvitation(id: string) {
+    dismiss(id);
+    setInvitations((rows) => rows.filter((row) => row.id !== id));
+  }
+  function changeInvitation(invite: IdentityInvitation, action: "resend" | "revoke") {
+    return run(async () => {
+      const { id } = invite;
+      try {
+        const result = await identityRequest<InvitationResult>(`invitations/${id}/${action}`, {});
+        if (action === "resend") return issued(result, "resent");
+        removeInvitation(id);
+        return `The invitation for ${invite.email} was revoked.`;
+      } catch (failure) {
+        if (failure instanceof AgencyRequestError && failure.code === "invitation_not_pending")
+          removeInvitation(id);
+        throw failure;
+      }
+    });
+  }
   /** What to say after an invitation is created or resent, and the link if none was emailed. */
-  function issued(
-    result: { invitation: IdentityInvitation; emailed?: boolean; token?: string },
-    verb: "created" | "resent",
-  ) {
+  function issued(result: InvitationResult, verb: "created" | "resent") {
     const { invitation, token } = result;
     const { id, email: address } = invitation;
     if (result.emailed === true) {
@@ -162,11 +179,7 @@ export function TeamManagement({
             event.preventDefault();
             const address = email.trim().toLowerCase();
             void run(async () => {
-              const result = await identityRequest<{
-                invitation: IdentityInvitation;
-                emailed?: boolean;
-                token?: string;
-              }>("invitations", { email: address, role });
+              const result = await identityRequest<InvitationResult>("invitations", { email: address, role });
               // The next address may already be there.
               setEmail((now) => (now === email ? "" : now));
               return issued(result, "created");
@@ -259,16 +272,7 @@ export function TeamManagement({
                   <button
                     className="agency-button quiet"
                     disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        const result = await identityRequest<{
-                          invitation: IdentityInvitation;
-                          emailed?: boolean;
-                          token?: string;
-                        }>(`invitations/${invite.id}/resend`, {});
-                        return issued(result, "resent");
-                      })
-                    }
+                    onClick={() => void changeInvitation(invite, "resend")}
                   >
                     <RefreshCw size={15} />
                     Resend
@@ -278,13 +282,7 @@ export function TeamManagement({
                   <button
                     className="agency-button quiet"
                     disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await identityRequest(`invitations/${invite.id}/revoke`, {});
-                        dismiss(invite.id);
-                        return `The invitation for ${invite.email} was revoked.`;
-                      })
-                    }
+                    onClick={() => void changeInvitation(invite, "revoke")}
                   >
                     <X size={15} />
                     Revoke

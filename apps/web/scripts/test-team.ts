@@ -24,6 +24,7 @@ let listLimit = Infinity;
 const asked: string[] = [];
 let held: Promise<void> | undefined;
 let mail = false;
+let actionError: string | undefined;
 const initialList = Promise.withResolvers<void>();
 let nextList: Promise<void> | undefined = initialList.promise;
 function answer(path: string, body?: { email?: string; role?: string }): unknown {
@@ -58,6 +59,9 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   // Each answer takes a moment, so the page is drawn as it is in between.
   await new Promise((done) => setTimeout(done));
   if (init?.method === "POST") await held;
+  if (actionError && /\/(resend|revoke)$/.test(path)) {
+    return Response.json({ error: actionError, message: "Invitation changed." }, { status: 409 });
+  }
   const response = Response.json(answer(path, init?.body ? JSON.parse(String(init.body)) : undefined));
   // Capture the current list. Its response can arrive even after the client cancels it.
   if (nextList && path === "/api/identity/invitations" && !init?.body) {
@@ -203,6 +207,23 @@ await send();
 await settled();
 assert.match(container.textContent, /Waiting to join 3/);
 assert.deepEqual(link(), [chris]);
+
+// A closed invitation loses its link and actions. An unrelated conflict keeps them.
+mail = false;
+await manage("lee@", "Resend");
+const lee = "https://workspace.example/join#i=invite-4&t=replacement-invite-4";
+actionError = "other_conflict";
+await manage("chris@", "Resend");
+assert.deepEqual(link().sort(), [chris, lee]);
+actionError = "invitation_not_pending";
+for (const [name, action] of [["chris@", "Resend"], ["lee@", "Revoke"]] as const) {
+  await manage(name, action);
+  assert.equal(get(container, ".agency-team-error").textContent, "Invitation changed.");
+  assert.ok(!get(container, ".agency-team-invitations").textContent.includes(name));
+  assert.deepEqual(link(), action === "Resend" ? [lee] : []);
+}
+actionError = undefined;
+mail = true;
 await unmount();
 
 // An initial read can fail while the save is pending. Its error is obsolete as soon
