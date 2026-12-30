@@ -38,7 +38,7 @@ import {
 } from "./app-entry";
 import { announceTenantChanged, setWorkspaceTenant, TENANT_CHANGED_KEY } from "./workspace-tenant";
 import { effectiveApps, type ConnectedApp } from "@/lib/connected-apps";
-import { documentSmsSignin, internationalPhone, phoneSetupRequested, shownPhone } from "@/lib/auth-methods";
+import { documentSmsSignin, phoneSetupRequested, shownPhone } from "@/lib/auth-methods";
 import { ACCESS_REFUSED_EVENT } from "./model";
 import {
   Dialog,
@@ -339,7 +339,7 @@ export function TextCodeForm({ start, onDone }: {
   onDone: (step: SignInStep) => void;
 }) {
   const [number, setNumber] = useState("");
-  const [challenge, setChallenge] = useState<{ destination: string; verification: PhoneChallenge } | null>(null);
+  const [challenge, setChallenge] = useState<PhoneChallenge | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const captcha = useRef<HTMLDivElement>(null);
@@ -348,7 +348,7 @@ export function TextCodeForm({ start, onDone }: {
       <p>Enter the code texted to <strong>{shownPhone(challenge.destination)}</strong>.</p>
       <CodeForm label="Text message code" submitLabel="Continue" busy={busy} error={error} onSubmit={async (code) => {
         setBusy(true); setError("");
-        try { onDone(await challenge.verification.submit(code)); }
+        try { onDone(await challenge.submit(code)); }
         catch (failure) { setError(signInErrorMessage(failure)); }
         finally { setBusy(false); }
       }} />
@@ -357,11 +357,8 @@ export function TextCodeForm({ start, onDone }: {
       event.preventDefault();
       if (busy || !captcha.current) return;
       setBusy(true); setError("");
-      try {
-        const verification = await start(number, captcha.current);
-        // Keep the submitted number with its code, independent of any later input events.
-        setChallenge({ verification, destination: internationalPhone(number) });
-      } catch (failure) { setError(signInErrorMessage(failure)); }
+      try { setChallenge(await start(number, captcha.current)); }
+      catch (failure) { setError(signInErrorMessage(failure)); }
       finally { setBusy(false); }
     }}>
       <label className="agency-field"><span>Mobile number</span>

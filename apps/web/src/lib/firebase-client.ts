@@ -284,6 +284,7 @@ export type SignInStep =
     };
 
 export interface PhoneChallenge {
+  destination: string;
   submit: (code: string) => Promise<SignInStep>;
 }
 
@@ -314,6 +315,7 @@ async function requestPhoneCode(
       verifier,
     );
     return {
+      destination: phone,
       submit: (code) =>
         confirm(PhoneAuthProvider.credential(verificationId, sixDigits(code))),
     };

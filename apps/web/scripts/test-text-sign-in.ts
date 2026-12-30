@@ -53,9 +53,10 @@ for (const edit of ["2025550199", ""]) {
   const sent: string[] = [];
   const { container, unmount } = await mount(createElement(TextCodeForm, {
     start: async (number: string) => {
-      sent.push(internationalPhone(number));
+      const destination = internationalPhone(number);
+      sent.push(destination);
       await pending.promise;
-      return { submit: async () => ({ kind: "done" as const }) };
+      return { destination, submit: async () => ({ kind: "done" as const }) };
     },
     onDone: () => {},
   }));
