@@ -188,6 +188,11 @@
   color: #31584c;
   background: #e5f2eb;
 }
+.rd .rd-overdue {
+  color: #a52c19;
+  font-weight: 650;
+  white-space: nowrap;
+}
 .rd-heading strong {
   padding: 5px 10px;
   border-radius: 8px;

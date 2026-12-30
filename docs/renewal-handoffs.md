@@ -27,7 +27,7 @@ Consolidating accounts checks for this first. If the account being merged has an
 
 ### My day
 
-A renewal and its review task appear as one row on **My day**. The row shows the waiting reason or next action and opens the renewal review. **Assigned to you** counts the open work you own, and its tab lists the same rows. **Needs you** appears only on work you own that is due soon. **Overdue** marks a passed date on anyone's work.
+A renewal and its review task appear as one row on **My day**. The row shows the waiting reason or next action and opens the [renewal sheet](renewal-sheets.md). It opens the renewal review instead while a premium review or a policy download needs attention there. **Assigned to you** counts the open work you own, and its tab lists the same rows. **Needs you** appears only on work you own that is due soon. **Overdue** marks a passed date on anyone's work.
 
 ## What needs review
 

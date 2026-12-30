@@ -1,4 +1,4 @@
-import { dashboardRows, nextStep, linkedMarkets, stepOptions } from "../src/features/agency/renewal-dashboard-model";
+import { dashboardRows, nextStep, linkedMarkets, stepOptions, tabs } from "../src/features/agency/renewal-dashboard-model";
 import { compareEdits, recoveryTarget } from "../src/features/agency/renewal-steps";
 import assert from "node:assert/strict";
 import {
@@ -207,6 +207,14 @@ const [planned] = dashboardRows({
   } as AmsRecord<"renewalsheets">],
 }, "2027-01-31");
 assert.equal(planned.waiting, true);
+// Waiting on the client doesn't take an account out of the 60-day window.
+const listed = (row: typeof planned) => Object.keys(tabs).filter((name) => tabs[name](row));
+assert.deepEqual(listed(planned), ["All", "Market now", "Waiting on client", "Prospects"]);
+assert.deepEqual(listed(pipeline[1]), ["All", "Prospects"]);
+const [lastDay] = dashboardRows(prospects, "2027-04-01");
+assert.deepEqual(listed(lastDay), ["All", "Market now", "Prospects"]);
+const [passed] = dashboardRows(prospects, "2027-04-02");
+assert.deepEqual(listed(passed), ["All", "Past renewal date", "Prospects"]);
 assert.equal(nextStep(planned).nextAction, "Ask about the roof");
 const [closedRow] = dashboardRows({
   ...book, policies: [policy, other],

@@ -11,6 +11,10 @@ import {
   type AmsRecord,
 } from "@openams/contracts";
 import {
+  workflowSteps,
+  workflowTemplates,
+} from "../src/features/agency/account-workflows";
+import {
   brokerPolicies,
   brokerFollowUp,
   canPrepare,
@@ -364,6 +368,26 @@ const tasks = [
 assert.equal(brokerFollowUp({ tasks }, policy.id)?.id, "t2");
 assert.equal(brokerFollowUp({ tasks }, second.id)?.id, "t1");
 assert.equal(brokerFollowUp({ tasks }, "other"), undefined);
+
+// The follow-ups are spread over working days from a Friday, never past the policy's end.
+const due = (ends?: string) =>
+  workflowSteps("broker", "2027-01-08", ends).map((step) => step.dueDate);
+assert.deepEqual(due(), ["2027-01-08", "2027-01-12", "2027-01-13", "2027-01-22"]);
+assert.deepEqual(due("2027-03-01"), due());
+assert.deepEqual(due("2027-01-13"), ["2027-01-08", "2027-01-12", "2027-01-13", "2027-01-13"]);
+assert.deepEqual(due("2027-01-01"), due());
+// A term that ends on a Sunday gets the Friday before, but never a day already gone.
+assert.deepEqual(due("2027-01-17"), ["2027-01-08", "2027-01-12", "2027-01-13", "2027-01-15"]);
+assert.deepEqual(
+  new Set(workflowSteps("broker", "2027-01-09", "2027-01-10").map((step) => step.dueDate)),
+  new Set(["2027-01-09"]),
+);
+for (const name of Object.keys(workflowTemplates) as (keyof typeof workflowTemplates)[]) {
+  const steps = workflowSteps(name, day);
+  assert.equal(steps[0].dueDate, day);
+  assert.ok(new Set(steps.map((step) => step.dueDate)).size > 1, name);
+  assert.deepEqual(steps.map((step) => step.dueDate), steps.map((step) => step.dueDate).sort());
+}
 console.log(
-  "Broker letter review, one-page PDF, independent policy statuses and task order passed.",
+  "Broker letter review, one-page PDF, independent policy statuses, task order and dates passed.",
 );

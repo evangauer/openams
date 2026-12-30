@@ -1,7 +1,11 @@
-import { caseStep, emptyStep, sameStep } from "./renewal-steps";
+import {
+  caseStep,
+  emptyStep,
+  needsRenewal,
+  sameStep,
+} from "./renewal-steps";
 import {
   amsPolicyStatusAt,
-  isRenewed,
   opportunityDueDate,
   type AmsData,
 } from "@openams/contracts";
@@ -98,9 +102,7 @@ export function dashboardRows(book: Book, day: string) {
       const row = group(accounts.get(id)!, p.data.expirationDate);
       row.policies.push(p);
       row.prospect ||= p.data.status === "draft";
-      row.active ||=
-        p.data.status === "draft" ||
-        (p.data.status !== "nonrenewed" && !isRenewed(p, policies));
+      row.active ||= needsRenewal(p, policies, day);
     }
   }
   for (const s of (book.renewalsheets || []) as AmsRecord<"renewalsheets">[]) {
@@ -121,6 +123,15 @@ export function dashboardRows(book: Book, day: string) {
   );
 }
 
+/** The list's tabs. A row can be in several. */
+export const tabs: Record<string, (r: Row) => boolean> = {
+  All: () => true,
+  // Every date inside the 60-day window, whoever it is waiting on.
+  "Market now": (r) => r.days >= 0 && r.days <= 60,
+  "Waiting on client": (r) => r.waiting,
+  "Past renewal date": (r) => r.days < 0,
+  Prospects: (r) => r.prospect,
+};
 export const sheetPath = (r: Row) => `renewals/sheet/${r.account.id}/${r.date}`;
 export const countdown = (days: number) =>
   days === 0

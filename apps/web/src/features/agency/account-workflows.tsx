@@ -11,6 +11,7 @@ import {
 import { brokerWorkflowTitle } from "@openams/contracts";
 import { useAccountCommand } from "./account-command";
 import { today, type AgencySession, type AmsRecord } from "./model";
+import { workdayBy, workdaysAfter } from "./sale-model";
 
 type Step = {
   title: string;
@@ -19,54 +20,69 @@ type Step = {
   dueDate: string;
   priority: "normal" | "high";
 };
+/** Each step, and how many working days from today it is due. Staff can change both. */
 export const workflowTemplates = {
   renewal: {
     title: "Renewal review",
     steps: [
-      "Review expiring coverage and open service items",
-      "Request updated exposures and loss information",
-      "Review received documents and prepare marketing",
-      "Compare carrier terms and prepare client proposal",
-      "Follow up on client decision and confirm issued terms",
+      ["Review expiring coverage and open service items", 0],
+      ["Request updated exposures and loss information", 1],
+      ["Review received documents and prepare marketing", 5],
+      ["Compare carrier terms and prepare client proposal", 15],
+      ["Follow up on client decision and confirm issued terms", 20],
     ],
   },
+  // Carriers often give the current broker one to two weeks to respond to a letter.
   broker: {
     title: brokerWorkflowTitle,
     steps: [
-      "Check carrier instructions and prepare the broker letter",
-      "Collect the insured’s signature and file the signed letter",
-      "Submit the letter to the carrier and record submission",
-      "Confirm the effective date with the carrier and update the renewal sheet",
+      ["Check carrier instructions and prepare the broker letter", 0],
+      ["Collect the insured’s signature and file the signed letter", 2],
+      ["Submit the letter to the carrier and record submission", 3],
+      [
+        "Confirm the effective date with the carrier and update the renewal sheet",
+        10,
+      ],
     ],
   },
   onboarding: {
     title: "New account onboarding",
     steps: [
-      "Confirm legal entities, contacts, and account team",
-      "Collect current policy documents and exposure schedules",
-      "Review coverage needs and open questions",
-      "Confirm next actions with the client",
+      ["Confirm legal entities, contacts, and account team", 0],
+      ["Collect current policy documents and exposure schedules", 2],
+      ["Review coverage needs and open questions", 5],
+      ["Confirm next actions with the client", 6],
     ],
   },
   certificate: {
     title: "Certificate request",
     steps: [
-      "Confirm holder, contract requirements, and requested evidence",
-      "Review applicable policies and endorsements",
-      "Prepare and review certificate evidence",
-      "Record delivery and retain the issued document",
+      ["Confirm holder, contract requirements, and requested evidence", 0],
+      ["Review applicable policies and endorsements", 0],
+      ["Prepare and review certificate evidence", 1],
+      ["Record delivery and retain the issued document", 1],
     ],
   },
   claim: {
     title: "Claim follow-up",
     steps: [
-      "Record reported loss and applicable policy term",
-      "Confirm carrier reporting and claim reference",
-      "Record adjuster contact and client follow-up",
+      ["Record reported loss and applicable policy term", 0],
+      ["Confirm carrier reporting and claim reference", 1],
+      ["Record adjuster contact and client follow-up", 3],
     ],
   },
 } as const;
 type Template = keyof typeof workflowTemplates;
+/** The steps to start with. Work on a policy is not suggested for after it ends. */
+export function workflowSteps(template: Template, day: string, ends?: string) {
+  const by = ends && workdayBy(ends);
+  // Too late to finish in time: start today.
+  const last = ends && by && ends >= day ? (by > day ? by : day) : undefined;
+  return workflowTemplates[template].steps.map(([title, days]) => {
+    const due = workdaysAfter(day, days);
+    return { title, dueDate: last && last < due ? last : due };
+  });
+}
 export function AccountWorkflowLauncher({
   account,
   session,
@@ -125,11 +141,14 @@ export function WorkflowDialog({
       : null) ||
     session.actor.userId;
   const makeSteps = (template: Template): Step[] =>
-    workflowTemplates[template].steps.map((title) => ({
-      title,
+    workflowSteps(
+      template,
+      today(session.timeZone),
+      policy?.data.expirationDate,
+    ).map((step) => ({
+      ...step,
       description: "",
       ownerId: owner,
-      dueDate: today(session.timeZone),
       priority: "normal",
     }));
   const initial = policy ? "broker" : "renewal";
@@ -151,6 +170,11 @@ export function WorkflowDialog({
       <DialogContent
         data-brand="openams"
         className="agency-dialog account-profile-dialog"
+        onOpenAutoFocus={(event) => {
+          // The first control can be the button that removes step 1.
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus();
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           returnFocus.current?.focus();
@@ -223,9 +247,9 @@ export function WorkflowDialog({
               </label>
             )}
             <p className="account-profile-help">
-              Set dates for your agency’s process. These tasks track work.
-              Sending messages, issuing documents and binding coverage are
-              separate steps.
+              Adjust the suggested dates to your agency’s process. These tasks
+              track work. Sending messages, issuing documents and binding
+              coverage are separate steps.
             </p>
             <ol className="account-workflow-steps">
               {steps.map((step, index) => (
@@ -326,7 +350,7 @@ export function WorkflowDialog({
                   {
                     title: "",
                     description: "",
-                    dueDate: today(session.timeZone),
+                    dueDate: rows.at(-1)?.dueDate || today(session.timeZone),
                     ownerId: owner,
                     priority: "normal",
                   },

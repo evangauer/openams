@@ -5,11 +5,11 @@ work that date. From an account, **Renewal sheet** opens the earliest open date
 or, if there are none, the most recent historical date. Use the date selector
 to switch between sheets.
 
-- **Market now** includes today through 60 days ahead, excluding rows waiting
-  on a client. This is a planning window. It does not change the agency's
-  renewal case opening rules.
+- **Market now** includes today through 60 days ahead. This is a planning
+  window. It does not change the agency's renewal case opening rules.
 - **Waiting on client** includes outstanding client checklist items and open
-  cases whose waiting field mentions the client or insured.
+  cases whose waiting field mentions the client or insured. A row can appear
+  here and under **Market now**.
 - **Past renewal date** highlights unresolved expirations. Check the outcome in
   the linked renewal before closing a case. Completing a next step alone
   leaves the renewal open.
@@ -18,6 +18,8 @@ to switch between sheets.
   displayed total includes the listed drafts.
 - Under **More views**, **Renewal records** retains the original list, status filters and creation
   controls. **Renewal marketing** retains the formal placement workflow.
+
+A next step past its due date shows how many days it is overdue, in red.
 
 ## Working a date
 
@@ -50,6 +52,15 @@ no effect on commissions or coverage.
 Linked opportunity markets are shown for reference. Add other markets to the
 plan with their access route, status, premium and follow-up. Staff record
 events here manually. No carrier receives a message from this page.
+
+A market with a follow-up date appears in **My day** and in the account's
+**Next up**. It belongs to the sheet's owner. If the sheet has no owner, or its
+own step is done, it belongs to the owner of the open renewal case. Declined
+markets are left out. The reminder ends when you clear the date, close the
+renewal, or every policy on the sheet is renewed, nonrenewed or cancelled. If a
+next term is already on file while the renewal is still open, reminders stay
+until the renewal date, in case you are still comparing markets.
+
 **Draft request to client** prepares editable text from missing client items.
 If outgoing mail is enabled, **Review email** opens the account composer.
 Otherwise copy the draft into your mail app. Sending is always a separate
@@ -84,6 +95,8 @@ merged plan. A previous **Sheet letter status** stays separate.
    open. If filing is unconfirmed, **Retry filing** checks the same copy.
    If the service asks you to wait, retry that copy again after a pause.
 3. Use **Start BOR workflow** to review the proposed tasks, owners and dates.
+   The suggested dates are spread over working days and stay within the
+   policy term. Adjust them to the carrier's process.
    Creating the tasks adds them to **Next up**. **Open BOR follow-up** opens
    the first unfinished task. Only one workflow can be open per policy.
 4. Arrange signatures and delivery separately. Update **Letter status** for
