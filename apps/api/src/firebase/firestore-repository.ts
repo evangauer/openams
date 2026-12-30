@@ -545,6 +545,7 @@ export class FirestoreAmsRepository implements AmsRepository {
           this.records(tenantId, kind),
           "links",
           indexed ? [...wanted] : null,
+          kind === "accounts",
         );
         return records
           .map((value) => hydrate<K>(value))
@@ -583,6 +584,7 @@ export class FirestoreAmsRepository implements AmsRepository {
     collection: CollectionReference,
     field: string,
     wanted: string[] | null,
+    includeEmpty = false,
   ) {
     const read = async (query: Query) => {
       const found: [id: string, value: string][] = [];
@@ -600,6 +602,10 @@ export class FirestoreAmsRepository implements AmsRepository {
           read(collection.where(field, "array-contains-any", some)),
         )
       : await read(collection);
+    // Older writers leave an empty links array on accounts, even after an
+    // agency was indexed. Check these records against their current names too.
+    if (wanted && includeEmpty)
+      for (const row of await read(collection.where(field, "==", []))) found.push(row);
     // One can match more than one query.
     return [...new Map(found).values()];
   }

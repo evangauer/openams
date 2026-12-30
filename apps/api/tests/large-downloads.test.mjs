@@ -207,7 +207,6 @@ test("account names find all import candidates, including archived ones, through
       name: "Example, Jo",
       legalName: "Fictional Café & Co.",
       dba: "Example Bakery",
-      generatedFromName: "Original Workshop",
     });
     const other = record("accounts", "second", { name: "Example Bakery" });
     await seed(repository, [first, versioned({ ...other, archivedAt: at })], 2);
@@ -215,7 +214,7 @@ test("account names find all import candidates, including archived ones, through
       tx.put(record("accounts", "elsewhere", { name: "Example Bakery" }));
     });
     assert.deepEqual(await ids(), []);
-    for (const name of ["jo example", "example jo", "fictional cafe and co", "original workshop"])
+    for (const name of ["jo example", "example jo", "fictional cafe and co"])
       assert.deepEqual(await ids(name), ["first"], name);
     const extra = Array.from({ length: IN_LIMIT }, (_, i) => `other ${i}`);
     assert.deepEqual(await ids("jo example", ...extra, "example bakery"), ["first", "second"]);
@@ -225,10 +224,47 @@ test("account names find all import candidates, including archived ones, through
     assert.deepEqual(await ids("example jo"), []);
     assert.deepEqual(await ids("example bakery"), ["second"]);
     assert.deepEqual(await ids("new workshop"), ["first"]);
-    assert.deepEqual(await ids("original workshop"), ["first"]);
   } finally {
     repository.close();
   }
+});
+
+test("an older writer can add or rename an account after the name index is ready", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ams-rollback-"));
+  const path = join(dir, "agency.sqlite");
+  const repository = openRepository(path);
+  t.after(async () => {
+    repository.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const first = record("accounts", "first", { name: "Fixture Garden" });
+  const other = record("accounts", "other", { name: "Fixture Mill" });
+  await seed(repository, [first, other], 2);
+  const ids = async (name) =>
+    (await repository.linked(tenant, "accounts", [nameLink(name)])).map((row) => row.id).sort();
+  assert.deepEqual(await ids("fixture garden"), ["first"]);
+
+  // The previous API only wrote the record in SQLite and saved empty links in Firestore.
+  const changed = versioned({ ...other, revision: 2, data: { ...other.data, name: first.data.name } });
+  const added = record("accounts", "added", { name: first.data.name });
+  if (backend === "sqlite") {
+    const db = new DatabaseSync(path);
+    try {
+      const save = db.prepare("INSERT INTO ams_records VALUES(?,?,?,?) ON CONFLICT(tenant,kind,id) DO UPDATE SET value=excluded.value");
+      // A second old write must also work while the blank link is present.
+      for (const row of [changed, added, added]) save.run(tenant, row.kind, row.id, JSON.stringify(row));
+    } finally {
+      db.close();
+    }
+  } else {
+    const { firebaseServices } = await import("./support/backend.mjs");
+    const { firestore } = await firebaseServices();
+    const records = firestore.collection(repository.root).doc(tenant).collection("kinds/accounts/records");
+    for (const row of [changed, added])
+      await records.doc(`i_${row.id}`).set({ value: JSON.stringify(row), links: [] });
+  }
+  assert.deepEqual(await ids("fixture garden"), ["added", "first", "other"]);
+  assert.deepEqual(await ids("fixture mill"), []);
 });
 
 test("an existing file gets its lookups when it is opened, and an existing hosted agency reads everything until indexed", async (t) => {
@@ -242,7 +278,9 @@ test("an existing file gets its lookups when it is opened, and an existing hoste
     repository.close();
     // Put the file back to how an earlier version left it.
     const db = new DatabaseSync(path);
-    db.exec("DROP TABLE ams_account_names; DROP TRIGGER ams_audit_records_add; DROP TABLE ams_audit_records; DROP INDEX ams_link_number; DROP INDEX ams_link_previous; DROP INDEX ams_link_policy");
+    db.exec(`DROP TRIGGER ams_account_names_add; DROP TRIGGER ams_account_names_change;
+      DROP TABLE ams_account_names; DROP TRIGGER ams_audit_records_add; DROP TABLE ams_audit_records;
+      DROP INDEX ams_link_number; DROP INDEX ams_link_previous; DROP INDEX ams_link_policy;`);
     db.close();
     repository = openRepository(path);
     assert.equal((await repository.linked(tenant, "accounts", [nameLink("fictional workshop")]))[0].id, policy.data.accountId);

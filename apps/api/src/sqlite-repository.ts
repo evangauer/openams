@@ -139,14 +139,21 @@ export class SqliteAmsRepository implements AmsRepository {
   private indexAccountNames() {
     if (
       this.db
-        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ams_account_names'")
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='ams_account_names_add'")
         .get()
     )
       return;
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      // A writer from before name indexing leaves a blank link. Current writers
+      // replace it with the real links in the same transaction.
+      const mark = `WHEN NEW.kind='accounts' BEGIN
+        INSERT INTO ams_account_names VALUES(NEW.tenant,NEW.id,'') ON CONFLICT DO NOTHING;
+      END`;
       this.db.exec(`CREATE TABLE IF NOT EXISTS ams_account_names(tenant TEXT NOT NULL,id TEXT NOT NULL,link TEXT NOT NULL,PRIMARY KEY(tenant,id,link)) WITHOUT ROWID;
-        CREATE INDEX IF NOT EXISTS ams_link_name ON ams_account_names(tenant,link);`);
+        CREATE INDEX IF NOT EXISTS ams_link_name ON ams_account_names(tenant,link);
+        CREATE TRIGGER IF NOT EXISTS ams_account_names_add AFTER INSERT ON ams_records ${mark};
+        CREATE TRIGGER IF NOT EXISTS ams_account_names_change AFTER UPDATE ON ams_records ${mark};`);
       for (const row of this.db
         .prepare("SELECT tenant,value FROM ams_records WHERE kind='accounts'")
         .iterate())
@@ -184,13 +191,16 @@ export class SqliteAmsRepository implements AmsRepository {
   }
   linked<K extends LinkedKind>(tenant: string, kind: K, links: RecordLink[]) {
     return this.serial(() => {
-      if (kind === "accounts")
+      if (kind === "accounts") {
+        const wanted = new Set(links);
         return this.db
           .prepare(`SELECT value FROM ams_records WHERE tenant=? AND kind='accounts' AND id IN (
             SELECT id FROM ams_account_names WHERE tenant=? AND link IN (SELECT value FROM json_each(?))
           )`)
-          .all(tenant, tenant, JSON.stringify(links))
-          .map((row) => hydrate<K>(String(row.value)));
+          .all(tenant, tenant, JSON.stringify([...wanted, ""]))
+          .map((row) => hydrate<K>(String(row.value)))
+          .filter((record) => recordLinks(record).some((link) => wanted.has(link)));
+      }
       const found = new Map<string, AmsRecord<K>>();
       for (const link of new Set(links)) {
         const at = link.indexOf(":");
