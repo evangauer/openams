@@ -153,6 +153,7 @@ import type { PaymentStart } from "./payment-dialog";
 import { FinancialTabs } from "./financial-tabs";
 import {
   AgencyRequestError,
+  claimLabel,
   dateLabel,
   findAccount,
   human,
@@ -2818,7 +2819,8 @@ function RecordsTable({
                           <strong>{recordTitle(record)}</strong>
                           <small>
                             {String(
-                              d.line ||
+                              (kind === "claims" && claimLabel(record as AmsRecord<"claims">)) ||
+                                d.line ||
                                 d.industry ||
                                 d.nextAction ||
                                 (kind === "invoices"

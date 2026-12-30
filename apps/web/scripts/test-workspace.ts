@@ -57,7 +57,7 @@ const records = [
   task("Order the report", day(-9), { status: "done" }),
   task("Call the garage", day(-2), { accountId: garage.id, ownerId: "other" }),
   task("Renew the permit", day(-1), { ownerId: null }),
-  claim("Water in the store room", day(-5)),
+  claim("Water in the store room", day(-5), { claimNumber: "FX-123" }),
   claim("Cracked window", null),
   claim("Dented van", day(-20), { status: "closed" }),
 ];
@@ -376,6 +376,11 @@ await menu("Claims");
 await click(search("claims"));
 await type("fx100");
 assert.equal(titles().length, 3);
+// A search by carrier number should show which claim matched, alongside the loss.
+while (typed(search("claims"))) await press("Backspace");
+await type("fx123");
+assert.deepEqual(titles(), ["Water in the store room"]);
+assert.equal(get(get(container, ".agency-record-link"), "small").textContent, "Claim FX-123");
 await menu("My day");
 await click(search("your work"));
 await type("fx100");
