@@ -57,7 +57,9 @@ export function TeamManagement({
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<IdentityRole>("member");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const error = actionError || loadError;
   const [notice, setNotice] = useState("");
   // Only the hash is stored on the server. Keep each unemailed link in memory until
   // the inviter is done with it or that invitation changes.
@@ -77,15 +79,18 @@ export function TeamManagement({
           : Promise.resolve({ invitations: [] }),
       ]);
       if (signal.aborted) return;
+      setLoadError("");
       setMembers(team.members);
       setInvitations(invites.invitations);
-      // The server caps the list. Absence alone doesn't mean an invitation closed.
-      const closed = new Set(
-        invites.invitations.filter((item) => item.status !== "pending").map((item) => item.id),
-      );
-      if (closed.size) setFresh((links) => links.filter(({ invite }) => !closed.has(invite.id)));
+      // A resend keeps the ID but changes createdAt and the secret. The capped list
+      // can omit a valid invitation, so only discard links the server has superseded.
+      const current = new Map(invites.invitations.map((item) => [item.id, item]));
+      setFresh((links) => links.filter(({ invite }) => {
+        const row = current.get(invite.id);
+        return !row || (row.status === "pending" && row.createdAt === invite.createdAt);
+      }));
     } catch (failure) {
-      if (!signal.aborted) setError(failure instanceof Error ? failure.message : "The request failed.");
+      if (!signal.aborted) setLoadError(failure instanceof Error ? failure.message : "The request failed.");
     }
   }, [manager]);
   useEffect(() => {
@@ -95,7 +100,7 @@ export function TeamManagement({
   /** `team`: who is on the team changed, which the rest of the app shows too. */
   async function run(action: () => Promise<string | void>, team = false) {
     setBusy(true);
-    setError("");
+    setActionError("");
     setNotice("");
     try {
       const done = await action();
@@ -103,7 +108,7 @@ export function TeamManagement({
       await load();
       if (team) changed?.();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The request failed.");
+      setActionError(failure instanceof Error ? failure.message : "The request failed.");
     } finally {
       setBusy(false);
     }
@@ -140,7 +145,7 @@ export function TeamManagement({
       await navigator.clipboard.writeText(invitationMessage(invite, session.workspaceName, link));
       setFresh((links) => links.map((item) => item.link === link ? { ...item, copied: true } : item));
     } catch {
-      setError("Your browser did not allow copying. Select and copy the link by hand.");
+      setActionError("Your browser did not allow copying. Select and copy the link by hand.");
     }
   }
   const canManage = (member: AmsMember) =>

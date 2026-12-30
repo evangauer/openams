@@ -18,13 +18,14 @@ registerHooks({
 const member = (id: string, name: string, role: string) =>
   ({ id, name, role, active: true, email: `${id}@fixture-agency.example` });
 let members = [member("riley", "Riley Fixture", "admin"), member("jordan", "Jordan Example", "member")];
-let invitations: { id: string; email: string; status: string }[] = [];
+let invitations: { id: string; email: string; status: string; createdAt: string }[] = [];
+let listLimit = Infinity;
 /** What was asked, and what the next save waits for. */
 const asked: string[] = [];
 let held: Promise<void> | undefined;
 let mail = false;
 const initialList = Promise.withResolvers<void>();
-let firstList = true;
+let nextList: Promise<void> | undefined = initialList.promise;
 function answer(path: string, body?: { email?: string; role?: string }): unknown {
   if (path === "/api/agency/session") return {
     workspaceName: "Fixture Agency", timeZone: "America/New_York", calendarConfigured: true,
@@ -48,7 +49,7 @@ function answer(path: string, body?: { email?: string; role?: string }): unknown
     }
     return { invitation, emailed: mail, ...(mail ? {} : { token: `replacement-${invitation.id}` }) };
   }
-  if (path === "/api/identity/invitations") return { invitations };
+  if (path === "/api/identity/invitations") return { invitations: invitations.slice(0, listLimit) };
   return path.startsWith("/api/agency/records/") ? { items: [], nextCursor: null } : {};
 }
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
@@ -58,17 +59,19 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   await new Promise((done) => setTimeout(done));
   if (init?.method === "POST") await held;
   const response = Response.json(answer(path, init?.body ? JSON.parse(String(init.body)) : undefined));
-  // The first read captured an empty list. It may finish even after the client cancels it.
-  if (firstList && path === "/api/identity/invitations" && !init?.body) {
-    firstList = false;
-    await initialList.promise;
+  // Capture the current list. Its response can arrive even after the client cancels it.
+  if (nextList && path === "/api/identity/invitations" && !init?.body) {
+    const wait = nextList;
+    nextList = undefined;
+    await wait;
   }
   return response;
 }) as typeof fetch;
 
 history.replaceState(null, "", "#team");
 const { AgencyWorkspace } = await import("../src/features/agency/workspace");
-const { container, unmount } = await mount(createElement(AgencyWorkspace, { local: false, hosted: { signOut: async () => {} } }));
+const mountTeam = () => mount(createElement(AgencyWorkspace, { local: false, hosted: { signOut: async () => {} } }));
+let { container, unmount } = await mountTeam();
 const settled = async () => { for (let turn = 0; turn < 20; turn++) await settle(); };
 await settled();
 
@@ -88,7 +91,7 @@ const records = () => asked.filter((path) => path.startsWith("/api/agency/")).le
 // Inviting someone shows their link, and the book isn't read again for it.
 const before = records();
 assert.ok(before > 1, "the workspace read its records");
-assert.equal(firstList, false);
+assert.equal(nextList, undefined);
 members = [...members, member("alex", "Alex Fixture", "member")];
 await address("casey@fixture-agency.example");
 await send();
@@ -184,6 +187,51 @@ await manage("dana@", "Resend");
 assert.deepEqual(link(), [dana.replace("secret-", "replacement-")]);
 assert.match(container.textContent, /Waiting to join 1/);
 
+// A capped response might omit a perfectly good link. A later response can show
+// the same pending invitation was resent by another manager with a new secret.
+listLimit = 2;
+await address("chris@fixture-agency.example");
+await send();
+await settled();
+const chris = "https://workspace.example/join#i=invite-3&t=secret-invite-3";
+assert.deepEqual(link().sort(), [dana.replace("secret-", "replacement-"), chris]);
+listLimit = Infinity;
+invitations[2]!.createdAt = "2026-12-02T15:00:00.000Z";
+mail = true;
+await address("lee@fixture-agency.example");
+await send();
+await settled();
+assert.match(container.textContent, /Waiting to join 3/);
+assert.deepEqual(link(), [chris]);
 await unmount();
+
+// An initial read can fail while the save is pending. Its error is obsolete as soon
+// as the post-save read succeeds. Conversely, a read must not erase a save error.
+for (const fail of ["read", "save"]) {
+  const read = Promise.withResolvers<void>();
+  const save = Promise.withResolvers<void>();
+  nextList = read.promise;
+  held = save.promise;
+  ({ container, unmount } = await mountTeam());
+  await settled();
+  assert.equal(nextList, undefined);
+  await address("pat@fixture-agency.example");
+  await send();
+  await settled();
+  if (fail === "read") {
+    await act(async () => read.reject(new Error("Could not load invitations.")));
+    assert.equal(get(container, ".agency-team-error").textContent, "Could not load invitations.");
+    await act(async () => save.resolve());
+    await settled();
+    assert.match(notice()[0]!, /Invitation emailed to pat@/);
+    assert.equal(getAll(container, ".agency-team-error").length, 0);
+  } else {
+    await act(async () => save.reject(new Error("Could not save invitation.")));
+    await act(async () => read.resolve());
+    await settled();
+    assert.equal(get(container, ".agency-team-error").textContent, "Could not save invitation.");
+  }
+  await unmount();
+}
 console.log("Team page checks passed for delayed reads, invitation links, roles and drafts.");
 process.exit(0);
