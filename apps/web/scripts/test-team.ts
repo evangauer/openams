@@ -23,6 +23,8 @@ let invitations: { id: string; email: string }[] = [];
 const asked: string[] = [];
 let held: Promise<void> | undefined;
 let mail = false;
+const initialList = Promise.withResolvers<void>();
+let firstList = true;
 function answer(path: string, body?: { email?: string; role?: string }): unknown {
   if (path === "/api/agency/session") return {
     workspaceName: "Fixture Agency", timeZone: "America/New_York", calendarConfigured: true,
@@ -46,7 +48,13 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   // Each answer takes a moment, so the page is drawn as it is in between.
   await new Promise((done) => setTimeout(done));
   if (init?.method === "POST") await held;
-  return Response.json(answer(path, init?.body ? JSON.parse(String(init.body)) : undefined));
+  const response = Response.json(answer(path, init?.body ? JSON.parse(String(init.body)) : undefined));
+  // The first read captured an empty list. It may finish even after the client cancels it.
+  if (firstList && path === "/api/identity/invitations" && !init?.body) {
+    firstList = false;
+    await initialList.promise;
+  }
+  return response;
 }) as typeof fetch;
 
 history.replaceState(null, "", "#team");
@@ -71,6 +79,8 @@ const records = () => asked.filter((path) => path.startsWith("/api/agency/")).le
 // Inviting someone shows their link, and the book isn't read again for it.
 const before = records();
 assert.ok(before > 1, "the workspace read its records");
+assert.equal(firstList, false);
+members = [...members, member("alex", "Alex Fixture", "member")];
 await address("casey@fixture-agency.example");
 await send();
 await settled();
@@ -79,6 +89,15 @@ assert.match(notice()[0]!, /^No email was sent to casey@fixture-agency\.example\
 assert.equal(value(field()), "");
 assert.match(container.textContent, /Waiting to join 1/);
 assert.equal(records(), before);
+
+// The original response must not roll either list back after the save.
+assert.match(container.textContent, /Alex Fixture/);
+await act(async () => initialList.resolve());
+await settled();
+assert.match(container.textContent, /Waiting to join 1/);
+assert.ok(get(container, "button", "Resend"));
+assert.ok(get(container, "button", "Revoke"));
+assert.match(container.textContent, /Alex Fixture/);
 
 // Changing a colleague's role reads the agency again in place: the link stays, and the
 // message names the new role.

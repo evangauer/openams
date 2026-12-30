@@ -3,7 +3,7 @@
 // and deactivate members through /api/identity. An invitation is emailed when the
 // deployment sends mail; otherwise the inviter is shown its link once, to send
 // themselves. Local evaluation has fixed test identities instead.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -61,18 +61,30 @@ export function TeamManagement({
   // A link the server just issued because no email went out. Shown once: only its hash
   // is stored, so it can't be shown again (Resend issues a new one).
   const [fresh, setFresh] = useState<{ invite: IdentityInvitation; link: string } | null>(null);
+  const loading = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
-    const [team, invites] = await Promise.all([
-      identityRequest<{ members: (AmsMember & { secondFactor?: boolean })[] }>("members"),
-      manager
-        ? identityRequest<{ invitations: IdentityInvitation[] }>("invitations")
-        : Promise.resolve({ invitations: [] }),
-    ]);
-    setMembers(team.members);
-    setInvitations(invites.invitations);
+    // A save can finish before the initial read. Only the latest read may update either list.
+    loading.current?.abort();
+    const controller = new AbortController();
+    loading.current = controller;
+    const { signal } = controller;
+    try {
+      const [team, invites] = await Promise.all([
+        identityRequest<{ members: (AmsMember & { secondFactor?: boolean })[] }>("members", undefined, signal),
+        manager
+          ? identityRequest<{ invitations: IdentityInvitation[] }>("invitations", undefined, signal)
+          : Promise.resolve({ invitations: [] }),
+      ]);
+      if (signal.aborted) return;
+      setMembers(team.members);
+      setInvitations(invites.invitations);
+    } catch (failure) {
+      if (!signal.aborted) setError(failure instanceof Error ? failure.message : "The request failed.");
+    }
   }, [manager]);
   useEffect(() => {
-    load().catch((failure: Error) => setError(failure.message));
+    void load();
+    return () => loading.current?.abort();
   }, [load]);
   /** `team`: who is on the team changed, which the rest of the app shows too. */
   async function run(action: () => Promise<string | void>, team = false) {
