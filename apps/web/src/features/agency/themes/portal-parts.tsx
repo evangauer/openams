@@ -23,6 +23,7 @@ import {
 import { amsChatDirectThread, amsPolicyStatusAt, isRenewalClosed } from "@openams/contracts";
 import { useBackCloses } from "@/components/ui/back";
 import { useAgencyTheme } from "../theme";
+import { NARROW_WORKSPACE_QUERY } from "../workspace-menu";
 import { useTeamChat } from "../team-chat";
 import { canonicalAccountId, sameAccount } from "../account-identity-model";
 import type { EditIntent } from "../editor";
@@ -104,11 +105,15 @@ export function PortalMenuButton() {
       const drawer = button.current?.closest("aside");
       if (drawer && !drawer.contains(event.target as Node)) close();
     };
+    // Only the narrow layout has a menu. Don't leave it open behind the sidebar.
+    const narrow = window.matchMedia(NARROW_WORKSPACE_QUERY);
+    narrow.addEventListener("change", close);
     window.addEventListener("hashchange", close);
     window.addEventListener("openams:close-menu", close);
     window.addEventListener("keydown", key);
     document.addEventListener("pointerdown", outside);
     return () => {
+      narrow.removeEventListener("change", close);
       window.removeEventListener("hashchange", close);
       window.removeEventListener("openams:close-menu", close);
       window.removeEventListener("keydown", key);

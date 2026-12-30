@@ -398,5 +398,23 @@ for (const [place, nudge] of [[900, 899], [0, 1]] as const) {
   await start("first");
 }
 await close("first");
+
+// The mobile menu closes on a wide screen. Its old step must not consume Back.
+await import("./screens");
+const { PortalMenuButton } = await import("../src/features/agency/themes/portal-parts");
+const narrow = { matches: true, addEventListener, removeEventListener };
+Object.assign(globalThis, { matchMedia: () => narrow });
+const menu = await mount(createElement(PortalMenuButton));
+await go("#tasks");
+await click(get(menu.container, ".portal-menu-button"));
+assert.equal(document.documentElement.dataset.portalNav, "open");
+await act(async () => {
+  narrow.matches = false;
+  dispatchEvent(new Event("change"));
+});
+assert.equal(document.documentElement.dataset.portalNav, undefined);
+await goBack();
+at("#home");
+await menu.unmount();
 await page.unmount();
 console.log("Back closes what is open first, in one press, and leaves the page as it was.");
