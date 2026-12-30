@@ -248,6 +248,25 @@ for (const adapter of ["sqlite"])
       const repeated = await apply(kind, changed);
       assert.equal(repeated.created, 0);
       assert.equal(repeated.existing, 2);
+      if (kind === "exposures") {
+        const replay = await apply(kind, [
+          { ...rows[0], values: { sprinklered: true, squareFeet: 5000 } },
+          { ...rows[1], values: undefined },
+        ]);
+        assert.equal(replay.existing, 2);
+        const conflict = await planImport(
+          actor,
+          {
+            source,
+            kind,
+            rows: [{ ...rows[0], values: { ...fields.values, squareFeet: 7000 } }],
+          },
+          repository,
+        );
+        assert.equal(conflict.errors, 1);
+        assert.equal(conflict.existing, 0);
+        assert.match(conflict.rows[0].message, /different values/);
+      }
       assert.equal(
         (await repository.get(actor.tenantId, kind, record.id)).version,
         record.version,

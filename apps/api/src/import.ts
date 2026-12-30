@@ -361,6 +361,15 @@ async function prepareImport(
           throw new Error(
             "This source identity already belongs to another account. Resolve the source mapping before importing.",
           );
+        if (
+          found?.kind === "exposures" &&
+          fields.values !== undefined &&
+          digest((found as AmsRecord<"exposures">).data.values) !==
+            digest(data.values)
+        )
+          throw new Error(
+            "The matching exposure has different values. Compare the two records or supply a distinct exposure ID.",
+          );
         return {
           line,
           identity: origin.externalId,
