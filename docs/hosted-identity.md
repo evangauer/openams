@@ -123,9 +123,11 @@ Firestore access to these collections; deny them in security rules.
   reports `setupAvailable: false` and creating an agency is refused, checked again inside
   the creating transaction. Declining the invitation lifts it; a lost link never traps
   anyone, because declining from the signed-in page needs no secret.
-- **Invitation email is optional and off by default.** Without mail settings the inviter is
-  shown the invitation link once, to send themselves (Resend issues a new one). With
-  `AMS_SMTP_URL` and `AMS_MAIL_FROM` set (any SMTP service), the invitee is emailed who
+- **Invitation email is optional and off by default.** When no email goes out, Team
+  shows the inviter a link to send themselves. Each link stays in memory on that page.
+  Copy it before choosing **Done**, reloading or leaving Team. **Done** hides just that
+  link. **Resend** replaces it and **Revoke** cancels the invitation.
+  With `AMS_SMTP_URL` and `AMS_MAIL_FROM` set (any SMTP service), the invitee is emailed who
   invited them, to which agency and role, and the invitation link. Its links are the
   app's own origin; the link secret is only after `#`, never in a query string. The agency's
   name is cut to one short line with links and markup removed, because the agency

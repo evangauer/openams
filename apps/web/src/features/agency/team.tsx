@@ -39,6 +39,8 @@ const initials = (name: string) =>
     .slice(0, 2)
     .toUpperCase();
 
+type ManualInvitation = { invite: IdentityInvitation; link: string; copied?: boolean };
+
 export function TeamManagement({
   session,
   changed,
@@ -57,10 +59,9 @@ export function TeamManagement({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [copied, setCopied] = useState(false);
-  // A link the server just issued because no email went out. Shown once: only its hash
-  // is stored, so it can't be shown again (Resend issues a new one).
-  const [fresh, setFresh] = useState<{ invite: IdentityInvitation; link: string } | null>(null);
+  // Only the hash is stored on the server. Keep each unemailed link in memory until
+  // the inviter is done with it or that invitation changes.
+  const [fresh, setFresh] = useState<ManualInvitation[]>([]);
   const loading = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
     // A save can finish before the initial read. Only the latest read may update either list.
@@ -78,6 +79,11 @@ export function TeamManagement({
       if (signal.aborted) return;
       setMembers(team.members);
       setInvitations(invites.invitations);
+      // The server caps the list. Absence alone doesn't mean an invitation closed.
+      const closed = new Set(
+        invites.invitations.filter((item) => item.status !== "pending").map((item) => item.id),
+      );
+      if (closed.size) setFresh((links) => links.filter(({ invite }) => !closed.has(invite.id)));
     } catch (failure) {
       if (!signal.aborted) setError(failure instanceof Error ? failure.message : "The request failed.");
     }
@@ -102,34 +108,37 @@ export function TeamManagement({
       setBusy(false);
     }
   }
+  function dismiss(id: string) {
+    setFresh((links) => links.filter(({ invite }) => invite.id !== id));
+  }
   /** What to say after an invitation is created or resent, and the link if none was emailed. */
   function issued(
     result: { invitation: IdentityInvitation; emailed?: boolean; token?: string },
     verb: "created" | "resent",
   ) {
-    const address = result.invitation.email;
+    const { invitation, token } = result;
+    const { id, email: address } = invitation;
     if (result.emailed === true) {
-      setFresh(null);
+      dismiss(id);
       return verb === "created"
         ? `Invitation emailed to ${address}. They join from the link in that email.`
         : `A new invitation link was emailed to ${address}. The earlier link no longer works.`;
     }
-    if (result.token) {
-      setCopied(false);
-      setFresh({
-        invite: result.invitation,
-        link: invitationLink(window.location.origin, result.invitation.id, result.token),
-      });
+    if (!token) {
+      dismiss(id);
+      return `No email was sent to ${address}. Use Resend to request a new link.`;
     }
+    const link = invitationLink(window.location.origin, id, token);
+    setFresh((links) => [
+      { invite: invitation, link },
+      ...links.filter(({ invite }) => invite.id !== id),
+    ]);
     return `No email was sent to ${address}. Use “Copy invitation” and send it to them yourself.`;
   }
-  async function copy() {
-    if (!fresh) return;
+  async function copy({ invite, link }: ManualInvitation) {
     try {
-      await navigator.clipboard.writeText(
-        invitationMessage(fresh.invite, session.workspaceName, fresh.link),
-      );
-      setCopied(true);
+      await navigator.clipboard.writeText(invitationMessage(invite, session.workspaceName, link));
+      setFresh((links) => links.map((item) => item.link === link ? { ...item, copied: true } : item));
     } catch {
       setError("Your browser did not allow copying. Select and copy the link by hand.");
     }
@@ -195,25 +204,30 @@ export function TeamManagement({
           </p>
         </form>
       )}
-      {fresh && (
-        <section className="agency-team-link" aria-live="polite">
-          <h3 className="agency-team-subhead">Invitation link for {fresh.invite.email}</h3>
+      {manager && fresh.map((item) => (
+        <section
+          key={item.invite.id}
+          className="agency-team-link"
+          aria-label={`Invitation for ${item.invite.email}`}
+          aria-live="polite"
+        >
+          <h3 className="agency-team-subhead">Invitation link for {item.invite.email}</h3>
           <p>
-            Send this only to {fresh.invite.email}. It works only when they sign in with
-            that address, and it&apos;s shown just this once.
+            Send this only to {item.invite.email}. It works only when they sign in with
+            that address. Copy it before choosing Done or leaving Team.
           </p>
-          <input readOnly value={fresh.link} aria-label="Invitation link" onFocus={(event) => event.target.select()} />
+          <input readOnly value={item.link} aria-label="Invitation link" onFocus={(event) => event.target.select()} />
           <div>
-            <button className="agency-button" onClick={() => void copy()}>
-              {copied ? <Check size={15} /> : <ClipboardCopy size={15} />}
-              {copied ? "Copied" : "Copy invitation"}
+            <button className="agency-button" onClick={() => void copy(item)}>
+              {item.copied ? <Check size={15} /> : <ClipboardCopy size={15} />}
+              {item.copied ? "Copied" : "Copy invitation"}
             </button>
-            <button className="agency-button quiet" onClick={() => setFresh(null)}>
+            <button className="agency-button quiet" onClick={() => dismiss(item.invite.id)}>
               Done
             </button>
           </div>
         </section>
-      )}
+      ))}
       {pending.length > 0 && (
         <section>
           <h3 className="agency-team-subhead">
@@ -262,7 +276,7 @@ export function TeamManagement({
                     onClick={() =>
                       void run(async () => {
                         await identityRequest(`invitations/${invite.id}/revoke`, {});
-                        if (fresh?.invite.id === invite.id) setFresh(null);
+                        dismiss(invite.id);
                         return `The invitation for ${invite.email} was revoked.`;
                       })
                     }

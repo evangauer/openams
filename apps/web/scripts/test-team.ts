@@ -2,7 +2,7 @@
 // page does may take it away. Fictional people and agencies, and an API that lives here.
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { DomEvent, get, getAll, mount, press, settle, type, type DomElement } from "./dom";
+import { click, DomEvent, get, getAll, mount, press, settle, type, type DomElement } from "./dom";
 import { act, createElement } from "react";
 
 // React asks the window where the caret is in an email field.
@@ -18,7 +18,7 @@ registerHooks({
 const member = (id: string, name: string, role: string) =>
   ({ id, name, role, active: true, email: `${id}@fixture-agency.example` });
 let members = [member("riley", "Riley Fixture", "admin"), member("jordan", "Jordan Example", "member")];
-let invitations: { id: string; email: string }[] = [];
+let invitations: { id: string; email: string; status: string }[] = [];
 /** What was asked, and what the next save waits for. */
 const asked: string[] = [];
 let held: Promise<void> | undefined;
@@ -38,6 +38,15 @@ function answer(path: string, body?: { email?: string; role?: string }): unknown
     const invitation = { id: `invite-${invitations.length}`, email: body.email!, role: body.role!, status: "pending", createdAt: "2026-12-01T15:00:00.000Z", expiresAt: "2026-12-08T15:00:00.000Z" };
     invitations = [...invitations, invitation];
     return { invitation, emailed: mail, ...(mail ? {} : { token: `secret-${invitation.id}` }) };
+  }
+  const action = path.match(/^\/api\/identity\/invitations\/(invite-\d+)\/(resend|revoke)$/);
+  if (action) {
+    const invitation = invitations.find((item) => item.id === action[1])!;
+    if (action[2] === "revoke") {
+      invitation.status = "revoked";
+      return {};
+    }
+    return { invitation, emailed: mail, ...(mail ? {} : { token: `replacement-${invitation.id}` }) };
   }
   if (path === "/api/identity/invitations") return { invitations };
   return path.startsWith("/api/agency/records/") ? { items: [], nextCursor: null } : {};
@@ -127,9 +136,54 @@ held = undefined;
 await settled();
 assert.match(notice()[0]!, /^Invitation emailed to sam@fixture-agency\.example\./);
 assert.equal(value(field()), "dana@fixture-agency.example");
-// That one was emailed, so there is no link to pass on.
-assert.deepEqual(link(), []);
+// Sam's email and Dana's manual invitation must both leave Casey's link available.
+const casey = "https://workspace.example/join#i=invite-0&t=secret-invite-0";
+const dana = "https://workspace.example/join#i=invite-2&t=secret-invite-2";
+assert.deepEqual(link(), [casey]);
+mail = false;
+await send();
+await settled();
+assert.deepEqual(link().sort(), [casey, dana]);
+const card = (who: string) => getAll(container, ".agency-team-link").find((item) => item.textContent.includes(who))!;
+const manage = async (who: string, action: "Resend" | "Revoke") => {
+  const list = get(container, ".agency-team-invitations");
+  const row = getAll(list, "div").find((item) => item.textContent.includes(who))!;
+  await click(get(row, "button", action));
+  await settled();
+};
+
+// Copy and resend affect only the chosen recipient. The new link starts uncopied.
+const copies: string[] = [];
+Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => copies.push(text) } });
+await click(get(card("casey@"), "button", "Copy invitation"));
+assert.ok(copies[0]?.endsWith(casey));
+assert.match(copies[0]!, /casey@fixture-agency\.example/);
+assert.ok(get(card("casey@"), "button", "Copied"));
+assert.ok(get(card("dana@"), "button", "Copy invitation"));
+await manage("casey@", "Resend");
+assert.deepEqual(link().sort(), [casey.replace("secret-", "replacement-"), dana]);
+assert.ok(get(card("casey@"), "button", "Copy invitation"));
+mail = true;
+await manage("casey@", "Resend");
+assert.deepEqual(link(), [dana]);
+
+// Revoking Sam's manual invitation leaves Dana's. Done only hides Dana's link.
+mail = false;
+await manage("sam@", "Resend");
+assert.equal(link().length, 2);
+await manage("sam@", "Revoke");
+assert.deepEqual(link(), [dana]);
+await manage("casey@", "Resend");
+await click(get(card("dana@"), "button", "Done"));
+assert.deepEqual(link(), [casey.replace("secret-", "replacement-")]);
+assert.match(container.textContent, /Waiting to join 2/);
+
+// Another visit to the server can reveal that a recipient already accepted.
+invitations[0]!.status = "accepted";
+await manage("dana@", "Resend");
+assert.deepEqual(link(), [dana.replace("secret-", "replacement-")]);
+assert.match(container.textContent, /Waiting to join 1/);
 
 await unmount();
-console.log("Team page checks passed: a one-time link stays, roles are named right, and typing isn't lost.");
+console.log("Team page checks passed for delayed reads, invitation links, roles and drafts.");
 process.exit(0);
