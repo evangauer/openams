@@ -392,7 +392,7 @@ export function readImportRows(
       };
     const own = cells.external_id;
     const name = cells[CLIENT_NAME];
-    const byName = kind !== "accounts" && name && !cells.account_external_id;
+    const suppliedAccountId = cells.account_external_id;
     const problems: string[] = [];
     const blank = [
       ...(kind !== "policies" && !makesIds && !cells.external_id ? ["external_id"] : []),
@@ -426,7 +426,12 @@ export function readImportRows(
       const values = parseImportRow(kind, cells);
       if (kind === "accounts" && makesIds && !clients?.has(identity))
         values.generatedFromName = cells.name;
-      if (byName) values.matchedAccountName = name;
+      // Retain both fields through validation and save. Only a supplied ID can
+      // distinguish clients who share the same name.
+      if (kind !== "accounts" && name) {
+        values.matchedAccountName = name;
+        if (suppliedAccountId) values.suppliedAccountId = suppliedAccountId;
+      }
       if (utf8ByteLength(JSON.stringify(values)) > REVIEWED_BATCH_MAX_JSON_BYTES)
         problems.push("This row is too long to import.");
       else if (!problems.length) read.values = values;

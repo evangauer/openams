@@ -1,4 +1,5 @@
 import { amsCanWrite, type AmsRole } from "@openams/contracts";
+import { sourceClients } from "./import-clients";
 import {
   dateLabel,
   human,
@@ -104,6 +105,7 @@ function differences(
   const {
     accountExternalId,
     matchedAccountName,
+    suppliedAccountId,
     generatedFromName,
     policyNumber,
     policyCarrier,
@@ -164,8 +166,9 @@ export function reconcileMigration(
     [...(book.accounts ?? []), ...(book.archivedAccounts ?? [])] as Account[]
   ).filter((a) => lower(a.data.source) === name && a.data.externalId);
   const byAccount = group(accounts, (a) => a.data.externalId);
+  let clients: ReturnType<typeof sourceClients> | undefined;
   const external = new Map(accounts.map((a) => [a.id, a.data.externalId]));
-  const clients = new Map(accounts.map((a) => [a.id, a.data.name]));
+  const clientNames = new Map(accounts.map((a) => [a.id, a.data.name]));
   const policies = ((book.policies ?? []) as Policy[]).filter((p) =>
     external.has(p.data.accountId),
   );
@@ -261,6 +264,16 @@ export function reconcileMigration(
       if (account.length > 1) checks.push("Multiple accounts for this ID");
       if (!account.length) checks.push("Missing account");
       else if (account[0].archivedAt) checks.push("Archived account");
+      else if (typeof raw.matchedAccountName === "string") {
+        clients ??= sourceClients(book, source);
+        const name = raw.matchedAccountName;
+        if (clients.archived(id)) checks.push("Archived account");
+        if (
+          clients.otherwise(id, name) ||
+          (!raw.suppliedAccountId && (clients.anyone(name).length !== 1 || clients.formerly(name).length))
+        )
+          checks.push("Client name");
+      }
       if (linked && linked.length !== 1)
         checks.push(
           linked.length ? "Ambiguous policy link" : "Missing policy link",
@@ -376,7 +389,7 @@ export function reconcileMigration(
         title:
           titled(
             record.data as Fields,
-            clients.get((record.data as { accountId?: string }).accountId ?? ""),
+            clientNames.get((record.data as { accountId?: string }).accountId ?? ""),
           ) || identity,
         record,
         file: "",

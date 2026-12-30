@@ -825,11 +825,46 @@ test("a name-derived client link must still be unique when the set is written", 
   );
   assert.equal((await repository.list(actor.tenantId, "contacts", AmsListSchema.parse({}))).items.length, 0);
   // Giving the actual source ID can resolve the ambiguity.
-  const exact = contacts({ name: first.name, externalId: first.externalId, accountExternalId: first.accountExternalId });
+  const exact = contacts({ ...first, suppliedAccountId: first.accountExternalId });
   const checked = await planImport(actor, exact, repository);
+  assert.equal(checked.ready, 1);
+  assert.equal("suppliedAccountId" in checked.rows[0].data, false);
   assert.equal((await applyImport(actor, exact, repository, service, checked.fingerprint)).created, 1);
   await create("900", "Fixture Orchard");
   assert.equal((await planImport(actor, contacts({ ...other, suppliedAccountId: "900" }), repository)).errors, 1);
+});
+
+test("a client ID and name must agree through validation and save", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const service = new AmsService({ repository, members: async () => [] });
+  const source = "Fixture records";
+  const account = (await service.execute(actor, {
+    id: randomUUID(), action: "create", kind: "accounts",
+    data: { name: "Fixture Park East", externalId: "11", source },
+  })).records[0];
+  const row = {
+    name: "Fixture Contact", externalId: "C1", accountExternalId: "11",
+    suppliedAccountId: "11", matchedAccountName: "Fixture Park East",
+  };
+  const input = { source, kind: "contacts", rows: [row] };
+  const plan = await planImport(actor, input, repository);
+  assert.equal(plan.ready, 1);
+  const rename = async () => service.execute(actor, {
+    id: randomUUID(), action: "update", kind: "accounts", recordId: account.id,
+    expectedVersion: account.version, data: { ...account.data, name: "Fixture Park West" },
+    reason: "Correct the fictional account",
+  });
+  const concurrent = { saveImport: async (...args) => {
+    await rename();
+    return service.saveImport(...args);
+  } };
+  const result = await applyImport(actor, input, repository, concurrent, plan.fingerprint);
+  assert.deepEqual([result.created, result.errors], [0, 1]);
+  assert.match(result.outcomes[0].message, /client list changed/);
+  await assert.rejects(applyImport(actor, input, repository, service, plan.fingerprint),
+    (error) => error.code === "import_invalid");
+  assert.equal((await repository.list(actor.tenantId, "contacts", AmsListSchema.parse({}))).items.length, 0);
 });
 
 test("generated IDs stay out of saved account data and cannot claim another client", async (t) => {

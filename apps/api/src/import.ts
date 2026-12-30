@@ -93,7 +93,7 @@ async function saved(
     attributed.clear();
     // Read before the indexed lookup. A new matching account, a rename or a
     // consolidation after this point invalidates the write transaction.
-    if (names.length) directoryEpoch = await tx.directoryEpoch();
+    if (kind !== "accounts") directoryEpoch = await tx.directoryEpoch();
     await Promise.all([
       ...wanted(
         rows,
@@ -127,9 +127,9 @@ async function saved(
         byName.set(key, (byName.get(key) ?? new Set()).add(root));
     }
   }
-  const uniqueName = (name: string, account: AmsRecord<"accounts">) => {
+  const matchesName = (name: string, account: AmsRecord<"accounts">, suppliedId: boolean) => {
     const roots = new Set(importNameReadings(name).flatMap((key) => [...(byName.get(key) ?? [])]));
-    return roots.size === 1 && roots.has(account.data.consolidation?.targetId ?? account.id);
+    return (suppliedId || roots.size === 1) && roots.has(account.data.consolidation?.targetId ?? account.id);
   };
   const numbers =
     kind === "policies"
@@ -149,7 +149,7 @@ async function saved(
       // A voided term stays on record beside the one that replaced it.
       if (!terms.has(key) || terms.get(key)!.archivedAt) terms.set(key, policy);
     }
-  return { accounts, attributed, terms, directoryEpoch, uniqueName };
+  return { accounts, attributed, terms, directoryEpoch, matchesName };
 }
 const termOf = (
   accountId: string,
@@ -186,7 +186,7 @@ async function prepareImport(
       "An agency administrator or manager must review imports.",
     );
   const request = parseAms(AmsImportSchema, input);
-  const { accounts, attributed, terms, directoryEpoch, uniqueName } = await saved(
+  const { accounts, attributed, terms, directoryEpoch, matchesName } = await saved(
     repository,
     actor.tenantId,
     request,
@@ -279,13 +279,14 @@ async function prepareImport(
         throw new Error(
           "Import the active account from this source before its related records.",
         );
-      if (
-        matchedAccountName !== undefined &&
-        (typeof matchedAccountName !== "string" || !uniqueName(matchedAccountName, account))
-      )
-        throw new Error("The client name no longer has one match. Refresh and supply the correct client ID.");
       if (suppliedAccountId !== undefined && suppliedAccountId !== accountExternalId)
         throw new Error("Check the source ID and supply the correct client ID.");
+      if (
+        matchedAccountName !== undefined &&
+        (typeof matchedAccountName !== "string" ||
+          !matchesName(matchedAccountName, account, suppliedAccountId !== undefined))
+      )
+        throw new Error("The client name is ambiguous or does not match the ID. Refresh and check the name and ID.");
       if (request.kind !== "policies") {
         const {
           externalId,

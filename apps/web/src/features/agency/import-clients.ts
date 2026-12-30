@@ -120,13 +120,6 @@ const ownWords = (name: string) =>
   plain(name)
     .split(" ")
     .filter((word) => word && !COMMON.test(word));
-/** Whether two names could be one client's: most words of the shorter are in the other. */
-function alike(...names: [string, string]) {
-  const [one, two] = names.map(ownWords);
-  const shared = one.filter((word) => two.includes(word)).length;
-  const fewest = Math.min(one.length, two.length);
-  return !fewest || shared * 2 > fewest;
-}
 interface Reached {
   phone?: string;
   email?: string;
@@ -285,9 +278,10 @@ export function sourceClients(book: Book, source: string): SourceClients {
     },
     otherwise: (externalId, name) => {
       const account = ids.get(externalId);
-      return !account || names(account).some((each) => alike(each, name))
-        ? null
-        : client(account).data.name;
+      if (!account) return null;
+      const owner = client(account);
+      const matches = owner.archivedAt ? formerly(name) : anyone(name);
+      return matches.some((match) => client(match).id === owner.id) ? null : owner.data.name;
     },
     reachedOtherwise: (externalId, cells) => {
       const account = ids.get(externalId);

@@ -12,7 +12,7 @@ import {
   checkImportMapping, describeMappingIssues, readImportTable, suggestImportField, suggestImportMapping,
 } from "../src/features/agency/import-mapping";
 import { clientNotes, readImportRows, unsaid, type ImportAnswers } from "../src/features/agency/import-rows";
-import { reconcileMigration } from "../src/features/agency/migration-model";
+import { acceptableDrafts, reconcileMigration } from "../src/features/agency/migration-model";
 import type { AgencySession, Book } from "../src/features/agency/model";
 
 // Columns: an ID by any of its names, and the likelier of two.
@@ -237,7 +237,7 @@ assert.deepEqual(
   [["1001", "Zed Plumbing"], ["3001", "Zed Plumbing"], ["4001", "The Zed Company"], ["1001", "Bakery, The Fixture"], ["1001", "Fixture Baking Co"],
     ["1001", "Fixture Bakery of Ohio Inc."], ["3001", "Joined Garage"], ["1001", "The Company"], ["9", "Zed Plumbing"]]
     .map(([id, name]) => clients.otherwise(id, name)),
-  ["Fixture Bakery", "Joined Garage", "Closed Example", null, null, null, null, null, null],
+  ["Fixture Bakery", "Joined Garage", "Closed Example", "Fixture Bakery", "Fixture Bakery", "Fixture Bakery", null, "Fixture Bakery", null],
 );
 
 // Someone found by name alone, with another phone and email, may be someone else.
@@ -309,6 +309,19 @@ const lines = (rows: string[], from = clients) => {
     .map((row) => row.values?.accountExternalId ?? row.problem);
 };
 const unknown = "No client from this source has this ID. Import the client first, or correct the ID.";
+// Two shared words are not enough, even when an ID is supplied.
+const east = account({ name: "Fixture Park East", externalId: "11", dba: "Fixture East" });
+const west = account({ name: "Fixture Park West", externalId: "12" });
+const parks = madeUp([east, west]);
+assert.deepEqual(lines(["11,Fixture Park West,One", "11,Fixture East,Two"], parks), [
+  elsewhere("Fixture Park East"), "11",
+]);
+const policyWithId = (name: string) => read("policies",
+  policies(name).map((row, i) => (i ? "11," : "Client ID,") + row), { clients: parks })[0]!;
+assert.equal(policyWithId("Fixture Park West").values, null);
+const eastRow = policyWithId("Fixture Park East").values!;
+assert.equal(eastRow.matchedAccountName, "Fixture Park East");
+assert.equal(eastRow.suppliedAccountId, "11");
 assert.deepEqual(
   lines(["2001,Example Dental,Known ID", "55,Fixture Bakery,Unknown ID", "56,Nobody,Neither", ",Fixture Bakery,Only a name", "57,,Only an ID", "1001,Zed Plumbing,Another system's", "4001,Closed Example,Archived", "58,Later Example,From elsewhere"]),
   ["2001", unknown, unknown, "1001", unknown, elsewhere("Fixture Bakery"), archived("ID"), unknown],
@@ -450,6 +463,16 @@ const session = {
   members: [{ id: "me", name: "Riley Fixture", role: "admin", active: true }],
   readableKinds: ["accounts", "policies"], writableKinds: ["accounts", "policies"],
 } as unknown as AgencySession;
+// A client renamed after review must no longer qualify for bulk acceptance.
+const draft = { kind: "policies", id: "draft", data: {
+  ...eastRow, accountId: east.id, status: "draft", sourceReference: "Fixture list",
+} } as unknown as AmsRecord;
+for (const name of ["Fixture Park East", "Fixture River"]) {
+  const report = reconcileMigration({
+    accounts: [{ ...east, data: { ...east.data, name } }, west], policies: [draft],
+  }, session, "Old list", [{ kind: "policies", name: "terms.csv", rows: [eastRow] }], "batch")!;
+  assert.equal(acceptableDrafts(report.rows).length, Number(name === east.data.name));
+}
 const compared = reconcileMigration(book, session, "Old list", [
   { kind: "accounts", name: "clients.csv", rows: [{ externalId: "1001", name: "Fixture Bakery" }] },
   { kind: "policies", name: "policies.csv", rows: read("policies", policies("Fixture Bakery"), { clients }).map((row) => row.values!) },
