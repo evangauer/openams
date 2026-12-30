@@ -22,11 +22,20 @@ const numbers: [string, string | undefined][] = [
   ["555-0164\n555-0199", "tel:5550164"],
   ["call after 5 555-555-0164", "tel:5555550164"],
   ["555/555-0164 (x12)", "tel:5555550164,12"],
+  ["(202)/555-0123", "tel:2025550123"],
+  ["202-555-0123 (9-5)", "tel:2025550123"],
+  ["202-555-0123 - 24/7", "tel:2025550123"],
+  ["+44 20 7946 0018 (9-5)", "tel:+442079460018"],
   ["1-555-555-0164", "tel:15555550164"],
   ["15555550164x12", "tel:15555550164,12"],
   // Another country's numbers, by their code or as they are written there.
   ["+44 (0)20 7946 0018", "tel:+442079460018"],
   ["+49 30 1234567", "tel:+49301234567"],
+  ["+49 (30) 1234567", "tel:+49301234567"],
+  ["+44 20 79 46 00 18", "tel:+442079460018"],
+  ["+44 20 79 46 00 18 24/7", undefined],
+  ["+44 20 7946 0018 9-5", undefined],
+  ["+44 20 7946 0018 24/7", undefined],
   ["020 7946 0018", "tel:02079460018"],
   ["020 7946 0018 x123", "tel:02079460018,123"],
   ["Office (202) 555-0123, mobile +44 7700 900123", "tel:2025550123"],
@@ -45,6 +54,7 @@ const numbers: [string, string | undefined][] = [
   ["555-555-ROOF", undefined],
   ["1-800-555-ROOF", undefined],
   ["555-555-01", undefined],
+  ["202-555-0123-99", undefined],
   ["0164", undefined],
   ["Ask for Dana", undefined],
   ["", undefined],
@@ -54,6 +64,7 @@ for (const [typed, dialed] of numbers) assert.equal(dial(typed), dialed, typed);
 const link = (number: string) => renderToStaticMarkup(createElement(PhoneLink, { number }));
 assert.equal(link("555-555-0164 x12"), '<a href="tel:5555550164,12">555-555-0164 x12</a>');
 assert.equal(link("Ask for Dana"), "Ask for Dana");
+assert.equal(link("202-555-0123-99"), "202-555-0123-99");
 
 let made = 0;
 const record = (kind: string, data: unknown, more: object = {}) =>
