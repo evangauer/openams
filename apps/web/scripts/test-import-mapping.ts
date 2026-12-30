@@ -399,7 +399,7 @@ assert.equal(describeRate("0.07", true), "0.07 is read as 7%.");
 
 // One bad row keeps its place and the rest are read.
 const mixed = readImportTable(
-  "Client ID,Account Name,Legacy flag\n1,Example,yes\n2,Example two\n,,only\n1,Same id,no\n3,Example three,\n",
+  "Client ID,Account Name,Legacy flag\n1,Example,yes\n2,Example two\n,,only\n1,EXAMPLE,no\n3,Example three,\n",
 );
 const flagged: ImportMapping = ["external_id", "name", IGNORE_COLUMN];
 const mixedRows = readImportRows("accounts", mixed, flagged, "month_first");
@@ -419,7 +419,7 @@ const listed = mixedRows.flatMap(({ line, problem }) =>
 );
 const returned = readImportTable(problemCsv(mixed, listed));
 assert.deepEqual(returned.headers, ["Client ID", "Account Name", "Legacy flag", PROBLEM_COLUMN]);
-assert.deepEqual(returned.rows[2], ["1", "Same id", "no", "This is the same record as row 2."]);
+assert.deepEqual(returned.rows[2], ["1", "EXAMPLE", "no", "This is the same record as row 2."]);
 assert.deepEqual(suggestImportMapping("accounts", returned.headers), [
   "external_id",
   "name",
@@ -428,7 +428,7 @@ assert.deepEqual(suggestImportMapping("accounts", returned.headers), [
 ]);
 assert.deepEqual(
   readImportTable(problemCsv(returned, [{ line: 4, message: "Another reason" }])),
-  { headers: returned.headers, rows: [["1", "Same id", "no", "Another reason"]] },
+  { headers: returned.headers, rows: [["1", "EXAMPLE", "no", "Another reason"]] },
 );
 
 // Semicolons or tabs between the columns, whatever else is in the cells.
