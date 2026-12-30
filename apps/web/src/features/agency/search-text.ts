@@ -19,7 +19,7 @@ export const fold = (text: string) =>
     .replaceAll("&", " and ")
     .toLowerCase();
 const bare = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");
-function searched(texts: Text[]): Searched {
+export function searched(texts: Text[]): Searched {
   const lines = texts.flatMap((text) => (text ? [fold(text)] : []));
   return {
     text: lines.join("\n"),
@@ -58,7 +58,20 @@ const COUNTRY_CODE = /^\+?1[\s.-]*(?=\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}$)/;
 
 /** Tells whether everything typed is somewhere in these texts and records. */
 export function searchFor(query: string) {
-  const words = fold(query.trim().replace(COUNTRY_CODE, ""))
+  const trimmed = query.trim();
+  const matches = searchFields(trimmed.replace(COUNTRY_CODE, ""));
+  return (...places: (Text | AmsRecord)[]) =>
+    !trimmed ||
+    matches(
+      ...places.map((place) =>
+        place && typeof place === "object" ? saved(place) : searched([place]),
+      ),
+    );
+}
+
+/** A picker with an index and no phone numbers keeps all digits, even a leading 1. */
+export function searchFields(query: string) {
+  const words = fold(query.trim())
     .split(/[,;]*\s+|[,;]+$/)
     .filter(Boolean)
     .map((word) => ({
@@ -66,18 +79,13 @@ export function searchFor(query: string) {
       // Part of a number, going by a digit or a dash in it.
       number: /[^\p{L}]/u.test(word) ? bare(word) : "",
     }));
-  return (...places: (Text | AmsRecord)[]) => {
-    if (!words.length) return true;
-    const found = places.map((place) =>
-      place && typeof place === "object" ? saved(place) : searched([place]),
-    );
-    return words.every(({ word, number }) =>
+  return (...found: Searched[]) =>
+    words.every(({ word, number }) =>
       found.some(
         ({ text, numbers }) =>
           text.includes(word) || (number.length > 2 && numbers.includes(number)),
       ),
     );
-  };
 }
 
 /**
