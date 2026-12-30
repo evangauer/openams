@@ -104,7 +104,6 @@ function differences(
   const {
     accountExternalId,
     matchedAccountName,
-    suppliedAccountId,
     generatedFromName,
     policyNumber,
     policyCarrier,

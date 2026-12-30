@@ -180,8 +180,6 @@ export function underNames() {
 /** The clients imported from one source, which is where a list's other records belong. */
 export interface SourceClients {
   has: (externalId: string) => boolean;
-  generated: (externalId: string) => boolean;
-  canonical: (externalId: string) => string | undefined;
   /** Whether the client with this ID is archived. */
   archived: (externalId: string) => boolean;
   /** The IDs of the source's clients with this name. More than one leaves it open who is meant. */
@@ -264,11 +262,6 @@ export function sourceClients(book: Book, source: string): SourceClients {
       if (!reached.has(by)) reached.set(by, account);
   return {
     has: (externalId) => ids.has(externalId),
-    generated: (externalId) => !!ids.get(externalId)?.data.generatedFromName,
-    canonical: (externalId) => {
-      const account = ids.get(externalId);
-      return account && client(account).id;
-    },
     archived: (externalId) => {
       const account = ids.get(externalId);
       return !!account && !!client(account).archivedAt;

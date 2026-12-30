@@ -53,8 +53,6 @@ export interface ImportFileRow {
   repeats?: true;
   /** Taken for a client the agency has by name, who has another phone and email. */
   unsure?: true;
-  /** An existing client keeps their original ID when a later file supplies one. */
-  suppliedId?: string;
 }
 /** What a person adds to a list that doesn't say it, and the clients it can name. */
 export interface ImportAnswers extends Partial<Record<ClientField, string>> {
@@ -297,38 +295,32 @@ const archived = (what: string) =>
 function findClient(
   cells: Record<string, string>,
   clients: SourceClients | null | undefined,
-  /** How many IDs that nobody has here the list gives for a name. */
-  newIds: (name: string) => number,
-): string | undefined {
+) {
   const { [CLIENT_NAME]: name = "", account_external_id: id } = cells;
   delete cells[CLIENT_NAME];
   if (!clients || !(id || name)) return;
-  if (id && clients.has(id))
+  // An explicit ID is authoritative. Never silently substitute a name match.
+  if (id) {
+    if (!clients.has(id))
+      return "No client from this source has this ID. Import the client first, or correct the ID.";
     return clients.archived(id) ? archived("ID") : checkName(clients, id, name);
-  // An ID nobody has can be for a client whose own was made from the name, because the list
-  // they came from had none. Someone the source has given another ID is somebody else.
-  const fits = (theirs: string) => !id || clients.generated(theirs);
+  }
   const own = clients.named(name);
   const closed = clients.gone(name);
-  const [found, gone] = [own, closed].map((ids) => ids.filter(fits));
   const anyone = clients.anyone(name);
   /** Those with the name who came from another source, or were added by hand. */
   const others = anyone.length - own.length;
   const othersGone = clients.formerly(name).length - closed.length;
-  if (found.length && (own.length > 1 || others)) return twoNamed;
-  if (found.length && (closed.length || othersGone)) return oneArchived;
-  if (gone.length) return archived("name");
+  if (own.length && (own.length > 1 || others)) return twoNamed;
+  if (own.length && (closed.length || othersGone)) return oneArchived;
+  if (closed.length) return archived("name");
   if (others && !own.length) {
     const { source } = anyone[0].data;
     return `The client with this name ${source ? `came from “${source}”. If this list did too, change “Where this list is from”. If not, import` : "was added by hand. Import"} them from this source too, then join the two under Details on the client's page.`;
   }
-  if (!found.length)
-    return id
-      ? `No client from this source has this ID. Import the client first, or ${name ? "correct the ID" : "add a column with the client's name"}.`
-      : "No client from this source has this name. Import the client first, or use the name they have here.";
-  if (id && newIds(name) > 1)
-    return "This list has more than one ID for this name, and you have one client with it. If they're different clients, import the other one first. If not, use one ID for them.";
-  cells.account_external_id = found[0];
+  if (!own.length)
+    return "No client from this source has this name. Import the client first, or use the name they have here.";
+  cells.account_external_id = own[0];
 }
 /**
  * Gives a client the ID they already have, or else one made from their name and ZIP. Tells
@@ -338,8 +330,6 @@ function identify(
   cells: Record<string, string>,
   clients: SourceClients | null | undefined,
   problems: string[],
-  /** The list's own ID for each client whose ID here was made. */
-  owners: Map<string, string>,
 ) {
   const { external_id: own, name, zip } = cells;
   if (isTotal(cells)) problems.push("This looks like a total or a page number, not a client.");
@@ -348,25 +338,15 @@ function identify(
     if (other) problems.push(other);
     return false;
   }
-  const made = madeId("accounts", cells);
-  // The list may have had no IDs the last time. Whoever doesn't fit is someone new: the ID
-  // tells them apart, and the screen names them.
-  const fits = (id: string) =>
-    !own ||
-    (clients!.generated(id) &&
-      !clients!.reachedOtherwise(id, cells) &&
-      (owners.get(id) ?? own) === own);
   const here = clients?.named(name, zip) ?? [];
-  let found = here.filter(fits);
-  // The archived are clients the agency has, so a list doesn't bring them back.
-  if (!found.length) found = clients?.gone(name, zip).filter(fits) ?? [];
-  const [same, another] = found;
-  const taken = same && !another ? same : "";
+  const [same, another] = here.length ? here : clients?.gone(name, zip) ?? [];
   if (own) {
-    cells.external_id = taken || own;
-    if (taken) owners.set(taken, own);
+    if (same)
+      problems.push("This source already has a client with this name under another ID. Check the external record ID in Edit account. Use it for the same client, or add a different client by hand.");
     return false;
   }
+  const made = madeId("accounts", cells);
+  const taken = same && !another ? same : "";
   if (another)
     problems.push("More than one client already has this name. Add this one by hand if it is new.");
   if (!taken && clients?.has(made))
@@ -388,19 +368,9 @@ export function readImportRows(
   const headers = columns(kind, table, mapping);
   const seen = new Map<string, number>();
   const earlier = earlierRows();
-  const owners = new Map<string, string>();
-  const newIds = underNames();
-  if (kind !== "accounts" && clients)
-    for (const row of table.rows) {
-      const { [CLIENT_NAME]: name, account_external_id: id } = cellsOf(kind, headers, row);
-      if (name && id && !clients.has(id)) newIds.add(name, id);
-    }
   const makesIds = kind !== "policies" && !headers.includes("external_id");
   const whose = clientFields(kind).filter(suppliedBy(kind, headers));
-  // Collect the original IDs before splitting a large file into requests. Even
-  // the first occurrence must be held if a later row identifies another client.
-  const byId = new Map<string, { clients: Set<string>; rows: ImportFileRow[] }>();
-  const rows = table.rows.map((row, index): ImportFileRow => {
+  return table.rows.map((row, index): ImportFileRow => {
     const line = index + 2;
     const cells = cellsOf(kind, headers, row);
     if (row.length !== table.headers.length)
@@ -420,9 +390,8 @@ export function readImportRows(
         problem: "The matched columns are blank in this row.",
       };
     const own = cells.external_id;
-    const supplied = kind === "accounts" ? own : cells.account_external_id;
     const name = cells[CLIENT_NAME];
-    const byName = kind !== "accounts" && name && !clients?.has(supplied);
+    const byName = kind !== "accounts" && name && !cells.account_external_id;
     const problems: string[] = [];
     const blank = [
       ...(kind !== "policies" && !makesIds && !cells.external_id ? ["external_id"] : []),
@@ -437,39 +406,26 @@ export function readImportRows(
     plainCells(cells, order, fractions, problems);
     const unsure =
       kind === "accounts" && cells.name && (makesIds || own)
-        ? identify(cells, clients, problems, owners)
+        ? identify(cells, clients, problems)
         : false;
     if (kind === "accounts") {
       for (const field of ["status", "type"] as const)
         if (!cells[field] && answers[field]) cells[field] = answers[field];
     } else {
-      const lost = findClient(cells, clients, newIds.count);
+      const lost = findClient(cells, clients);
       if (lost) problems.push(lost);
       if (makesIds) cells.external_id = madeId(kind, cells);
     }
     const identity = cells.external_id || cells.policy_number || "";
     const read: ImportFileRow = { line, identity, values: null, ...(unsure && { unsure }) };
-    if (kind === "accounts" && cells.name) {
-      read.name = cells.name;
-      if (own && own !== identity) read.suppliedId = own;
-    }
-    if (supplied && clients && !clients.has(supplied)) {
-      const group = byId.get(supplied) ?? { clients: new Set<string>(), rows: [] as ImportFileRow[] };
-      const id = kind === "accounts" ? identity : cells.account_external_id;
-      group.clients.add(clients.canonical(id) ?? `new:${id}`);
-      group.rows.push(read);
-      byId.set(supplied, group);
-    }
+    if (kind === "accounts" && cells.name) read.name = cells.name;
     if (kind === "policies" && /^-?\d+(\.\d{1,2})?$/.test(cells.premium ?? ""))
       read.premiumCents = Math.round(Number(cells.premium) * 100);
     try {
       const values = parseImportRow(kind, cells);
       if (kind === "accounts" && makesIds && !clients?.has(identity))
         values.generatedFromName = cells.name;
-      if (byName) {
-        values.matchedAccountName = name;
-        if (supplied) values.suppliedAccountId = supplied;
-      }
+      if (byName) values.matchedAccountName = name;
       if (utf8ByteLength(JSON.stringify(values)) > REVIEWED_BATCH_MAX_JSON_BYTES)
         problems.push("This row is too long to import.");
       else if (!problems.length) read.values = values;
@@ -494,14 +450,6 @@ export function readImportRows(
     if (problems.length) read.problem = problems.join(" ");
     return read;
   });
-  for (const group of byId.values()) {
-    if (group.clients.size < 2) continue;
-    for (const row of group.rows) {
-      row.values = null;
-      row.problem = "This list gives the same ID to different clients. Check every row with this ID and supply the correct client IDs.";
-    }
-  }
-  return rows;
 }
 
 /** Which clients of a checked list to point out before it is imported, by name. */
@@ -516,7 +464,6 @@ export function clientNotes(
   for (const { name, identity } of added) if (name) coming.add(name, identity);
   const names = (some: ImportFileRow[]) => some.flatMap(({ name }) => name ?? []);
   return {
-    retained: rows.filter((row) => row.suppliedId && status.get(row.line) === "existing"),
     /** New, although the agency has someone who may be the same. */
     doubles: added.flatMap(({ name, values }) => (name && clients.double(name, values!)) || []),
     /** Taken for one it has by name, although the phone and email are others. */

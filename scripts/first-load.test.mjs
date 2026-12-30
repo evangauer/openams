@@ -373,7 +373,9 @@ test("an ordinary client list and its policies come in without IDs, once", async
   assert.deepEqual(await load("accounts", later, { status: "prospect" }), { created: 1, existing: 4, leftOut: [] });
   // The same list with the old system's IDs, once somebody finds them.
   const numbered = list.map((line, index) => `${index ? index : "Client ID"},${line}`);
-  assert.deepEqual(await load("accounts", numbered, { status: "active" }), { created: 0, existing: 4, leftOut: [] });
+  const conflicts = await load("accounts", numbered, { status: "active" });
+  assert.deepEqual([conflicts.created, conflicts.existing, conflicts.leftOut.length], [0, 0, 4]);
+  for (const row of conflicts.leftOut) assert.match(row.message, /another ID/);
   assert.equal((await all("accounts")).length, 5);
 
   const policies = [
@@ -397,7 +399,6 @@ test("an ordinary client list and its policies come in without IDs, once", async
   );
   assert.equal((await load("policies", policies)).created, 0);
 });
-
 
 test("an account created by another import after preview is already present", async (t) => {
   const { sender, all } = await openAgency(t);
