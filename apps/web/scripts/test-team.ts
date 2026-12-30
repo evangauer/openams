@@ -26,6 +26,7 @@ let held: Promise<void> | undefined;
 let mail = false;
 let actionError: string | undefined;
 let actionReply: Promise<void> | undefined;
+let membersUnavailable = false;
 const initialList = Promise.withResolvers<void>();
 let nextList: Promise<void> | undefined = initialList.promise;
 function answer(path: string, body?: { email?: string; role?: string }): unknown {
@@ -35,6 +36,10 @@ function answer(path: string, body?: { email?: string; role?: string }): unknown
     members, readableKinds: ["accounts", "tasks"], writableKinds: ["accounts", "tasks"],
   };
   if (path === "/api/identity/members") return { members };
+  if (path === "/api/identity/members/jordan/deactivate") {
+    members = members.map((each) => each.id === "jordan" ? { ...each, active: false } : each);
+    return { sessionsRevoked: true };
+  }
   const role = path.match(/^\/api\/identity\/members\/(\w+)\/role$/);
   if (role) members = members.map((each) => each.id === role[1] ? { ...each, role: body!.role! } : each);
   if (path === "/api/identity/invitations" && body) {
@@ -61,6 +66,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   // Each answer takes a moment, so the page is drawn as it is in between.
   await new Promise((done) => setTimeout(done));
   if (init?.method === "POST") await held;
+  if (membersUnavailable && path === "/api/identity/members") throw new Error("Members unavailable.");
   if (actionError && /\/(resend|revoke)$/.test(path)) {
     return Response.json({ error: actionError, message: "Invitation changed." }, { status: 409 });
   }
@@ -94,6 +100,7 @@ const address = async (text: string) => {
   await type(text);
 };
 const records = () => asked.filter((path) => path.startsWith("/api/agency/")).length;
+const stats = () => getAll(get(container, ".agency-team-stats"), "strong").map((count) => Number(count.textContent));
 
 // Inviting someone shows their link, and the book isn't read again for it.
 const before = records();
@@ -111,6 +118,7 @@ assert.equal(records(), before);
 
 // The original response must not roll either list back after the save.
 assert.match(container.textContent, /Alex Fixture/);
+assert.deepEqual(stats(), [3, 1, 0]);
 await act(async () => initialList.resolve());
 await settled();
 assert.match(container.textContent, /Waiting to join 1/);
@@ -130,6 +138,7 @@ await act(async () => {
 });
 await settled();
 assert.equal(members[1]!.role, "manager");
+assert.deepEqual(stats(), [3, 2, 0]);
 assert.deepEqual(notice(), ["Jordan Example is now manager."]);
 assert.deepEqual(link(), ["https://workspace.example/join#i=invite-0&t=secret-invite-0"]);
 assert.ok(records() > before, "the rest of the app reads who is on the team");
@@ -274,6 +283,28 @@ await manage("taylor@", "Resend");
 await click(get(card("taylor@"), "button", "Done"));
 assert.deepEqual(link(), []);
 assert.doesNotMatch(container.textContent, /Copy invitation/);
+
+// Either list can succeed while the other is slow or unavailable.
+const delayed = Promise.withResolvers<void>();
+nextList = delayed.promise;
+await click(getAll(container, "button").find((button) => button.textContent === "Deactivate")!);
+await settled();
+assert.deepEqual(stats(), [2, 1, 1]);
+assert.ok(get(container, "button", "Reactivate"));
+await act(async () => delayed.reject(new Error("Invitations unavailable.")));
+await settled();
+assert.equal(get(container, ".agency-team-error").textContent, "Invitations unavailable.");
+assert.ok(get(container, "button", "Reactivate"));
+assert.deepEqual(stats(), [2, 1, 1]);
+
+membersUnavailable = true;
+await address("ren@fixture-agency.example");
+await send();
+await settled();
+assert.equal(get(container, ".agency-team-error").textContent, "Members unavailable.");
+assert.match(get(container, ".agency-team-invitations").textContent, /ren@fixture-agency/);
+assert.deepEqual(stats(), [2, 1, 1]);
+membersUnavailable = false;
 mail = true;
 await unmount();
 

@@ -42,19 +42,29 @@ const initials = (name: string) =>
 
 type InvitationResult = { invitation: IdentityInvitation; emailed?: boolean; token?: string };
 type ManualInvitation = { invite: IdentityInvitation; link: string; copied?: boolean };
+type TeamSession = Pick<AgencySession, "actor" | "members" | "workspaceName">;
+// Only managers receive authenticator details, when available.
+type TeamMember = AmsMember & { secondFactor?: boolean };
 
-export function TeamManagement({
+/** Standalone controls for a workspace without the agency's Team page. */
+export function TeamManagement({ session }: { session: TeamSession }) {
+  const [members, setMembers] = useState<TeamMember[]>(session.members);
+  return <TeamControls session={session} members={members} setMembers={setMembers} />;
+}
+
+function TeamControls({
   session,
+  members,
+  setMembers,
   changed,
 }: {
-  session: Pick<AgencySession, "actor" | "members" | "workspaceName">;
+  session: TeamSession;
+  members: TeamMember[];
+  setMembers: (members: TeamMember[]) => void;
   changed?: () => void;
 }) {
   const actorRole = session.actor.role;
   const manager = actorRole === "admin" || actorRole === "manager";
-  // `secondFactor` is present for administrators and managers when the sign-in service
-  // could be asked (and only matters when the deployment requires two-step sign-in).
-  const [members, setMembers] = useState<(AmsMember & { secondFactor?: boolean })[]>(session.members);
   const [invitations, setInvitations] = useState<IdentityInvitation[]>([]);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<IdentityRole>("member");
@@ -74,20 +84,21 @@ export function TeamManagement({
     const controller = new AbortController();
     loading.current = controller;
     const { signal } = controller;
-    try {
-      const [team, invites] = await Promise.all([
-        identityRequest<{ members: (AmsMember & { secondFactor?: boolean })[] }>("members", undefined, signal),
-        manager
-          ? identityRequest<{ invitations: IdentityInvitation[] }>("invitations", undefined, signal)
-          : Promise.resolve({ invitations: [] }),
-      ]);
+    // Update each list as it arrives, even if the other request fails.
+    setLoadError("");
+    const failed = (failure: unknown) => {
+      if (!signal.aborted) setLoadError(failure instanceof Error ? failure.message : "The request failed.");
+    };
+    const team = identityRequest<{ members: TeamMember[] }>("members", undefined, signal).then(({ members }) => {
+      if (!signal.aborted) setMembers(members);
+    }, failed);
+    if (!manager) return team;
+    const invites = identityRequest<{ invitations: IdentityInvitation[] }>("invitations", undefined, signal).then(({ invitations }) => {
       if (signal.aborted) return;
-      setLoadError("");
-      setMembers(team.members);
-      setInvitations(invites.invitations);
+      setInvitations(invitations);
       // A resend keeps the ID but changes createdAt and the secret. The capped list
       // can omit a valid invitation, so only discard links the server has superseded.
-      const current = new Map(invites.invitations.map((item) => [item.id, item]));
+      const current = new Map(invitations.map((item) => [item.id, item]));
       setFresh((links) => links.flatMap((item) => {
         const row = current.get(item.invite.id);
         if (!row) return [item];
@@ -95,10 +106,9 @@ export function TeamManagement({
         // The same link can have a shorter lifetime. Offer the updated message to copy.
         return row.expiresAt === item.invite.expiresAt ? [item] : [{ invite: row, link: item.link }];
       }));
-    } catch (failure) {
-      if (!signal.aborted) setLoadError(failure instanceof Error ? failure.message : "The request failed.");
-    }
-  }, [manager]);
+    }, failed);
+    await Promise.all([team, invites]);
+  }, [manager, setMembers]);
   useEffect(() => {
     void load();
     return () => loading.current?.abort();
@@ -183,7 +193,7 @@ export function TeamManagement({
     manager &&
     member.id !== session.actor.userId &&
     (member.role !== "admin" || actorRole === "admin");
-  const pending = invitations.filter((invite) => invite.status === "pending");
+  const pending = manager ? invitations.filter((invite) => invite.status === "pending") : [];
   return (
     <div className="agency-team-manage">
       {manager && (
@@ -476,7 +486,9 @@ export function TeamPage({
   refresh: () => void;
   signIn: (role: string) => Promise<void>;
 }) {
-  const active = session.members.filter((member) => member.active);
+  const [roster, setRoster] = useState<TeamMember[]>();
+  const members = hosted && roster ? roster : session.members;
+  const active = members.filter((member) => member.active);
   const manager = ["admin", "manager"].includes(session.actor.role);
   return (
     <div className="agency-team-page">
@@ -499,7 +511,7 @@ export function TeamPage({
           <span>can manage the team</span>
         </div>
         <div>
-          <strong>{session.members.length - active.length}</strong>
+          <strong>{members.length - active.length}</strong>
           <span>deactivated</span>
         </div>
       </div>
@@ -507,7 +519,7 @@ export function TeamPage({
         <section className="agency-panel agency-team-panel">
           <h2>{manager && hosted ? "Invite and manage" : "Your team"}</h2>
           {hosted ? (
-            <TeamManagement session={session} changed={refresh} />
+            <TeamControls session={session} members={members} setMembers={setRoster} changed={refresh} />
           ) : local ? (
             <LocalTeam session={session} signIn={signIn} />
           ) : (
