@@ -36,12 +36,13 @@ function answer(path: string, body?: { email?: string; role?: string }): unknown
     members, readableKinds: ["accounts", "tasks"], writableKinds: ["accounts", "tasks"],
   };
   if (path === "/api/identity/members") return { members };
-  if (path === "/api/identity/members/jordan/deactivate") {
-    members = members.map((each) => each.id === "jordan" ? { ...each, active: false } : each);
-    return { sessionsRevoked: true };
+  const change = path.match(/^\/api\/identity\/members\/(\w+)\/(role|deactivate|reactivate)$/);
+  if (change) {
+    const [, id, action] = change;
+    const update = action === "role" ? { role: body!.role! } : { active: action === "reactivate" };
+    members = members.map((each) => each.id === id ? { ...each, ...update } : each);
+    return { member: members.find((each) => each.id === id), sessionsRevoked: true };
   }
-  const role = path.match(/^\/api\/identity\/members\/(\w+)\/role$/);
-  if (role) members = members.map((each) => each.id === role[1] ? { ...each, role: body!.role! } : each);
   if (path === "/api/identity/invitations" && body) {
     const invitation = { id: `invite-${invitations.length}`, email: body.email!, role: body.role!, status: "pending", createdAt: "2026-12-01T15:00:00.000Z", expiresAt: "2026-12-08T15:00:00.000Z" };
     invitations = [...invitations, invitation];
@@ -304,6 +305,16 @@ await settled();
 assert.equal(get(container, ".agency-team-error").textContent, "Members unavailable.");
 assert.match(get(container, ".agency-team-invitations").textContent, /ren@fixture-agency/);
 assert.deepEqual(stats(), [2, 1, 1]);
+// A confirmed member change remains visible if the following roster read fails.
+await click(get(container, "button", "Reactivate"));
+await settled();
+assert.equal(get(container, ".agency-team-error").textContent, "Members unavailable.");
+assert.deepEqual(stats(), [3, 2, 0]);
+assert.equal(getAll(container, "button").filter((item) => item.textContent === "Reactivate").length, 0);
+await click(getAll(container, "button").find((item) => item.textContent === "Deactivate")!);
+await settled();
+assert.deepEqual(stats(), [2, 1, 1]);
+assert.ok(get(container, "button", "Reactivate"));
 membersUnavailable = false;
 mail = true;
 await unmount();

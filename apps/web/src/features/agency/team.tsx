@@ -3,7 +3,7 @@
 // and deactivate members through /api/identity. An invitation is emailed when the
 // deployment sends mail; otherwise the inviter is shown its link once, to send
 // themselves. Local evaluation has fixed test identities instead.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
   ArrowRight,
   Check,
@@ -60,7 +60,7 @@ function TeamControls({
 }: {
   session: TeamSession;
   members: TeamMember[];
-  setMembers: (members: TeamMember[]) => void;
+  setMembers: Dispatch<SetStateAction<TeamMember[]>>;
   changed?: () => void;
 }) {
   const actorRole = session.actor.role;
@@ -128,6 +128,14 @@ function TeamControls({
     } finally {
       setBusy(false);
     }
+  }
+  async function changeMember(path: string, body: { role?: IdentityRole } = {}) {
+    const result = await identityRequest<{ member: AmsMember; sessionsRevoked?: boolean }>(path, body);
+    // A confirmed save is usable even when the next list request fails.
+    setMembers((rows) => rows.map((row) =>
+      row.id === result.member.id ? { ...row, ...result.member } : row,
+    ));
+    return result;
   }
   function dismiss(id: string) {
     setFresh((links) => links.filter(({ invite }) => invite.id !== id));
@@ -352,7 +360,7 @@ function TeamControls({
                       // Read now: until the team is loaded again, the menu goes back to the old role.
                       const next = event.target.value as IdentityRole;
                       void run(async () => {
-                        await identityRequest(`members/${member.id}/role`, { role: next });
+                        await changeMember(`members/${member.id}/role`, { role: next });
                         return `${member.name} is now ${ROLE_GUIDE[next].label.toLowerCase()}.`;
                       }, true);
                     }}
@@ -371,11 +379,8 @@ function TeamControls({
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
-                        const result = await identityRequest<{
-                          sessionsRevoked?: boolean;
-                        }>(
+                        const result = await changeMember(
                           `members/${member.id}/${member.active ? "deactivate" : "reactivate"}`,
-                          {},
                         );
                         if (!member.active)
                           return `${member.name} can open this agency again.`;
@@ -486,8 +491,8 @@ export function TeamPage({
   refresh: () => void;
   signIn: (role: string) => Promise<void>;
 }) {
-  const [roster, setRoster] = useState<TeamMember[]>();
-  const members = hosted && roster ? roster : session.members;
+  const [roster, setRoster] = useState<TeamMember[]>(session.members);
+  const members = hosted ? roster : session.members;
   const active = members.filter((member) => member.active);
   const manager = ["admin", "manager"].includes(session.actor.role);
   return (
