@@ -150,8 +150,9 @@ still what is returned and checked. Deploy
 An agency created on this release is indexed from its first change. An agency from an
 earlier release keeps working by scanning: complete, but slow for a large history, and
 lists are not in date order. An agency indexed before `links` and `records` were added keeps
-its indexed lists, but reads every policy and change-log entry to check a carrier file. To
-index either one:
+its indexed lists, but reads every policy and change-log entry to check a carrier file.
+An agency indexed before account names were added to `links` keeps its policy and history
+indexes, but checks all accounts when matching an import by name. To update the indexes:
 
 1. Deploy the indexes and wait until they are built.
 2. Release the API everywhere. An older process still running would save records without
@@ -176,10 +177,9 @@ that looks complete. The web server allows ten minutes for it.
 
 ## Current limits
 
-- An import finds earlier records by their import key and policy number, so it takes as long
-  in a large book as in a small one. On Firestore, policy numbers are looked up through the
-  `links` index, or by reading every policy until it is built. One file can hold 50,000
-  rows and 50 MB.
+- Imports look up earlier records by import key, policy number and account name. The
+  account name index includes legal names, trade names and the original name used to
+  generate an import ID. One file can hold 50,000 rows and 50 MB.
 - Working records are held in the browser. Opening time grows with them, not with history.
 - Notes, filed email and documents are searched separately, one tab each.
 - A text of more than about 500,000 bytes or 15,000 different words is searched only up to

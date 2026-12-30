@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { accountImportNames, importNameReadings } from "@openams/contracts/import-csv";
 import {
   policyNumberKey,
   SEARCH_PREFIX_MIN,
@@ -175,16 +176,23 @@ export function accountOf(record: AmsRecord): string | null {
       : null;
 }
 /** Kinds found by what they point to, however large the book is. */
-export type LinkedKind = "policies" | "policychanges";
+export type LinkedKind = "accounts" | "policies" | "policychanges";
 export type RecordLink =
+  | `name:${string}`
   | `number:${string}`
   | `previous:${string}`
   | `expires:${string}`
   | `policy:${string}`;
+/** A normalized name can expand beyond Firestore's indexed value limit. */
+export const nameLink = (reading: string): RecordLink => `name:${digest(reading)}`;
 export const numberLink = (number: string): RecordLink =>
   `number:${policyNumberKey(number)}`;
 /** What a record can be found by with `linked`. */
 export function recordLinks(record: AmsRecord): RecordLink[] {
+  if (record.kind === "accounts") {
+    const names = accountImportNames((record as AmsRecord<"accounts">).data);
+    return [...new Set(names.flatMap(importNameReadings).map(nameLink))];
+  }
   if (record.kind === "policies") {
     const { number, previousPolicyId, expirationDate } = (
       record as AmsRecord<"policies">

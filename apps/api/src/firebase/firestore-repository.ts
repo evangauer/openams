@@ -151,7 +151,8 @@ const duplicate = () =>
  */
 const LISTS_INDEXED = 1;
 const LINKS_INDEXED = 2;
-const RECORD_INDEX_VERSION = LINKS_INDEXED;
+const ACCOUNT_NAMES_INDEXED = 3;
+const RECORD_INDEX_VERSION = ACCOUNT_NAMES_INDEXED;
 const REINDEX_BATCH = 100;
 /** Kinds whose text is in the word index. */
 const SEARCHABLE = new Set<AmsKind>(AMS_HISTORY_KINDS);
@@ -534,6 +535,7 @@ export class FirestoreAmsRepository implements AmsRepository {
     kind: K,
     links: RecordLink[],
   ) {
+    if (!links.length) return [];
     const wanted = new Set<string>(links);
     return this.withIndex(
       true,
@@ -550,7 +552,7 @@ export class FirestoreAmsRepository implements AmsRepository {
             recordLinks(record).some((link) => wanted.has(link)),
           );
       },
-      LINKS_INDEXED,
+      kind === "accounts" ? ACCOUNT_NAMES_INDEXED : LINKS_INDEXED,
     );
   }
   async recordHistory(tenantId: string, kind: AmsKind, id: string) {

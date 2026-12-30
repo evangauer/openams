@@ -18,7 +18,7 @@ import {
 import { matchChanges } from "../dist/change-matching.js";
 import { previewAl3 } from "../dist/al3-preview.js";
 import { AmsService } from "../dist/service.js";
-import { numberLink, versioned } from "../dist/repository.js";
+import { IN_LIMIT, nameLink, numberLink, versioned } from "../dist/repository.js";
 import { backend, openRepository } from "./support/backend.mjs";
 
 const tenant = "fictional-large-downloads";
@@ -198,6 +198,39 @@ test("terms written before an account was merged are still one insured's policy"
   }
 });
 
+test("account names find all import candidates, including archived ones, through a rename", async () => {
+  const repository = openRepository(":memory:");
+  const ids = async (...readings) =>
+    (await repository.linked(tenant, "accounts", readings.map(nameLink))).map((row) => row.id).sort();
+  try {
+    const first = record("accounts", "first", {
+      name: "Example, Jo",
+      legalName: "Fictional Café & Co.",
+      dba: "Example Bakery",
+      generatedFromName: "Original Workshop",
+    });
+    const other = record("accounts", "second", { name: "Example Bakery" });
+    await seed(repository, [first, versioned({ ...other, archivedAt: at })], 2);
+    await repository.transact("another-agency", async (tx) => {
+      tx.put(record("accounts", "elsewhere", { name: "Example Bakery" }));
+    });
+    assert.deepEqual(await ids(), []);
+    for (const name of ["jo example", "example jo", "fictional cafe and co", "original workshop"])
+      assert.deepEqual(await ids(name), ["first"], name);
+    const extra = Array.from({ length: IN_LIMIT }, (_, i) => `other ${i}`);
+    assert.deepEqual(await ids("jo example", ...extra, "example bakery"), ["first", "second"]);
+    await seed(repository, [versioned({
+      ...first, revision: 2, data: { ...first.data, name: "New Workshop", dba: "" },
+    })], 1);
+    assert.deepEqual(await ids("example jo"), []);
+    assert.deepEqual(await ids("example bakery"), ["second"]);
+    assert.deepEqual(await ids("new workshop"), ["first"]);
+    assert.deepEqual(await ids("original workshop"), ["first"]);
+  } finally {
+    repository.close();
+  }
+});
+
 test("an existing file gets its lookups when it is opened, and an existing hosted agency reads everything until indexed", async (t) => {
   if (backend === "sqlite") {
     const dir = await mkdtemp(join(tmpdir(), "ams-links-"));
@@ -209,9 +242,10 @@ test("an existing file gets its lookups when it is opened, and an existing hoste
     repository.close();
     // Put the file back to how an earlier version left it.
     const db = new DatabaseSync(path);
-    db.exec("DROP TRIGGER ams_audit_records_add; DROP TABLE ams_audit_records; DROP INDEX ams_link_number; DROP INDEX ams_link_previous; DROP INDEX ams_link_policy");
+    db.exec("DROP TABLE ams_account_names; DROP TRIGGER ams_audit_records_add; DROP TABLE ams_audit_records; DROP INDEX ams_link_number; DROP INDEX ams_link_previous; DROP INDEX ams_link_policy");
     db.close();
     repository = openRepository(path);
+    assert.equal((await repository.linked(tenant, "accounts", [nameLink("fictional workshop")]))[0].id, policy.data.accountId);
     const later = await office(repository);
     await later.run("policies", "policy.endorse", { effectiveDate: "2026-03-10", sourceReference: "E", premiumDeltaCents: 1 }, policy);
     assert.deepEqual((await repository.recordHistory(tenant, "policies", policy.id)).map((row) => row.action), ["create", "policy.issue", "policy.endorse"]);
@@ -240,8 +274,17 @@ test("an existing file gets its lookups when it is opened, and an existing hoste
   await check();
   await run("policies", "policy.endorse", { effectiveDate: "2026-03-10", sourceReference: "E", premiumDeltaCents: 1 }, policy);
   assert.equal((await repository.recordHistory(tenant, "policies", policy.id)).length, 3);
+  // Version 2 has policy and history links, but no account names.
+  const marker = home.collection("meta").doc("record-index");
+  const saved = home.collection("kinds/accounts/records").doc(`i_${policy.data.accountId}`);
+  await saved.update({ links: [] });
+  await marker.set({ version: 2 });
+  const names = [nameLink("fictional workshop")];
+  assert.equal((await repository.linked(tenant, "accounts", names))[0].id, policy.data.accountId);
   await repository.reindex(tenant);
-  assert.equal((await home.collection("meta").doc("record-index").get()).get("version"), 2);
+  assert.equal((await marker.get()).get("version"), 3);
+  assert.deepEqual((await saved.get()).get("links"), names);
+  assert.equal((await repository.linked(tenant, "accounts", names))[0].id, policy.data.accountId);
   assert.equal((await repository.recordHistory(tenant, "policies", policy.id)).length, 3);
   assert.equal((await repository.linked(tenant, "policies", [numberLink("OLD 1")])).length, 1);
 });

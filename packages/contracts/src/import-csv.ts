@@ -1,5 +1,29 @@
 import { formatCsvRow, readCsvRows, utf8ByteLength } from "./csv.js";
 
+/** The browser matcher and the saved account index must read a name the same way. */
+export function importNameKey(text: string) {
+  return text
+    .normalize("NFKD")
+    .replace(/[\p{M}'’]/gu, "")
+    .replaceAll("&", " and ")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+export function importNameReadings(name: string) {
+  const forms = [name, name.replace(/^([^,]+),([^,]+)$/, "$2 $1")];
+  return [...new Set(forms.map(importNameKey).filter(Boolean))];
+}
+export function accountImportNames(account: {
+  name: string;
+  legalName: string;
+  dba: string;
+  generatedFromName?: string;
+}) {
+  return [account.name, account.legalName, account.dba, account.generatedFromName ?? ""]
+    .filter(Boolean);
+}
+
 export const importKinds = [
   "accounts",
   "policies",
