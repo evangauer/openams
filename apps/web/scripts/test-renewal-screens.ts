@@ -76,8 +76,8 @@ const dates = (where: { accountId?: string; date?: string }) => {
   const props = { listState, leaveSheet: { current: null }, book, session, navigate: nothing, open: nothing, saved: nothing, ...where };
   const screen = createElement(RenewalDashboard, props as unknown as Parameters<typeof RenewalDashboard>[0]);
   const provider = { book, setBook: nothing, session, children: screen };
-  return (renderToStaticMarkup(createElement(HistoryProvider, provider)).match(/<time[^>]*>[^<]*<\/time>/g) || [])
-    .map((time) => [/class="rd-overdue"/.test(time), time.replace(/<[^>]*>/g, "")]);
+  return [...renderToStaticMarkup(createElement(HistoryProvider, provider)).matchAll(/<time([^>]*)>([^<]*)<\/time>/g)]
+    .map(([, attributes, text]) => [/class="rd-overdue"/.test(attributes), text]);
 };
 // The list: how late a passed step is, in red. A step still to come is just its date.
 assert.deepEqual(dates({}), [
