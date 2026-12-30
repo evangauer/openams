@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { choose, get, getAll, mount, type DomElement } from "./dom";
+import { choose, click, get, getAll, mount, type DomElement } from "./dom";
 import "./screens";
 import { act, createElement, useState } from "react";
 import {
@@ -183,4 +183,38 @@ await choose(filter("year"), "");
 await act(async () => show([]));
 assert.deepEqual(getAll(container, "option").map((option) => option.textContent), ["All owners", "My markets", "All years"]);
 await unmount();
+// The Bind work badge follows the renewal owner even while All filters by producer.
+{
+  const { Opportunities } = await import("../src/features/agency/opportunities");
+  const { HistoryProvider } = await import("../src/features/agency/history");
+  const pipeline: Book = {
+    ...book,
+    opportunities: [
+      { ...record, data: { ...data, producerId: "manager", title: "New business" } },
+      {
+        ...renewing, id: "marketing",
+        data: { ...renewing.data, title: "Renewal", binding: { marketId: "quote", conditions: [] } },
+      } as unknown as Opportunity,
+    ],
+    renewals: [{ id: "case", data: { ownerId: "manager" } } as AmsRecord<"renewals">],
+  };
+  const staff: AgencySession = { ...session, writableKinds: ["opportunities"], readableKinds: [] };
+  const children = createElement(Opportunities, {
+    book: pipeline, session: staff, open() {}, saved() {}, navigate() {},
+  });
+  const { container, unmount } = await mount(
+    createElement(HistoryProvider, { book: pipeline, session: staff, setBook() {}, children }),
+  );
+  const bind = () => getAll(container, "button").find((b) => b.textContent.startsWith("Bind work"))!;
+  const producer = get(container, '[aria-label="Filter by producer"]');
+  await choose(producer, "producer");
+  assert.equal(bind().textContent, "Bind work0");
+  await choose(producer, "manager");
+  assert.equal(bind().textContent, "Bind work1");
+  assert.match(get(container, ".op-row").textContent, /New business/);
+  await click(bind());
+  assert.equal(bind().textContent, "Bind work1");
+  assert.match(get(container, ".op-row").textContent, /Renewal/);
+  await unmount();
+}
 console.log("Market queue, assignment, isolation, filter and draft checks passed.");

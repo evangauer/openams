@@ -157,7 +157,6 @@ export function Opportunities(
   const finds = searchFor(query);
   const matching = rows.filter(
     ({ data: d }) =>
-      (!producer || personOf(d) === producer) &&
       (!year || String(d.targetYear) === year) &&
       finds(
         d.title,
@@ -169,31 +168,34 @@ export function Opportunities(
       ),
   );
   // Market and bind queues span both workflows. Only new business contributes to win rate.
-  const business = matching.filter((r) => !r.data.renewal);
-  const filtered = binds ? matching : business;
+  const business = matching.filter(
+    ({ data }) => !data.renewal && (!producer || data.producerId === producer),
+  );
+  const bindingRows = matching.filter(
+    ({ data }) =>
+      !!currentBinding(data) &&
+      accountFor(data.accountId)?.archivedAt === null &&
+      (!producer || ownerOf(data) === producer),
+  );
   const won = business.filter((r) => r.data.stage === "won").length;
   const lost = business.filter((r) => r.data.stage === "lost").length;
-  const inBinding = ({ data }: Opportunity) =>
-    !!currentBinding(data) && accountFor(data.accountId)?.archivedAt === null;
   const bindingDate = ({ data }: Opportunity) =>
     (data.binding && bindingDue(data.binding)) || "9999";
-  const visible = filtered
-    .filter((record) => {
-      if (binds) return inBinding(record);
-      const d = record.data;
-      return (
-        filter === "all" ||
-        (filter === "open"
-          ? !d.closedAt && (!stage || d.stage === stage)
-          : d.stage === filter)
+  const visible = binds
+    ? bindingRows
+    : business.filter(
+        ({ data: d }) =>
+          filter === "all" ||
+          (filter === "open"
+            ? !d.closedAt && (!stage || d.stage === stage)
+            : d.stage === filter),
       );
-    })
-    .sort(
-      (a, b) =>
-        (binds ? bindingDate(a).localeCompare(bindingDate(b)) : 0) ||
-        Number(!!a.data.closedAt) - Number(!!b.data.closedAt) ||
-        b.updatedAt.localeCompare(a.updatedAt),
-    );
+  visible.sort(
+    (a, b) =>
+      (binds ? bindingDate(a).localeCompare(bindingDate(b)) : 0) ||
+      Number(!!a.data.closedAt) - Number(!!b.data.closedAt) ||
+      b.updatedAt.localeCompare(a.updatedAt),
+  );
   /** The address is that of a window here, which can have been opened from any page. */
   const addressed =
     !!route && route !== "markets" && !(route === "bind" && !sourceId);
@@ -284,7 +286,7 @@ export function Opportunities(
                 [
                   ["all", "All", business.length],
                   ["open", "Open", business.length - won - lost],
-                  ["binding", "Bind work", matching.filter(inBinding).length],
+                  ["binding", "Bind work", bindingRows.length],
                   ["won", "Won", won],
                   ["lost", "Lost", lost],
                 ] as const

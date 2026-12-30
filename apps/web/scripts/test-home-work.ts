@@ -246,7 +246,12 @@ assert.equal(first.opens, "review");
 
 // What a marketed renewal still waits for shows on its own day when that is before the
 // next step, and leaves the step and its date alone.
-const asking = (dueDate: string | null, status = "requested") => {
+const asking = (
+  dueDate: string | null,
+  status = "requested",
+  marketId: string | null = null,
+  selected = false,
+) => {
   const record = renewal("asking", {
     nextAction: "Ask about the new roof",
     followUpDate: "2027-01-15",
@@ -264,14 +269,21 @@ const asking = (dueDate: string | null, status = "requested") => {
         title: "Equipment 2027",
         line: "Equipment",
         targetYear: 2027,
+        markets: [
+          { id: "chosen", carrier: "Fixture East", status: "quoted", submittedOn: day, premiumCents: 150000 },
+          { id: "other", carrier: "Fixture West", status: "quoted", submittedOn: day, premiumCents: 152000 },
+          { id: "declined", carrier: "Fixture South", status: "declined", submittedOn: day },
+          { id: "withdrawn", carrier: "Fixture North", status: "withdrawn", submittedOn: day },
+        ],
         preparation: {
           requirements: [
             { id: "renewal_exposures", label: "Updated exposures", dueDate: "2027-01-20" },
-            { id: "renewal_losses", label: "Loss runs and claims review", dueDate, status },
+            { id: "renewal_losses", label: "Loss runs and claims review", dueDate, status, marketId },
           ],
         },
       }),
       renewal: { caseId: "asking", policyId: policy.id, policyVersion: policy.version },
+      ...(selected && { binding: { marketId: "chosen", conditions: [] } }),
     },
   } as unknown as AmsRecord<"opportunities">;
   const [row] = homeWork({ ...book, tasks: [], services: [], renewals: [record], opportunities: [deal] }, day);
@@ -284,6 +296,19 @@ for (const [due, status] of [
   [null, "requested"],
 ] as const)
   assert.deepEqual(asking(due, status), ["Ask about the new roof", "2027-01-15"]);
+
+// Before selection, any live market can still need something. After it, only shared
+// requests and those of the chosen market can displace the next action.
+for (const selected of [false, true]) {
+  const request = ["Loss runs and claims review", "2027-01-05"];
+  const planned = ["Ask about the new roof", "2027-01-15"];
+  const workFor = (marketId: string | null) => asking("2027-01-05", "requested", marketId, selected);
+  assert.deepEqual(workFor(null), request);
+  assert.deepEqual(workFor("chosen"), request);
+  assert.deepEqual(workFor("other"), selected ? planned : request);
+  assert.deepEqual(workFor("declined"), planned);
+  assert.deepEqual(workFor("withdrawn"), planned);
+}
 
 // A prospect step has no case or review task. Keep it visible and actionable.
 const sheet = (id: string, data: Record<string, unknown>) =>

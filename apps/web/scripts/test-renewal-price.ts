@@ -9,6 +9,7 @@ import {
   AmsOpportunitySchema,
   AmsPolicySchema,
   AmsRenewalSchema,
+  type AmsRecord,
   type RenewalOffer,
 } from "@openams/contracts";
 import { HistoryProvider } from "../src/features/agency/history";
@@ -119,6 +120,25 @@ assert.equal(outdated([], requoted({ premiumCents: 190000 })), true);
 assert.equal(outdated([], requoted({ status: "withdrawn" })), true);
 assert.equal(outdated([], requoted({}, { archivedAt: "2026-12-01T00:00:00.000Z" })), true);
 assert.equal(nextTermStart(requoted({}), policy).values.premiumCents, 170000);
+// A new revision can change the term without changing the premium.
+const changedTerm = requoted({ terms: "Six months" }, { version: "deal-v2" });
+assert.equal(outdated([], changedTerm), true);
+assert.equal(nextTermStart(changedTerm, policy).values.expirationDate, "2027-08-01");
+
+// Like the review, the next term needs the exact document on which the offer was based.
+const file: AmsRecord<"documents"> = record("documents", "letter", { accountId: "account", policyId: policy.id });
+const documented = bookWith([{ ...offer, document: { id: file.id, version: file.version } }]);
+assert.equal(nextTermStart({ ...documented, documents: [file] }, policy).values.premiumCents, 192000);
+for (const documents of [
+  [],
+  [{ ...file, version: "letter-v2" }],
+  [{ ...file, archivedAt: "2026-12-01T00:00:00.000Z" }],
+]) {
+  const stale = { ...documented, documents };
+  assert.equal(outdated([], stale), true);
+  assert.equal(nextTermStart(stale, policy).values.expirationDate, "2027-08-01");
+  assert.equal(renewalCases(stale)[0].lines[0].comparison?.stale, true);
+}
 // The directory knows a carrier's other names.
 const renamed = requoted({ carrier: "Mutual of Fixture" });
 assert.equal(nextTermStart(renamed, policy).values.premiumCents, 160000);

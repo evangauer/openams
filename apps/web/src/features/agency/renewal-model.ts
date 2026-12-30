@@ -132,6 +132,18 @@ export function outcomeLabel(value: string) {
       : "Lost";
 }
 
+/** A revised quote can keep its price but change its dates or coverage. */
+function sourceChanged(
+  { quote, document }: RenewalOffer,
+  deal: Opportunity | undefined,
+  file: AmsRecord | undefined,
+) {
+  return (
+    (!!quote && (deal?.version !== quote.version || !!deal.archivedAt)) ||
+    (!!document && (file?.version !== document.version || !!file.archivedAt))
+  );
+}
+
 /** The current carrier's offer for a policy's next term, and whether it still stands. */
 function carrierOffer(book: Book, policy: Policy) {
   for (const { archivedAt, data } of (book.renewals || []) as Renewal[]) {
@@ -140,12 +152,16 @@ function carrierOffer(book: Book, policy: Policy) {
       (o) => o.policyId === policy.id,
     );
     if (!offer?.premiumCents) continue;
-    const { quote } = offer;
+    const { quote, document } = offer;
+    const file = document
+      ? book.documents?.find((f) => f.id === document.id)
+      : undefined;
+    let deal: Opportunity | undefined;
     let stands = offer.policyVersion === policy.version;
     if (quote) {
       // One taken from a market's quote counts when that market is the current carrier.
       const placed = data.marketing?.find((m) => m.policyId === policy.id);
-      const deal = ((book.opportunities || []) as Opportunity[]).find(
+      deal = ((book.opportunities || []) as Opportunity[]).find(
         (one) => one.id === placed?.opportunityId,
       );
       const market = deal?.data.markets.find((m) => m.id === quote.marketId);
@@ -160,11 +176,9 @@ function carrierOffer(book: Book, policy: Policy) {
       )
         continue;
       stands &&=
-        !deal?.archivedAt &&
-        market.status === "quoted" &&
-        market.premiumCents === offer.premiumCents;
+        market.status === "quoted" && market.premiumCents === offer.premiumCents;
     }
-    return { offer, stands };
+    return { offer, stands: stands && !sourceChanged(offer, deal, file) };
   }
 }
 /** What a policy's next term starts from, and where its premium comes from. */
@@ -303,11 +317,7 @@ export function renewalCases(
       .map((row) => [row.key, row]),
   );
   const threshold = increaseThreshold(book);
-  const files = new Map(
-    (book.documents || [])
-      .filter((f) => !f.archivedAt)
-      .map((f) => [f.id, f.version]),
-  );
+  const files = new Map((book.documents || []).map((f) => [f.id, f]));
   const accounts = new Map(
     (
       [
@@ -374,18 +384,28 @@ export function renewalCases(
           if (issue.due) dates.push(issue.due);
         }
         quotes += quotedMarkets(deal.data.markets).length;
-        for (const { label, dueDate } of outstandingRequirements(
+        const binding = currentBinding(deal.data);
+        for (const { label, dueDate, marketId } of outstandingRequirements(
           deal.data.preparation,
-        ))
-          if (dueDate) {
-            dates.push(dueDate);
-            if (!request || dueDate < request.due)
-              request = { label, due: dueDate };
+          binding?.marketId,
+        )) {
+          if (!dueDate) continue;
+          if (marketId) {
+            const market = deal.data.markets.find((m) => m.id === marketId);
+            if (
+              !market ||
+              market.status === "declined" ||
+              market.status === "withdrawn"
+            )
+              continue;
           }
+          dates.push(dueDate);
+          if (!request || dueDate < request.due)
+            request = { label, due: dueDate };
+        }
         for (const m of deal.data.markets)
           if (m.tracking?.followUpOn && m.status === "submitted")
             dates.push(m.tracking.followUpOn);
-        const binding = currentBinding(deal.data);
         const due = binding && bindingDue(binding);
         if (due) dates.push(due);
       }
@@ -397,16 +417,12 @@ export function renewalCases(
         !offer && candidates.length === 1 ? candidates[0] : undefined;
       let comparison: Comparison | undefined;
       if (offer) {
-        const staleFile =
-          !!offer.document &&
-          files.get(offer.document.id) !== offer.document.version;
-        const staleQuote =
-          !!offer.quote && offer.quote.version !== deal?.version;
+        const file = offer.document ? files.get(offer.document.id) : undefined;
         comparison = comparePremium(
           policy,
           offer,
           threshold,
-          staleFile || staleQuote,
+          sourceChanged(offer, deal, file),
         );
       } else if (!policy?.data.premiumCents) {
         comparison = manual("The expiring premium is missing or zero.");
