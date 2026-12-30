@@ -86,9 +86,12 @@ export function TeamManagement({
       // A resend keeps the ID but changes createdAt and the secret. The capped list
       // can omit a valid invitation, so only discard links the server has superseded.
       const current = new Map(invites.invitations.map((item) => [item.id, item]));
-      setFresh((links) => links.filter(({ invite }) => {
-        const row = current.get(invite.id);
-        return !row || (row.status === "pending" && row.createdAt === invite.createdAt);
+      setFresh((links) => links.flatMap((item) => {
+        const row = current.get(item.invite.id);
+        if (!row) return [item];
+        if (row.status !== "pending" || row.createdAt !== item.invite.createdAt) return [];
+        // The same link can have a shorter lifetime. Offer the updated message to copy.
+        return row.expiresAt === item.invite.expiresAt ? [item] : [{ invite: row, link: item.link }];
       }));
     } catch (failure) {
       if (!signal.aborted) setLoadError(failure instanceof Error ? failure.message : "The request failed.");
@@ -160,7 +163,8 @@ export function TeamManagement({
   async function copy({ invite, link }: ManualInvitation) {
     try {
       await navigator.clipboard.writeText(invitationMessage(invite, session.workspaceName, link));
-      setFresh((links) => links.map((item) => item.link === link ? { ...item, copied: true } : item));
+      // A refresh may have replaced the message while the clipboard was busy.
+      setFresh((links) => links.map((item) => item.invite === invite ? { ...item, copied: true } : item));
     } catch {
       setActionError("Your browser did not allow copying. Select and copy the link by hand.");
     }

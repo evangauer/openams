@@ -18,7 +18,7 @@ registerHooks({
 const member = (id: string, name: string, role: string) =>
   ({ id, name, role, active: true, email: `${id}@fixture-agency.example` });
 let members = [member("riley", "Riley Fixture", "admin"), member("jordan", "Jordan Example", "member")];
-let invitations: { id: string; email: string; status: string; createdAt: string }[] = [];
+let invitations: { id: string; email: string; status: string; createdAt: string; expiresAt: string }[] = [];
 let listLimit = Infinity;
 /** What was asked, and what the next save waits for. */
 const asked: string[] = [];
@@ -167,6 +167,15 @@ assert.ok(copies[0]?.endsWith(casey));
 assert.match(copies[0]!, /casey@fixture-agency\.example/);
 assert.ok(get(card("casey@"), "button", "Copied"));
 assert.ok(get(card("dana@"), "button", "Copy invitation"));
+
+// A shorter agency lifetime changes the message, even when the link is unchanged.
+invitations[0]!.expiresAt = new Date(2026, 11, 2, 12).toISOString();
+mail = true;
+await manage("sam@", "Resend");
+await click(get(card("casey@"), "button", "Copy invitation"));
+assert.match(copies[1]!, /works until December 2:/);
+assert.ok(copies[1]?.endsWith(casey));
+mail = false;
 await manage("casey@", "Resend");
 assert.deepEqual(link().sort(), [casey.replace("secret-", "replacement-"), dana]);
 assert.ok(get(card("casey@"), "button", "Copy invitation"));
