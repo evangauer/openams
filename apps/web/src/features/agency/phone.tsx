@@ -1,32 +1,47 @@
-import type { ComponentProps } from "react";
-import { sameAccount } from "./account-identity-model";
+import { useMemo, type ComponentProps } from "react";
+import { canonicalIds } from "./account-identity-model";
 import type { AmsRecord, Book } from "./model";
 
-/** Whole numbers, the surest first. What stands next to one is not in it. */
-const NUMBERS = [
-  // From abroad, by the country code.
-  /\+(?!1)\d[\d\s().-]{6,}\d/,
-  // From here, with the area code.
-  /(?<!\d)(?:\+?1[\s.-]*)?\(?\d{3}\)?[\s./-]*\d{3}[\s.-]*\d{4}(?!\d)/,
-  // Of another length, when nothing else is written there.
-  /^(?:[\s().-]*\d){10,13}$/,
-  // Without the area code.
-  /(?<!\d)\d{3}[\s.-]?\d{4}(?!\d)/,
-];
-const EXTENSION = /^[\s,;(]*(?:extension|ext|x|#)[\s.:]*(\d{1,6})/i;
+// A number can span spaces, but a new line, a second + or a label starts another one.
+const NUMBER = /\+?\(?\d[\d ().-]*\d/g;
+const DOMESTIC = /^(?:\+?1[ .-]*)?\(?\d{3}\)?[ .-]*\d{3}[ .-]*\d{4}$/;
+const LOCAL = /^\d{3}[ .-]?\d{4}$/;
+const EXTENSION = /^[ ,;(]*(?:extension|ext|x|#)[ .:]*(\d{1,6})(?!\d)/i;
 
-/**
- * What dials a number the way someone typed it: the first number in the text, then its
- * extension after a pause. Nothing when there is no whole number in it.
- */
+/** Where two numbers share a space, split only at a recognizable boundary. */
+function firstNumber(value: string) {
+  for (const { index } of value.matchAll(/ +/g)) {
+    const first = value.slice(0, index);
+    const second = value.slice(index).trim();
+    if (DOMESTIC.test(first) && (DOMESTIC.test(second) || LOCAL.test(second)))
+      return first;
+    if (LOCAL.test(first) && /^\d{1,2}$/.test(second)) return first;
+  }
+  return value;
+}
+
+/** Read numbers in order. Never dial a local seven-digit fragment of a longer number. */
 export function dial(text: string) {
-  for (const pattern of NUMBERS) {
-    const [number] = text.match(pattern) ?? [];
-    if (!number) continue;
-    const [, extension] =
-      text.slice(text.indexOf(number) + number.length).match(EXTENSION) ?? [];
+  if (!text) return;
+  const source = text
+    .replace(/[\t\u00a0\u202f]/g, " ")
+    .replace(/\b(\d{3})\/(?=\d{3}[ .-]?\d{4}\b)/g, "$1-")
+    // Keep hours beside a phone number out of the digits.
+    .replace(/\b\d{1,2}(?::\d{2}(?: *[ap]m)?| *[ap]m)\b/gi, ",")
+    .replace(/\b(?:after|before|until) +\d{1,2}\b|\b\d{1,2} +to +\d{1,2}\b/gi, ",");
+  for (const { 0: value, index } of source.matchAll(NUMBER)) {
+    const number = firstNumber(value);
     // The zero in +44 (0)20 is only for calls inside that country.
-    const digits = number.replace("(0)", "").replace(/[^\d+]/g, "");
+    const digits = (number.startsWith("+") ? number.replace("(0)", "") : number)
+      .replace(/[^\d+]/g, "");
+    if (digits.length < 7) continue;
+    if (
+      !LOCAL.test(number) &&
+      !DOMESTIC.test(number) &&
+      !/^\+[2-9]\d{7,14}$/.test(digits) &&
+      !/^\d{10,13}$/.test(digits)
+    ) return;
+    const [, extension] = source.slice(index + number.length).match(EXTENSION) ?? [];
     return `tel:${digits}${extension ? `,${extension}` : ""}`;
   }
 }
@@ -49,19 +64,20 @@ export function PhoneLink({
 
 /** Who to call at a client and on what number: the client's own, or else the main contact's. */
 export function clientNumber(book: Book, account: AmsRecord<"accounts">) {
-  const people = ((book.contacts || []) as AmsRecord<"contacts">[])
-    .filter(
-      (record) =>
-        !record.archivedAt &&
-        sameAccount(book, record.data.accountId, account.id),
-    )
-    .sort((a, b) => Number(b.data.primary) - Number(a.data.primary));
-  return [account, ...people]
-    .flatMap(({ data }) => [
-      { name: data.name, number: data.phone },
-      { name: data.name, number: "mobile" in data ? data.mobile : "" },
-    ])
-    .find(({ number }) => dial(number));
+  const { name, phone } = account.data;
+  if (dial(phone)) return { name, number: phone };
+  if (!book.contacts?.length) return;
+  const canonical = canonicalIds(book);
+  const id = canonical(account.id);
+  let fallback: { name: string; number: string } | undefined;
+  for (const { archivedAt, data } of book.contacts as AmsRecord<"contacts">[]) {
+    if (archivedAt || canonical(data.accountId) !== id) continue;
+    const number = [data.phone, data.mobile].find((value) => dial(value));
+    if (!number) continue;
+    if (data.primary) return { name: data.name, number };
+    fallback ??= { name: data.name, number };
+  }
+  return fallback;
 }
 
 /** Who a record is about, in one tap each: their page, and the number to call. */
@@ -74,7 +90,7 @@ export function ClientLine({
   book: Book;
   open: (record: AmsRecord) => void;
 }) {
-  const call = clientNumber(book, account);
+  const call = useMemo(() => clientNumber(book, account), [book, account]);
   return (
     <span className="client-line">
       <button

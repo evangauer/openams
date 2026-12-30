@@ -143,6 +143,10 @@ export function AccountWorkspace({
     () => accountBook(book, account.id, session.readableKinds),
     [book, account.id, session.readableKinds],
   );
+  const call = useMemo(
+    () => clientNumber({ ...book, contacts: scoped.contacts }, account),
+    [book, scoped.contacts, account],
+  );
   const history = useAccountHistory(account.id);
   const date = today(session.timeZone);
   const attention = accountAttention(scoped, date);
@@ -249,7 +253,6 @@ export function AccountWorkspace({
       create={createKinds.includes(value) ? () => create(value) : undefined}
     />
   );
-  const call = clientNumber(book, account);
   const people = (className: string) =>
     session.readableKinds.includes("contacts") && (
       <div className={className}>

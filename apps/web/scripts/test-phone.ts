@@ -28,6 +28,18 @@ const numbers: [string, string | undefined][] = [
   ["+44 (0)20 7946 0018", "tel:+442079460018"],
   ["+49 30 1234567", "tel:+49301234567"],
   ["020 7946 0018", "tel:02079460018"],
+  ["020 7946 0018 x123", "tel:02079460018,123"],
+  ["Office (202) 555-0123, mobile +44 7700 900123", "tel:2025550123"],
+  ["Office +1 202-555-0100 / +44 20 7946 0018", "tel:+12025550100"],
+  ["+44 20 7946 0018 - 8am to 5pm", "tel:+442079460018"],
+  ["+44 20 7946 0018 - 08:00 to 17:00", "tel:+442079460018"],
+  ["+44 20 7946 0018 - 8:00am to 5pm", "tel:+442079460018"],
+  ["+44 20 7946 0018 202-555-0123", undefined],
+  ["+44 20 7946 0018 / 202-555-0123", "tel:+442079460018"],
+  ["+44 20 7946 0018 ext 24", "tel:+442079460018,24"],
+  ["+44 (0)20 7946 0018 (weekdays)", "tel:+442079460018"],
+  ["+1 202 555 012", undefined],
+  ["+44 20 7946 0018-12345", undefined],
   ["555-0164 12", "tel:5550164"],
   // A part of one would reach somebody else.
   ["555-555-ROOF", undefined],
@@ -54,6 +66,11 @@ const contact = (of: AmsRecord, name: string, data: object, more: object = {}) =
 // The client's own number, or else the main contact's, or else the first with one.
 const own = account("555-555-0100"), bakery = account(""), joined = account("", { consolidation: { targetId: bakery.id } });
 const book = (...contacts: AmsRecord[]) => ({ accounts: [own, bakery, joined], contacts });
+// Do not read the contact list when the client's number is already known.
+assert.deepEqual(clientNumber({
+  get contacts(): never { throw new Error("Unnecessary contacts lookup"); },
+}, own), { name: "Fixture Bakery", number: "555-555-0100" });
+
 const alex = contact(bakery, "Alex", { phone: "555-555-0101" });
 const dana = contact(bakery, "Dana", { mobile: "555-555-0102", primary: true });
 assert.deepEqual(clientNumber(book(contact(own, "Riley", { phone: "555-555-0103", primary: true })), own), { name: "Fixture Bakery", number: "555-555-0100" });
