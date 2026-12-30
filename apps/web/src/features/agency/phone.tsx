@@ -9,7 +9,7 @@ const DOMESTIC = /^(?:\+?1[ .-]?)?\d{3}[ .-]?\d{3}[ .-]?\d{4}(?= |$)/;
 const LOCAL = /^\d{3}[ .-]?\d{4}(?=$| \d{1,2}$)/;
 const INTERNATIONAL = /^(?:\+[2-9]\d{7,14}|0\d{9,12})$/;
 const FINAL_GROUP = /\d{3}$|(?:[ .-]\d{2}){3}$/;
-const EXTENSION = /^[ ,;(]*(?:extension|ext|x|#)[ .:]*(\d{1,6})(?!\d)/i;
+const EXTENSION = /^[ ,;(]*(?:extension|ext|x|#)[ .:=#]*(\d{1,6})(?!\d)/i;
 
 export function dial(text: string) {
   if (!text) return;
@@ -30,7 +30,8 @@ export function dial(text: string) {
   // group in a series of pairs, so an isolated suffix stays out of the link.
   if (!domestic && (!INTERNATIONAL.test(digits) || !FINAL_GROUP.test(number))) return;
   const rest = source.slice(match.index + number.length);
-  const [, extension] = rest.match(EXTENSION) ?? [];
+  // A saved dialer pause must end in a short extension, never another number or hours.
+  const [, extension] = rest.match(EXTENSION) ?? rest.match(/^,(\d{1,6})\s*$/) ?? [];
   if (!extension && /^(?:[a-z]|[:/]\d)/i.test(rest)) return;
   return `tel:${digits}${extension ? `,${extension}` : ""}`;
 }
