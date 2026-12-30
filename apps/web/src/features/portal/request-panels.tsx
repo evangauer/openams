@@ -175,6 +175,10 @@ export function RequestComposer({
   ) => void;
 }) {
   const [kind, setKind] = useState(input.kind);
+  const [policyId, setPolicyId] = useState(input.policyId ?? "");
+  // A snapshot can change while someone types. Never silently send a
+  // policy-specific question as a general request if the option disappears.
+  const unavailable = Boolean(policyId) && !policies.some((p) => p.id === policyId);
   const [busy, setBusy] = useState(false);
   const [uploadStatus, setUploadStatus] = useState("");
   const [error, setError] = useState("");
@@ -182,7 +186,7 @@ export function RequestComposer({
   const [files, setFiles] = useState<PickedFile[]>([]);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || unavailable) return;
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
@@ -211,7 +215,7 @@ export function RequestComposer({
         kind,
         title: String(form.get("title")),
         body: lines,
-        policyId: form.get("policyId") || null,
+        policyId: policyId || null,
       });
       // Keep the remaining files and their upload IDs if the conversation opens for retry.
       let notice: string | undefined;
@@ -275,9 +279,14 @@ export function RequestComposer({
             Related policy
             <select
               name="policyId"
-              defaultValue={input.policyId || ""}
+              value={policyId}
+              onChange={(e) => setPolicyId(e.target.value)}
+              aria-invalid={unavailable}
               required={kind === "claim"}
             >
+              {unavailable && (
+                <option value={policyId} disabled>Policy no longer available</option>
+              )}
               <option value="">
                 {kind === "claim"
                   ? "Choose a policy"
@@ -290,6 +299,11 @@ export function RequestComposer({
               ))}
             </select>
           </label>
+          {unavailable && (
+            <p className="cp-error" role="alert">
+              Your selected policy is no longer available. Choose another option to send this request.
+            </p>
+          )}
           <label>
             Subject
             <input
@@ -362,6 +376,7 @@ export function RequestComposer({
                 : "Details"}
             <textarea
               name="details"
+              defaultValue={input.details}
               rows={kind === "certificate" ? 3 : 5}
               required={kind !== "certificate"}
               maxLength={7000}
@@ -410,7 +425,7 @@ export function RequestComposer({
           </button>
           <button
             className="cp-button cp-primary"
-            disabled={busy || tooLarge(files)}
+            disabled={busy || unavailable || tooLarge(files)}
           >
             {busy ? uploadStatus || "Submitting…" : "Send request"}
             <ArrowRight size={17} />

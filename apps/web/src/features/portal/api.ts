@@ -335,6 +335,7 @@ export type NewRequest = {
   kind: RequestKind;
   policyId?: string;
   subject?: string;
+  details?: string;
   /** Fills in a certificate request for someone the client has sent one to before. */
   holder?: Holder;
   /** The client typed the holder on the way here, so closing the request asks first. */
