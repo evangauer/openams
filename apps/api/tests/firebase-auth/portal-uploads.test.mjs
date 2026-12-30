@@ -206,7 +206,25 @@ test("portal uploads quarantine, scan and recover atomically", async (t) => {
       const documents = await f.documents();
       assert.equal(documents.length, 1);
       assert.equal(await f.store.shared(f.tenant, documents[0].id), true);
-      assert.equal((await f.store.list(f.tenant, "requests")).length, 1);
+      // Sent on its own, the file opens a request that names it and carries it.
+      const [request, ...others] = await f.store.list(f.tenant, "requests");
+      assert.equal(others.length, 0);
+      assert.equal(request.title, "Sent a file: document.txt");
+      assert.deepEqual(
+        request.messages.map(({ body, attachments }) => [body, attachments]),
+        [
+          [
+            "Sent a file.",
+            [
+              {
+                id: documents[0].id,
+                name: "document.txt",
+                bytes: f.bytes.length,
+              },
+            ],
+          ],
+        ],
+      );
       assert.equal(
         (
           await db
@@ -258,6 +276,35 @@ test("portal uploads quarantine, scan and recover atomically", async (t) => {
       await f.uploads.run([f.tenant]);
       assert.equal(f.objects.size, 0);
       assert.equal(await f.quota(), 0);
+    },
+  );
+  await t.test(
+    "a refused file says why to its own client, and leaves their page after two weeks",
+    async () => {
+      const f = await fixture();
+      f.scan(async () => ({
+        status: "infected",
+        engine: "fixture/1",
+        reason: "encrypted",
+      }));
+      const job = await f.upload();
+      await f.uploads.run([f.tenant]);
+      const seen = async (account = f.account.id) =>
+        (await f.uploads.list(f.tenant, account)).map((row) => [
+          row.id,
+          row.state,
+          row.reason,
+        ]);
+      assert.deepEqual(await seen(), [[job.id, "rejected", "encrypted"]]);
+      assert.deepEqual(await seen("other-account"), []);
+      assert.equal((await f.upload(job.id)).reason, "encrypted");
+      // Its bytes are long gone by then.
+      f.advance(13 * 24 * 3600000);
+      await f.uploads.run([f.tenant]);
+      assert.equal(f.objects.size, 0);
+      assert.deepEqual(await seen(), [[job.id, "rejected", "encrypted"]]);
+      f.advance(24 * 3600000 + 1);
+      assert.deepEqual(await seen(), []);
     },
   );
   await t.test(
@@ -505,7 +552,11 @@ test("portal uploads quarantine, scan and recover atomically", async (t) => {
         );
         await f.uploads.run([f.tenant]);
         const opened = await stored(own);
-        assert.equal(opened.title, "New document to review");
+        assert.equal(opened.title, `Sent a file: fallback-${index}.txt`);
+        assert.equal(
+          opened.messages[0].attachments[0].name,
+          `fallback-${index}.txt`,
+        );
         assert.equal(opened.accountId, f.account.id);
         assert.equal(await notified(own), own);
       }

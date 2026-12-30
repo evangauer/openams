@@ -985,10 +985,10 @@ test(`${backend}: automation requires deployment opt-in, active manager consent 
   });
   await workerFor(f, { members: unavailable }).runDue(admit);
   assert.equal(unavailable.mock.callCount(), 1);
-  // The failed lookup reserved the Firestore job for another five minutes.
-  f.advance(300_000);
   assert.ok((await worker.list(member)).items[0].automation.dueAt);
   assert.equal(f.calls.pages.length, 0);
+  // The hosted store tries a skipped mailbox again after five minutes.
+  f.advance(300_000);
   await workerFor(f, {
     members: async (t) =>
       (await f.deps.members(t)).filter((m) => m.id !== manager.userId),

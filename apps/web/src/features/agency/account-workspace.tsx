@@ -53,6 +53,7 @@ import { passagePlace, searchedInside } from "./file-text";
 import { AccountCorrespondence } from "./account-correspondence";
 import { EmailComposer, UnfinishedEmail } from "./email-composer";
 import type { EmailStart } from "./email-model";
+import { ShareFile, useSharedFiles } from "./shared-files";
 import { ReminderQueue } from "./task-follow-up";
 import { Opportunities } from "./opportunities";
 import { useAccountCommand } from "./account-command";
@@ -746,6 +747,8 @@ export function AccountWorkspace({
             <AccountHistory accountId={account.id}>
             {session.readableKinds.includes("documents") && (
               <Files
+                account={account}
+                session={session}
                 records={(scoped.documents || []) as AmsRecord<"documents">[]}
                 open={open}
                 initial={20}
@@ -1235,11 +1238,15 @@ function People({
   );
 }
 function Files({
+  account,
+  session,
   records,
   open,
   add,
   initial = 3,
 }: {
+  account: AmsRecord<"accounts">;
+  session: AgencySession;
   records: AmsRecord<"documents">[];
   open: Props["open"];
   add?: () => void;
@@ -1248,6 +1255,11 @@ function Files({
   const [visible, setVisible] = useState(initial);
   const files = [...records].sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt),
+  );
+  const { shared, failed, changed } = useSharedFiles(
+    account,
+    records.length,
+    session,
   );
   const superseded = new Set(
     records.flatMap((record) =>
@@ -1284,6 +1296,14 @@ function Files({
                     : human(record.data.category)}
                 </small>
               </button>
+              {/* A file still on an account that was merged into this one isn't in the portal. */}
+              {shared && record.data.accountId === account.id && (
+                <ShareFile
+                  file={record}
+                  shared={shared.has(record.id)}
+                  changed={changed}
+                />
+              )}
               <a
                 href={`/api/agency/documents/${record.id}/content`}
                 download
@@ -1302,6 +1322,12 @@ function Files({
         </Empty>
       )}
       <More total={files.length} visible={visible} setVisible={setVisible} />
+      {failed && files.length > 0 && (
+        <p role="alert" className="account-empty">
+          Couldn’t check which files the client can open. Reload the page to try
+          again.
+        </p>
+      )}
     </Section>
   );
 }

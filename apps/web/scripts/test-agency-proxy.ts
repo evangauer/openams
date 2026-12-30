@@ -150,7 +150,41 @@ for (const [method, path] of [
     status: 404,
     forwarded: undefined,
   });
+// The team's side of the client portal has a list of its own, used only where the portal is on.
+const portalRoutes = ["portal-routes.ts", "portal-self-service.ts"].flatMap((file) =>
+  [
+    ...readFileSync(
+      new URL(`../../api/src/${file}`, import.meta.url),
+      "utf8",
+    ).matchAll(/router\.(get|post)\(\s*"\/ams\/(portal\/[^"]*)"/g),
+  ].map(([, method, path]) => ({
+    method: method.toUpperCase(),
+    path: path.replace(":id", "record_1").replace(":section", "inbox"),
+  })),
+);
+assert.ok(portalRoutes.length >= 19, `found ${portalRoutes.length} portal routes`);
+for (const on of [false, true]) {
+  if (on) process.env.AMS_PORTAL_ENABLED = "1";
+  else delete process.env.AMS_PORTAL_ENABLED;
+  for (const { method, path } of portalRoutes)
+    assert.deepEqual(
+      await send(method, path),
+      on
+        ? { status: 200, forwarded: `${method} /ams/${path}` }
+        : { status: 404, forwarded: undefined },
+      `${method} ${path} with the portal ${on ? "on" : "off"}`,
+    );
+}
+for (const [method, path] of [
+  ["POST", "portal/accounts/record_1/shared"],
+  ["GET", "portal/accounts/record_1/files"],
+  ["GET", "portal/documents/record_1/share"],
+])
+  assert.deepEqual(await send(method, path), {
+    status: 404,
+    forwarded: undefined,
+  });
 api.close();
 console.log(
-  `The web app forwards all ${routes.length} carrier file, ${mailRoutes.length} outgoing email and ${certificateRoutes.length} certificate routes and refuses other paths under them.`,
+  `The web app forwards all ${routes.length} carrier file, ${mailRoutes.length} outgoing email, ${certificateRoutes.length} certificate and ${portalRoutes.length} client portal routes and refuses other paths under them.`,
 );

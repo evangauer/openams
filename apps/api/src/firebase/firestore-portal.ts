@@ -176,12 +176,21 @@ export class FirestorePortal
       const { docs } = await (cursor ? ordered.startAfter(cursor) : ordered)
         .limit(13)
         .get();
-      if (docs.length)
-        return {
-          items: docs.slice(0, 12).map((row) => decode<PortalRequest>(row)),
-          nextCursor:
-            docs.length > 12 ? String(docs[11].get("activityKey")) : legacy,
-        };
+      if (docs.length) {
+        const items = docs
+          .slice(0, 12)
+          .map((row) => decode<PortalRequest>(row));
+        if (docs.length > 12)
+          return { items, nextCursor: String(docs[11].get("activityKey")) };
+        // Requests saved before they had an activityKey come after the others. Only
+        // an agency that has some gets a page for them.
+        const [all, keyed] = await Promise.all([
+          requests.count().get(),
+          requests.orderBy("activityKey").count().get(),
+        ]);
+        const earlier = all.data().count > keyed.data().count;
+        return { items, nextCursor: earlier ? legacy : null };
+      }
     }
     const byId = requests.orderBy(FieldPath.documentId());
     const after = cursor?.startsWith(legacy)

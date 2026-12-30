@@ -58,6 +58,7 @@ type Upload = {
   documentId?: string;
   scanStatus?: string;
   engine?: string;
+  reason?: PortalUpload["reason"];
   /** The client's conversation the file is for; without one it opens its own request. */
   requestId?: string;
 };
@@ -93,7 +94,10 @@ const view = (job: Upload): PortalUploadView => ({
   state: job.state,
   createdAt: job.createdAt.toDate().toISOString(),
   ...(job.requestId ? { requestId: job.requestId } : {}),
+  ...(job.reason ? { reason: job.reason } : {}),
 });
+/** A refused or unfinished file is news for this long, then the client's page drops it. */
+const SHOWN_MS = 14 * 24 * 3600000;
 
 export class FirestorePortalUploads implements PortalUploads {
   constructor(
@@ -221,6 +225,11 @@ export class FirestorePortalUploads implements PortalUploads {
         "failed",
         "cancelled",
       ])
+      .where(
+        "createdAt",
+        ">=",
+        Timestamp.fromMillis(this.now().getTime() - SHOWN_MS),
+      )
       .orderBy("createdAt", "desc");
     if (account) query = query.where("accountId", "==", account);
     const rows = await query.limit(50).get();
@@ -271,6 +280,7 @@ export class FirestorePortalUploads implements PortalUploads {
     job: Upload,
     state: State,
     delay = 48 * 3600000,
+    reason?: Upload["reason"],
   ) {
     await this.db.runTransaction(async (tx) => {
       const ref = this.uploads(tenant).doc(job.id),
@@ -279,6 +289,7 @@ export class FirestorePortalUploads implements PortalUploads {
         return;
       tx.update(ref, {
         state,
+        ...(reason ? { reason } : {}),
         lease: FieldValue.delete(),
         availableAt: Timestamp.fromMillis(this.now().getTime() + delay),
       });
@@ -308,7 +319,7 @@ export class FirestorePortalUploads implements PortalUploads {
     }
     const scan = await this.options.scanner.scan(bytes);
     if (scan.status !== "clean") {
-      await this.transition(tenant, job, "rejected");
+      await this.transition(tenant, job, "rejected", undefined, scan.reason);
       return;
     }
     const ref = this.uploads(tenant).doc(job.id);
@@ -428,8 +439,9 @@ export class FirestorePortalUploads implements PortalUploads {
           accountId: job.accountId,
           clientName: job.clientName,
           kind: "message",
-          title: "New document to review",
-          body: `Uploaded document: ${job.name}`,
+          // Both sides see this title in a list, so it names the file.
+          title: `Sent a file: ${job.name}`.slice(0, 160),
+          body: "Sent a file.",
           policyId: null,
           status: "open",
           ownerId: null,
@@ -441,8 +453,11 @@ export class FirestorePortalUploads implements PortalUploads {
               id: job.id,
               author: job.clientName,
               audience: "client",
-              body: `Uploaded document: ${job.name}`,
+              body: "Sent a file.",
               at,
+              attachments: [
+                { id: document.id, name: job.name, bytes: job.bytes },
+              ],
             },
           ],
         };
