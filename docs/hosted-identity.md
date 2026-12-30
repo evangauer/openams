@@ -29,11 +29,11 @@ fictional demo). In firebase mode `/api/agency/local-session` and `demo/start` r
    the membership. The tenant always comes from the stored membership.
    With `AMS_REQUIRE_MFA` on, the session is minted only from a sign-in that used a
    second factor, and every request re-checks it (see Two-step sign-in below).
-6. No membership: accept an invitation from its link (`/join`), or create an agency.
-   Someone with an open invitation accepts or declines it before they can create one. Who
-   may create one depends on `AMS_SIGNUP`: in `admin` mode (default) only the administrator email named at
-   install (`AMS_ADMIN_EMAIL`), once, while the deployment has no agency; in `open` mode
-   anyone with a verified email, within the limits below.
+6. An invitation link (`/join`) lets someone join an agency, even if they already belong
+   to another. They must accept or decline all open invitations before creating an agency.
+   With `AMS_SIGNUP=admin` (the default), only the administrator named at install
+   (`AMS_ADMIN_EMAIL`) can set up the first and only agency. In `open` mode a verified
+   account can create additional agencies within the mailbox and membership limits below.
 
 ## API (`apps/api/src/firebase/identity.ts`)
 
@@ -48,10 +48,10 @@ Check are injected; the module never calls `initializeApp`.
 | `POST /identity/sign-out` | session | `revokeRefreshTokens` (signs out every device) |
 | `POST /identity/active-tenant` | session | `{ tenantId }` selects a verified active membership and returns `{ activeTenantId }` |
 | `GET /identity/me` | session | membership, open invitations for the verified email (no link secrets), `setupAvailable` (false while an invitation is open), and `mailboxInUse` when another address for the same inbox already created an agency (`open` mode) |
-| `POST /identity/agencies` | no membership and no open invitation; `admin` mode: `AMS_ADMIN_EMAIL` and no agency yet; `open` mode: anyone within limits | tenant id `agency_` + 24 random URL-safe chars; `409 invitation_pending` while an invitation is open |
+| `POST /identity/agencies` | session with no open invitation. In `admin` mode, `AMS_ADMIN_EMAIL` with no membership and no agency yet. In `open` mode, new or existing members within the mailbox, membership and daily limits | tenant id `agency_` + 24 random URL-safe chars. Returns `409 invitation_pending` while an invitation is open |
 | `GET/POST /identity/invitations`, `POST /identity/invitations/:id/revoke\|resend` | admin, manager | creating or resending returns the link secret (`token`) only when no email went out; resending replaces the secret |
 | `POST /identity/invitations/preview` | session | `{ invitationId, token }`: the agency, role, inviter and expiry, changing nothing |
-| `POST /identity/invitations/accept` | session, no membership | `{ invitationId, token }`; the verified email must equal the invited email |
+| `POST /identity/invitations/accept` | session with no membership in the inviting agency, within the 20-agency limit | `{ invitationId, token }` with the verified email matching the invited email |
 | `POST /identity/invitations/decline` | session | `{ invitationId, token? }`: only the invited email; without the secret, from the signed-in page |
 | `GET /identity/members` | any active member | |
 | `POST /identity/members/:uid/role\|deactivate\|reactivate` | admin; manager for non-admins | last-admin protection |
@@ -306,8 +306,9 @@ text sign-in** sends a fresh email link, then lets the user verify and link a mo
 number to that same Firebase UID. It never merges accounts. A number already linked to
 another user is refused. Later, either an email link or a text code (**Text my linked
 number**) reaches the same membership; the server never looks up agency access using a
-submitted number. A number typed without `+` is taken as a U.S. or Canadian one. Any other
-needs `+` and its country code. The next step shows the full number the code went to.
+submitted number. Before sending, the form explains that a 10-digit number defaults to
+`+1` (U.S. or Canada). For other countries, enter `+` and the country code. The next
+step shows the full number submitted for that code.
 
 A phone-only Firebase identity cannot mint an application session. If Firebase creates
 an empty identity during an unlinked number's first sign-in, the browser removes only
