@@ -217,7 +217,7 @@ test("one save makes, files and issues a certificate, and trying again never mak
   const f = await fixture(t);
   const before = await f.count();
   const body = f.body({ reviewed: true });
-  const made = await f.json("/ams/certificates", body);
+  const made = await f.json("/ams/certificates/make", body);
   assert.equal(made.status, 200, JSON.stringify(made));
   const certificate = pick(made, "certificates");
   const document = pick(made, "documents");
@@ -232,7 +232,7 @@ test("one save makes, files and issues a certificate, and trying again never mak
   const page = await reads(f, await f.files.get(document.data.storageKey));
   assert.equal(page["Policy 1 number"], "DEMO-GL-1");
 
-  const again = await f.json("/ams/certificates", body);
+  const again = await f.json("/ams/certificates/make", body);
   assert.equal(again.status, 200);
   assert.equal(pick(again, "certificates").id, certificate.id);
   assert.equal(pick(again, "certificates").data.status, "issued");
@@ -241,7 +241,7 @@ test("one save makes, files and issues a certificate, and trying again never mak
     certificates: before.certificates + 1,
     documents: before.documents + 1,
   });
-  const changed = await f.json("/ams/certificates", {
+  const changed = await f.json("/ams/certificates/make", {
     ...body,
     fields: { ...body.fields, Description: "Something else" },
   });
@@ -262,10 +262,10 @@ test("a save that was cut off picks up where it stopped", async (t) => {
   const before = await f.count();
   const body = f.body({ reviewed: true });
   f.outage.next = true;
-  assert.equal((await f.json("/ams/certificates", body)).status, 500);
+  assert.equal((await f.json("/ams/certificates/make", body)).status, 500);
   const partly = await f.count();
   assert.equal(partly.documents, before.documents, "no PDF was filed");
-  const made = await f.json("/ams/certificates", body);
+  const made = await f.json("/ams/certificates/make", body);
   assert.equal(made.status, 200, JSON.stringify(made));
   assert.equal(pick(made, "certificates").data.status, "issued");
   assert.deepEqual(await f.count(), {
@@ -279,13 +279,13 @@ test("a draft is kept for later and finished as the same certificate", async (t)
   const f = await fixture(t);
   const before = await f.count();
   const typed = ["Insured"];
-  const draft = pick(await f.json("/ams/certificates", f.body({ typed })), "certificates");
+  const draft = pick(await f.json("/ams/certificates/make", f.body({ typed })), "certificates");
   assert.equal(draft.data.status, "review");
   assert.equal(draft.data.issuedAt, null);
   assert.deepEqual(draft.data.preparation.typed, typed, "it says which fields a person filled in");
   const finish = (certificate, more) =>
     f.json(
-      "/ams/certificates",
+      "/ams/certificates/make",
       f.body({ certificate, reviewed: true }, { holderName: "Example Tower LLC", ...more }),
     );
   const seen = { id: draft.id, version: draft.version };
@@ -355,13 +355,13 @@ test("whatever would stop a certificate stops it before anything is saved", asyn
     ["admin", f.body({ ...issue, fields: {} }), 422, "holder_mismatch"],
   ];
   for (const [who, body, status, code] of cases) {
-    const result = await f.json("/ams/certificates", body, who);
+    const result = await f.json("/ams/certificates/make", body, who);
     assert.equal(result.status, status, `${who}: ${JSON.stringify(result)}`);
     if (code) assert.equal(result.error, code);
     assert.deepEqual(await f.count(), before, `${status} ${code} saved nothing`);
   }
   // Another client's policy is refused by the rules every certificate follows.
-  const mixed = await f.json("/ams/certificates", f.body(issue, { policies: [elsewhere] }));
+  const mixed = await f.json("/ams/certificates/make", f.body(issue, { policies: [elsewhere] }));
   assert.ok(mixed.status >= 400 && mixed.status < 500, JSON.stringify(mixed));
   assert.deepEqual(await f.count(), before);
 });
@@ -376,7 +376,7 @@ test("a saved holder corrected in the meantime never ends up on the record alone
     email: read.holderEmail,
   });
   read.holderId = holder.id;
-  const draft = pick(await f.json("/ams/certificates", f.body({}, read)), "certificates");
+  const draft = pick(await f.json("/ams/certificates/make", f.body({}, read)), "certificates");
   assert.equal(draft.data.holderId, holder.id);
 
   // Someone corrects it while another certificate for it is being read.
@@ -387,13 +387,13 @@ test("a saved holder corrected in the meantime never ends up on the record alone
     holder,
   );
   const before = await f.count();
-  const late = await f.json("/ams/certificates", f.body({ reviewed: true }, read));
+  const late = await f.json("/ams/certificates/make", f.body({ reviewed: true }, read));
   assert.deepEqual([late.status, late.error], [409, "certificate_sources_changed"]);
   assert.deepEqual(await f.count(), before, "nothing was saved");
 
   // A draft already on file keeps the details it was saved with, on the PDF and off.
   const issued = await f.json(
-    "/ams/certificates",
+    "/ams/certificates/make",
     f.body({ certificate: { id: draft.id, version: draft.version }, reviewed: true }, read),
   );
   assert.equal(issued.status, 200, JSON.stringify(issued));

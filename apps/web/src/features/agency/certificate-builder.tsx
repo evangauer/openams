@@ -277,7 +277,7 @@ export function CertificateBuilder({
     setError("");
     setStale(false);
     try {
-      const { records } = await request<AmsCommandResult>("certificates", {
+      const { records } = await request<AmsCommandResult>("certificates/make", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: pending.current,

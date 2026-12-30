@@ -498,7 +498,7 @@ export function mountCertificateRoutes(
    * step has an ID of its own, so sending the same thing again picks up where it stopped.
    */
   router.post(
-    "/ams/certificates",
+    "/ams/certificates/make",
     handle(async (req, res, actor) => {
       mustPrepare(actor);
       const { certificate, request, reviewed, ...input } = parseAms(

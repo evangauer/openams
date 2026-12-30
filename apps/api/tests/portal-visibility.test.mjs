@@ -355,7 +355,7 @@ async function certificates(f, form) {
       },
       ...(reviewed ? { reviewed } : {}),
     };
-    const result = await f.post("/ams/certificates", "member", body, status);
+    const result = await f.post("/ams/certificates/make", "member", body, status);
     return result.records?.find((row) => row.kind === "certificates") ?? result;
   };
   return made;

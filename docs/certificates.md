@@ -191,10 +191,11 @@ client's request does not hand it back.
 - `GET /ams/certificate-templates/:id/content`: the blank form.
   `GET /ams/certificate-templates/:id/numbered`: the same form with its fields numbered.
 - `POST /ams/certificate-templates/:id/preview`: the filled PDF. Nothing is saved.
-- `POST /ams/certificates`: the request, its PDF and, with `reviewed: true`, its issuance.
-  It takes one command UUID and the versions of the account and policies that were read.
-  The boxes matched to the holder must name the holder in the request. `typed` lists the
-  fields a person filled in, so a reopened draft can tell them from what the records said.
+- `POST /ams/certificates/make`: the request, its PDF and, with `reviewed: true`, its
+  issuance. It takes one command UUID and the versions of the account and policies that
+  were read. The boxes matched to the holder must name the holder in the request. `typed`
+  lists the fields a person filled in, so a reopened draft can tell them from what the
+  records said.
 - `POST /ams/certificates/:id/prepare`: a PDF for an existing draft.
 - `GET /ams/certificates/:id/email-draft`: a draft message with the PDF attached. It sends
   nothing.

@@ -138,6 +138,8 @@ for (const [method, path] of [
   ["POST", "outgoing-mail/record_1/draft"],
   ["POST", "outgoing-mail/record_1/anything"],
   ["GET", "certificates"],
+  ["POST", "certificates"],
+  ["GET", "certificates/make"],
   ["GET", "certificate-templates/standard"],
   ["GET", "certificate-templates/record_1/preview"],
   ["POST", "certificate-templates/record_1/content"],
