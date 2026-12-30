@@ -24,6 +24,8 @@ export interface IdentityMe {
   email: string;
   /** True when this person may create an agency now: anyone with open sign-up, otherwise only an install-time administrator while the deployment has no agency. */
   setupAvailable: boolean;
+  /** Open sign-up: another address for this person's inbox already created an agency, so this one can't. */
+  mailboxInUse?: boolean;
   /** "open": anyone can create an agency; "admin": one agency, set up by its administrator. */
   signup?: "open" | "admin";
   /** Every sign-in needs a second factor (AMS_REQUIRE_MFA). */

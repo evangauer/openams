@@ -1,0 +1,116 @@
+// The Team page inside the workspace: an invitation link is shown only once, so nothing the
+// page does may take it away. Fictional people and agencies, and an API that lives here.
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { DomEvent, get, getAll, mount, press, settle, type, type DomElement } from "./dom";
+import { act, createElement } from "react";
+
+// React asks the window where the caret is in an email field.
+Object.assign(globalThis, { getSelection: () => ({}) });
+registerHooks({
+  resolve(specifier, context, next) {
+    return specifier.endsWith(".css")
+      ? { url: "data:text/javascript,export%20default%20{}", shortCircuit: true }
+      : next(specifier, context);
+  },
+});
+
+const member = (id: string, name: string, role: string) =>
+  ({ id, name, role, active: true, email: `${id}@fixture-agency.example` });
+let members = [member("riley", "Riley Fixture", "admin"), member("jordan", "Jordan Example", "member")];
+let invitations: { id: string; email: string }[] = [];
+/** What was asked, and what the next save waits for. */
+const asked: string[] = [];
+let held: Promise<void> | undefined;
+let mail = false;
+function answer(path: string, body?: { email?: string; role?: string }): unknown {
+  if (path === "/api/agency/session") return {
+    workspaceName: "Fixture Agency", timeZone: "America/New_York", calendarConfigured: true,
+    actor: { userId: "riley", tenantId: "agency", role: "admin", name: "Riley Fixture" },
+    members, readableKinds: ["accounts", "tasks"], writableKinds: ["accounts", "tasks"],
+  };
+  if (path === "/api/identity/members") return { members };
+  const role = path.match(/^\/api\/identity\/members\/(\w+)\/role$/);
+  if (role) members = members.map((each) => each.id === role[1] ? { ...each, role: body!.role! } : each);
+  if (path === "/api/identity/invitations" && body) {
+    const invitation = { id: `invite-${invitations.length}`, email: body.email!, role: body.role!, status: "pending", createdAt: "2026-12-01T15:00:00.000Z", expiresAt: "2026-12-08T15:00:00.000Z" };
+    invitations = [...invitations, invitation];
+    return { invitation, emailed: mail, ...(mail ? {} : { token: `secret-${invitation.id}` }) };
+  }
+  if (path === "/api/identity/invitations") return { invitations };
+  return path.startsWith("/api/agency/records/") ? { items: [], nextCursor: null } : {};
+}
+globalThis.fetch = (async (url: string, init?: RequestInit) => {
+  const path = String(url);
+  asked.push(path);
+  // Each answer takes a moment, so the page is drawn as it is in between.
+  await new Promise((done) => setTimeout(done));
+  if (init?.method === "POST") await held;
+  return Response.json(answer(path, init?.body ? JSON.parse(String(init.body)) : undefined));
+}) as typeof fetch;
+
+history.replaceState(null, "", "#team");
+const { AgencyWorkspace } = await import("../src/features/agency/workspace");
+const { container, unmount } = await mount(createElement(AgencyWorkspace, { local: false, hosted: { signOut: async () => {} } }));
+const settled = async () => { for (let turn = 0; turn < 20; turn++) await settle(); };
+await settled();
+
+const value = (element: DomElement) => (element as unknown as HTMLInputElement).value;
+const form = () => get(container, ".agency-team-invite");
+const field = () => get(form(), "input");
+const link = () => getAll(container, "[aria-label='Invitation link']").map(value);
+const notice = () => getAll(container, ".agency-team-notice").map((note) => note.textContent);
+const send = () => act(async () => { form().dispatchEvent(new DomEvent("submit")); });
+const address = async (text: string) => {
+  await act(async () => field().focus());
+  while (value(field())) await press("Backspace");
+  await type(text);
+};
+const records = () => asked.filter((path) => path.startsWith("/api/agency/")).length;
+
+// Inviting someone shows their link, and the book isn't read again for it.
+const before = records();
+assert.ok(before > 1, "the workspace read its records");
+await address("casey@fixture-agency.example");
+await send();
+await settled();
+assert.deepEqual(link(), ["https://workspace.example/join#i=invite-0&t=secret-invite-0"]);
+assert.match(notice()[0]!, /^No email was sent to casey@fixture-agency\.example\. Use “Copy invitation”/);
+assert.equal(value(field()), "");
+assert.match(container.textContent, /Waiting to join 1/);
+assert.equal(records(), before);
+
+// Changing a colleague's role reads the agency again in place: the link stays, and the
+// message names the new role.
+const menu = get(container, "[aria-label='Role for Jordan Example']");
+// The browser puts a menu back to what the page last said once the change is handled.
+let shown = "manager";
+Object.defineProperty(menu, "value", { get: () => shown });
+await act(async () => {
+  menu.dispatchEvent(new DomEvent("change"));
+  shown = "member";
+});
+await settled();
+assert.equal(members[1]!.role, "manager");
+assert.deepEqual(notice(), ["Jordan Example is now manager."]);
+assert.deepEqual(link(), ["https://workspace.example/join#i=invite-0&t=secret-invite-0"]);
+assert.ok(records() > before, "the rest of the app reads who is on the team");
+
+// The next address can be typed while an invitation is on its way.
+let release = () => {};
+held = new Promise((done) => { release = done; });
+mail = true;
+await address("sam@fixture-agency.example");
+await send();
+await address("dana@fixture-agency.example");
+await act(async () => release());
+held = undefined;
+await settled();
+assert.match(notice()[0]!, /^Invitation emailed to sam@fixture-agency\.example\./);
+assert.equal(value(field()), "dana@fixture-agency.example");
+// That one was emailed, so there is no link to pass on.
+assert.deepEqual(link(), []);
+
+await unmount();
+console.log("Team page checks passed: a one-time link stays, roles are named right, and typing isn't lost.");
+process.exit(0);

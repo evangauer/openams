@@ -38,7 +38,7 @@ import {
 } from "./app-entry";
 import { announceTenantChanged, setWorkspaceTenant, TENANT_CHANGED_KEY } from "./workspace-tenant";
 import { effectiveApps, type ConnectedApp } from "@/lib/connected-apps";
-import { documentSmsSignin, phoneSetupRequested } from "@/lib/auth-methods";
+import { documentSmsSignin, internationalPhone, phoneSetupRequested, shownPhone } from "@/lib/auth-methods";
 import { ACCESS_REFUSED_EVENT } from "./model";
 import {
   Dialog,
@@ -334,7 +334,7 @@ function afterSignIn() {
   window.location.replace(hasJoinLink() ? "/join" : "/");
 }
 
-function TextCodeForm({ start, onDone }: {
+export function TextCodeForm({ start, onDone }: {
   start: (number: string, container: HTMLElement) => Promise<PhoneChallenge>;
   onDone: (step: SignInStep) => void;
 }) {
@@ -345,7 +345,8 @@ function TextCodeForm({ start, onDone }: {
   const captcha = useRef<HTMLDivElement>(null);
   return <>
     {challenge ? <>
-      <p>Enter the code texted to <strong>{number}</strong>.</p>
+      {/* In full, so a number from another country typed without its code is noticed. */}
+      <p>Enter the code texted to <strong>{shownPhone(internationalPhone(number))}</strong>.</p>
       <CodeForm label="Text message code" submitLabel="Continue" busy={busy} error={error} onSubmit={async (code) => {
         setBusy(true); setError("");
         try { onDone(await challenge.submit(code)); }
@@ -361,8 +362,8 @@ function TextCodeForm({ start, onDone }: {
       catch (failure) { setError(signInErrorMessage(failure)); }
       finally { setBusy(false); }
     }}>
-      <label className="agency-field"><span>Mobile number, including country code</span>
-        <input type="tel" autoComplete="tel" required maxLength={30} placeholder="+1 202 555 0123" value={number} onChange={(event) => setNumber(event.target.value)} />
+      <label className="agency-field"><span>Mobile number</span>
+        <input type="tel" autoComplete="tel" required maxLength={30} placeholder="(202) 555-0123" value={number} onChange={(event) => setNumber(event.target.value)} />
       </label>
       <label className="agency-hosted-note"><input type="checkbox" required /> I agree to receive a sign-in code by text. Message and data rates may apply. Google processes this number for authentication and abuse prevention.</label>
       <button className="agency-button primary" disabled={busy}>{busy ? "Sending…" : "Text me a code"}</button>
@@ -396,7 +397,7 @@ export function SignInForm({
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [error, setError] = useState("");
-  if (method === "text" && smsEnabled) return <Card title="Sign in by text" lead="Use the mobile number you've linked to your verified email account.">
+  if (method === "text" && smsEnabled) return <Card title="Sign in by text" lead="Enter the mobile number linked to your account. If you haven't linked one yet, use an email link.">
     <TextCodeForm start={startTextSignIn} onDone={(next) => { if (next.kind === "done") afterSignIn(); }} />
     <div className="agency-auth-methods auth-sign-in-methods">
       <button className="agency-button" onClick={() => setMethod("email")}>Use an email link</button>
@@ -468,7 +469,7 @@ export function SignInForm({
         {error && <p role="alert">{error}</p>}
       </form>
       {smsEnabled && <div className="agency-auth-methods auth-sign-in-methods">
-        <button className="agency-button" onClick={() => { setMethod("text"); setError(""); }}>Use a text message</button>
+        <button className="agency-button" onClick={() => { setMethod("text"); setError(""); }}>Text my linked number</button>
         <button className="agency-button" onClick={() => { setMethod(method === "add-phone" ? "email" : "add-phone"); setError(""); }}>{method === "add-phone" ? "Use email sign-in" : "Add or change text sign-in"}</button>
       </div>}
       {!invited && <small>{entry && signup === "open" ? "New to OpenAMS? This link creates your account." : signInHelp(signup)}</small>}
@@ -600,7 +601,7 @@ export function FinishSignIn() {
     if (remembered) void finish(remembered);
     else setPhase("ask");
   }, [finish]);
-  if (step?.kind === "phone-setup") return <Card title="Your text sign-in" lead={step.phoneNumber ? `Your account is linked to ${step.phoneNumber}. Verify a new number to replace it, or remove text sign-in below.` : "Your email is verified. Add a mobile number to sign in by email link or text on the same account."}>
+  if (step?.kind === "phone-setup") return <Card title="Your text sign-in" lead={step.phoneNumber ? `Your account is linked to ${shownPhone(step.phoneNumber)}. Verify a new number to replace it, or remove text sign-in below.` : "Your email is verified. Add a mobile number to sign in by email link or text on the same account."}>
     <TextCodeForm start={step.send} onDone={advance} />
     {step.hasAuthenticator && <>
       <p>An authenticator app is still linked to this account. Remove it to use just an email link or your linked text number. You'll sign in again after removing it.</p>
@@ -769,6 +770,8 @@ export function JoinOrSetUp({
     !me.pendingInvitations.length && !me.membership && !entry;
   const agencyAction = me.signup !== "open" ? "Set up agency"
     : me.membership || entry ? "Add agency" : "Create agency";
+  // This inbox can neither join nor create an agency under this address.
+  const inboxTaken = Boolean(me.mailboxInUse) && !me.pendingInvitations.length;
   const agencyNameHint = !me.pendingInvitations.length && entry && !entry.landedTenantId
     ? welcomeApps?.find(app => app.id === entry.appId)?.agencyNameHint ?? "Use your existing agency name."
     : undefined;
@@ -806,11 +809,16 @@ export function JoinOrSetUp({
             ? me.signup === "open"
               ? me.membership || entry ? "Add an agency" : "Create your agency"
               : "Set up your agency"
-            : "Waiting for an invitation"
+            : inboxTaken ? "This inbox already has an agency" : "Waiting for an invitation"
       }
       lead={
         me.pendingInvitations.length || me.setupAvailable ? (
           <>Signed in to OpenAMS as {me.email}.{agencyNameHint && ` ${agencyNameHint}`}</>
+        ) : inboxTaken ? (
+          <>
+            It was created with another address for this inbox. Sign in with that address, or ask
+            the agency&apos;s administrator to invite {me.email}.
+          </>
         ) : (
           <>
             Signed in as {me.email}. Ask your agency&apos;s administrator to
@@ -976,7 +984,10 @@ export function JoinOrSetUp({
       </form>
       )}
       {!me.setupAvailable && !me.pendingInvitations.length && error && <p role="alert">{error}</p>}
-      <div className="auth-secondary-actions">
+      {inboxTaken ? <button className="agency-button primary" onClick={() => void signOutAndReload()}>
+        Use a different email
+        <ArrowRight size={15} />
+      </button> : <div className="auth-secondary-actions">
         {back && <button className="agency-button quiet" disabled={busy} onClick={back}>
           <ArrowLeft size={15} aria-hidden="true" />
           {connectingApp ? "Back" : "Back to workspace"}
@@ -988,7 +999,7 @@ export function JoinOrSetUp({
           <LogOut size={15} aria-hidden="true" />
           Sign out
         </button>
-      </div>
+      </div>}
     </Card>
   );
 }

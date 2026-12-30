@@ -1682,7 +1682,7 @@ export function AgencyWorkspace({
                 session={session}
                 local={local}
                 hosted={Boolean(hosted)}
-                refresh={() => void refresh()}
+                refresh={() => void refresh(undefined, true)}
                 signIn={localSignIn}
               />
             ) : view === "settings" ? (

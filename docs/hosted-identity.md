@@ -47,7 +47,7 @@ Check are injected; the module never calls `initializeApp`.
 | `POST /identity/sign-in-link` | anyone | `{ sent: true }` when the deployment emailed the link, `{ sent: false }` to use Firebase's email; App Check as above |
 | `POST /identity/sign-out` | session | `revokeRefreshTokens` (signs out every device) |
 | `POST /identity/active-tenant` | session | `{ tenantId }` selects a verified active membership and returns `{ activeTenantId }` |
-| `GET /identity/me` | session | membership, open invitations for the verified email (no link secrets), and `setupAvailable` (false while an invitation is open) |
+| `GET /identity/me` | session | membership, open invitations for the verified email (no link secrets), `setupAvailable` (false while an invitation is open), and `mailboxInUse` when another address for the same inbox already created an agency (`open` mode) |
 | `POST /identity/agencies` | no membership and no open invitation; `admin` mode: `AMS_ADMIN_EMAIL` and no agency yet; `open` mode: anyone within limits | tenant id `agency_` + 24 random URL-safe chars; `409 invitation_pending` while an invitation is open |
 | `GET/POST /identity/invitations`, `POST /identity/invitations/:id/revoke\|resend` | admin, manager | creating or resending returns the link secret (`token`) only when no email went out; resending replaces the secret |
 | `POST /identity/invitations/preview` | session | `{ invitationId, token }`: the agency, role, inviter and expiry, changing nothing |
@@ -154,7 +154,9 @@ Firestore access to these collections; deny them in security rules.
   is asked to get an invitation. With `AMS_ADMIN_EMAIL` unset, nobody can set up an agency.
 - **`open` mode: create additional agencies from the agency switcher.** Aliases of an
   inbox (`+tags` and dots for Gmail) share one canonical mailbox. A mailbox can create
-  agencies from a single account, up to the membership limit. Each domain may create
+  agencies from a single account, up to the membership limit. Someone who signs in with
+  another address for that inbox is told so before any form, without naming that address
+  or its agency, and can be invited like anyone else. Each domain may create
   `AMS_AGENCY_DOMAIN_DAILY_LIMIT` agencies per UTC day (default 5; large public mail
   providers are exempt). A deployment-wide backstop (`AMS_AGENCY_DAILY_LIMIT`, default
   1000) pauses sign-up, and the API logs `OpenAMS agency sign-ups today` once half of it is
@@ -300,8 +302,10 @@ The Auth emulator does not establish support for a provider in the hosted servic
 Users first prove their email with an email link. On the sign-in screen, **Add or change
 text sign-in** sends a fresh email link, then lets the user verify and link a mobile
 number to that same Firebase UID. It never merges accounts. A number already linked to
-another user is refused. Later, either an email link or a text code reaches the same
-membership; the server never looks up agency access using a submitted number.
+another user is refused. Later, either an email link or a text code (**Text my linked
+number**) reaches the same membership; the server never looks up agency access using a
+submitted number. A number typed without `+` is taken as a U.S. or Canadian one. Any other
+needs `+` and its country code. The next step shows the full number the code went to.
 
 A phone-only Firebase identity cannot mint an application session. If Firebase creates
 an empty identity during an unlinked number's first sign-in, the browser removes only

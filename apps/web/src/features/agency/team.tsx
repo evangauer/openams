@@ -74,7 +74,8 @@ export function TeamManagement({
   useEffect(() => {
     load().catch((failure: Error) => setError(failure.message));
   }, [load]);
-  async function run(action: () => Promise<string | void>) {
+  /** `team`: who is on the team changed, which the rest of the app shows too. */
+  async function run(action: () => Promise<string | void>, team = false) {
     setBusy(true);
     setError("");
     setNotice("");
@@ -82,7 +83,7 @@ export function TeamManagement({
       const done = await action();
       if (done) setNotice(done);
       await load();
-      changed?.();
+      if (team) changed?.();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The request failed.");
     } finally {
@@ -140,7 +141,8 @@ export function TeamManagement({
                 emailed?: boolean;
                 token?: string;
               }>("invitations", { email: address, role });
-              setEmail("");
+              // The next address may already be there.
+              setEmail((now) => (now === email ? "" : now));
               return issued(result, "created");
             });
           }}
@@ -292,14 +294,14 @@ export function TeamManagement({
                     aria-label={`Role for ${member.name}`}
                     value={member.role}
                     disabled={busy || !member.active}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      // Read now: until the team is loaded again, the menu goes back to the old role.
+                      const next = event.target.value as IdentityRole;
                       void run(async () => {
-                        await identityRequest(`members/${member.id}/role`, {
-                          role: event.target.value,
-                        });
-                        return `${member.name} is now ${ROLE_GUIDE[event.target.value as IdentityRole].label.toLowerCase()}.`;
-                      })
-                    }
+                        await identityRequest(`members/${member.id}/role`, { role: next });
+                        return `${member.name} is now ${ROLE_GUIDE[next].label.toLowerCase()}.`;
+                      }, true);
+                    }}
                   >
                     {IDENTITY_ROLES.filter(
                       (option) =>
@@ -326,7 +328,7 @@ export function TeamManagement({
                         return result.sessionsRevoked
                           ? `${member.name} can no longer open this agency, and their sessions were signed out.`
                           : `${member.name} can no longer open this agency. Signing out their other sessions could not be confirmed; their access is still refused on every request.`;
-                      })
+                      }, true)
                     }
                   >
                     {member.active ? <UserMinus size={15} /> : <UserPlus size={15} />}

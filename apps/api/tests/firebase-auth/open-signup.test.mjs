@@ -158,9 +158,35 @@ test("self-created agencies are isolated from each other", async () => {
 
 test("canonical mailbox aliases cannot create agencies under separate accounts", async () => {
   const quinn = await signIn("quinn.founder@harbor-test.example");
-  await create(quinn, "Quinn Test Brokerage");
+  const { tenantId } = (await create(quinn, "Quinn Test Brokerage")).membership;
   const alias = await signIn("quinn.founder+second@harbor-test.example");
-  assert.equal((await create(alias, "Alias Agency", 429)).error, "agency_limit_reached");
+  const me = async (person) => json(await call("/identity/me", { cookie: person.cookie }), 200);
+  const claims = db().collection("identity_limits");
+  const [claim] = (await claims.where("uid", "==", quinn.uid).get()).docs;
+  // Claims made before they named the account point only at its agency.
+  for (const stored of [claim.data(), { tenantId, createdAt: claim.get("createdAt") }]) {
+    await claim.ref.set(stored);
+    // The alias is told before it sees a form, and not whose address or agency it is.
+    const told = await me(alias);
+    assert.deepEqual([told.setupAvailable, told.mailboxInUse, told.membership], [false, true, null]);
+    assert.doesNotMatch(JSON.stringify(told), /quinn\.founder@|Quinn Test Brokerage|agency_[A-Za-z0-9_-]{24}/);
+    const refused = await create(alias, "Alias Agency", 429);
+    assert.equal(refused.error, "agency_limit_reached");
+    assert.match(refused.message, /^Another address for this inbox already created an agency\./);
+    // The account that holds the inbox can go on adding agencies.
+    const own = await me(quinn);
+    assert.deepEqual([own.setupAvailable, own.mailboxInUse], [true, undefined]);
+  }
+
+  // The way in is an invitation, which comes first. Having joined, it still can't add an agency.
+  const { invitation, token } = await json(await call("/directory/identity/invitations", {
+    cookie: quinn.cookie, body: { email: "quinn.founder+second@harbor-test.example", role: "member" },
+  }), 201);
+  const invited = await me(alias);
+  assert.deepEqual([invited.pendingInvitations.length, invited.setupAvailable, invited.mailboxInUse], [1, false, undefined]);
+  await json(await call("/identity/invitations/accept", { cookie: alias.cookie, body: { invitationId: invitation.id, token } }), 200);
+  const joined = await me(alias);
+  assert.deepEqual([joined.membership.tenantId, joined.setupAvailable, joined.mailboxInUse], [tenantId, false, true]);
 });
 
 test("per-domain and deployment-wide daily caps", async () => {
