@@ -40,6 +40,7 @@ import {
   readImportRows,
   slashedDates,
   smallRates,
+  unsaid,
 } from "../src/features/agency/import-rows";
 
 registerHooks({
@@ -77,6 +78,11 @@ for (const kind of importKinds) {
   assert.equal(isTemplateHeaders(kind, headers), true);
   assert.equal(isTemplateHeaders(kind, headers.map((h) => h.toUpperCase())), true);
   const table = readImportTable(importTemplates[kind]);
+  assert.equal(isTemplateHeaders(kind, table.headers, table.rows), true);
+  assert.deepEqual(
+    valuesOf(kind, table, suggestImportMapping(kind, table.headers, table.rows)),
+    parseImportCsv(importTemplates[kind], kind),
+  );
   assert.deepEqual(
     valuesOf(kind, table, []),
     parseImportCsv(importTemplates[kind], kind),
@@ -95,6 +101,25 @@ for (const kind of importKinds) {
     parseImportCsv(importTemplates[kind], kind),
   );
 }
+
+// Even exact template headings can mean something else in a legacy export.
+const types = readImportTable("external_id,name,type\nA,Fixture One,Lead\nB,Fixture Two,Client");
+assert.equal(isTemplateHeaders("accounts", types.headers, types.rows), false);
+const byWords = suggestImportMapping("accounts", types.headers, types.rows);
+assert.deepEqual(byWords, ["external_id", "name", "status"]);
+assert.deepEqual(unsaid("accounts", types, byWords, "type"), { rows: 2, all: true });
+assert.deepEqual(unsaid("accounts", types, byWords, "status"), { rows: 0, all: false });
+assert.deepEqual(
+  readImportRows("accounts", types, byWords, "month_first", false, { type: "business" })
+    .map((row) => [row.problem, row.values?.status, row.values?.type]),
+  [[undefined, "prospect", "business"], [undefined, "active", "business"]],
+);
+const mixedStatus = readImportTable("external_id,name,Status\nA,Fixture One,Active\nB,Fixture Two,Personal");
+assert.equal(isTemplateHeaders("accounts", mixedStatus.headers, mixedStatus.rows), false);
+assert.deepEqual(
+  valuesOf("accounts", mixedStatus, ["external_id", "name", IGNORE_COLUMN]).map((row) => row?.status),
+  ["prospect", "prospect"],
+);
 
 // A legacy policy export: recognized names are suggested, unknown ones wait for a person.
 const legacy = [
@@ -256,7 +281,7 @@ for (const cell of ["2/30/2026", "14/3/2026", "3/4/26", "2026-3-4", "3/4/2026 9:
     cell,
   );
 }
-// When a note was written: a day alone is that day everywhere, and a time is the time here.
+// A date alone counts as noon UTC. A time without a zone is read in UTC on every computer.
 const noted = (at: string, order: "month_first" | "day_first" = "month_first") => {
   const file = readImportTable(
     `external_id,account_external_id,body,occurred_at,source_created_at\nn-1,ex-1,Called,${at},${at}\n`,
@@ -265,22 +290,43 @@ const noted = (at: string, order: "month_first" | "day_first" = "month_first") =
   assert.equal(row.values?.occurredAt, row.values?.sourceCreatedAt);
   return row.values?.occurredAt ?? row.problem;
 };
-const here = (at: string) => new Date(at).toISOString();
 for (const [cell, order, at] of [
   ["3/14/2026", "month_first", "2026-03-14T12:00:00Z"],
   ["4/3/2026", "day_first", "2026-03-04T12:00:00Z"],
   ["2026-03-14", "month_first", "2026-03-14T12:00:00Z"],
   ["3/14/2026 12:00:00 AM", "month_first", "2026-03-14T12:00:00Z"],
-  ["3/14/2026 9:30 AM", "month_first", here("2026-03-14T09:30")],
-  ["3/14/2026 12:05 pm", "month_first", here("2026-03-14T12:05")],
-  ["2026-03-14 21:30:15.000", "month_first", here("2026-03-14T21:30")],
+  ["3/14/2026 9:30 AM", "month_first", "2026-03-14T09:30:00.000Z"],
+  ["3/14/2026 12:05 pm", "month_first", "2026-03-14T12:05:00.000Z"],
+  ["2026-03-14 21:30:15.000", "month_first", "2026-03-14T21:30:15.000Z"],
+  ["14/3/2026T9:30:15.486 pm", "day_first", "2026-03-14T21:30:15.486Z"],
+  ["2026-03-14T00:00:01.5", "month_first", "2026-03-14T00:00:01.500Z"],
   // What the template asks for stays as it is.
   ["2025-01-10T15:00:00Z", "month_first", "2025-01-10T15:00:00Z"],
   ["2025-01-10T00:00:00Z", "month_first", "2025-01-10T00:00:00Z"],
 ] as const)
   assert.equal(noted(cell, order), at, cell);
-for (const cell of ["14/3/2026", "3/14/2026 25:00", "yesterday", "9:30 AM"])
+for (const cell of ["14/3/2026", "3/14/2026 25:00", "3/14/2026 13:10 PM", "3/14/2026 12:34:60", "yesterday", "9:30 AM"])
   assert.match(String(noted(cell)), /^Occurred at is not a real date\./, cell);
+
+// A second import in another time zone must find the same notes, even a second apart.
+const activities = readImportTable(
+  "Client ID,Date,Body\nex-1,1/1/2026 10:15:25,Check offer\nex-1,1/1/2026 10:15:26,Check offer",
+);
+const activityMapping = suggestImportMapping("notes", activities.headers, activities.rows);
+const localZone = process.env.TZ;
+try {
+  process.env.TZ = "America/New_York";
+  const east = valuesOf("notes", activities, activityMapping);
+  assert.deepEqual(east.map((row) => row?.occurredAt), [
+    "2026-01-01T10:15:25.000Z", "2026-01-01T10:15:26.000Z",
+  ]);
+  assert.notEqual(east[0]?.externalId, east[1]?.externalId);
+  process.env.TZ = "America/Los_Angeles";
+  assert.deepEqual(valuesOf("notes", activities, activityMapping), east);
+} finally {
+  if (localZone === undefined) delete process.env.TZ;
+  else process.env.TZ = localZone;
+}
 assert.deepEqual(
   slashedDates("notes", { headers: ["Date"], rows: [["3/4/2026 9:30 AM"]] }, ["occurred_at"]),
   { order: "month_first", example: "3/4/2026" },
@@ -302,6 +348,26 @@ assert.equal(dated("2026-03-04", ""), null);
 assert.deepEqual(dated("", "3/4/2026"), { order: "month_first", example: "3/4/2026" });
 assert.deepEqual(dated("3/4/2026", "25/4/2026"), { order: "day_first", example: "3/4/2026" });
 assert.deepEqual(dated("3/4/2026", "25/4/2026", "4/25/2026")?.order, "month_first");
+const midnight = readImportTable([
+  "Client ID,Policy #,LOB,Carrier,Effective,Expiration,Premium",
+  "ex-1,FX-3,Auto,Example,03/04/2026T00:00:00,03/04/2027T00:00:00,100",
+  "ex-1,FX-4,Auto,Example,31/03/2026T00:00:00,31/03/2027T00:00:00,100",
+].join("\n"));
+const midnightMapping = suggestImportMapping("policies", midnight.headers, midnight.rows);
+const interpretation = slashedDates("policies", midnight, midnightMapping);
+assert.deepEqual(interpretation, { order: "day_first", example: "03/04/2026" });
+assert.equal(
+  describeDate(interpretation.example, interpretation.order),
+  "03/04/2026 is read as April 3, 2026.",
+);
+assert.deepEqual(
+  readImportRows("policies", midnight, midnightMapping, interpretation.order)
+    .map((row) => [row.values?.effectiveDate, row.values?.expirationDate]),
+  [["2026-04-03", "2027-04-03"], ["2026-03-31", "2027-03-31"]],
+);
+assert.deepEqual(dated("3/4/2026", "25/4/2026T00:00:00Z", "4/4/2026 00:00"), {
+  order: "day_first", example: "3/4/2026",
+});
 assert.equal(describeDate("3/4/2026", "month_first"), "3/4/2026 is read as March 4, 2026.");
 assert.equal(describeDate("3/4/2026", "day_first"), "3/4/2026 is read as April 3, 2026.");
 assert.equal(describeDate("25/4/2026", "month_first"), "25/4/2026 is not a real date read this way.");

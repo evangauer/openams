@@ -229,15 +229,23 @@ export function suggestImportMapping(
   });
 }
 
-/** True when the file already uses the template headers, so no mapping step is needed. */
-export function isTemplateHeaders(kind: ImportKind, sourceHeaders: readonly string[]): boolean {
+/** Skip mapping only if the file's headings and its client type/status values agree. */
+export function isTemplateHeaders(
+  kind: ImportKind,
+  sourceHeaders: readonly string[],
+  rows: readonly string[][] = [],
+): boolean {
   const headers = sourceHeaders.map((header) => header.toLowerCase());
   const allowed = importHeaders[kind];
   return (
     headers.length > 0 &&
     new Set(headers).size === headers.length &&
     headers.every((header) => allowed.includes(header)) &&
-    requiredImportHeaders[kind].every((header) => headers.includes(header))
+    requiredImportHeaders[kind].every((header) => headers.includes(header)) &&
+    headers.every((field, index) => {
+      if (kind !== "accounts" || (field !== "type" && field !== "status")) return true;
+      return rows.every((row) => !row[index] || clientWord(field, row[index]));
+    })
   );
 }
 

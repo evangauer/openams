@@ -228,7 +228,10 @@ export function ImportDialog({
         : [],
     [table, mappings, kind],
   );
-  const templateFile = table ? isTemplateHeaders(kind, table.headers) : false;
+  const templateFile = useMemo(
+    () => !!table && isTemplateHeaders(kind, table.headers, table.rows),
+    [kind, table],
+  );
   const columns = table && !templateFile ? checkImportMapping(kind, table, mapping) : null;
   const dates = useMemo(
     () => (table ? slashedDates(kind, table, mapping) : null),

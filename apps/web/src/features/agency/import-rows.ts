@@ -71,20 +71,23 @@ const momentFields = ["occurred_at", "source_created_at"];
 const moneyFields = ["premium", "tax", "fee"];
 const SLASHED = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/;
 /** A date column often carries a midnight nobody entered. */
-const MIDNIGHT =
-  /(?:T|\s+)(?:0?0:00(?::00(?:\.0+)?)?Z?|12:00(?::00)?\s*AM)$/i;
+const MIDNIGHT = /^(?:0?0:00(?::00(?:\.0+)?)?Z?|12:00(?::00)?\s*AM)$/i;
 
 /** The template header each column supplies, or null for a column left behind. */
 function columns(kind: ImportKind, table: ImportTable, mapping: ImportMapping) {
-  if (isTemplateHeaders(kind, table.headers))
-    return table.headers.map((header) => header.toLowerCase());
-  const check = checkImportMapping(kind, table, mapping);
+  const headers = chosen(kind, table, mapping);
+  const check = checkImportMapping(kind, table, headers);
   if (!check.ready) throw new Error(describeMappingIssues(check).join(" "));
-  return mapping.map((choice) => (choice === IGNORE_COLUMN ? null : choice));
+  return headers.map((choice) => (choice === IGNORE_COLUMN ? null : choice));
 }
 
-function calendarDate(cell: string, order: ImportDateOrder) {
-  const text = cell.replace(MIDNIGHT, "");
+/** Use the same day for date-order detection, the preview and the imported value. */
+function dateParts(cell: string) {
+  const [, day = cell, time] = /^(\S+?)(?:T|\s+)(\d.*)$/i.exec(cell) ?? [];
+  return { day, time };
+}
+
+function orderedDay(text: string, order: ImportDateOrder) {
   const parts = SLASHED.exec(text);
   if (!parts) return AmsDate.safeParse(text).success ? text : null;
   const [first, second] = [parts[1], parts[2]].map((n) => n.padStart(2, "0"));
@@ -94,22 +97,27 @@ function calendarDate(cell: string, order: ImportDateOrder) {
       : `${parts[3]}-${second}-${first}`;
   return AmsDate.safeParse(date).success ? date : null;
 }
-/**
- * When something happened, from a day and maybe the time there. A day alone counts as its
- * noon in UTC, which is the same day all over the country.
- */
+function calendarDate(cell: string, order: ImportDateOrder) {
+  const { day, time } = dateParts(cell);
+  return time && !MIDNIGHT.test(time) ? null : orderedDay(day, order);
+}
+
+/** Zone-less times use UTC so the same note gets the same ID on every computer. */
 function moment(cell: string, order: ImportDateOrder) {
-  if (/T.*(Z|[+-]\d\d:\d\d)$/.test(cell)) return cell;
-  const day = calendarDate(cell, order);
-  if (day) return `${day}T12:00:00Z`;
-  const [, on = "", hour, minute, half] =
-    /^(\S+?)[T\s]+(\d{1,2}):(\d\d)(?::\d\d(?:\.\d+)?)?\s*([ap])?m?$/i.exec(cell) ?? [];
-  const date = on && calendarDate(on, order);
-  const hours = half
-    ? (Number(hour) % 12) + (half.toLowerCase() === "p" ? 12 : 0)
-    : Number(hour);
-  const at = new Date(`${date}T${String(hours).padStart(2, "0")}:${minute}`);
-  return date && !Number.isNaN(at.getTime()) ? at.toISOString() : null;
+  if (/^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(cell)) return cell;
+  const { day, time } = dateParts(cell);
+  const date = orderedDay(day, order);
+  if (!date) return null;
+  if (!time || MIDNIGHT.test(time)) return `${date}T12:00:00Z`;
+  const clock = /^(\d{1,2}):([0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?\s*([ap]m?)?Z?$/i.exec(time);
+  if (!clock) return null;
+  const [, hour, minute, second = "00", fraction = "", half] = clock;
+  let hours = Number(hour);
+  if (half) {
+    if (hours < 1 || hours > 12) return null;
+    hours = (hours % 12) + (half[0].toLowerCase() === "p" ? 12 : 0);
+  } else if (hours > 23) return null;
+  return `${date}T${String(hours).padStart(2, "0")}:${minute}:${second}.${fraction.padEnd(3, "0")}Z`;
 }
 
 /**
@@ -127,8 +135,7 @@ export function slashedDates(
   let monthFirst = false;
   for (const row of table.rows)
     for (const index of dates) {
-      // Without the time, which some columns have too.
-      const parts = SLASHED.exec((row[index] ?? "").split(/\s/)[0]);
+      const parts = SLASHED.exec(dateParts(row[index] ?? "").day);
       if (!parts) continue;
       example ||= parts[0];
       if (Number(parts[1]) > 12) dayFirst = true;
@@ -141,7 +148,7 @@ export function slashedDates(
 
 /** The field each column is for so far, whether or not the mapping is finished. */
 const chosen = (kind: ImportKind, table: ImportTable, mapping: ImportMapping) =>
-  isTemplateHeaders(kind, table.headers)
+  !mapping.length && isTemplateHeaders(kind, table.headers, table.rows)
     ? table.headers.map((header) => header.toLowerCase())
     : mapping;
 /** The columns that supply any of these fields. */
