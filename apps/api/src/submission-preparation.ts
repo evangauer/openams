@@ -376,8 +376,7 @@ export async function reviewSubmission(
           "Record the current carrier's renewal price again before you include it.",
         );
       if (
-        (selection.stay.sourceVersion &&
-          selection.stay.sourceVersion !== price.source.version) ||
+        selection.stay.sourceVersion !== price.source.version ||
         (price.coverage !== "matches" && selection.stay.terms === MATCHING_COVERAGE)
       )
         throw new AmsError(
@@ -445,9 +444,6 @@ export async function reviewSubmission(
     accountVersion,
     workspaceVersion,
     preview,
-    // The record version covers the coverage status and evidence even if the
-    // words, dates and price shown to the client are unchanged.
-    ...(staySource && { stayVersion: staySource.version }),
     attachments: files.map((f) => f.version),
     ...(form && { pdfHash: fileHash(form.pdf), origin: form.origin }),
   });

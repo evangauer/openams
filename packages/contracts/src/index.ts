@@ -770,7 +770,7 @@ export const AmsSubmissionReviewSchema = z
           stay: z
             .object({
               /** Version of the offer's renewal or issued policy when these terms were chosen. */
-              sourceVersion: submissionVersion.optional(),
+              sourceVersion: submissionVersion,
               terms: z.string().trim().max(2000),
               /** Not used when the price on file has its dates. */
               months: covered,

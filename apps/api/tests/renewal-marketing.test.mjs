@@ -563,10 +563,10 @@ test("the client's comparison starts with what it costs to stay", async (t) => {
       { expectedVersion: deal.version, selection },
       status,
     );
-  const stay = { terms: "Same limits, higher wind deductible" };
+  const terms = "Same limits, higher wind deductible";
 
   // Nothing says what the current carrier would charge.
-  await compare(compared(d, stay, other), 422);
+  await compare(compared(d, { terms, sourceVersion: r.version }, other), 422);
   const plain = (await compare(compared(d, null, other))).preview;
   assert.equal(plain.options.some((o) => o.stay), false);
   assert.deepEqual(priceNotes(plain, plain.options[0]), ["$38.38 below current"]);
@@ -589,6 +589,7 @@ test("the client's comparison starts with what it costs to stay", async (t) => {
   );
 
   r = saved(await f.send(r, "renewal.review", offered(f.p)), "renewals");
+  const stay = { terms, sourceVersion: r.version };
   const selection = compared(d, stay, other);
   const { preview, reviewHash } = await compare(selection);
   assert.deepEqual(preview.options[0], {
@@ -676,14 +677,13 @@ test("an offer revision invalidates suggested wording before review and after ap
   const terms = "Same coverage as your current policy.";
   const stay = { terms, sourceVersion: f.sourceVersion };
   const approval = await f.approve(stay);
-  // Older clients don't send a version. Even unchanged custom wording must be reviewed again.
-  const legacy = await f.approve({ terms: "See the equipment schedule." });
+  // A comparison can omit the offer, but including it requires its version.
+  await f.review({ terms: "See the equipment schedule." }, 400);
   const sourceVersion = await f.receive({ coverage: "changed", reference: "Revised" });
   await f.review(stay, 409);
-  await f.review({ terms }, 409);
+  await f.review({ terms, sourceVersion }, 409);
   await f.review({ ...stay, terms: "Review limits" }, 409);
   assert.equal((await f.file(approval, 409)).error, "review_changed");
-  assert.equal((await f.file(legacy, 409)).error, "review_changed");
   const approved = await f.approve({ terms: "Higher deductible", sourceVersion });
   const filed = await f.file(approved, 201);
   const pdf = (await readPdfText(await f.download(filed.records[0]))).text;
@@ -708,12 +708,15 @@ test("an unavailable supporting file invalidates the offer even if the renewal i
 
 test("replacing the offer evidence requires a review even when the client wording is identical", async (t) => {
   const f = await stayComparison(t, true);
-  const stay = { terms: "See the equipment schedule." };
-  const approved = await f.approve(stay);
+  const terms = "See the equipment schedule.";
+  const approved = await f.approve({ terms, sourceVersion: f.sourceVersion });
   const { id, version } = await f.upload("Revised schedule.pdf");
-  await f.receive({ document: { id, version } });
+  const sourceVersion = await f.receive({ document: { id, version } });
   assert.equal((await f.file(approved, 409)).error, "review_changed");
-  const current = await f.approve(stay);
+  const current = await f.approve({ terms, sourceVersion });
+  // Updating just the version cannot carry forward the earlier approval.
+  const oldApproval = { ...current, reviewHash: approved.reviewHash };
+  assert.equal((await f.file(oldApproval, 409)).error, "review_changed");
   // A separate account upload between review and preparation does not change this comparison.
   await f.upload("Unrelated account document.pdf");
   await f.file(current, 201);
@@ -765,7 +768,10 @@ test("a price to stay needs its wording when coverage changed, and a fresh offer
   const compare = (stay, status = 200) =>
     f.post(
       `opportunities/${d.id}/review`,
-      { expectedVersion: d.version, selection: compared(d, stay, other) },
+      {
+        expectedVersion: d.version,
+        selection: compared(d, { ...stay, sourceVersion: r.version }, other),
+      },
       status,
     );
   const receive = async (over) => {
@@ -809,7 +815,7 @@ test("a renewal the current carrier has already issued is the price of staying",
     const f = await fixture(t);
     let [r, d] = await f.ready();
     d = await f.write(d, "update", f.quote(d));
-    if (offer) await f.send(r, "renewal.review", offer(f.p));
+    if (offer) r = saved(await f.send(r, "renewal.review", offer(f.p)), "renewals");
     const draft = await f.command("policies", {
       number: randomUUID(),
       accountId: f.account.id,
@@ -820,12 +826,13 @@ test("a renewal the current carrier has already issued is the price of staying",
       expirationDate: january(3),
       premiumCents: 230000,
     });
-    await f.write(draft, "policy.issue", issue);
+    const issued = await f.write(draft, "policy.issue", issue);
+    const sourceVersion = premiumCents === issued.data.premiumCents ? issued.version : r.version;
     const result = await f.post(
       `opportunities/${d.id}/review`,
       {
         expectedVersion: d.version,
-        selection: compared(d, { terms: "" }, d.data.markets[1].id),
+        selection: compared(d, { terms: "", sourceVersion }, d.data.markets[1].id),
       },
       premiumCents ? 200 : 422,
     );
