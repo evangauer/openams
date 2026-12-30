@@ -1311,19 +1311,6 @@ export class AmsService {
           AMS_DATA_SCHEMAS[kind] as unknown as z.ZodType<AmsData<K>>,
           value,
         );
-        if (kind === "accounts" && !verified.import) {
-          const account = data as AmsData<"accounts">;
-          const prior = (previous as AmsRecord<"accounts"> | undefined)?.data;
-          // A rename preserves the original import name. Replacing the source
-          // identity retires it, even if the editor sent back the whole record.
-          if (
-            prior?.generatedFromName &&
-            prior.externalId === account.externalId &&
-            prior.source.toLowerCase() === account.source.toLowerCase()
-          )
-            account.generatedFromName = prior.generatedFromName;
-          else delete account.generatedFromName;
-        }
         if (kind === "renewals") {
           recordRenewalDates(
             data as AmsData<"renewals">,

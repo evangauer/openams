@@ -18,10 +18,8 @@ export function accountImportNames(account: {
   name: string;
   legalName: string;
   dba: string;
-  generatedFromName?: string;
 }) {
-  return [account.name, account.legalName, account.dba, account.generatedFromName ?? ""]
-    .filter(Boolean);
+  return [account.name, account.legalName, account.dba].filter(Boolean);
 }
 
 export const importKinds = [

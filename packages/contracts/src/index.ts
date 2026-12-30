@@ -220,8 +220,6 @@ export const AmsAccountSchema = z
     serviceOwnerId: reference,
     source: optionalText,
     externalId: optionalText,
-    /** Original name on an ID-less import. Never infer this from the shape of an ID. */
-    generatedFromName: AmsText.optional(),
     leadIds: z.array(AmsId).max(1000).default([]),
     insuredEntities: z.array(AmsInsuredEntitySchema).max(100).default([]),
     relationships: z.array(AmsAccountRelationshipSchema).max(50).default([]),

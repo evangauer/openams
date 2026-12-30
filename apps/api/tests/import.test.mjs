@@ -774,15 +774,15 @@ test("a name-derived client link must still be unique when the set is written", 
     externalId: "person-" + account.id,
     accountExternalId: account.data.externalId,
     matchedAccountName: account.data.name,
-    suppliedAccountId: "900",
     name: "Fixture Contact",
   });
   const contacts = (...rows) => ({ kind: "contacts", source, rows });
   const first = contact(garden);
   const other = contact(mill);
-  for (const rows of [[first, other], [other, first]]) {
-    const conflict = await planImport(actor, contacts(...rows), repository);
-    assert.deepEqual([conflict.ready, conflict.errors], [0, 2]);
+  // Even on a request by itself, a supplied ID may not be replaced by a name match.
+  for (const row of [first, other]) {
+    const conflict = await planImport(actor, contacts({ ...row, suppliedAccountId: "900" }), repository);
+    assert.equal(conflict.errors, 1);
   }
   const input = contacts(first);
   const plan = await planImport(actor, input, repository);
@@ -810,35 +810,30 @@ test("a name-derived client link must still be unique when the set is written", 
   const checked = await planImport(actor, exact, repository);
   assert.equal((await applyImport(actor, exact, repository, service, checked.fingerprint)).created, 1);
   await create("900", "Fixture Orchard");
-  assert.equal((await planImport(actor, contacts(other), repository)).errors, 1);
+  assert.equal((await planImport(actor, contacts({ ...other, suppliedAccountId: "900" }), repository)).errors, 1);
 });
 
-test("only an ID-less client keeps its import name, and only until its source ID changes", async (t) => {
+test("generated IDs stay out of saved account data and cannot claim another client", async (t) => {
   const repository = openRepository(":memory:");
   t.after(() => repository.close());
   const service = new AmsService({ repository, members: async () => [] });
   const source = "Fixture ledger";
-  const name = "Fixture Garage";
   const input = { kind: "accounts", source, rows: [
-    { name, externalId: "fixture garage", generatedFromName: name },
-    { name: "Fixture Laundry", externalId: "old 19" },
+    { name: "Fixture Garden", externalId: "fixture garden", generatedFromName: "Fixture Garden" },
+    { name: "Fixture Garage", externalId: "fixture garage", generatedFromName: "Fixture Garage" },
   ] };
-  const plan = await planImport(actor, input, repository);
-  const saved = await applyImport(actor, input, repository, service, plan.fingerprint);
+  const { fingerprint } = await planImport(actor, input, repository);
+  const other = { kind: "accounts", source, rows: [{ name: "Fixture Mill", externalId: "fixture garden" }] };
+  const competing = await planImport(actor, other, repository);
+  await applyImport(actor, other, repository, service, competing.fingerprint);
+  await assert.rejects(applyImport(actor, input, repository, service, fingerprint),
+    (error) => error.code === "import_invalid");
+  const checked = await planImport(actor, input, repository);
+  assert.deepEqual(checked.rows.map((r) => r.status), ["error", "ready"]);
+  const one = { ...input, rows: [input.rows[1]] };
+  const plan = await planImport(actor, one, repository);
+  const saved = await applyImport(actor, one, repository, service, plan.fingerprint);
   const account = await repository.get(actor.tenantId, "accounts", saved.outcomes[0].recordId);
-  const change = async (prior, data) => (await service.execute(actor, {
-    id: randomUUID(), kind: "accounts", action: "update", data,
-    recordId: prior.id, expectedVersion: prior.version, reason: "Fictional correction",
-  })).records[0];
-  const check = async (accountExternalId, matchedAccountName) =>
-    (await planImport(actor, { kind: "contacts", source, rows: [{
-      name: "Fixture Contact", externalId: "person", accountExternalId, matchedAccountName, suppliedAccountId: "991",
-    }] }, repository)).ready;
-  assert.equal(await check("old 19", "Fixture Laundry"), 0);
-  const renamed = await change(account, { name: "Fixture Repair" });
-  assert.equal(renamed.data.generatedFromName, name);
-  assert.equal(await check("fixture garage", name), 1);
-  const corrected = await change(renamed, { externalId: "99" });
-  assert.equal(corrected.data.generatedFromName, undefined);
-  assert.equal(await check("99", name), 0);
+  assert.equal("generatedFromName" in account.data, false);
+  assert.equal((await planImport(actor, one, repository)).existing, 1);
 });

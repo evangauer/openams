@@ -87,20 +87,14 @@ async function saved(
   const accounts = new Map<string, AmsRecord<"accounts">>();
   const attributed = new Map<string, AmsRecord>();
   const names = kind === "accounts" ? [] : wanted(rows, "matchedAccountName");
-  const supplied = kind === "accounts" ? [] : wanted(rows, "suppliedAccountId");
-  const claimed = new Set<string>();
   let directoryEpoch: number | undefined;
   await repository.transact(tenant, async (tx) => {
     accounts.clear();
     attributed.clear();
-    claimed.clear();
     // Read before the indexed lookup. A new matching account, a rename or a
     // consolidation after this point invalidates the write transaction.
     if (names.length) directoryEpoch = await tx.directoryEpoch();
     await Promise.all([
-      ...supplied.map(async (externalId) => {
-        if (await tx.keyOwner(accountKey({ source, externalId }))) claimed.add(externalId);
-      }),
       ...wanted(
         rows,
         kind === "accounts" ? "externalId" : "accountExternalId",
@@ -155,7 +149,7 @@ async function saved(
       // A voided term stays on record beside the one that replaced it.
       if (!terms.has(key) || terms.get(key)!.archivedAt) terms.set(key, policy);
     }
-  return { accounts, attributed, terms, directoryEpoch, uniqueName, claimed };
+  return { accounts, attributed, terms, directoryEpoch, uniqueName };
 }
 const termOf = (
   accountId: string,
@@ -192,20 +186,11 @@ async function prepareImport(
       "An agency administrator or manager must review imports.",
     );
   const request = parseAms(AmsImportSchema, input);
-  const { accounts, attributed, terms, directoryEpoch, uniqueName, claimed } = await saved(
+  const { accounts, attributed, terms, directoryEpoch, uniqueName } = await saved(
     repository,
     actor.tenantId,
     request,
   );
-  const resolved = new Map<string, Set<string>>();
-  for (const { suppliedAccountId, accountExternalId } of request.rows) {
-    if (typeof suppliedAccountId !== "string" || typeof accountExternalId !== "string") continue;
-    const account = accounts.get(accountExternalId.trim());
-    if (account) {
-      const root = account.data.consolidation?.targetId ?? account.id;
-      resolved.set(suppliedAccountId, (resolved.get(suppliedAccountId) ?? new Set()).add(root));
-    }
-  }
   const seen = new Set<string>();
   // An owner is named by the email they sign in to OpenAMS with. A previous
   // system's user ID is not an agency identity and is never accepted.
@@ -237,12 +222,13 @@ async function prepareImport(
     const line = request.lines?.[index] ?? index + 2;
     try {
       if (request.kind === "accounts") {
-        const { serviceOwnerEmail, producerEmail, ...fields } = raw;
+        // Use the original name to check for key collisions without storing it twice.
+        const { serviceOwnerEmail, producerEmail, generatedFromName, ...fields } = raw;
         const data = parseAms(AmsAccountSchema, {
           ...fields,
           source: request.source,
         });
-        if (data.generatedFromName && data.generatedFromName !== data.name)
+        if (generatedFromName !== undefined && generatedFromName !== data.name)
           throw new Error("Use the original client name for an ID made by the importer.");
         if (!data.externalId)
           throw new Error(
@@ -267,6 +253,11 @@ async function prepareImport(
           throw new Error("Duplicate external ID inside this file.");
         seen.add(identity);
         const found = accounts.get(identity);
+        if (generatedFromName && found && (
+          found.data.name !== data.name ||
+          found.data.address.postalCode !== data.address.postalCode
+        ))
+          throw new Error("Another client has this generated ID. Refresh and supply the correct client ID.");
         return {
           line,
           identity,
@@ -293,12 +284,7 @@ async function prepareImport(
         (typeof matchedAccountName !== "string" || !uniqueName(matchedAccountName, account))
       )
         throw new Error("The client name no longer has one match. Refresh and supply the correct client ID.");
-      if (
-        suppliedAccountId !== undefined &&
-        (!matchedAccountName || !account.data.generatedFromName ||
-          typeof suppliedAccountId !== "string" || !suppliedAccountId.trim() ||
-          claimed.has(suppliedAccountId.trim()) || resolved.get(suppliedAccountId)?.size !== 1)
-      )
+      if (suppliedAccountId !== undefined && suppliedAccountId !== accountExternalId)
         throw new Error("Check the source ID and supply the correct client ID.");
       if (request.kind !== "policies") {
         const {
