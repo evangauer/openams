@@ -305,7 +305,9 @@ for (const [cell, order, at] of [
   ["2025-01-10T00:00:00Z", "month_first", "2025-01-10T00:00:00Z"],
 ] as const)
   assert.equal(noted(cell, order), at, cell);
-for (const cell of ["14/3/2026", "3/14/2026 25:00", "3/14/2026 13:10 PM", "3/14/2026 12:34:60", "yesterday", "9:30 AM"])
+for (const cell of [
+  "14/3/2026", "3/14/2026 25:00", "3/14/2026 13:10 PM", "3/14/2026 12:34:60", "yesterday", "9:30 AM",
+])
   assert.match(String(noted(cell)), /^Occurred at is not a real date\./, cell);
 
 // A second import in another time zone must find the same notes, even a second apart.
@@ -647,7 +649,7 @@ assert.match(body("validate"), /if \(!signal\.aborted\)\n\s+setReview\(/);
 assert.match(body("apply"), /if \(!check \|\| !canImport \|\| busy\) return;/);
 assert.match(
   dialog,
-  /const canImport =\n\s+!!check &&\n\s+!!reconciliation\?\.balanced &&\n\s+check\.ready > 0 &&\n\s+\(!check\.errors \|\| leaveOut\)/,
+  /const canImport =\s+current &&\s+!!check &&\s+!!reconciliation\?\.balanced &&\s+check\.ready > 0 &&\s+\(!check\.errors \|\| leaveOut\)/,
 );
 for (const name of ["chooseFile", "chooseColumn", "ignoreUndecided"]) assert.match(body(name), /invalidate\(\)/);
 assert.match(body("ignoreUndecided"), /mapping\[index\] \?\? IGNORE_COLUMN/);

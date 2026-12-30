@@ -736,11 +736,11 @@ export function AgencyWorkspace({
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
+    setLoading(true);
     return request<AgencySession>("session", { signal: abort.signal })
       .then(async (nextSession) => {
         if (abort.signal.aborted) return;
         setSession(nextSession);
-        setLoading(true);
         if (!inPlace) setBookReady(false);
         const nextBook = portalView ? {} : await readBook(nextSession, abort.signal);
         if (abort.signal.aborted) return;
@@ -771,8 +771,7 @@ export function AgencyWorkspace({
   }, [refresh]);
   /** Opens the import on the clients there are now. A colleague may have brought some in. */
   const openImport = () => {
-    setImporting(true);
-    void refresh(undefined, true);
+    void refresh(() => setImporting(true), true);
   };
   const account = book.accounts?.find(
     (record) => record.id === canonicalAccountId(book, accountId),
@@ -2124,6 +2123,7 @@ export function AgencyWorkspace({
             key={session.actor.tenantId}
             book={bookReady ? book : null}
             loading={loading}
+            refreshError={error}
             session={session}
             close={() => setImporting(false)}
             done={() => void refresh(undefined, true)}

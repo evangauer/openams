@@ -6,12 +6,12 @@ import {
   type, type DomElement,
 } from "./dom";
 import "./screens";
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import {
   AmsAccountSchema, AmsCarrierSchema, AmsClaimSchema, AmsContactSchema, AmsDocumentSchema, AmsOpportunitySchema,
   AmsPolicySchema, AmsRenewalSchema, AmsTaskSchema, type AmsCommand, type AmsRecord,
 } from "@openams/contracts";
-import type { AgencySession } from "../src/features/agency/model";
+import type { AgencySession, Book } from "../src/features/agency/model";
 
 const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
 const day = (offset: number) => new Date(Date.parse(today) + offset * 86_400_000).toISOString().slice(0, 10);
@@ -583,7 +583,33 @@ records.push(
 await click(get(container, ".agency-person"));
 await settle();
 const importing = get(container, "button", "Import agency records");
+// The previous book is still on screen. Neither a failed nor an unfinished read can be used.
+const fetchRecords = globalThis.fetch;
+for (const failed of ["session", "records/accounts?"]) {
+  globalThis.fetch = (async (url: string, init?: RequestInit) =>
+    url.startsWith("/api/agency/" + failed)
+      ? Response.json({ message: "Could not refresh " + failed }, { status: 500 })
+      : fetchRecords(url, init)) as typeof fetch;
+  await click(importing);
+  await settle();
+  assert.deepEqual(windows(), []);
+  assert.ok(get(container, ".agency-alert").textContent.includes("Could not refresh " + failed));
+}
+const sessionRead = Promise.withResolvers<void>();
+const clientsRead = Promise.withResolvers<void>();
+globalThis.fetch = (async (url: string, init?: RequestInit) => {
+  if (url === "/api/agency/session") await sessionRead.promise;
+  if (url.startsWith("/api/agency/records/accounts?")) await clientsRead.promise;
+  return fetchRecords(url, init);
+}) as typeof fetch;
 await click(importing);
+await settle();
+assert.deepEqual(windows(), []);
+sessionRead.resolve();
+await settle();
+assert.deepEqual(windows(), []);
+clientsRead.resolve();
+globalThis.fetch = fetchRecords;
 for (let turn = 0; turn < 6; turn++) await settle();
 assert.deepEqual(windows(), ["Bring your book with you."]);
 assert.deepEqual(
@@ -609,6 +635,87 @@ assert.ok(dom.activeElement === main);
 assert.equal(location.hash, "#tasks");
 
 await unmount();
+
+// A validated policy uses one snapshot of the agency. Another client of the same name
+// invalidates both a finished review and any validation still waiting for its response.
+const { ImportDialog } = await import("../src/features/agency/import-dialog");
+for (const delayed of [false, true]) {
+  const client = (externalId: string) => record("accounts", AmsAccountSchema.parse({
+    name: "Zed Fixture", status: "active", source: "Old system", externalId,
+  }));
+  const first = client("7");
+  const pending = Promise.withResolvers<void>();
+  if (!delayed) pending.resolve();
+  const requests: string[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    requests.push(url);
+    if (url.endsWith("import/apply")) return Response.json({
+      stopped: false, created: 1, outcomes: [{ line: 2, status: "created", message: "" }],
+    });
+    const { lines, rows } = JSON.parse(String(init?.body));
+    await pending.promise;
+    return Response.json({
+      fingerprint: "checked", premiumCents: rows[0].premiumCents,
+      rows: [{ line: lines[0], identity: "FX-0", status: "ready", message: "" }],
+    });
+  }) as typeof fetch;
+  let update!: (book: Book) => void;
+  function Window() {
+    const [book, setBook] = useState<Book>({ accounts: [first] });
+    const [refreshError, setRefreshError] = useState("");
+    update = setBook;
+    return createElement(ImportDialog, {
+      book, loading: false, refreshError, session, close() {}, saved() {},
+      done() {
+        if (!refreshError) setRefreshError("Records unavailable.");
+        else {
+          setBook({ ...book });
+          setRefreshError("");
+        }
+      },
+    });
+  }
+  const dialog = await mount(createElement(Window));
+  const page = dialog.container;
+  await choose(get(page, "[aria-label='Import type']"), "policies");
+  const input = get(page, "[type='file']");
+  const csv = "Insured,Policy #,LOB,Carrier,Effective,Expiration,Premium\nZed Fixture,FX-0,Property,Fixture Mutual,1/1/2026,1/1/2027,100";
+  Object.assign(input, { files: [new File([csv], "policies.csv")] });
+  await act(async () => { input.dispatchEvent(new DomEvent("change")); });
+  await settle();
+  await choose(starting("label", "Where this list is from", page).querySelector("select")!, "Old system");
+  const validate = () => click(get(page, "button", "Validate without importing"));
+  const apply = () => getAll(page, "button").some((b) => b.textContent === "Import 1 reviewed record");
+  await validate();
+  await settle();
+  assert.deepEqual(requests, ["/api/agency/import/validate"]);
+  assert.equal(apply(), !delayed);
+  await act(async () => update({ accounts: [first, client("8")] }));
+  pending.resolve();
+  await settle();
+  assert.equal(apply(), false);
+  await validate();
+  await settle();
+  assert.match(page.textContent, /More than one client has this name/);
+  assert.deepEqual(requests, ["/api/agency/import/validate"]);
+  if (!delayed) {
+    // A refresh failure after saving should retry only the read, keeping the receipt.
+    await act(async () => update({ accounts: [first] }));
+    await validate();
+    await settle();
+    await click(get(page, "button", "Import 1 reviewed record"));
+    await settle();
+    assert.match(page.textContent, /Import complete\. 1 created/);
+    await click(get(page, "button", "Retry loading records"));
+    await settle();
+    assert.doesNotMatch(page.textContent, /Records unavailable/);
+    assert.match(page.textContent, /Import complete\. 1 created/);
+    assert.equal(apply(), false);
+    assert.equal(requests.filter((url) => url.endsWith("import/apply")).length, 1);
+  }
+  await dialog.unmount();
+}
+globalThis.fetch = fetchRecords;
 
 // Leaving a demo with a dirty sheet must ask once, then switch session and page together.
 const previousFetch = globalThis.fetch;

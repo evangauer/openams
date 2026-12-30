@@ -73,6 +73,7 @@ interface Loaded {
   windows: boolean;
 }
 interface Review {
+  book: Book;
   file: string;
   rows: ImportFileRow[];
   check: ImportCheck;
@@ -155,6 +156,7 @@ function ClientNotes({ unsure, doubles, mistakable }: ReturnType<typeof clientNo
 export function ImportDialog({
   book: records,
   loading,
+  refreshError,
   session,
   close,
   done,
@@ -163,6 +165,7 @@ export function ImportDialog({
   book: Book | null;
   /** Whether newer records are on their way. */
   loading: boolean;
+  refreshError?: string;
   session: AgencySession;
   close: () => void;
   done: () => void;
@@ -197,7 +200,11 @@ export function ImportDialog({
   const checking = useRef<AbortController | null>(null);
   // Bumped by every new file, so a late read of an earlier one is dropped.
   const reading = useRef(0);
-  const check = review?.check ?? null;
+  // A plan resolves names against one book. Keep the receipt after our own import,
+  // but never send an unconfirmed plan after the records it used have changed.
+  const book = loading || refreshError ? null : records;
+  const current = !!book && review?.book === book;
+  const check = current || outcomes || busy === "Importing" ? review?.check ?? null : null;
   const totals = check && outcomes ? importTotals(check, outcomes) : null;
   useEffect(() => {
     if (busy) return;
@@ -205,10 +212,15 @@ export function ImportDialog({
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "start" });
   }, [review, error, outcomes, busy]);
-  useEffect(() => () => checking.current?.abort(), []);
+  useEffect(() => () => checking.current?.abort(), [book]);
+  useEffect(() => {
+    if (review && !check) {
+      setReview(null);
+      setLeaveOut(false);
+      setError("Agency records changed. Validate this file again.");
+    }
+  }, [review, check]);
 
-  // Clients are found among the records as they are now.
-  const book = loading ? null : records;
   // The systems the agency's clients came from. Two can both have a client 1001, and a file
   // doesn't show which one it is from, so a person says it for each. Only the first list, with
   // nothing to be mixed up with, is named after its file. A browser calls a second copy
@@ -367,6 +379,7 @@ export function ImportDialog({
       );
       if (!signal.aborted)
         setReview({
+          book,
           file: loaded.file.name,
           rows,
           check: next,
@@ -422,6 +435,7 @@ export function ImportDialog({
     [check, outcomes],
   );
   const canImport =
+    current &&
     !!check &&
     !!reconciliation?.balanced &&
     check.ready > 0 &&
@@ -717,7 +731,11 @@ export function ImportDialog({
             .
           </div>
         )}
-        {check &&
+        {refreshError && !loading ? (
+          <p className="agency-form-error" role="alert">
+            {refreshError} <button className="agency-button" onClick={done}>Retry loading records</button>
+          </p>
+        ) : check &&
           !busy &&
           (totals?.complete || (check.existing > 0 && !check.ready)) &&
           (book ? (
@@ -746,11 +764,11 @@ export function ImportDialog({
           >
             Close
           </button>
-          {!check && (
+          {(!check || (!current && totals && (!totals.complete || totals.errors > 0))) && (
             <button
               type="button"
               className="agency-button primary"
-              disabled={!!busy || accepting || !!fileError || (columns !== null && !columns.ready)}
+              disabled={!!busy || !!refreshError || accepting || !!fileError || (columns !== null && !columns.ready)}
               onClick={() => void validate()}
             >
               {busy ? "Checking…" : "Validate without importing"}
