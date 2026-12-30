@@ -47,7 +47,10 @@ assert.match(policies(), /No policies to show yet/);
 
 // Limit the overview after ordering. Count every term sharing the next date.
 const term = (id: string, end: string, status = "active") =>
-  policy(status, { id, number: `SAMPLE-${id}`, expirationDate: end });
+  policy(status, {
+    id, number: `SAMPLE-${id}`, expirationDate: end,
+    renewalPrompt: status === "active" ? true : undefined,
+  });
 const rows = [
   term("old", "2025-01-01", "expired"),
   term("future", "2028-09-01", "scheduled"),
@@ -60,6 +63,10 @@ assert.deepEqual(nextTermEnd(rows), { end: "2027-02-13", count: 2 });
 assert.deepEqual(nextTermEnd(Array.from({ length: 6 }, (_, i) => term(String(i), "2027-03-01"))),
   { end: "2027-03-01", count: 6 });
 assert.equal(nextTermEnd([]), null);
+assert.equal(nextTermEnd([policy("active"), rows[1]]), null);
+// A term with a visible successor still appears in the same date search.
+assert.deepEqual(nextTermEnd([rows[3], { ...rows[4], renewalPrompt: undefined }]),
+  { end: "2027-02-13", count: 2 });
 assert.equal(nextTermEnd([rows[0], rows[5], policy("cancelled")]), null);
 assert.deepEqual([...rows].sort(byTermEnd).map((p) => p.id),
   ["one", "two", "late", "future", "past", "old"]);
@@ -75,7 +82,7 @@ assert.doesNotMatch(home, /SAMPLE-past|SAMPLE-old/);
 const group = text(renderToStaticMarkup(createElement(PoliciesPage, {
   data: { ...data, policies: rows }, actions, initialEnd: "Feb 13, 2027",
 })));
-assert.match(group, /All 2 Current 2 Past 0/);
+assert.match(group, /Matches 2 of 6 Current 2 Past 0/);
 assert.match(group, /SAMPLE-one .*SAMPLE-two/);
 assert.doesNotMatch(group, /SAMPLE-late|SAMPLE-future/);
 assert.match(overview({ policies: [policy("active", { line: "Auto" })] }), /Request an ID card/);
@@ -90,7 +97,7 @@ assert.equal(policyMatches("Jan 10, 2027")(cancelling), true);
 assert.equal(policyMatches("Sep 1, 2027")(cancelling), false);
 assert.match(overview({ policies: [cancelling] }), /Cancellation set for Jan 10, 2027/);
 assert.match(overview({ policies: [nonrenewing, cancelling] }),
-  /1 cancellation and 1 non-renewal First on Jan 10, 2027/);
+  /1 cancellation and 1 non-renewal First takes effect Jan 10, 2027/);
 
 // A request can outlive the policy's visibility. Never infer a link from its title.
 const request = (id: string, policyId: string | null, status: PortalRequest["status"]): PortalRequest => ({

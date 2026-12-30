@@ -112,6 +112,18 @@ export function PortalApp({
   >([]);
   const [switching, setSwitching] = useState(false);
   const [app, setApp] = useState<HTMLDivElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lastPageControl = useRef<HTMLElement | null>(null);
+  const requestOpen = Boolean(composer || selected);
+  useEffect(() => {
+    if (policyEnd) heading.current?.focus({ preventScroll: true });
+  }, [policyEnd]);
+  // A policy panel can be replaced by a request. Its button is then gone
+  // when the request closes, so return to the row that opened the policy.
+  useEffect(() => {
+    if (!requestOpen && document.activeElement === document.body)
+      lastPageControl.current?.focus();
+  }, [requestOpen]);
   const entry = useRef<Promise<void> | null>(null);
   const loadSequence = useRef(0);
   const signedIn = useRef(false);
@@ -531,11 +543,18 @@ export function PortalApp({
           </a>
           {navigation}
         </aside>
-        <main id="portal-main" className="cp-main">
+        <main
+          id="portal-main"
+          className="cp-main"
+          onFocus={(event) => {
+            if (event.currentTarget.contains(event.target))
+              lastPageControl.current = event.target;
+          }}
+        >
           <div className="cp-content">
             <header className="cp-page-header">
               <div>
-                <h1>
+                <h1 ref={heading} tabIndex={-1}>
                   {view === "overview"
                     ? `Hi ${person.split(" ")[0]}`
                     : titles[view]}

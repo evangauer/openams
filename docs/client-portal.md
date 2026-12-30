@@ -171,26 +171,29 @@ issued. They can download one again, or send it on from an iPhone or iPad, and s
 one for the same holder. When a policy on a certificate changed or ended, or the agency
 voided it, the page says not to send it again.
 
-**Overview** shows the next term end and how many policies share it. Select
-the date to see those policies, or clear the search to see other dates.
-Current terms appear first, nearest end first. A cancellation or non-renewal
-the agency has chosen to show takes priority over the date shortcut. Multiple
-notices open together, earliest first.
+**Overview** highlights the nearest active term ending within 90 days that
+has no linked next term visible to the client starting on its end date.
+Select the date to see all current terms ending that day, or clear the search
+to see other dates. All policies remain available in **Policies**, nearest
+current end first. A cancellation or non-renewal the agency has chosen to
+show takes priority over the date shortcut. Multiple notices open together,
+earliest first.
 
 In **Policies**, search by line, carrier, policy number or end date, including
 a month such as `Feb 2027`. Open a policy to see its shared files and open
 requests. Requests waiting for a reply come first. Completed conversations
 remain in **Requests**, where clients can also search by policy number.
 
-An end date does not promise a renewal. **Ask about renewal** opens an editable
-message for the selected active policy. Only **Send request** submits it to
+An end date does not promise a renewal. **Ask about renewal** is available
+for each active term in that 90-day window without a visible next term or
+notice. It opens an editable message. Only **Send request** submits it to
 the agency. If that policy becomes unavailable while the client is typing,
 the draft stays open until the client chooses another destination or closes it.
 The policy detail shows when the agency record was edited and lets the client
 ask for a status check. The edit date does not indicate a carrier check.
-Before inviting a contact, review what
-**Policies & self-service** shows for the account, its shared documents and its
-conversations. The invitation covers the account as a whole.
+Before inviting a contact, review what **Policies & self-service** shows for
+the account, its shared documents and its conversations. The invitation covers
+the account as a whole.
 
 Staff sections load independently. Client access lets managers and administrators
 page through grants, search by exact contact email or account, and revoke a grant

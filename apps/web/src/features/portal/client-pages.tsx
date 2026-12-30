@@ -152,7 +152,11 @@ function PolicyDetail({
   return (
     <Drawer
       title={policy.line}
-      description={`${policy.carrier}\u00a0· ${policy.number}`}
+      description={
+        <>
+          {policy.carrier}&nbsp;· <span className="cp-number">{policy.number}</span>
+        </>
+      }
       onClose={onClose}
     >
       <div className="cp-drawer-body">
@@ -217,18 +221,7 @@ function PolicyDetail({
           . Your carrier may have more recent information.
           {!data.portal?.readOnly && !policy.notice && (
             <div className="cp-policy-questions">
-              <button
-                className="cp-text-button"
-                onClick={() =>
-                  ask({
-                    kind: "message",
-                    subject: "Please confirm my policy status",
-                  })
-                }
-              >
-                Ask about status
-              </button>
-              {policy.status === "active" && (
+              {policy.renewalPrompt && (
                 <button
                   className="cp-text-button"
                   onClick={() =>
@@ -241,8 +234,20 @@ function PolicyDetail({
                   }
                 >
                   Ask about renewal
+                  <ArrowRight size={16} />
                 </button>
               )}
+              <button
+                className="cp-text-button"
+                onClick={() =>
+                  ask({
+                    kind: "message",
+                    subject: "Please confirm my policy status",
+                  })
+                }
+              >
+                Ask about status
+              </button>
             </div>
           )}
         </div>
@@ -414,7 +419,7 @@ function PolicyNotices({
           <strong>{multiple ? label : noticeText(first)}</strong>
           <small>
             {multiple
-              ? `First on ${day(first.notice!.date)}`
+              ? `First takes effect ${day(first.notice!.date)}`
               : `${first.line} · ${first.number}`}
           </small>
         </span>
@@ -519,7 +524,7 @@ export function ClientOverview({
           }
           text={
             certificates.length
-              ? "Make a copy for a new holder."
+              ? "Proof of insurance for someone new."
               : "Get proof of insurance for a lease or project."
           }
           onClick={() =>
@@ -731,7 +736,12 @@ export function PoliciesPage({
     current: matching.filter(isCurrent),
     past: matching.filter((p) => !isCurrent(p)),
   };
-  const labels = { all: "All", current: "Current", past: "Past" };
+  const searching = Boolean(query.trim());
+  const labels = {
+    all: searching ? "Matches" : "All",
+    current: "Current",
+    past: "Past",
+  };
   const policies = groups[filter].sort(byTermEnd);
   return (
     <>
@@ -744,7 +754,10 @@ export function PoliciesPage({
               onClick={() => setFilter(key)}
             >
               {labels[key]}
-              <span>{groups[key].length}</span>
+              <span>
+                {groups[key].length}
+                {key === "all" && searching && ` of ${data.policies.length}`}
+              </span>
             </button>
           ))}
         </div>

@@ -71,7 +71,7 @@ export function Drawer({
   children,
 }: {
   title: string;
-  description: string;
+  description: ReactNode;
   onClose: () => void;
   /** While it sends something, which only its answer ends. */
   busy?: boolean;

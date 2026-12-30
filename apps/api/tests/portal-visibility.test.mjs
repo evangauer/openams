@@ -8,6 +8,7 @@ import { PDFDocument } from "pdf-lib";
 import { AmsService } from "../dist/service.js";
 import { createAmsRouter } from "../dist/routes.js";
 import { createPortalRouter } from "../dist/portal-routes.js";
+import { renewalPrompts } from "../dist/portal-visibility.js";
 import { portalBackend } from "./support/portal-backend.mjs";
 import { printed } from "./support/printed.mjs";
 
@@ -120,6 +121,27 @@ async function agency(t) {
       { sourceReference: "Fictional declarations" },
       await draft(line, more),
     );
+  const renew = async (policy, number, expirationDate) => {
+    const { records } = await post("/ams/commands", "admin", {
+      id: randomUUID(),
+      kind: "policies",
+      action: "policy.renew",
+      recordId: policy.id,
+      expectedVersion: policy.version,
+      reason: "Fictional renewal",
+      data: {
+        number,
+        effectiveDate: policy.data.expirationDate,
+        expirationDate,
+        premiumCents: 5000,
+        sourceReference: "Fictional declarations",
+      },
+    });
+    const next = records.find((row) => row.kind === "policies" && row.id !== policy.id);
+    return next.data.status === "draft"
+      ? run("policies", "policy.issue", { sourceReference: "Fictional declarations" }, next)
+      : next;
+  };
   const session = (accountId, email) =>
     backend.session(
       { accountId, name: "Example Client", email },
@@ -129,7 +151,7 @@ async function agency(t) {
       },
     );
   return {
-    ...{ repository, tenant, call, post, get, run, account, other, draft, issued },
+    ...{ repository, tenant, call, post, get, run, account, other, draft, issued, renew },
     client: await session(account.id, "client@example.test"),
     stranger: await session(other.id, "stranger@example.test"),
     /** What the agency decided about this client: each policy, certificate and ID card. */
@@ -226,29 +248,52 @@ test("a client sees every issued policy except the ones the agency hides", async
   assert.deepEqual(lines(await f.get("/portal/snapshot", f.client)), ["General liability"]);
 });
 
+test("only active terms in the next 90 days prompt a renewal question", () => {
+  const term = (id, expirationDate, effectiveDate = "2026-01-01") => ({
+    id, data: { status: "active", accountId: "sample", expirationDate, effectiveDate },
+  });
+  const terms = [
+    term("30", "2027-01-31"), term("90", "2027-04-01"),
+    term("91", "2027-04-02"), term("330", "2027-11-27"),
+    term("ended", "2027-01-01"), term("scheduled", "2027-03-01", "2027-02-01"),
+  ];
+  assert.deepEqual([...renewalPrompts(terms, "2027-01-01").keys()], ["30", "90"]);
+});
+
+test("only a visible next term or shared notice displaces the client's renewal question", async (t) => {
+  const f = await agency(t);
+  const now = Date.now();
+  const day = (offset) => new Date(now + offset * 86_400_000).toISOString().slice(0, 10);
+  const current = await f.issued("Commercial property", {
+    effectiveDate: day(-335), expirationDate: day(30),
+  });
+  const view = async (term) =>
+    (await f.get("/portal/snapshot", f.client)).policies.find((p) => p.id === term.id);
+  assert.equal((await view(current)).renewalPrompt, true);
+  const next = await f.renew(current, "PROP-2", day(395));
+  assert.equal((await view(current)).renewalPrompt, undefined);
+  assert.equal((await view(next)).renewalPrompt, undefined);
+  await f.show(next, "policy", false);
+  assert.equal(await view(next), undefined);
+  assert.equal((await view(current)).renewalPrompt, true);
+
+  const auto = await f.issued("Commercial auto", {
+    effectiveDate: day(-320), expirationDate: day(45),
+  });
+  const changed = await f.run("policies", "policy.cancel", {
+    effectiveDate: day(15), sourceReference: "Fictional notice",
+  }, auto);
+  assert.equal((await view(changed)).notice, undefined);
+  assert.equal((await view(changed)).renewalPrompt, true);
+  await f.show(changed, "notice", true);
+  assert.equal((await view(changed)).notice.date, day(15));
+  assert.equal((await view(changed)).renewalPrompt, undefined);
+  assert.deepEqual((await f.get("/portal/snapshot", f.stranger)).policies, []);
+});
+
 test("a renewal stays as the term before it was left, until the agency decides about it", async (t) => {
   const f = await agency(t);
-  const renew = async (policy, number, expirationDate) => {
-    const { records } = await f.post("/ams/commands", "admin", {
-      id: randomUUID(),
-      kind: "policies",
-      action: "policy.renew",
-      recordId: policy.id,
-      expectedVersion: policy.version,
-      reason: "Fictional renewal",
-      data: {
-        number,
-        effectiveDate: policy.data.expirationDate,
-        expirationDate,
-        premiumCents: 5000,
-        sourceReference: "Fictional declarations",
-      },
-    });
-    const next = records.find((row) => row.kind === "policies" && row.id !== policy.id);
-    return next.data.status === "draft"
-      ? f.run("policies", "policy.issue", { sourceReference: "Fictional declarations" }, next)
-      : next;
-  };
+  const { renew } = f;
   const seen = async () =>
     (await f.get("/portal/snapshot", f.client)).policies.map(({ number }) => number).sort();
   const first = await f.issued("Key person life", { number: "KEY-1", expirationDate: "2096-01-01" });

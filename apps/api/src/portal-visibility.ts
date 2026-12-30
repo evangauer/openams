@@ -4,6 +4,8 @@
  */
 import {
   amsPolicyStatusAt,
+  DEFAULT_RENEWAL_LEAD_DAYS,
+  renewalOpensOn,
   type AmsData,
   type AmsRecord,
   type PortalIssuedCertificate,
@@ -75,6 +77,32 @@ export function clientNotice(policy: Policy, shared: Set<string>, date: string) 
   const end = upcomingEnd(policy.data, date);
   return end && shared.has(noticeShare(policy.id, end)) ? end : undefined;
 }
+
+/** Use the same 90-day horizon as the account page. Only a linked, visible
+ * next term can displace a question. Don't infer a renewal from a number
+ * or let a private notice or a hidden term change what a client sees. */
+export function renewalPrompts(visible: Policy[], today: string) {
+  const due = new Map<string, Policy>();
+  for (const policy of visible) {
+    const d = policy.data;
+    if (amsPolicyStatusAt(d, today) !== "active") continue;
+    const opens = renewalOpensOn(d.expirationDate, DEFAULT_RENEWAL_LEAD_DAYS);
+    if (opens && opens <= today) due.set(policy.id, policy);
+  }
+  for (const { data: next } of visible) {
+    if (!next.previousPolicyId) continue;
+    const prior = due.get(next.previousPolicyId);
+    if (
+      prior &&
+      prior.data.accountId === next.accountId &&
+      prior.data.expirationDate === next.effectiveDate &&
+      amsPolicyStatusAt(next, today) === "scheduled"
+    )
+      due.delete(prior.id);
+  }
+  return due;
+}
+
 /** Every policy a client could see, with what the agency decided about it. */
 export const policyVisibility = (
   policies: Policy[],

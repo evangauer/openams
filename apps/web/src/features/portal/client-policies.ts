@@ -17,16 +17,18 @@ export function byTermEnd(a: PortalPolicy, b: PortalPolicy) {
 /** Notices have their own, more specific prompt on the overview. */
 export function nextTermEnd(policies: PortalPolicy[]) {
   let end = "";
-  let count = 0;
   for (const policy of policies) {
     if (policy.notice) return null;
-    if (!isCurrent(policy)) continue;
-    if (!end || policy.expirationDate < end) {
+    if (policy.renewalPrompt && (!end || policy.expirationDate < end))
       end = policy.expirationDate;
-      count = 1;
-    } else if (policy.expirationDate === end) count++;
   }
-  return end ? { end, count } : null;
+  if (!end) return null;
+  // The shortcut opens all current terms sharing this date, even if only
+  // some of them still have a renewal question.
+  const count = policies.filter(
+    (p) => isCurrent(p) && p.expirationDate === end,
+  ).length;
+  return { end, count };
 }
 
 const numberKey = (value: string) => value.toLowerCase().replace(/[\s-]/g, "");

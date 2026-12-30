@@ -2309,6 +2309,14 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
     font-size: 27px;
     letter-spacing: -0.7px;
   }
+  .cp-page-header .cp-next-end,
+  .cp-policy-questions .cp-text-button,
+  .cp-policy-requests > .cp-text-button {
+    min-height: 44px;
+  }
+  .cp-policy-questions {
+    column-gap: 16px;
+  }
   .cp-quick-actions {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;

@@ -162,6 +162,8 @@ export type PortalPolicy = {
   coverages: { name: string; limit: string; deductible: string }[];
   /** An end the agency recorded and chose to show this client before it happens. */
   notice?: PortalPolicyNotice;
+  /** Offer a renewal question for this term. This does not assert anything about coverage. */
+  renewalPrompt?: true;
 };
 export type PortalPolicyNotice = {
   kind: "cancellation" | "nonrenewal";
