@@ -6,6 +6,7 @@ import {
   DEFAULT_RENEWAL_LEAD_DAYS,
 } from "@openams/contracts";
 import { useAccountCommand } from "./account-command";
+import { AddressFields } from "./address-fields";
 import type { AgencySession, AmsRecord, Book } from "./model";
 import "./agency-profile.css";
 
@@ -116,6 +117,20 @@ export function AgencyProfileForm({
               onChange={(e) => change("phone", e.target.value)}
             />
           </label>
+        </div>
+        <div className="agency-setup-address">
+          <span>Mailing address</span>
+          <AddressFields
+            label="Agency"
+            value={values.address}
+            set={(address) =>
+              setValues((v) => ({
+                ...v,
+                address: address as typeof v.address,
+              }))
+            }
+          />
+          <small>Printed on certificates of insurance.</small>
         </div>
         <label>
           Agency calendar

@@ -285,12 +285,14 @@ const STATUS_MESSAGES: Record<number, string> = {
   413: "This is more than your agency can store or send at once. Nothing was saved.",
   429: "Your agency is making too many requests right now. Wait a moment and try again.",
 };
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/** The agency service's answer, or the reason it gave for refusing. */
+async function answer(path: string, init?: RequestInit) {
   const response = await fetch(`/api/agency/${path}`, {
     ...init,
     headers: workspaceHeaders(init?.headers),
     cache: "no-store",
   });
+  if (response.ok) return response;
   const value = await response.json().catch(() => ({}));
   // A change refused because of the agency's access state (external access control):
   // tell the hosted shell so it can explain why and offer a way to restore access.
@@ -305,21 +307,25 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
         detail: { code: value.error, message: value.message },
       }),
     );
-  if (!response.ok) {
-    const code = value.error || value.code || "request_failed";
-    const ended = sessionEndReason(response.status, code);
-    if (ended) announceSessionEnded(ended);
-    throw new AgencyRequestError(
-      response.status,
-      code,
-      value.message ||
-        STATUS_MESSAGES[response.status] ||
-        value.error ||
-        "The request failed.",
-    );
-  }
-  return value as T;
+  const code = value.error || value.code || "request_failed";
+  const ended = sessionEndReason(response.status, code);
+  if (ended) announceSessionEnded(ended);
+  throw new AgencyRequestError(
+    response.status,
+    code,
+    value.message ||
+      STATUS_MESSAGES[response.status] ||
+      value.error ||
+      "The request failed.",
+  );
 }
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await answer(path, init);
+  return (await response.json().catch(() => ({}))) as T;
+}
+/** A request that is answered with a file. */
+export const requestFile = async (path: string, init?: RequestInit) =>
+  (await answer(path, init)).blob();
 export async function command(input: AmsCommand) {
   return request<AmsCommandResult>("commands", {
     method: "POST",

@@ -839,6 +839,14 @@
 .agency-address input:nth-child(2) {
   grid-column: 1/-1;
 }
+@media (max-width: 640px) {
+  .agency-address {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+  .agency-address input:nth-child(3) {
+    grid-column: 1/-1;
+  }
+}
 .agency-checklist {
   display: flex;
   flex-wrap: wrap;
@@ -1537,56 +1545,6 @@
   padding-top: 18px;
 }
 
-.agency-certificate-fields {
-  border: 0;
-  padding: 0;
-  min-width: 0;
-}
-.agency-certificate-fields section {
-  margin-bottom: 24px;
-}
-.agency-certificate-fields h3 {
-  font-size: 14px;
-  margin-bottom: 12px;
-}
-.agency-certificate-fields textarea {
-  width: 100%;
-  resize: vertical;
-}
-.agency-certificate-preview {
-  width: 100%;
-  height: 54vh;
-  border: 1px solid var(--agency-border);
-  margin: 12px 0;
-}
-.agency-certificate-dialog {
-  max-width: 900px;
-}
-.agency-certificate-dialog .agency-editor-scroll > :is(ul, a, p:not([class])),
-.agency-certificate-fields > :is(.agency-field, p:not([class])) {
-  margin: 0 28px 16px;
-}
-.agency-certificate-dialog .agency-editor-scroll > ul {
-  padding: 0;
-  list-style: none;
-}
-
-.agency-certificate-fields h3 {
-  padding: 0 20px;
-}
-.agency-certificate-dialog .agency-checkbox {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 0 28px 20px;
-  font-size: 14px;
-  line-height: 1.6;
-}
-.agency-certificate-dialog .agency-checkbox input {
-  flex: none;
-  margin-top: 4px;
-}
-
 /* Local demo agency: the picker button and the banner while it is open. */
 .agency-bootstrap-demo {
   margin-top: 18px;
@@ -1650,48 +1608,13 @@
   }
 }
 
-/* Certificate management uses the same workspace controls at desktop and mobile sizes. */
-.agency-certificate-templates {
-  padding: 24px;
-  display: grid;
-  gap: 18px;
-  margin-top: 16px;
-}
-.agency-certificate-templates h2,
-.agency-certificate-templates p {
-  margin: 0;
-}
-.agency-certificate-templates .agency-form-grid {
-  padding: 0;
-  margin-bottom: 16px;
-}
-.agency-certificate-templates ul {
-  display: grid;
-  gap: 14px;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.agency-certificate-templates li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-  padding-top: 14px;
-  border-top: 1px solid var(--agency-border, #dedbd5);
-}
-.agency-certificate-templates a {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.agency-certificate-templates .agency-checkbox,
+/* What happens to a certificate after it is made. */
 .agency-certificate-service .agency-checkbox {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   line-height: 1.5;
 }
-.agency-certificate-templates .agency-checkbox input,
 .agency-certificate-service .agency-checkbox input {
   flex: 0 0 auto;
   margin-top: 4px;
@@ -1712,26 +1635,14 @@
   padding: 0;
   margin-bottom: 12px;
 }
-.agency-certificate-service .agency-button,
-.agency-certificate-templates .agency-button {
+.agency-certificate-service .agency-button {
   max-width: 100%;
   white-space: normal;
-  overflow-wrap: anywhere;
-}
-.agency-certificate-fields {
-  min-width: 0;
-}
-.agency-certificate-fields .agency-field > span {
   overflow-wrap: anywhere;
 }
 .agency-certificate-service li {
   margin-bottom: 12px;
   overflow-wrap: anywhere;
-}
-@media (max-width: 640px) {
-  .agency-certificate-templates {
-    padding: 16px;
-  }
 }
 
 .carrier-inbox .carrier-row,

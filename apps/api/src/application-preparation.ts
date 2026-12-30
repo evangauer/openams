@@ -146,7 +146,7 @@ export async function renderApplication(
     );
   const original = await applicationBytes(files, tenant, template);
   const fields = Object.fromEntries(rows.map((r) => [r.field.key, r.value]));
-  const rendered = await processCertificatePdf(original, fields, true);
+  const rendered = await processCertificatePdf(original, fields, "application");
   if (!rendered.bytes || rendered.bytes.length > 10 * 1024 * 1024)
     throw new AmsError(
       413,

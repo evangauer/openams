@@ -3,23 +3,38 @@ import { useEffect, useId, useState } from "react";
 import type { PortalStaffPage } from "@openams/contracts";
 import { api } from "./api";
 
+type Account = Pick<PortalStaffPage["accounts"][number], "id" | "name">;
+const byName = (a: Account, b: Account) => a.name.localeCompare(b.name);
+const choices = (accounts: Account[]) =>
+  accounts.map((a) => (
+    <option key={a.id} value={a.id}>
+      {a.name}
+    </option>
+  ));
+
+/** One account out of any number: a search, and a list of what it found. */
 export function AccountPicker({
   value,
   selectedName,
   onChange,
   onSearchChange,
   required = false,
+  disabled = false,
+  withAccess = [],
 }: {
   value: string;
   selectedName?: string;
   onChange: (id: string, name: string) => void;
   onSearchChange?: (query: string) => void;
   required?: boolean;
+  disabled?: boolean;
+  /** Accounts whose clients can open the portal, listed first until someone searches. */
+  withAccess?: Account[];
 }) {
   const selectId = useId();
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState("");
-  const [rows, setRows] = useState<PortalStaffPage["accounts"]>([]);
+  const [rows, setRows] = useState<Account[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -34,7 +49,7 @@ export function AccountPicker({
           .then((page) => {
             if (!current) return;
             setRows((existing) =>
-              cursor ? [...existing, ...page.accounts] : page.accounts,
+              [...(cursor ? existing : []), ...page.accounts].sort(byName),
             );
             setNext(page.nextCursor);
             setError("");
@@ -53,6 +68,8 @@ export function AccountPicker({
       clearTimeout(timer);
     };
   }, [query, cursor]);
+  const first = query ? [] : [...withAccess].sort(byName);
+  const others = rows.filter((a) => !first.some((b) => b.id === a.id));
   return (
     <div className="cp-access-picker">
       <label>
@@ -60,6 +77,8 @@ export function AccountPicker({
         <input
           type="search"
           value={query}
+          placeholder="Search by name"
+          disabled={disabled}
           onChange={(e) => {
             setQuery(e.target.value);
             onSearchChange?.(e.target.value);
@@ -88,6 +107,7 @@ export function AccountPicker({
           id={selectId}
           name="accountId"
           required={required || !!query}
+          disabled={disabled}
           value={value}
           onChange={(e) => onChange(e.target.value, e.target.selectedOptions[0].text)}
         >
@@ -98,14 +118,21 @@ export function AccountPicker({
                 ? "Choose an account"
                 : "All accounts"}
           </option>
-          {rows.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-          {value && selectedName && !rows.some((a) => a.id === value) && (
-            <option value={value}>{selectedName}</option>
+          {first.length ? (
+            <>
+              <optgroup label="With portal access">{choices(first)}</optgroup>
+              {others.length > 0 && (
+                <optgroup label="Accounts">{choices(others)}</optgroup>
+              )}
+            </>
+          ) : (
+            choices(others)
           )}
+          {value &&
+            selectedName &&
+            ![...first, ...others].some((a) => a.id === value) && (
+              <option value={value}>{selectedName}</option>
+            )}
         </select>
       </div>
       {error && <p role="alert">{error}</p>}

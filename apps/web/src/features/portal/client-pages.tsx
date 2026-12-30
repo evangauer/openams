@@ -5,9 +5,8 @@ import {
   Building2,
   Car,
   ChevronRight,
-  FileBadge,
-  FileText,
   Download,
+  FileBadge,
   HardHat,
   IdCard,
   Mail,
@@ -16,21 +15,29 @@ import {
   Pencil,
   Phone,
   Shield,
+  TriangleAlert,
+  Umbrella,
   UserRound,
 } from "lucide-react";
 import {
+  agencyOf,
   date,
+  day,
   money,
   initials,
+  kindLabels,
   downloadAccount,
   downloadIdCards,
   type NewRequest,
   type PortalActions,
-  type PortalSnapshot,
+  type PortalDocument,
   type PortalPolicy,
+  type PortalRequest,
+  type PortalSnapshot,
 } from "./api";
 import { Drawer, Empty, SearchBox, Status } from "./primitives";
-import type { PortalIdCardOffer } from "@openams/contracts";
+import type { PortalBrand, PortalIdCardOffer } from "@openams/contracts";
+import { DocumentList } from "./documents-page";
 import {
   CertificateIssuer,
   IdCardPicker,
@@ -40,48 +47,70 @@ import {
 } from "./self-service-client";
 
 function PolicyIcon({ line }: { line: string }) {
-  const Icon = /auto/i.test(line) ? Car : /comp/i.test(line) ? HardHat : Shield;
+  const Icon = /auto/i.test(line)
+    ? Car
+    : /comp/i.test(line)
+      ? HardHat
+      : /umbrella|excess/i.test(line)
+        ? Umbrella
+        : Shield;
   return <Icon size={24} strokeWidth={1.6} />;
 }
+const isCurrent = (policy: PortalPolicy) =>
+  ["active", "scheduled"].includes(policy.status);
+/** What the end of the term means. A cancelled policy stopped before it. */
+const termLabel = (policy: PortalPolicy) =>
+  isCurrent(policy)
+    ? "Term ends"
+    : policy.status === "cancelled"
+      ? "Term was to end"
+      : "Term ended";
+/** An end the agency chose to show before it happens, in the client's words. */
+const noticeText = ({ notice }: PortalPolicy) =>
+  notice &&
+  (notice.kind === "cancellation"
+    ? `Cancellation set for ${day(notice.date)}`
+    : `Will not renew after ${day(notice.date)}`);
+
 function PolicyRows({
   policies,
   select,
+  empty,
 }: {
   policies: PortalPolicy[];
   select: (policy: PortalPolicy) => void;
+  empty?: { title: string; body: string };
 }) {
   return (
     <div className="cp-list">
-      {policies.length ? (
-        policies.map((p) => (
-          <button
-            className="cp-policy-row"
-            key={p.id}
-            onClick={() => select(p)}
-          >
-            <span className="cp-policy-icon">
-              <PolicyIcon line={p.line} />
+      {policies.map((p) => (
+        <button className="cp-policy-row" key={p.id} onClick={() => select(p)}>
+          <span className="cp-policy-icon">
+            <PolicyIcon line={p.line} />
+          </span>
+          <div className="cp-policy-name">
+            <strong>{p.line}</strong>
+            <span>
+              {p.carrier}&nbsp;· <span className="cp-number">{p.number}</span>
             </span>
-            <div className="cp-policy-name">
-              <strong>{p.line}</strong>
-              <span>{p.carrier}</span>
-              <span className="cp-mobile-term">Term ends {date(p.expirationDate)}</span>
-            </div>
-            <div className="cp-policy-number">
-              <span>{p.number}</span>
-              <small>Policy number</small>
-            </div>
-            <Status status={p.status} />
-            <div className="cp-policy-date">
-              <small>Term ends</small>
-              <span>{date(p.expirationDate)}</span>
-            </div>
-            <ChevronRight size={17} />
-          </button>
-        ))
-      ) : (
-        <Empty title="No policies to display">
-          Your agency will share policy information here.
+            <span className="cp-policy-term">
+              {termLabel(p)} {day(p.expirationDate)}
+            </span>
+            {p.notice && (
+              <span className="cp-policy-notice">{noticeText(p)}</span>
+            )}
+          </div>
+          <Status status={p.status} />
+          <div className="cp-policy-date">
+            <small>{termLabel(p)}</small>
+            <span>{date(p.expirationDate)}</span>
+          </div>
+          <ChevronRight size={17} />
+        </button>
+      ))}
+      {!policies.length && (
+        <Empty title={empty?.title ?? "No policies to show yet"}>
+          {empty?.body ?? "Your agency will share policy information here."}
         </Empty>
       )}
     </div>
@@ -89,11 +118,14 @@ function PolicyRows({
 }
 function PolicyDetail({
   policy,
+  documents,
   idCard,
   onClose,
   create,
 }: {
   policy: PortalPolicy;
+  /** Files the agency shared that are filed to this policy. */
+  documents: PortalDocument[];
   /** Present when the agency offers ID cards for this policy. */
   idCard?: PortalIdCardOffer;
   onClose: () => void;
@@ -101,37 +133,56 @@ function PolicyDetail({
 }) {
   const [cardBusy, setCardBusy] = useState(false);
   const [cardError, setCardError] = useState("");
+  const ask = (input: NewRequest) => {
+    onClose();
+    create({ policyId: policy.id, ...input });
+  };
   return (
     <Drawer
       title={policy.line}
-      description={`${policy.carrier} · ${policy.number}`}
+      description={`${policy.carrier}\u00a0· ${policy.number}`}
       onClose={onClose}
     >
       <div className="cp-drawer-body">
-        <div className="cp-policy-source">
-          <Status status={policy.status} />
-          <p>
-            Status comes from agency records. Your carrier may have more recent information.
-          </p>
-          {policy.recordUpdatedAt && (
-            <p>Agency record updated {date(policy.recordUpdatedAt)}</p>
-          )}
-          <button
-            className="cp-text-button"
-            onClick={() => {
-              onClose();
-              create({ kind: "message", policyId: policy.id, subject: "Please confirm my policy status" });
-            }}
-          >
-            <MessageCircle size={16} />
-            Ask about status
-          </button>
-        </div>
+        {policy.notice && (
+          <div className="cp-policy-alert" role="note">
+            <TriangleAlert size={20} />
+            <div>
+              <strong>{noticeText(policy)}</strong>
+              <p>
+                {policy.notice.kind === "cancellation"
+                  ? "This is on your agency's records. Contact your team if you have questions or have already taken care of it."
+                  : "This is on your agency's records. Your team can help you replace the coverage."}
+              </p>
+              <button
+                className="cp-text-button"
+                onClick={() =>
+                  ask({
+                    kind: "message",
+                    subject:
+                      policy.notice!.kind === "cancellation"
+                        ? "Question about my cancellation notice"
+                        : "Question about my policy not renewing",
+                  })
+                }
+              >
+                Message your team
+                <ArrowRight size={16} />
+              </button>
+            </div>
+          </div>
+        )}
         <dl className="cp-facts">
+          <div>
+            <dt>Status</dt>
+            <dd>
+              <Status status={policy.status} />
+            </dd>
+          </div>
           <div>
             <dt>Policy term</dt>
             <dd>
-              {date(policy.effectiveDate)} — {date(policy.expirationDate)}
+              {day(policy.effectiveDate)} to {day(policy.expirationDate)}
             </dd>
           </div>
           <div>
@@ -147,74 +198,143 @@ function PolicyDetail({
             </dd>
           </div>
         </dl>
-        <h3>Coverage details</h3>
-        {policy.coverages.length ? (
-          <div className="cp-coverage-list">
-            {policy.coverages.map((c, i) => (
-              <div key={i}>
-                <strong>{c.name}</strong>
-                <span>{c.limit || "See policy"}</span>
-                {c.deductible && <small>{c.deductible} deductible</small>}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="cp-muted">
-            Refer to your policy documents for limits and deductibles.
-          </p>
-        )}
-        <div className="cp-callout">
-          Your policy documents govern coverage. A request alone does not change or bind coverage.
-        </div>
-        {idCard && (
+        <p className="cp-policy-source">
+          From your agency's records
+          {policy.recordUpdatedAt &&
+            `, updated ${date(policy.recordUpdatedAt)}`}
+          . Your carrier may have more recent information.{" "}
           <button
-            className="cp-button cp-primary"
-            disabled={cardBusy}
-            onClick={() => {
-              setCardBusy(true);
-              setCardError("");
-              void downloadIdCards(idCard.policyId, idCardFile(idCard))
-                .catch((e: Error) => setCardError(e.message))
-                .finally(() => setCardBusy(false));
-            }}
+            className="cp-text-button"
+            onClick={() =>
+              ask({
+                kind: "message",
+                subject: "Please confirm my policy status",
+              })
+            }
           >
-            <IdCard size={17} />
-            {cardBusy ? "Preparing…" : "Download ID cards"}
+            Ask about status
           </button>
+        </p>
+        <section>
+          <h3>Coverage</h3>
+          {policy.coverages.length ? (
+            <div className="cp-coverage-list">
+              {policy.coverages.map((c, i) => (
+                <div key={i}>
+                  <strong>{c.name}</strong>
+                  <span>{c.limit || "See policy"}</span>
+                  {c.deductible && <small>{c.deductible} deductible</small>}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="cp-muted">
+              See your policy documents for limits and deductibles.
+            </p>
+          )}
+        </section>
+        {documents.length > 0 && (
+          <section>
+            <h3>Documents</h3>
+            <DocumentList documents={documents} compact />
+          </section>
         )}
-        {cardError && (
-          <p className="cp-error" role="alert">
-            {cardError}
-          </p>
-        )}
-        <button
-          className={`cp-button ${idCard ? "" : "cp-primary"}`}
-          onClick={() => {
-            onClose();
-            create({ kind: "change", policyId: policy.id });
-          }}
-        >
-          <Pencil size={16} />
-          Request a change
-        </button>
-        <button
-          className="cp-button"
-          onClick={() => {
-            onClose();
-            create({ kind: "billing", policyId: policy.id });
-          }}
-        >
-          Ask a billing question
-        </button>
+        <section className="cp-policy-actions">
+          {idCard && (
+            <button
+              className="cp-button cp-primary"
+              disabled={cardBusy}
+              onClick={() => {
+                setCardBusy(true);
+                setCardError("");
+                void downloadIdCards(idCard.policyId, idCardFile(idCard))
+                  .catch((e: Error) => setCardError(e.message))
+                  .finally(() => setCardBusy(false));
+              }}
+            >
+              <IdCard size={17} />
+              {cardBusy ? "Preparing…" : "Download ID cards"}
+            </button>
+          )}
+          {cardError && (
+            <p className="cp-error" role="alert">
+              {cardError}
+            </p>
+          )}
+          <button
+            className={`cp-button ${idCard ? "" : "cp-primary"}`}
+            onClick={() => ask({ kind: "change" })}
+          >
+            <Pencil size={16} />
+            Request a change
+          </button>
+          <button
+            className="cp-button"
+            onClick={() => ask({ kind: "billing" })}
+          >
+            <MessageCircle size={16} />
+            Ask a billing question
+          </button>
+        </section>
+        <p className="cp-help-text">
+          Your policy documents govern coverage. A request alone does not change
+          or bind coverage.
+        </p>
       </div>
     </Drawer>
   );
 }
+/** One request in a list: what it is, when it last moved, and where it stands. */
+function RequestRow({
+  request,
+  select,
+}: {
+  request: PortalRequest;
+  select: (request: PortalRequest) => void;
+}) {
+  return (
+    <button className="cp-request-row" onClick={() => select(request)}>
+      <div>
+        <strong>{request.title}</strong>
+        <span>
+          {kindLabels[request.kind]}&nbsp;· Updated {day(request.updatedAt)}
+        </span>
+      </div>
+      <Status status={request.status} />
+      <ChevronRight size={17} />
+    </button>
+  );
+}
+function QuickAction({
+  icon,
+  title,
+  text,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  text: string;
+  onClick: () => void;
+}) {
+  return (
+    <button onClick={onClick}>
+      {icon}
+      <span>
+        <strong>{title}</strong>
+        <small>{text}</small>
+      </span>
+      <ArrowRight size={16} />
+    </button>
+  );
+}
 export function ClientOverview({
   data,
+  brand,
   actions,
 }: {
   data: PortalSnapshot;
+  /** The agency's own name, mark and contact details, once it has set them. */
+  brand?: PortalBrand;
   actions: PortalActions;
 }) {
   const [policy, setPolicy] = useState<PortalPolicy | null>(null);
@@ -223,80 +343,96 @@ export function ClientOverview({
   const certificates = readyCertificates(data);
   const cards = readyIdCards(data);
   const needsReply = data.requests.find((r) => r.status === "waiting");
-  const owner =
-    data.members.find((m) => m.id === needsReply?.ownerId) ||
-    data.members.find((m) => m.role === "manager") ||
-    data.members[0];
+  const ending = data.policies.filter((p) => p.notice);
+  // Current coverage first; an ended term only fills the space that is left.
+  const policies = [...data.policies]
+    .sort((a, b) => Number(isCurrent(b)) - Number(isCurrent(a)))
+    .slice(0, 4);
+  const hasAuto = data.policies.some((p) => /auto/i.test(p.line));
+  const agency = brand?.name || agencyOf(data.agencyName);
   return (
     <>
-      <div className="cp-overview">
-        {needsReply && (
-          <button
-            className="cp-attention"
-            onClick={() => actions.select(needsReply)}
-          >
-            <MessageCircle size={26} />
-            <div>
-              <strong>Your team needs a little more information</strong>
-              <span>{needsReply.title}</span>
-            </div>
-            <span className="cp-attention-link">
-              View request <ArrowRight size={18} />
-            </span>
-          </button>
-        )}
-        <div className="cp-quick-actions">
-          <button
-            onClick={() =>
-              certificates.length
-                ? setIssuing(true)
-                : actions.create({ kind: "certificate" })
+      {needsReply && (
+        <button
+          className="cp-attention"
+          onClick={() => actions.select(needsReply)}
+        >
+          <MessageCircle size={24} />
+          <span>
+            <strong>Your team needs a little more information</strong>
+            <small>{needsReply.title}</small>
+          </span>
+          <b>
+            <span>View request</span> <ArrowRight size={18} />
+          </b>
+        </button>
+      )}
+      {ending.map((p) => (
+        <button
+          className="cp-attention"
+          key={p.id}
+          onClick={() => setPolicy(p)}
+        >
+          <TriangleAlert size={24} />
+          <span>
+            <strong>{p.line}</strong>
+            <small>{noticeText(p)}</small>
+          </span>
+          <b>
+            <span>View policy</span> <ArrowRight size={18} />
+          </b>
+        </button>
+      ))}
+      <div className="cp-quick-actions">
+        <QuickAction
+          icon={<FileBadge size={24} />}
+          title={
+            certificates.length ? "Get a certificate" : "Request a certificate"
+          }
+          text={
+            certificates.length
+              ? "Proof of insurance for someone new, ready to send."
+              : "Proof of insurance for a project, vendor or lease."
+          }
+          onClick={() =>
+            certificates.length
+              ? setIssuing(true)
+              : actions.create({ kind: "certificate" })
+          }
+        />
+        <QuickAction
+          icon={<Pencil size={24} />}
+          title="Request a change"
+          text="Update a vehicle, an address or your coverage."
+          onClick={() => actions.create({ kind: "change" })}
+        />
+        {hasAuto ? (
+          <QuickAction
+            icon={<IdCard size={24} />}
+            title="Get an ID card"
+            text={
+              cards.length
+                ? "Download current cards for your vehicles."
+                : "Ask your team for a current insurance ID card."
             }
-          >
-            <FileBadge size={26} />
-            <div>
-              <strong>
-                {certificates.length
-                  ? "Get a certificate"
-                  : "Request a certificate"}
-              </strong>
-              <span>
-                {certificates.length
-                  ? "Proof of insurance for a new holder, ready in seconds."
-                  : "Proof of insurance for a project, vendor, or lease."}
-              </span>
-            </div>
-            <ArrowRight size={17} />
-          </button>
-          <button onClick={() => actions.create({ kind: "change" })}>
-            <Pencil size={25} />
-            <div>
-              <strong>Request a change</strong>
-              <span>Update a vehicle, address, or your coverage.</span>
-            </div>
-            <ArrowRight size={17} />
-          </button>
-          <button
             onClick={() =>
               cards.length
                 ? setPicking(true)
                 : actions.create({ kind: "id_card" })
             }
-          >
-            <IdCard size={26} />
-            <div>
-              <strong>Get an ID card</strong>
-              <span>
-                {cards.length
-                  ? "Download current cards for your vehicles."
-                  : "Ask your team for a current insurance ID card."}
-              </span>
-            </div>
-            <ArrowRight size={17} />
-          </button>
-        </div>
-        <div className="cp-overview-columns">
-          <div>
+          />
+        ) : (
+          <QuickAction
+            icon={<TriangleAlert size={24} />}
+            title="Report a claim"
+            text="Tell your team what happened and when."
+            onClick={() => actions.create({ kind: "claim" })}
+          />
+        )}
+      </div>
+      <div className="cp-overview-columns">
+        <div className="cp-stack">
+          <section>
             <div className="cp-section-heading">
               <h2>Your coverage</h2>
               <button
@@ -307,88 +443,95 @@ export function ClientOverview({
                 <ArrowRight size={16} />
               </button>
             </div>
-            <PolicyRows
-              policies={data.policies.slice(0, 3)}
-              select={setPolicy}
-            />
-            <div className="cp-section-heading cp-space">
+            <PolicyRows policies={policies} select={setPolicy} />
+          </section>
+          <section>
+            <div className="cp-section-heading">
               <h2>Recent requests</h2>
               <button
                 className="cp-text-button"
                 onClick={() => actions.navigate("requests")}
               >
-                View all
+                All requests
                 <ArrowRight size={16} />
               </button>
             </div>
             <div className="cp-list">
               {data.requests.slice(0, 3).map((r) => (
-                <button
-                  className="cp-request-row"
-                  key={r.id}
-                  onClick={() => actions.select(r)}
-                >
-                  <FileText size={23} />
-                  <div>
-                    <strong>{r.title}</strong>
-                    <span>Updated {date(r.updatedAt)}</span>
-                  </div>
-                  <Status status={r.status} />
-                  <ChevronRight size={17} />
-                </button>
+                <RequestRow key={r.id} request={r} select={actions.select} />
               ))}
               {!data.requests.length && (
-                <Empty title="A clear inbox">
+                <Empty title="Nothing open right now">
                   When you need something, your team is a request away.
                 </Empty>
               )}
             </div>
-          </div>
-          <aside className="cp-support">
-            <section className="cp-panel">
-              <h2>Your agency team</h2>
-              <div className="cp-person">
-                <span className="cp-avatar">
-                  {initials(owner?.name || data.agencyName)}
-                </span>
-                <div>
-                  <strong>{owner?.name || data.agencyName}</strong>
-                  <span>Your account team</span>
-                </div>
+          </section>
+        </div>
+        <aside className="cp-stack">
+          <section className="cp-panel cp-agency-card">
+            <h2>Your agency</h2>
+            <div className="cp-person">
+              {brand?.logo ? (
+                <img src={brand.logo} width="40" height="40" alt="" />
+              ) : (
+                <span className="cp-avatar">{initials(agency)}</span>
+              )}
+              <div>
+                <strong>{agency}</strong>
+                <span>Your insurance team</span>
               </div>
+            </div>
+            {brand?.supportPhone && (
+              <a href={`tel:${brand.supportPhone.replace(/[^+\d]/g, "")}`}>
+                <Phone size={16} />
+                {brand.supportPhone}
+              </a>
+            )}
+            {brand?.supportEmail && (
+              <a href={`mailto:${brand.supportEmail}`}>
+                <Mail size={16} />
+                {brand.supportEmail}
+              </a>
+            )}
+            <button
+              className="cp-button"
+              onClick={() => actions.create({ kind: "message" })}
+            >
+              <MessageCircle size={17} />
+              Send a message
+            </button>
+            {hasAuto && (
               <button
-                className="cp-button cp-full"
-                onClick={() => actions.create({ kind: "message" })}
+                className="cp-text-button"
+                onClick={() => actions.create({ kind: "claim" })}
               >
-                <MessageCircle size={18} />
-                Send a message
-              </button>
-            </section>
-            <section className="cp-document-callout">
-              <FileText size={25} />
-              <h3>Everything in one place</h3>
-              <p>Find policy documents and files shared by your agency.</p>
-              <button
-                className="cp-button cp-full"
-                onClick={() => actions.navigate("documents")}
-              >
-                View documents
+                Report a claim
                 <ArrowRight size={16} />
               </button>
+            )}
+          </section>
+          {data.documents.length > 0 && (
+            <section>
+              <div className="cp-section-heading">
+                <h2>Recent documents</h2>
+                <button
+                  className="cp-text-button"
+                  onClick={() => actions.navigate("documents")}
+                >
+                  View all
+                  <ArrowRight size={16} />
+                </button>
+              </div>
+              <DocumentList documents={data.documents.slice(0, 3)} compact />
             </section>
-            <button
-              className="cp-claim-link"
-              onClick={() => actions.create({ kind: "claim" })}
-            >
-              Need help with a claim?
-              <ArrowRight size={15} />
-            </button>
-          </aside>
-        </div>
+          )}
+        </aside>
       </div>
       {policy && (
         <PolicyDetail
           policy={policy}
+          documents={data.documents.filter((d) => d.policyId === policy.id)}
           idCard={cards.find((offer) => offer.policyId === policy.id)}
           onClose={() => setPolicy(null)}
           create={actions.create}
@@ -401,7 +544,7 @@ export function ClientOverview({
           request={actions.create}
           issued={() =>
             void actions.changed(
-              "Your certificate was issued and saved in Documents.",
+              "Your certificate was issued. You can find it under Certificates.",
             )
           }
         />
@@ -421,28 +564,31 @@ export function PoliciesPage({
 }) {
   const { create } = actions;
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState<"all" | "current" | "past">("all");
   const [policy, setPolicy] = useState<PortalPolicy | null>(null);
-  const policies = data.policies.filter(
-    (p) =>
-      `${p.line} ${p.carrier} ${p.number}`
-        .toLowerCase()
-        .includes(query.toLowerCase()) &&
-      (filter === "all" || p.status === filter),
+  const groups = {
+    all: data.policies,
+    current: data.policies.filter(isCurrent),
+    past: data.policies.filter((p) => !isCurrent(p)),
+  };
+  const labels = { all: "All", current: "Current", past: "Past" };
+  const policies = groups[filter].filter((p) =>
+    `${p.line} ${p.carrier} ${p.number}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
   );
   return (
     <>
       <div className="cp-toolbar">
-        <div className="cp-tabs">
-          {["all", "active", "expired"].map((x) => (
+        <div className="cp-tabs" role="group" aria-label="Policy status">
+          {(Object.keys(labels) as (keyof typeof labels)[]).map((key) => (
             <button
-              key={x}
-              aria-pressed={filter === x}
-              onClick={() => setFilter(x)}
+              key={key}
+              aria-pressed={filter === key}
+              onClick={() => setFilter(key)}
             >
-              {x === "all"
-                ? "All policies"
-                : x.charAt(0).toUpperCase() + x.slice(1)}
+              {labels[key]}
+              <span>{groups[key].length}</span>
             </button>
           ))}
         </div>
@@ -452,9 +598,20 @@ export function PoliciesPage({
           placeholder="Find a policy"
         />
       </div>
-      <PolicyRows policies={policies} select={setPolicy} />
-      <div className="cp-bottom-action">
-        <p>Something new to protect?</p>
+      <PolicyRows
+        policies={policies}
+        select={setPolicy}
+        empty={
+          data.policies.length
+            ? {
+                title: "No matching policies",
+                body: "Try a different search or status.",
+              }
+            : undefined
+        }
+      />
+      <p className="cp-bottom-action">
+        Something new to protect?{" "}
         <button
           className="cp-text-button"
           onClick={() => create({ kind: "quote" })}
@@ -462,16 +619,95 @@ export function PoliciesPage({
           Ask about new coverage
           <ArrowRight size={16} />
         </button>
-      </div>
+      </p>
       {policy && (
         <PolicyDetail
           policy={policy}
+          documents={data.documents.filter((d) => d.policyId === policy.id)}
           idCard={readyIdCards(data).find(
             (offer) => offer.policyId === policy.id,
           )}
           onClose={() => setPolicy(null)}
           create={create}
         />
+      )}
+    </>
+  );
+}
+export function ClientRequests({
+  data,
+  actions,
+}: {
+  data: PortalSnapshot;
+  actions: PortalActions;
+}) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "open" | "completed">("all");
+  const [limit, setLimit] = useState(20);
+  const groups = {
+    all: data.requests,
+    open: data.requests.filter((r) => r.status !== "completed"),
+    completed: data.requests.filter((r) => r.status === "completed"),
+  };
+  const labels = { all: "All", open: "Open", completed: "Completed" };
+  // Anything waiting on the client comes first; the rest keep their order.
+  const requests = groups[filter]
+    .filter((r) =>
+      `${r.title} ${kindLabels[r.kind]}`
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.status === "waiting") - Number(a.status === "waiting"),
+    );
+  return (
+    <>
+      <div className="cp-toolbar">
+        <div className="cp-tabs" role="group" aria-label="Request status">
+          {(Object.keys(labels) as (keyof typeof labels)[]).map((key) => (
+            <button
+              key={key}
+              aria-pressed={filter === key}
+              onClick={() => {
+                setFilter(key);
+                setLimit(20);
+              }}
+            >
+              {labels[key]}
+              <span>{groups[key].length}</span>
+            </button>
+          ))}
+        </div>
+        <SearchBox
+          value={query}
+          onChange={setQuery}
+          placeholder="Search requests"
+        />
+      </div>
+      <div className="cp-list">
+        {requests.slice(0, limit).map((r) => (
+          <RequestRow key={r.id} request={r} select={actions.select} />
+        ))}
+        {!requests.length &&
+          (data.requests.length ? (
+            <Empty title="No matching requests">
+              Try a different search or status.
+            </Empty>
+          ) : (
+            <Empty title="No requests yet">
+              Ask your team for a change, a certificate or an answer. You can
+              follow it here.
+            </Empty>
+          ))}
+      </div>
+      {requests.length > limit && (
+        <button
+          className="cp-button cp-more"
+          onClick={() => setLimit((x) => x + 20)}
+        >
+          Show more requests
+        </button>
       )}
     </>
   );
@@ -489,81 +725,86 @@ export function AccountPage({
   return (
     <div className="cp-account-layout">
       <section className="cp-panel">
-        <div className="cp-section-heading">
-          <h2>Account information</h2>
-          <Building2 size={22} />
-        </div>
-        <h3 className="cp-account-name">{account?.name}</h3>
+        <h2>Account information</h2>
         <dl className="cp-contact-facts">
-          <div>
-            <Mail size={18} />
-            <dt>Email</dt>
-            <dd>{account?.email || "Not provided"}</dd>
-          </div>
-          <div>
-            <Phone size={18} />
-            <dt>Phone</dt>
-            <dd>{account?.phone || "Not provided"}</dd>
-          </div>
-          <div>
-            <MapPin size={18} />
-            <dt>Address</dt>
-            <dd>{account?.address || "Not provided"}</dd>
-          </div>
+          {(
+            [
+              [Building2, "Name", account?.name],
+              [Mail, "Email", account?.email],
+              [Phone, "Phone", account?.phone],
+              [MapPin, "Address", account?.address],
+            ] as const
+          ).map(([Icon, label, value]) => (
+            <div key={label}>
+              <Icon size={18} />
+              <dt>{label}</dt>
+              <dd>{value || "Not provided"}</dd>
+            </div>
+          ))}
         </dl>
         <button
           className="cp-button"
           onClick={() => create({ kind: "profile" })}
         >
           <Pencil size={16} />
-          Request an account update
+          Request an update
         </button>
-        <p className="cp-help-text">
-          Download a copy of your account details, policies, and conversations.
-          Download document files individually from Documents.
-        </p>
-        <button
-          className="cp-button"
-          disabled={exporting}
-          onClick={() => {
-            setExporting(true);
-            setError("");
-            void downloadAccount()
-              .catch((error) => setError(error.message))
-              .finally(() => setExporting(false));
-          }}
-        >
-          <Download size={16} />
-          {exporting ? "Preparing export…" : "Download account data"}
-        </button>
-        {error && (
-          <p className="cp-error" role="alert">
-            {error}
-          </p>
-        )}
       </section>
-      <section className="cp-panel">
-        <UserRound size={24} />
-        <h2>Your portal access</h2>
-        <div className="cp-person">
-          <span className="cp-avatar">{initials(data.client?.name || "")}</span>
-          <div>
-            <strong>{data.client?.name}</strong>
-            <span>{data.client?.email}</span>
+      <div className="cp-stack">
+        <section className="cp-panel">
+          <h2>Your access</h2>
+          <div className="cp-person">
+            <span className="cp-avatar">
+              {data.client?.name ? (
+                initials(data.client.name)
+              ) : (
+                <UserRound size={20} />
+              )}
+            </span>
+            <div>
+              <strong>{data.client?.name}</strong>
+              <span>{data.client?.email}</span>
+            </div>
           </div>
-        </div>
-        <p className="cp-muted">
-          Your agency manages who can access this account. To add someone or
-          update your contact information, send your team a request.
-        </p>
-        <button
-          className="cp-text-button"
-          onClick={() => create({ kind: "message" })}
-        >
-          Contact your team
-          <ArrowRight size={16} />
-        </button>
-      </section>
+          <p className="cp-muted">
+            Your agency manages who can open this account. Ask them to add
+            someone or to update your details.
+          </p>
+          <button
+            className="cp-text-button"
+            onClick={() => create({ kind: "message" })}
+          >
+            Contact your team
+            <ArrowRight size={16} />
+          </button>
+        </section>
+        <section className="cp-panel">
+          <h2>Your data</h2>
+          <p className="cp-muted">
+            Download your account details, policies and conversations as one
+            file. Files are downloaded one by one from Documents.
+          </p>
+          <button
+            className="cp-button"
+            disabled={exporting}
+            onClick={() => {
+              setExporting(true);
+              setError("");
+              void downloadAccount()
+                .catch((error) => setError(error.message))
+                .finally(() => setExporting(false));
+            }}
+          >
+            <Download size={16} />
+            {exporting ? "Preparing…" : "Download account data"}
+          </button>
+          {error && (
+            <p className="cp-error" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

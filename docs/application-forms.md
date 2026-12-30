@@ -72,9 +72,10 @@ packet inclusion. Previously filed copies remain in the account history.
    Changing markets clears the selection. A packet includes the summary and the
    selected files in a ZIP.
 
-A filed application is an unsigned, read-only PDF. Obtain any required
-signatures and handle delivery separately. Preparation never issues a
-certificate, changes market status, transmits a file or binds coverage.
+A filed application is an unsigned PDF with no fields left to fill in.
+Obtain any required signatures and handle delivery separately. Preparation
+never issues a certificate, changes market status, transmits a file or binds
+coverage.
 
 ## Supported PDFs
 

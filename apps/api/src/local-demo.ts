@@ -48,6 +48,13 @@ type DemoRun = (
   record?: AmsRecord,
 ) => Promise<{ records: AmsRecord[] }>;
 
+/** The fictional agency's own mailing address, as its certificates print it. */
+export const demoOffice = {
+  line1: "25 Example Avenue",
+  city: "White Plains",
+  state: "NY",
+  postalCode: "10601",
+};
 const DemoInfo = z
   .object({
     tenantId: z.string().regex(/^local_demo_[a-f0-9]{24}$/),
@@ -657,6 +664,7 @@ export class LocalAmsDemo {
       timeZone: "America/New_York",
       email: "hello@harbor.example.test",
       phone: "555-0100",
+      address: demoOffice,
       billingMode: "direct",
       adoptionMode: "alongside",
       sourceSystem: "Fictional demo",

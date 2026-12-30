@@ -31,6 +31,7 @@ import {
 export * from "./policy-contents.js";
 import { isCertificateSource } from "./form-sources.js";
 export * from "./form-sources.js";
+export * from "./holder-wording.js";
 import type { SearchSegment } from "./search.js";
 export * from "./search.js";
 import { AmsCarrierSchema } from "./carriers.js";
@@ -1827,13 +1828,21 @@ export const AmsCertificateHolderSchema = z
     notes: note,
   })
   .strict();
+/** The most fields a certificate form can have. */
+export const AMS_CERTIFICATE_FIELDS = 300;
+/** The certificate form OpenAMS draws itself. One edition is one exact file. */
+export const AMS_STANDARD_CERTIFICATE = {
+  name: "Certificate of insurance",
+  edition: "OpenAMS 2026-12",
+  authorization: "Drawn by OpenAMS; no form license needed",
+} as const;
 /** What fills each field of a certificate form, in the order of its fields. */
 export const AmsCertificateMappingSchema = z
   .array(
     z.string().max(80).refine(isCertificateSource, "Choose a listed source."),
   )
   .min(1)
-  .max(150);
+  .max(AMS_CERTIFICATE_FIELDS);
 export const AmsCertificateTemplateSchema = z
   .object({
     name: AmsText,
@@ -1863,7 +1872,7 @@ export const AmsCertificateTemplateSchema = z
           .strict(),
       )
       .min(1)
-      .max(150),
+      .max(AMS_CERTIFICATE_FIELDS),
     /** Missing: only the field names OpenAMS knows are filled. */
     mapping: AmsCertificateMappingSchema.optional(),
     revokedAt: z.string().datetime().nullable().default(null),
@@ -1883,6 +1892,10 @@ export const AmsCertificateDeliverySchema = z
     recordedBy: AmsId,
   })
   .strict();
+/** What each field of a certificate says, by the PDF's own name for the field. */
+export const AmsCertificateValuesSchema = z
+  .record(z.string().max(250), z.union([z.string().max(4000), z.boolean()]))
+  .refine((value) => Object.keys(value).length <= AMS_CERTIFICATE_FIELDS);
 export const AmsCertificatePreparationSchema = z
   .object({
     formId: AmsText,
@@ -1897,9 +1910,9 @@ export const AmsCertificatePreparationSchema = z
       .array(z.object({ id: AmsId, version: AmsText }).strict())
       .min(1)
       .max(25),
-    fields: z
-      .record(z.string().max(250), z.union([z.string().max(4000), z.boolean()]))
-      .refine((value) => Object.keys(value).length <= 150),
+    fields: AmsCertificateValuesSchema,
+    /** The fields a person filled in or typed over. The records filled the others. */
+    typed: z.array(z.string().max(250)).max(AMS_CERTIFICATE_FIELDS).optional(),
   })
   .strict();
 export const AmsCertificateSchema = z
@@ -2255,6 +2268,8 @@ export const AmsWorkspaceProfileSchema = z
     downloadRules: downloadRules.optional(),
     email: z.union([z.literal(""), z.string().email().max(254)]).default(""),
     phone: optionalText,
+    /** Printed on certificates. */
+    address: AmsAddressSchema.optional(),
     billingMode: z.enum(["direct", "mixed", "agency"]).default("direct"),
     adoptionMode: z.enum(["alongside", "primary"]).default("alongside"),
     sourceSystem: z.string().trim().max(100).default(""),

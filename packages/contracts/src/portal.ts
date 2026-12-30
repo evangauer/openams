@@ -106,6 +106,8 @@ export type PortalStaffPage = Omit<PortalSnapshot, "grants"> & {
 export type PortalDocument = {
   id: string;
   accountId: string;
+  /** The policy it is filed to, when the reader can see that policy. */
+  policyId: string | null;
   name: string;
   category: string;
   bytes: number;
@@ -133,6 +135,13 @@ export type PortalPolicy = {
   premiumCents: number;
   billing: string;
   coverages: { name: string; limit: string; deductible: string }[];
+  /** An end the agency recorded and chose to show this client before it happens. */
+  notice?: PortalPolicyNotice;
+};
+export type PortalPolicyNotice = {
+  kind: "cancellation" | "nonrenewal";
+  /** The day coverage ends. */
+  date: string;
 };
 export type PortalMember = { id: string; name: string; role: string };
 export type PortalUpload = {
@@ -168,6 +177,45 @@ export type PortalCertificateOffer = {
   enabled: boolean;
   /** Why a copy cannot be issued right now; empty when it can. */
   unavailable: string;
+};
+/** A certificate the client was given: the file, and whether what it says still holds. */
+export type PortalIssuedCertificate = {
+  id: string;
+  accountId: string;
+  documentId: string;
+  /** The file's name. */
+  name: string;
+  holderName: string;
+  holderAddress: {
+    line1: string;
+    line2: string;
+    city: string;
+    state: string;
+    postalCode: string;
+  };
+  /** The lines of coverage it shows, for example "General liability, Commercial auto". */
+  coverage: string;
+  issuedAt: string;
+  /** The first day any policy on it ends. */
+  coverageEnds: string;
+  /** Why it should not be sent again; empty while it matches the client's policies. */
+  outdated: string;
+  /** The certificate on offer that says the same, to make it again for someone. */
+  offerId?: string;
+};
+/** What a client can see of one policy, for the agency to decide. */
+export type PortalPolicyVisibility = {
+  policyId: string;
+  accountId: string;
+  line: string;
+  number: string;
+  carrier: string;
+  effectiveDate: string;
+  expirationDate: string;
+  status: string;
+  visible: boolean;
+  /** An upcoming end on the agency's record, shown to the client only when chosen. */
+  notice?: PortalPolicyNotice & { shown: boolean };
 };
 /** Auto ID cards the agency offers for a policy, drawn from its own policy record. */
 export type PortalIdCardOffer = {
@@ -209,6 +257,8 @@ export type PortalSnapshot = {
   /** Present for a client: what they can get on their own for this account. */
   certificates?: PortalCertificateOffer[];
   idCards?: PortalIdCardOffer[];
+  /** Certificates already issued for this account and shared with the client, newest first. */
+  issuedCertificates?: PortalIssuedCertificate[];
   portal?: {
     site: string;
     url: string;

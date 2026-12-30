@@ -15,11 +15,13 @@ import {
   date,
   download,
   eventText,
+  fileSize,
   initials,
   kindLabels,
   sendClientFile,
   statusLabel,
   statusLabels,
+  type Holder,
   type NewRequest,
   type PortalPolicy,
   type PortalRequest,
@@ -28,8 +30,19 @@ import {
   type RequestKind,
 } from "./api";
 import { DOCUMENT_TYPES, isHeicName, useFileTypes } from "../photo-types";
+import { certificateRequestText } from "./certificate-request";
 import { Drawer, Status } from "./primitives";
 
+const holderAddress = ({ holderAddress: a }: Holder) =>
+  [
+    a.line1,
+    a.line2,
+    [a.city, [a.state, a.postalCode].filter(Boolean).join(" ")]
+      .filter(Boolean)
+      .join(", "),
+  ]
+    .filter(Boolean)
+    .join("\n");
 /** A chosen file keeps one upload ID, so trying again never files it twice. */
 type PickedFile = { id: string; file: File };
 export type AttachmentDraft = { files: PickedFile[]; error: string };
@@ -173,7 +186,11 @@ export function RequestComposer({
     const detail = String(form.get("details") || "");
     const lines = [
       kind === "certificate"
-        ? `Certificate holder: ${form.get("holder")}\nHolder address: ${form.get("address")}\nNeeded by: ${date(String(form.get("neededBy")))}`
+        ? certificateRequestText({
+            holder: String(form.get("holder")),
+            address: String(form.get("address")),
+            neededBy: date(String(form.get("neededBy"))),
+          })
         : "",
       kind === "change"
         ? `Requested effective date: ${date(String(form.get("effectiveDate")))}`
@@ -228,9 +245,9 @@ export function RequestComposer({
     <Drawer
       title="How can we help?"
       description="Send a request directly to your agency team."
-      onClose={() => {
-        if (!busy) onClose();
-      }}
+      busy={busy}
+      carried={input.typed}
+      onClose={onClose}
     >
       <form
         className="cp-drawer-form"
@@ -274,7 +291,11 @@ export function RequestComposer({
             Subject
             <input
               name="title"
-              defaultValue={input.subject}
+              defaultValue={
+                input.subject ??
+                (input.holder?.holderName &&
+                  `Certificate for ${input.holder.holderName}`.slice(0, 160))
+              }
               required
               maxLength={160}
               placeholder={
@@ -290,6 +311,7 @@ export function RequestComposer({
                 Certificate holder
                 <input
                   name="holder"
+                  defaultValue={input.holder?.holderName}
                   required
                   maxLength={200}
                   placeholder="Business or person requesting proof"
@@ -299,9 +321,10 @@ export function RequestComposer({
                 Certificate holder address
                 <textarea
                   name="address"
+                  defaultValue={input.holder && holderAddress(input.holder)}
                   required
                   maxLength={1000}
-                  rows={2}
+                  rows={3}
                   placeholder="Street, city, state, ZIP"
                 />
               </label>
@@ -329,13 +352,21 @@ export function RequestComposer({
             </label>
           )}
           <label>
-            {kind === "claim" ? "What happened?" : "Details"}
+            {kind === "claim"
+              ? "What happened?"
+              : kind === "certificate"
+                ? "Anything else? (optional)"
+                : "Details"}
             <textarea
               name="details"
-              rows={5}
-              required
+              rows={kind === "certificate" ? 3 : 5}
+              required={kind !== "certificate"}
               maxLength={7000}
-              placeholder="Tell your team what you need, including any important details."
+              placeholder={
+                kind === "certificate"
+                  ? "For example, additional insured or other wording they asked for."
+                  : "Tell your team what you need, including any important details."
+              }
             />
           </label>
           {canAttach && (
@@ -395,6 +426,7 @@ export function RequestConversation({
   refresh,
   refreshError,
   routeRenewal,
+  makeCertificate,
   attachmentDraft,
 }: {
   request: PortalRequest;
@@ -407,6 +439,8 @@ export function RequestConversation({
   refresh?: () => Promise<unknown>;
   refreshError?: string;
   routeRenewal?: () => void;
+  /** Starts the certificate a client asked for. */
+  makeCertificate?: () => void;
   attachmentDraft?: AttachmentDraft;
 }) {
   const [body, setBody] = useState("");
@@ -518,10 +552,9 @@ export function RequestConversation({
   return (
     <Drawer
       title={request.title}
-      description={`${kindLabels[request.kind]} · ${team ? accountName(data, request.accountId) : `Opened ${date(request.createdAt)}`}`}
-      onClose={() => {
-        if (!busy) onClose();
-      }}
+      description={`${kindLabels[request.kind]}\u00a0· ${team ? accountName(data, request.accountId) : `Opened ${date(request.createdAt)}`}`}
+      busy={busy}
+      onClose={onClose}
     >
       <div className="cp-drawer-body">
         {refreshError && (
@@ -535,20 +568,34 @@ export function RequestConversation({
         <div className="cp-request-meta">
           <Status status={request.status} team={team} />
           <span>#{request.id.slice(0, 8)}</span>
-          {team && routeRenewal && !data.portal?.readOnly && (
-            <button
-              type="button"
-              className="cp-text-button"
-              disabled={busy || editing || !!files.length || !!body}
-              onClick={routeRenewal}
-            >
-              Route to renewal
-            </button>
+          {team && !data.portal?.readOnly && (
+            <>
+              {makeCertificate && (
+                <button
+                  type="button"
+                  className="cp-text-button"
+                  disabled={busy || editing || !!files.length || !!body}
+                  onClick={makeCertificate}
+                >
+                  Make the certificate
+                </button>
+              )}
+              {routeRenewal && (
+                <button
+                  type="button"
+                  className="cp-text-button"
+                  disabled={busy || editing || !!files.length || !!body}
+                  onClick={routeRenewal}
+                >
+                  Route to renewal
+                </button>
+              )}
+            </>
           )}
         </div>
         {policy && (
           <p className="cp-request-policy">
-            About <strong>{policy.line}</strong> · {policy.carrier} ·{" "}
+            About <strong>{policy.line}</strong>&nbsp;· {policy.carrier}&nbsp;·{" "}
             {policy.number}
           </p>
         )}
@@ -590,9 +637,7 @@ export function RequestConversation({
                     >
                       <FileText size={17} />
                       <span>{file.name}</span>
-                      <small>
-                        {Math.max(1, Math.round(file.bytes / 1024))} KB
-                      </small>
+                      <small>{fileSize(file.bytes)}</small>
                       <Download size={16} />
                     </button>
                     {isHeicName(file.name) && (

@@ -49,10 +49,13 @@ test("staff look up and withdraw account access independently of large agency li
   }
   for (let n = 0; n < 1001; n++) {
     const id = `doc-${n}`;
+    const at = new Date(Date.UTC(2023, 0, 1, 0, n)).toISOString();
     fixture(tenant, "documents", {
       ...a,
       kind: "documents",
       id,
+      createdAt: at,
+      updatedAt: at,
       data: {
         accountId: a.id,
         name: `Example ${n}.txt`,
@@ -89,7 +92,14 @@ test("staff look up and withdraw account access independently of large agency li
         else
           batch.create(
             db.doc(`tenants/${tenantId}/kinds/documents/records/i_${row.id}`),
-            { value: JSON.stringify(row), id: row.id, kind: "documents" },
+            {
+              value: JSON.stringify(row),
+              id: row.id,
+              kind: "documents",
+              accountId: row.data.accountId,
+              recentAt: row.updatedAt,
+              status: "",
+            },
           );
       }
       await batch.commit();
@@ -315,7 +325,36 @@ test("staff look up and withdraw account access independently of large agency li
     nextInbox.requests.map((r) => r.id),
     [requests[0].id],
   );
-  const docs = await (await call("portal/sections/documents")).json();
-  assert.equal(docs.documents.length, 25);
-  assert.ok(docs.nextCursor);
+  // The files page lists the latest first, a page at a time, for one account or all.
+  const files25 = async (query = "") => {
+    const page = await (
+      await call(`portal/sections/documents?${new URLSearchParams(query)}`)
+    ).json();
+    return { ids: page.documents.map((d) => d.id), next: page.nextCursor };
+  };
+  const latest = (from) => Array.from({ length: 25 }, (_, n) => `doc-${from - n}`);
+  const docs = await files25();
+  assert.deepEqual(docs.ids, latest(1000));
+  assert.deepEqual((await files25({ cursor: docs.next })).ids, latest(975));
+  const ofAccount = await files25({ accountId: a.id });
+  assert.deepEqual(ofAccount.ids, latest(1000));
+  assert.deepEqual(
+    (await files25({ accountId: a.id, cursor: ofAccount.next })).ids,
+    latest(975),
+  );
+  assert.deepEqual(await files25({ accountId: b.id }), { ids: [], next: null });
+  // The self-service page opens on accounts whose clients can sign in now, without
+  // naming the contacts: ended and expired access doesn't count.
+  const selfService = async (headers) => {
+    const page = await (
+      await call("portal/sections/selfservice", { headers })
+    ).json();
+    assert.deepEqual(page.grants, []);
+    assert.equal(page.nextCursor, null);
+    return page.accounts.map((x) => x.id);
+  };
+  assert.deepEqual(await selfService({ "x-role": "member" }), [a.id]);
+  for (const { id, revokedAt } of [...states.items, ...acceptedRows.items])
+    if (!revokedAt) await store.revoke(tenant, actor.userId, id);
+  assert.deepEqual(await selfService(), []);
 });

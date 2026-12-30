@@ -4,8 +4,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, X } from "lucide-react";
 import type { PortalStaffPage } from "@openams/contracts";
+import type { CertificateStart } from "@/features/agency/certificate-model";
 import { PageHeader } from "@/features/agency/page-header";
 import { api, PortalApiError, type PortalRequest } from "./api";
+import { requestedHolder } from "./certificate-request";
 import { AccessPage, DocumentsPage, RequestsPage } from "./service-pages";
 import { RequestConversation } from "./request-panels";
 import { BrandSettings } from "./brand-settings";
@@ -17,7 +19,7 @@ import "./portal.css";
 const sections = {
   inbox: "Service inbox",
   documents: "Shared documents",
-  selfservice: "Self-service",
+  selfservice: "Policies & self-service",
   access: "Client access",
   settings: "Portal settings",
   delivery: "Email delivery",
@@ -28,6 +30,7 @@ export function PortalTeam({
   route,
   requestId,
   navigate,
+  certificate,
   hosted,
   role,
 }: {
@@ -35,18 +38,26 @@ export function PortalTeam({
   route: string;
   requestId?: string;
   navigate: (view: string) => void;
+  /** Starts a certificate, for staff who can make one. */
+  certificate?: (start: CertificateStart) => void;
   hosted: boolean;
   role: string;
 }) {
-  const section: Section = Object.hasOwn(sections, route)
-    ? (route as Section)
-    : "inbox";
+  const section: Section =
+    Object.hasOwn(sections, route) && (route !== "settings" || hosted)
+      ? (route as Section)
+      : "inbox";
   const [data, setData] = useState<PortalStaffPage | null>(null);
   const [cursors, setCursors] = useState<string[]>([]);
   const [lookup, setLookup] = useState({ email: "", accountId: "" });
   const cursor = cursors.at(-1) ?? "";
   const pageKey = JSON.stringify([section, cursor, lookup]);
   const [loadedKey, setLoadedKey] = useState("");
+  const loading = loadedKey !== pageKey;
+  // Choosing another account keeps the list in place while it loads, so the account
+  // search stays open and focused. Turning a page starts over from the top.
+  const [keep, setKeep] = useState(false);
+  const away = loading && !(keep && data);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState<Pick<PortalRequest, "id"> | null>(requestId ? { id: requestId } : null);
@@ -131,7 +142,7 @@ export function PortalTeam({
             inbox: "Keep every request moving, and every client in the loop.",
             documents: "Choose exactly which files clients can see.",
             selfservice:
-              "Decide what clients can get on their own, without waiting on a request.",
+              "Choose what each account's clients see, and what they can get on their own.",
             access: "Manage invitations and see who can open each account.",
             settings: "Make the client experience your own.",
             delivery: "Know which notifications need attention.",
@@ -187,19 +198,28 @@ export function PortalTeam({
             </button>
           </div>
         )}
-        {!selected && loadedKey !== pageKey && !error && (
+        {!selected && away && !error && (
           <p role="status">Opening the client portal…</p>
         )}
-        <div hidden={loadedKey !== pageKey}>
+        <div hidden={away} aria-busy={loading || undefined}>
           {section === "inbox" && cursor.startsWith("legacy:") && (
             <p>
               Earlier requests, ordered by recent activity within this page.
             </p>
           )}
           {!data ? null : section === "inbox" ? (
-            <RequestsPage data={data} team select={setSelected} />
+            <RequestsPage data={data} select={setSelected} />
           ) : section === "documents" ? (
-            <DocumentsPage data={data} team changed={changed} />
+            <DocumentsPage
+              data={data}
+              changed={changed}
+              accountId={lookup.accountId}
+              chooseAccount={(accountId) => {
+                setKeep(true);
+                setCursors([]);
+                setLookup({ email: "", accountId });
+              }}
+            />
           ) : section === "selfservice" ? (
             <SelfServicePage key={loadedKey} data={data} changed={changed} />
           ) : section === "access" ? (
@@ -221,18 +241,24 @@ export function PortalTeam({
             <DeliveryPage data={data} />
           )}
           {data && (data.nextCursor || cursors.length > 0) && (
-            <nav aria-label="Result pages" className="cp-toolbar">
+            <nav aria-label="Result pages" className="cp-toolbar cp-pager">
               <button
                 className="cp-button"
-                disabled={!cursors.length}
-                onClick={() => setCursors((c) => c.slice(0, -1))}
+                disabled={loading || !cursors.length}
+                onClick={() => {
+                  setKeep(false);
+                  setCursors((c) => c.slice(0, -1));
+                }}
               >
                 Previous page
               </button>
               <button
                 className="cp-button"
-                disabled={!data.nextCursor}
-                onClick={() => setCursors((c) => [...c, data.nextCursor!])}
+                disabled={loading || !data.nextCursor}
+                onClick={() => {
+                  setKeep(false);
+                  setCursors((c) => [...c, data.nextCursor!]);
+                }}
               >
                 Next page
               </button>
@@ -252,6 +278,23 @@ export function PortalTeam({
           refreshError={error}
           team
           routeRenewal={() => navigate("renewals/intake/portal/" + selected.id)}
+          makeCertificate={
+            certificate && detail.requests[0].kind === "certificate"
+              ? () => {
+                  const { id, accountId, policyId, messages } = detail.requests[0];
+                  const asked = messages[0]?.body ?? "";
+                  certificate({
+                    portalRequestId: id,
+                    accountId,
+                    asked,
+                    initial: {
+                      ...requestedHolder(asked),
+                      policyIds: policyId ? [policyId] : [],
+                    },
+                  });
+                }
+              : undefined
+          }
           onClose={() => requestId ? navigate("portal") : setSelected(null)}
           onSaved={async () => {
             if (requestId) return navigate("portal");

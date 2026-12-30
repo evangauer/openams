@@ -12,6 +12,7 @@ import { processCertificatePdf } from "../dist/certificate-renderer.js";
 import { fileHash } from "../dist/files.js";
 import { versioned } from "../dist/repository.js";
 import { openRepository, openFiles } from "./support/backend.mjs";
+import { printed } from "./support/printed.mjs";
 
 // Original fictional form: no ACORD layout, wording, branding or licensed assets.
 async function fixturePdf() {
@@ -62,7 +63,7 @@ async function fixturePdf() {
   return Buffer.from(await pdf.save());
 }
 
-test("PDF renderer preserves canonical text and checkbox values on multiple pages and rejects unsafe or overflowing forms", async () => {
+test("PDF renderer prints text and checkbox values on multiple pages and rejects unsafe or overflowing forms", async () => {
   const bytes = await fixturePdf();
   const fields = {
     insured: "Example Roofing",
@@ -76,31 +77,12 @@ test("PDF renderer preserves canonical text and checkbox values on multiple page
   const rendered = await processCertificatePdf(bytes, fields);
   const reopened = await PDFDocument.load(rendered.bytes);
   assert.equal(reopened.getPageCount(), 2);
-  assert.equal(
-    reopened.getForm().getTextField("insured").getText(),
-    fields.insured,
-  );
-  assert.equal(
-    reopened.getForm().getTextField("description").getText(),
-    fields.description,
-  );
-  assert.equal(
-    reopened.getForm().getCheckBox("review_example").isChecked(),
-    true,
-  );
-  for (const field of reopened.getForm().getFields()) {
-    assert.equal(field.isReadOnly(), true);
-    for (const widget of field.acroField.getWidgets())
-      assert.ok(widget.getAppearances()?.normal);
-  }
+  assert.deepEqual(await printed(bytes, rendered.bytes), fields);
   const unchecked = await processCertificatePdf(bytes, {
     review_example: false,
   });
   assert.equal(
-    (await PDFDocument.load(unchecked.bytes))
-      .getForm()
-      .getCheckBox("review_example")
-      .isChecked(),
+    (await printed(bytes, unchecked.bytes)).review_example,
     false,
   );
   assert.equal(

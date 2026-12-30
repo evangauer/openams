@@ -37,11 +37,12 @@ export function DialogContent({
           <DialogPrimitive.Close
             className="ui-dialog-close"
             aria-label="Close"
-            onClick={typed.ask}
+            onClick={typed.leave}
           >
             <X size={16} />
           </DialogPrimitive.Close>
         )}
+        {typed.question}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   );
@@ -81,7 +82,7 @@ export function DialogDescription({
 export function DialogBody({
   className,
   ...props
-}: React.HTMLAttributes<HTMLDivElement>) {
+}: React.ComponentProps<"div">) {
   return <div className={cx("ui-dialog-body", className)} {...props} />;
 }
 

@@ -63,8 +63,9 @@ documents that leave it:
   API. They have their own per-client and per-form limits, file-type checks and a
   two-day expiry for uploads that were never sent. A submission waits apart from the
   book until a person files it.
-- **[Certificates](certificates.md)** are prepared from a template the agency supplies
-  and is authorized to use. Issuance and delivery are recorded as staff attestations.
+- **[Certificates](certificates.md)** are made on a form the agency supplies and is
+  authorized to use, or on a plain one OpenAMS draws. Issuance and delivery are recorded
+  as staff attestations.
 - **[Carrier files](carrier-files.md)** are stored as received. Treat each original as
   untrusted and scan it before opening.
 - **[Access keys](access-keys.md)** let an AI assistant read records and, with a write
@@ -89,9 +90,10 @@ documents that leave it:
   response headers. With the project and browser key supplied, it also tests specific
   database and storage requests for denial. Review the checks that actually ran
   alongside the agency’s own policies and configuration.
-- **No licensed forms.** OpenAMS distributes no licensed ACORD forms. Application and
-  certificate preparation work only with PDFs the agency supplies and is authorized to
-  use.
+- **No licensed forms.** OpenAMS distributes no licensed ACORD forms. Applications are
+  prepared only on PDFs the agency supplies and is authorized to use. Certificates use
+  those too, or OpenAMS's own plain form, which is not an ACORD form and may not be
+  accepted everywhere.
 - **No carrier, coverage, certificate or money action happens automatically.** OpenAMS
   never contacts a carrier, submits an application, binds coverage, sends a certificate
   or client correspondence, or moves money on its own. Those are actions staff take

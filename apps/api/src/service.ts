@@ -1822,11 +1822,16 @@ export class AmsService {
             "invalid_owner",
             "Choose an active teammate with task access as the default owner.",
           );
-        // A screen that doesn't show the download rules leaves them as they are.
+        // A screen that doesn't show these leaves them as they are.
         const downloadRules = profile.downloadRules ?? workspace?.data.downloadRules;
+        const address = profile.address ?? workspace?.data.address;
         await save(
           "workspace",
-          { ...profile, ...(downloadRules && { downloadRules }) },
+          {
+            ...profile,
+            ...(downloadRules && { downloadRules }),
+            ...(address && { address }),
+          },
           workspace ?? undefined,
           { id: "agency" },
         );

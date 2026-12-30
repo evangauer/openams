@@ -126,6 +126,67 @@ img, video { max-width: 100%; height: auto; }
   box-shadow: var(--shadow-raised);
   animation: ui-fade-in 180ms ease-out;
 }
+/* A phone's keyboard is up (ui/keyboard.ts): the window fits what is left and scrolls whole. */
+html[data-keyboard] .ui-dialog-content:not(.account-record-drawer) {
+  top: calc(var(--visible-top) + var(--visible-height) / 2);
+  max-height: calc(var(--visible-height) - 16px) !important;
+  overflow-y: auto !important;
+}
+html[data-keyboard] .ui-dialog-content :is(form, .ui-dialog-body) {
+  flex: none;
+  max-height: none;
+  overflow: visible;
+}
+html[data-keyboard] .ui-dialog-content .agency-form-footer {
+  position: static;
+}
+/* Phones, held either way, zoom the page when a smaller field takes focus, and leave it zoomed. */
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  :is(.agency-app, .ui-dialog-content)
+    :is(input, select, textarea):not(.agency-lookup-search *, .fb-title *) {
+    font-size: 16px !important;
+  }
+}
+/* A question inside a dialog (ui/question.tsx). */
+.ui-question {
+  width: min(340px, calc(100vw - 32px));
+  margin: auto;
+  padding: 24px 20px 20px;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-ink);
+  text-align: center;
+}
+.ui-question::backdrop {
+  background: rgb(23 32 29 / 36%);
+}
+.ui-question p {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.ui-question > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 20px;
+}
+.ui-question > div button {
+  min-height: 42px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 9px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.ui-question > div button:last-child {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-ink-inverse);
+}
 .ui-dialog-close {
   position: absolute;
   right: 12px;

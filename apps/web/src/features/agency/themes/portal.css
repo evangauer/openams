@@ -1343,6 +1343,7 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-setup-prompt p {
 /* ================================================================ forms */
 
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-setup-form > label,
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-setup-address > span,
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-setup-pair > label,
 html:is([data-theme="portal"], [data-theme="brand"]) .account-profile-form label,
 html:is([data-theme="portal"], [data-theme="brand"]) .account-exposure-fields label,
@@ -3247,6 +3248,7 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
     box-shadow: var(--portal-shadow);
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-records td,
+  html:is([data-theme="portal"], [data-theme="brand"]) .agency-records td:first-child,
   html:is([data-theme="portal"], [data-theme="brand"]) .portal-rows td,
   html:is([data-theme="portal"], [data-theme="brand"]) .portal-rows td:first-child {
     display: block;
@@ -3268,6 +3270,9 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
     grid-row: 1 / span 6;
     padding: 0;
     border-left: 0;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .agency-records td button {
+    text-align: left;
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-records td.account-directory-checkbox {
     grid-column: 2;
