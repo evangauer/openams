@@ -228,16 +228,21 @@ test("a 5,000-term fictional book goes from two files to terms in force", async 
   await runImport(check, outcomes, stopping, () => stop);
   let totals = importTotals(check, outcomes);
   assert.equal(totals.complete, false);
-  assert.ok(totals.created > 1000 && totals.created < 1500);
-  assert.equal(totals.existing, 0);
-  assert.equal((await all("policies")).length, totals.created);
+  // The lost response cannot prove who created those rows. A retry confirms
+  // only that they exist. Never claim another writer’s work as ours.
+  const recovered = check.parts[0].rows.filter(({ line }) =>
+    check.rows.some((row) => row.line === line && row.status === "ready"),
+  ).length;
+  assert.equal(totals.existing, recovered);
+  assert.ok(totals.created + recovered > 1000 && totals.created + recovered < 1500);
+  assert.equal((await all("policies")).length, totals.created + recovered);
   // It carries on from there without sending saved parts again.
   sent();
   await runImport(check, outcomes, sender, () => false);
   totals = importTotals(check, outcomes);
   assert.deepEqual(totals, {
-    created: TERMS - 7,
-    existing: 0,
+    created: TERMS - 7 - recovered,
+    existing: recovered,
     errors: 0,
     leftOut: 7,
     total: TERMS - 7,
@@ -391,4 +396,19 @@ test("an ordinary client list and its policies come in without IDs, once", async
     [["FX-1", "Fixture Bakery", 125000], ["FX-2", "Zoë Example", 90000]],
   );
   assert.equal((await load("policies", policies)).created, 0);
+});
+
+
+test("an account created by another import after preview is already present", async (t) => {
+  const { sender, all } = await openAgency(t);
+  const check = () => checkImport("accounts", source,
+    read("accounts", `ID,Name,Status,Type\nG-1,Fixture Garden,Active,Business`).rows, sender);
+  const first = await check();
+  const second = await check();
+  const outcomes = new Map();
+  await runImport(first, new Map(), sender, () => false);
+  await runImport(second, outcomes, sender, () => false);
+  assert.equal(outcomes.get(2).status, "existing");
+  assert.equal(importTotals(second, outcomes).created, 0);
+  assert.equal((await all("accounts")).length, 1);
 });
