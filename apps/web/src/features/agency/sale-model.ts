@@ -40,6 +40,22 @@ export const daysAfter = (day: string, days: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000)
     .toISOString()
     .slice(0, 10);
+/** That many working days later, passing over weekends. Zero is the same day. */
+export function workdaysAfter(day: string, count: number) {
+  let date = day;
+  for (let left = count; left > 0; ) {
+    date = daysAfter(date, 1);
+    if (new Date(`${date}T00:00:00Z`).getUTCDay() % 6) left--;
+  }
+  return date;
+}
+/** That day, or the Friday before when it falls on a weekend. */
+export function workdayBy(day: string) {
+  let date = day;
+  while (new Date(`${date}T00:00:00Z`).getUTCDay() % 6 === 0)
+    date = daysAfter(date, -1);
+  return date;
+}
 const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 /** 6 for a half-year term. Any other length is taken as a year. */
 export const termMonths = (from: string, to: string) =>

@@ -1581,7 +1581,7 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-email-detail {
   padding: 0 28px 20px;
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-import-review,
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-email-filing > form {
+html:is([data-theme="portal"], [data-theme="brand"]) .account-profile-dialog > form {
   padding: 0 28px 22px;
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-import-rows,
@@ -3212,6 +3212,7 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-detail-actions,
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-detail-body,
+  html:is([data-theme="portal"], [data-theme="brand"]) .account-profile-dialog > form,
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-form-footer {
     padding-inline: 20px;
   }

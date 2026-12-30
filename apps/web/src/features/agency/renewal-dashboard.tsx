@@ -22,6 +22,7 @@ import {
 import { useAgencyDay } from "./exception-day";
 import { EmailComposer } from "./email-composer";
 import { AccountHistory } from "./history";
+import { dueLabel } from "./exception-model";
 import { useAccountCommand } from "./account-command";
 import { marketingPath } from "./renewal-model";
 import {
@@ -30,6 +31,7 @@ import {
   sheetPath,
   stepOptions,
   linkedMarkets,
+  tabs,
   type Row,
   type Plan,
 } from "./renewal-dashboard-model";
@@ -73,6 +75,28 @@ const total = (row: Row) =>
   money(row.policies.reduce((sum, p) => sum + p.data.premiumCents, 0));
 const timing = (r: Row) =>
   r.days < 0 ? "late" : r.days <= 60 ? "soon" : "later";
+/** The day someone owes work. Once it has passed it turns red and says how late it is,
+ * unless the renewal is finished. */
+function DueDate({
+  date,
+  day,
+  done,
+}: {
+  date: string;
+  day: string;
+  done?: boolean;
+}) {
+  const late = !done && date < day;
+  return (
+    <time
+      dateTime={date}
+      title={dateLabel(date)}
+      className={late ? "rd-overdue" : undefined}
+    >
+      {late ? dueLabel(date, day) : dateLabel(date)}
+    </time>
+  );
+}
 function marketSummary(row: Row) {
   const markets = [
     ...linkedMarkets(row),
@@ -170,16 +194,7 @@ export function RenewalDashboard(props: Props) {
         ...r.sheets.flatMap((s) => s.data.markets.map((m) => m.carrier)),
       ].some((t) => t.toLowerCase().includes(query.trim().toLowerCase())),
   );
-  const groups: Record<string, Row[]> = {
-    All: visible,
-    "Market now": visible.filter(
-      (r) => r.days >= 0 && r.days <= 60 && !r.waiting,
-    ),
-    "Waiting on client": visible.filter((r) => r.waiting),
-    "Past renewal date": visible.filter((r) => r.days < 0),
-    Prospects: visible.filter((r) => r.prospect),
-  };
-  const list = groups[filter];
+  const list = visible.filter(tabs[filter]);
   return (
     <div className="rd">
       <header className="agency-page-header">
@@ -209,13 +224,13 @@ export function RenewalDashboard(props: Props) {
       </header>
       <section className="rd-card">
         <div className="portal-tabs rd-tabs">
-          {Object.entries(groups).map(([name, items]) => (
+          {Object.entries(tabs).map(([name, inTab]) => (
             <button
               key={name}
               aria-pressed={filter === name}
               onClick={() => pick(name)}
             >
-              {name} <span>{items.length}</span>
+              {name} <span>{visible.filter(inTab).length}</span>
             </button>
           ))}
         </div>
@@ -305,7 +320,12 @@ export function RenewalDashboard(props: Props) {
                           {!step.stepDone && (
                             <small>
                               {owner(session, step.ownerId)}
-                              {step.dueDate && " · " + dateLabel(step.dueDate)}
+                              {step.dueDate && (
+                                <>
+                                  {" · "}
+                                  <DueDate date={step.dueDate} day={day} />
+                                </>
+                              )}
                             </small>
                           )}
                         </div>
@@ -394,6 +414,8 @@ function Sheet({
         (review && review.status !== "reviewed")),
   );
   const caseOpens = renewalDay(book, row.date);
+  const day = useAgencyDay(session.timeZone);
+  const late = Boolean(!step.stepDone && step.dueDate && step.dueDate < day);
   const [dirty, change] = useState(false);
   const [noteDirty, noteChange] = useState(false);
   const { leaveSheet } = props;
@@ -619,6 +641,7 @@ function Sheet({
                     </label>
                     <label>
                       Due date
+                      {late && <b className="rd-overdue"> · Overdue</b>}
                       <input
                         disabled={protectedStep}
                         type="date"
@@ -790,7 +813,16 @@ function Sheet({
                   >
                     <summary>
                       {m.carrier || "New market"} · {human(m.status)}
-                      {m.followUpDate && " · " + dateLabel(m.followUpDate)}
+                      {m.followUpDate && m.status !== "declined" && (
+                        <>
+                          {" · "}
+                          <DueDate
+                            date={m.followUpDate}
+                            day={day}
+                            done={!row.active}
+                          />
+                        </>
+                      )}
                     </summary>
                     <div className="rd-market">
                       <label>

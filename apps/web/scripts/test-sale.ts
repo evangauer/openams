@@ -14,6 +14,8 @@ import {
   renewalPlan,
   saleFields,
   termMonths,
+  workdayBy,
+  workdaysAfter,
 } from "../src/features/agency/sale-model";
 
 // Terms: the same day, or the month's last when it has no such day.
@@ -28,6 +30,16 @@ assert.deepEqual(
   ["2028-01-05", "2029-02-28", "2028-02-29", "2028-06-15", "2026-12-20"],
 );
 assert.equal(daysAfter("2027-02-26", 3), "2027-03-01");
+// February 26, 2027 is a Friday.
+assert.deepEqual(
+  [0, 1, 5, 10].map((days) => workdaysAfter("2027-02-26", days)),
+  ["2027-02-26", "2027-03-01", "2027-03-05", "2027-03-12"],
+);
+assert.equal(workdaysAfter("2027-02-27", 1), "2027-03-01");
+assert.deepEqual(
+  ["2027-02-26", "2027-02-27", "2027-02-28", "2027-03-01"].map(workdayBy),
+  ["2027-02-26", "2027-02-26", "2027-02-26", "2027-03-01"],
+);
 assert.equal(termMonths("2027-01-05", "2027-07-05"), 6);
 assert.equal(termMonths("2027-01-05", "2027-09-01"), 12);
 assert.equal(termMonths("", ""), 12);

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   AmsPolicySchema,
   AmsRenewalSchema,
@@ -16,8 +18,10 @@ import {
   type Term,
 } from "../src/features/agency/download-model";
 import { bindingDue, bindingTask } from "../src/features/agency/binding-model";
+import { homeWork } from "../src/features/agency/home-model";
 import { renewalCases } from "../src/features/agency/renewal-model";
-import type { Book } from "../src/features/agency/model";
+import type { AgencySession, Book } from "../src/features/agency/model";
+import { PortalHome } from "../src/features/agency/themes/portal-parts";
 
 const version = "a".repeat(64);
 const at = "2027-04-14T12:00:00.000Z";
@@ -325,6 +329,41 @@ assert.equal(
   renewalCases({ ...withHold, downloadreviews: [] }, checks)[0].download,
   undefined,
 );
+// My day opens the renewal review while the download needs attention there, on that
+// term, and the sheet once it is cleared or when carrier files are switched off.
+const listed = (b: Book) =>
+  ({
+    ...b,
+    accounts: b.accounts!.map((a) => ({
+      ...a,
+      data: { consolidatedAccountIds: [], ...a.data },
+    })),
+  }) as Book;
+const fromHome = (b: Book, carrier?: typeof checks) => {
+  const row = homeWork(listed(b), checks.day, carrier).find((r) => r.record.id === "case")!;
+  return [row.opens, row.path];
+};
+const onSheet = ["sheet", `renewals/sheet/${account.id}/${quoted.expirationDate}?step=case`];
+assert.deepEqual(fromHome(withHold, checks), ["review", "renewals/marketing/case/prior"]);
+assert.deepEqual(fromHome(forRenewal(cleared), checks), onSheet);
+assert.deepEqual(fromHome(withHold), onSheet);
+const nothing = () => {};
+for (const [carrierFilesEnabled, button] of [
+  [true, "Open review"],
+  [false, "Open sheet"],
+] as const) {
+  const session = {
+    actor: { userId: "desk", tenantId: "fixture", name: "Fixture Desk", role: "member" },
+    members: checks.members,
+    timeZone: "UTC",
+    readableKinds: [],
+    writableKinds: [],
+    carrierFilesEnabled,
+  } as unknown as AgencySession;
+  const props = { book: listed(withHold), session, open: nothing, navigate: nothing, create: nothing };
+  const screen = renderToStaticMarkup(createElement(PortalHome, props));
+  assert.deepEqual(screen.match(/(?<=>)Open (review|sheet)(?=<)/g), [button]);
+}
 console.log(
   "Download reconciliation passed for exact term selection, cent differences, hold dates and stale reviews.",
 );

@@ -6,7 +6,7 @@
  * and reuses the workspace's own handlers, so data flow and behavior are unchanged
  * and every other take renders exactly as before.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Bell,
@@ -23,7 +23,7 @@ import {
 import { amsChatDirectThread, amsPolicyStatusAt, isRenewalClosed } from "@openams/contracts";
 import { useAgencyTheme } from "../theme";
 import { useTeamChat } from "../team-chat";
-import { sameAccount } from "../account-identity-model";
+import { canonicalAccountId, sameAccount } from "../account-identity-model";
 import type { EditIntent } from "../editor";
 import { homeStatus, homeWork, type HomeWork } from "../home-model";
 import {
@@ -212,23 +212,34 @@ export function PortalHome({
   create: (intent: EditIntent) => void;
 }) {
   const portal = usePortal();
+  const date = today(session.timeZone);
+  const me = session.actor.userId;
+  const { carrierFilesEnabled, members } = session;
+  // A renewal and its review follow-up are one row; see home-model.
+  const items: WorkItem[] = useMemo(
+    () =>
+      portal
+        ? homeWork(
+            book,
+            date,
+            carrierFilesEnabled ? { members, day: date } : undefined,
+          )
+        : [],
+    [portal, book, date, carrierFilesEnabled, members],
+  );
   const [tab, setTab] = useState<WorkTab>(() =>
     typeof window !== "undefined" && window.matchMedia("(max-width: 780px)").matches
-      && homeWork(book).some(item => item.ownerId === session.actor.userId) ? "mine" : "all",
+      && items.some(item => item.ownerId === me) ? "mine" : "all",
   );
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(8);
   const chat = useTeamChat();
   if (!portal) return null;
-  const date = today(session.timeZone);
-  const me = session.actor.userId;
   const accountName = (record: AmsRecord) => {
     const id = recordAccount(record);
     const account = book.accounts?.find((row) => row.id === id);
     return account ? recordTitle(account) : "Agency";
   };
-  // A renewal and its review follow-up are one row; see home-model.
-  const items: WorkItem[] = homeWork(book);
   const inTab = (item: WorkItem, value: WorkTab) =>
     value === "all" ||
     (value === "mine" && item.ownerId === me) ||
@@ -248,11 +259,15 @@ export function PortalHome({
   const mine = items.filter((item) => inTab(item, "mine"));
   const mineLate = mine.filter((item) => item.due && item.due < date).length;
   const renewals = items.filter((item) => item.type === "Renewal");
-  const nextRenewal = [...(book.renewals || []), ...renewals.filter(i => i.record.kind === "renewalsheets").map(i => i.record)]
-    .filter(
-      (record) => !isRenewalClosed(String(dataOf(record).stage)),
-    )
-    .map((record) => String(dataOf(record).expirationDate || ""))
+  // One renewal can have a case, a sheet step and several markets to follow up with.
+  const inMotion = new Set(
+    renewals.map(
+      ({ record }) =>
+        `${canonicalAccountId(book, recordAccount(record))}/${dataOf(record).expirationDate}`,
+    ),
+  ).size;
+  const nextRenewal = renewals
+    .map(({ record }) => String(dataOf(record).expirationDate || ""))
     .filter(Boolean)
     .sort()[0];
   const active = ((book.policies || []) as AmsRecord<"policies">[]).filter(
@@ -326,7 +341,7 @@ export function PortalHome({
           </small>
         </button>
         <button className="portal-stat" onClick={() => navigate("renewals")}>
-          <strong>{renewals.length}</strong>
+          <strong>{inMotion}</strong>
           <span>Renewals in motion</span>
           <small>
             {nextRenewal
@@ -456,14 +471,13 @@ export function PortalHome({
                   const status = homeStatus(item, me, date, due.soon);
                   const show = () =>
                     item.path ? navigate(item.path) : open(item.record);
-                  const action = item.record.kind === "renewalsheets" ? "Open sheet" :
-                    item.type === "Renewal" && item.path
-                      ? "Open renewal review"
-                      : yours
-                        ? "Review"
-                        : "View";
+                  const action = item.opens
+                    ? `Open ${item.opens}`
+                    : yours
+                      ? "Review"
+                      : "View";
                   return (
-                    <tr key={`${item.record.kind}:${item.record.id}`}>
+                    <tr key={item.key}>
                       <td>
                         <button className="portal-row-title" onClick={show}>
                           {item.title}
@@ -492,9 +506,7 @@ export function PortalHome({
                           onClick={show}
                           aria-label={`${action}: ${item.title}, ${accountName(item.record)}`}
                         >
-                          {item.record.kind === "renewalsheets" ? action : item.type === "Renewal" && item.path
-                            ? "Open review"
-                            : action}
+                          {action}
                         </button>
                       </td>
                     </tr>

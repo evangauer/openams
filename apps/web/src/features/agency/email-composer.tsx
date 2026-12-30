@@ -411,7 +411,7 @@ export function EmailComposer({
   return (
     <Dialog open onOpenChange={(open) => !open && leave()}>
       <DialogContent
-        className="agency-dialog account-profile-dialog agency-email-filing email-composer"
+        className="agency-dialog account-profile-dialog email-composer"
         data-brand="openams"
         guard={false}
       >

@@ -865,7 +865,7 @@ function AttentionList({
       {items.length ? (
         <ul className="account-attention-list">
           {items.slice(0, visible).map((item) => (
-            <li key={`${item.record.kind}:${item.record.id}`}>
+            <li key={`${item.record.kind}:${item.key ?? item.record.id}`}>
               {item.record.kind === "tasks" &&
               !(item.record as AmsRecord<"tasks">).data.renewalReview &&
               session.writableKinds.includes("tasks") ? (

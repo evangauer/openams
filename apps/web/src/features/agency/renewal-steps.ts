@@ -1,7 +1,14 @@
-import { copiesRenewalStep, isRenewalClosed } from "@openams/contracts";
+import {
+  amsPolicyStatusAt,
+  copiesRenewalStep,
+  isRenewalClosed,
+  isRenewalOf,
+  isRenewed,
+} from "@openams/contracts";
 import type { AmsRecord, Book } from "./model";
 import { canonicalAccountId } from "./account-identity-model";
 
+type Policy = AmsRecord<"policies">;
 type Renewal = AmsRecord<"renewals">;
 type Sheet = AmsRecord<"renewalsheets">;
 
@@ -34,39 +41,137 @@ export function sameStep(sheet: Sheet, renewal: Renewal) {
   return copiesRenewalStep(sheet.data, renewal.data);
 }
 
-/** Older sheets could carry a snapshot of a case. Show distinct work, never
- * two copies of the same action. Also works on an already scoped account book. */
-export function sheetWork(book: Book) {
-  const sheets = (book.renewalsheets || []) as Sheet[];
+/** A term that still needs a renewal: a draft, or one that nobody has renewed,
+ * cancelled or chosen not to renew. */
+export const needsRenewal = (term: Policy, onFile: Policy[], day: string) =>
+  term.data.status === "draft" ||
+  (!["cancelled", "nonrenewed"].includes(term.data.status) &&
+    amsPolicyStatusAt(term.data, day) !== "cancelled" &&
+    !isRenewed(term, onFile));
+
+/** One thing a sheet still owes: its next step, or a market to follow up with. */
+export type SheetWork = {
+  record: Sheet;
+  /** A sheet can owe several at once. */
+  key: string;
+  title: string;
+  detail: string;
+  due: string;
+  ownerId: string | null;
+};
+
+/** Everything unfinished on renewal sheets. Older sheets could carry a snapshot
+ * of a case: show distinct work, never two copies of the same action. Also works
+ * on an already scoped account book. */
+export function sheetWork(book: Book, day: string): SheetWork[] {
+  const sheets = ((book.renewalsheets || []) as Sheet[]).filter(
+    (s) => !s.archivedAt,
+  );
   if (!sheets.length) return [];
-  const terms = new Map(
-    ((book.policies || []) as AmsRecord<"policies">[]).map((p) => [
-      p.id,
-      p.data.expirationDate,
+  const policies = (book.policies || []) as Policy[];
+  const terms = new Map(policies.map((p) => [p.id, p]));
+  const joined = new Map(
+    [...(book.archivedAccounts || []), ...(book.accounts || [])].map((a) => [
+      a.id,
+      (a as AmsRecord<"accounts">).data.consolidation?.targetId || a.id,
     ]),
   );
-  const scoped = !book.accounts;
-  const byDate = new Map<string, Renewal[]>();
-  const key = (id: string, date: string) =>
-    (scoped ? "" : canonicalAccountId(book, id)) + "/" + date;
+  const root = (id: string) => (book.accounts ? joined.get(id) || id : "");
+  const key = (id: string, date: string) => root(id) + "/" + date;
+  // An archived account leaves Renewals, so nothing is owed on its sheets.
+  const live =
+    book.accounts &&
+    new Set(
+      (book.accounts as AmsRecord<"accounts">[])
+        .filter((a) => !a.archivedAt && a.data.status !== "archived")
+        .map((a) => a.id),
+    );
+  const open = new Map<string, Renewal[]>();
+  const closed = new Set<string>();
+  const covered = new Set<string>();
+  const working = new Set<string>();
   for (const r of (book.renewals || []) as Renewal[]) {
-    if (r.archivedAt || isRenewalClosed(r.data.stage)) continue;
+    if (r.archivedAt) continue;
     for (const id of r.data.policyIds) {
-      const k = key(r.data.accountId, terms.get(id) || r.data.expirationDate);
-      const list = byDate.get(k) || [];
-      list.push(r);
-      byDate.set(k, list);
+      const term = terms.get(id);
+      const k = key(
+        r.data.accountId,
+        term?.data.expirationDate || r.data.expirationDate,
+      );
+      if (!isRenewalClosed(r.data.stage)) {
+        working.add(id);
+        open.set(k, [...(open.get(k) || []), r]);
+        // One closed over a wrong date says nothing about the corrected one.
+      } else if (!term || isRenewalOf(r, term)) {
+        covered.add(id);
+        closed.add(k);
+      }
     }
   }
-  return sheets.filter(
-    (s) =>
-      !s.archivedAt &&
-      !s.data.stepDone &&
-      s.data.nextAction &&
-      !byDate
-        .get(key(s.data.accountId, s.data.expirationDate))
-        ?.some((r) => sameStep(s, r)),
-  );
+  const onFile = new Map<string, Policy[]>();
+  for (const p of policies) {
+    if (p.archivedAt) continue;
+    const id = root(p.data.accountId);
+    const list = onFile.get(id);
+    if (list) list.push(p);
+    else onFile.set(id, [p]);
+  }
+  // Nobody is left to chase once every policy on a date is closed, cancelled, renewed or
+  // nonrenewed. Until that date an open renewal outlasts a next term that is already
+  // issued: the agency may still be shopping it. A date with nothing on file, such as one
+  // a policy was corrected from, stays open.
+  function finished({ accountId, expirationDate }: Sheet["data"]) {
+    const k = key(accountId, expirationDate);
+    const own = onFile.get(root(accountId)) || [];
+    const left = own.filter(
+      (p) =>
+        p.data.expirationDate === expirationDate &&
+        (working.has(p.id) || !covered.has(p.id)),
+    );
+    if (!left.length) return closed.has(k);
+    const shopping = open.has(k) && day < expirationDate;
+    return left.every((p) => {
+      const status = amsPolicyStatusAt(p.data, day);
+      return (
+        status === "cancelled" ||
+        status === "nonrenewed" ||
+        (!shopping && !needsRenewal(p, own, day))
+      );
+    });
+  }
+  return sheets.flatMap((record): SheetWork[] => {
+    const d = record.data;
+    if (live && !live.has(root(d.accountId))) return [];
+    const cases = open.get(key(d.accountId, d.expirationDate)) || [];
+    const work: SheetWork[] = [];
+    if (d.nextAction && !d.stepDone && !cases.some((r) => sameStep(record, r)))
+      work.push({
+        record,
+        key: record.id,
+        title: d.nextAction,
+        detail: "Renewal sheet",
+        due: d.dueDate || d.expirationDate,
+        ownerId: d.ownerId,
+      });
+    const chase = d.markets.filter((m) => m.status !== "declined");
+    // Once the sheet's own step is done, its page shows the open renewal's owner.
+    const caseOwner = cases.find((r) => r.data.ownerId)?.data.ownerId;
+    const ownerId =
+      (d.stepDone ? caseOwner || d.ownerId : d.ownerId || caseOwner) || null;
+    if (chase.some((m) => m.followUpDate) && !finished(d))
+      chase.forEach((m, index) => {
+        if (!m.followUpDate) return;
+        work.push({
+          record,
+          key: record.id + "/" + index,
+          title: "Follow up with " + m.carrier,
+          detail: ["Renewal sheet", m.followUp].filter(Boolean).join(" · "),
+          due: m.followUpDate,
+          ownerId,
+        });
+      });
+    return work;
+  });
 }
 
 // Broker letters have stable policy IDs. A missing entry means the status was

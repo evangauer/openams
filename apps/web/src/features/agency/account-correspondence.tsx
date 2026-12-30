@@ -202,7 +202,7 @@ export function EmailFilingDialog({
       }}
     >
       <DialogContent
-        className="agency-dialog account-profile-dialog agency-email-filing"
+        className="agency-dialog account-profile-dialog"
         data-brand="openams"
       >
         <DialogHeader>

@@ -90,6 +90,8 @@ export const accountStatus = (record: AmsRecord, date: string) =>
       );
 
 export interface AccountAttention {
+  /** Set when one record can hold several items. */
+  key?: string;
   record: AmsRecord;
   title: string;
   detail: string;
@@ -118,13 +120,9 @@ export function accountAttention(book: Book, date: string): AccountAttention[] {
     });
   }
   const planned = new Set<string>();
-  for (const record of sheetWork(book)) {
-    const d = record.data;
-    planned.add(d.expirationDate);
-    items.push({
-      record, title: d.nextAction, detail: "Renewal sheet",
-      date: d.dueDate || d.expirationDate, ownerId: d.ownerId, urgent: false,
-    });
+  for (const { due, ...work } of sheetWork(book, date)) {
+    planned.add(work.record.data.expirationDate);
+    items.push({ ...work, date: due, urgent: false });
   }
   for (const record of (book.tasks || []) as AmsRecord<"tasks">[]) {
     const d = record.data;

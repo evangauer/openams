@@ -1,9 +1,12 @@
 import { planPath, sheetWork } from "./renewal-steps";
 import { isRenewalClosed } from "@openams/contracts";
 import { human, recordTitle, type AmsRecord, type Book } from "./model";
+import { dashboardRows, sheetPath } from "./renewal-dashboard-model";
 import { marketingPath, renewalCases } from "./renewal-model";
 
 export type HomeWork = {
+  /** One record can hold several rows, such as each market on a renewal sheet. */
+  key: string;
   record: AmsRecord;
   type: "Task" | "Renewal" | "Service";
   title: string;
@@ -13,16 +16,30 @@ export type HomeWork = {
   ownerId: string | null;
   status: string;
   waiting: boolean;
-  /** Opens the renewal review, the same place the queue and the report open. */
+  /** Where a renewal opens, and which page that is. */
   path?: string;
+  opens?: "sheet" | "review";
 };
 
 /**
- * Open work for My day. A renewal and the follow-up task of its premium review
- * are one piece of work, so they share one row that opens the review.
+ * Open work for My day. A renewal opens the sheet the Renewals list opens. While
+ * a premium review or a download issue is outstanding it opens the review instead,
+ * where that work is finished. The review's follow-up task shares its row.
  */
-export function homeWork(book: Book): HomeWork[] {
-  const cases = new Map(renewalCases(book).map((c) => [c.record.id, c]));
+export function homeWork(
+  book: Book,
+  day: string,
+  carrier?: Parameters<typeof renewalCases>[1],
+): HomeWork[] {
+  const cases = new Map(
+    renewalCases(book, carrier).map((c) => [c.record.id, c]),
+  );
+  // A case can cover several dates. The first one in the list wins.
+  const sheets = new Map<string, string>();
+  for (const row of dashboardRows(book, day))
+    for (const { record } of row.cases)
+      if (!sheets.has(record.id))
+        sheets.set(record.id, `${sheetPath(row)}?step=${record.id}`);
   const covered = new Set<string>();
   const items: HomeWork[] = [];
   for (const record of (book.renewals || []) as AmsRecord<"renewals">[]) {
@@ -34,7 +51,13 @@ export function homeWork(book: Book): HomeWork[] {
     const waiting =
       review?.status === "waiting" || d.stage === "waiting" || !!waitingOn;
     const found = cases.get(record.id);
+    const issue = found?.attention ?? found?.download;
+    const sheet =
+      issue || (review && review.status !== "reviewed")
+        ? undefined
+        : sheets.get(record.id);
     items.push({
+      key: "renewals/" + record.id,
       record,
       type: "Renewal",
       title: d.title,
@@ -52,32 +75,27 @@ export function homeWork(book: Book): HomeWork[] {
           : d.stage || "review",
       waiting,
       ...(found && {
-        path: marketingPath(
-          record.id,
-          found.attention?.id ?? found.download?.id,
-        ),
+        path: sheet ?? marketingPath(record.id, issue?.id),
+        opens: sheet ? "sheet" : "review",
       }),
     });
   }
-  for (const record of sheetWork(book)) {
-    const d = record.data;
+  for (const work of sheetWork(book, day))
     items.push({
-      record,
+      ...work,
+      key: "renewalsheets/" + work.key,
       type: "Renewal",
-      title: d.nextAction,
-      detail: "Renewal sheet",
-      due: d.dueDate || d.expirationDate,
-      ownerId: d.ownerId,
       waiting: false,
       status: "open",
-      path: planPath(book, record),
+      path: planPath(book, work.record),
+      opens: "sheet",
     });
-  }
   for (const record of (book.tasks || []) as AmsRecord<"tasks">[]) {
     const d = record.data;
     if (record.archivedAt || d.status === "done" || covered.has(record.id))
       continue;
     items.push({
+      key: "tasks/" + record.id,
       record,
       type: "Task",
       title: recordTitle(record),
@@ -92,6 +110,7 @@ export function homeWork(book: Book): HomeWork[] {
     const d = record.data;
     if (record.archivedAt || d.status === "completed") continue;
     items.push({
+      key: "services/" + record.id,
       record,
       type: "Service",
       title: recordTitle(record),
