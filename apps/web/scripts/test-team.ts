@@ -25,6 +25,7 @@ const asked: string[] = [];
 let held: Promise<void> | undefined;
 let mail = false;
 let actionError: string | undefined;
+let actionReply: Promise<void> | undefined;
 const initialList = Promise.withResolvers<void>();
 let nextList: Promise<void> | undefined = initialList.promise;
 function answer(path: string, body?: { email?: string; role?: string }): unknown {
@@ -48,6 +49,7 @@ function answer(path: string, body?: { email?: string; role?: string }): unknown
       invitation.status = "revoked";
       return {};
     }
+    invitation.createdAt = new Date(Date.parse(invitation.createdAt) + 1000).toISOString();
     return { invitation, emailed: mail, ...(mail ? {} : { token: `replacement-${invitation.id}` }) };
   }
   if (path === "/api/identity/invitations") return { invitations: invitations.slice(0, listLimit) };
@@ -63,6 +65,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
     return Response.json({ error: actionError, message: "Invitation changed." }, { status: 409 });
   }
   const response = Response.json(answer(path, init?.body ? JSON.parse(String(init.body)) : undefined));
+  if (/\/(resend|revoke)$/.test(path)) await actionReply;
   // Capture the current list. Its response can arrive even after the client cancels it.
   if (nextList && path === "/api/identity/invitations" && !init?.body) {
     const wait = nextList;
@@ -101,7 +104,7 @@ await address("casey@fixture-agency.example");
 await send();
 await settled();
 assert.deepEqual(link(), ["https://workspace.example/join#i=invite-0&t=secret-invite-0"]);
-assert.match(notice()[0]!, /^No email was sent to casey@fixture-agency\.example\. Use “Copy invitation”/);
+assert.match(get(container, ".agency-team-link").textContent, /No email was sent to casey@fixture-agency\.example\. Use “Copy invitation”/);
 assert.equal(value(field()), "");
 assert.match(container.textContent, /Waiting to join 1/);
 assert.equal(records(), before);
@@ -176,7 +179,15 @@ await click(get(card("casey@"), "button", "Copy invitation"));
 assert.match(copies[1]!, /works until December 2:/);
 assert.ok(copies[1]?.endsWith(casey));
 mail = false;
+// The old link stops working before the response arrives. Only Dana's can be copied.
+const resent = Promise.withResolvers<void>();
+actionReply = resent.promise;
 await manage("casey@", "Resend");
+assert.deepEqual(link(), [dana]);
+assert.ok(get(card("dana@"), "button", "Copy invitation"));
+await act(async () => resent.resolve());
+actionReply = undefined;
+await settled();
 assert.deepEqual(link().sort(), [casey.replace("secret-", "replacement-"), dana]);
 assert.ok(get(card("casey@"), "button", "Copy invitation"));
 mail = true;
@@ -187,7 +198,13 @@ assert.deepEqual(link(), [dana]);
 mail = false;
 await manage("sam@", "Resend");
 assert.equal(link().length, 2);
+const revoked = Promise.withResolvers<void>();
+actionReply = revoked.promise;
 await manage("sam@", "Revoke");
+assert.deepEqual(link(), [dana]);
+await act(async () => revoked.resolve());
+actionReply = undefined;
+await settled();
 assert.deepEqual(link(), [dana]);
 await manage("casey@", "Resend");
 await click(get(card("dana@"), "button", "Done"));
@@ -232,6 +249,31 @@ for (const [name, action] of [["chris@", "Resend"], ["lee@", "Revoke"]] as const
   assert.deepEqual(link(), action === "Resend" ? [lee] : []);
 }
 actionError = undefined;
+// A lost response can mean the server already replaced or revoked the link. Read
+// the list again, but do not copy the old link or automatically repeat the action.
+for (const who of ["taylor", "kelly"]) {
+  await address(who + "@fixture-agency.example");
+  await send();
+  await settled();
+}
+const taylor = link()[1];
+for (const action of ["Resend", "Revoke"] as const) {
+  const lost = Promise.withResolvers<void>();
+  actionReply = lost.promise;
+  const before = asked.length;
+  await manage("kelly@", action);
+  await act(async () => lost.reject(new Error("Connection lost.")));
+  actionReply = undefined;
+  await settled();
+  assert.deepEqual(link(), [taylor]);
+  assert.equal(asked.slice(before).filter((path) => path.endsWith("/" + action.toLowerCase())).length, 1);
+  assert.equal(get(container, ".agency-team-invitations").textContent.includes("kelly@"), action === "Resend");
+  assert.match(get(container, ".agency-team-error").textContent, /could not be confirmed/i);
+}
+await manage("taylor@", "Resend");
+await click(get(card("taylor@"), "button", "Done"));
+assert.deepEqual(link(), []);
+assert.doesNotMatch(container.textContent, /Copy invitation/);
 mail = true;
 await unmount();
 

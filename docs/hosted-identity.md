@@ -127,6 +127,9 @@ Firestore access to these collections; deny them in security rules.
   shows the inviter a link to send themselves. Each link stays in memory on that page.
   Copy it before choosing **Done**, reloading or leaving Team. **Done** hides just that
   link. **Resend** replaces it and **Revoke** cancels the invitation.
+  Both actions hide the previous link immediately. If the server refuses the change,
+  a still-open link reappears. If the response is lost, check the invitation list and
+  use **Resend** for a fresh link if needed.
   With `AMS_SMTP_URL` and `AMS_MAIL_FROM` set (any SMTP service), the invitee is emailed who
   invited them, to which agency and role, and the invitation link. Its links are the
   app's own origin; the link secret is only after `#`, never in a query string. The agency's

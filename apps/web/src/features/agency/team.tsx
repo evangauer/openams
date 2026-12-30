@@ -26,6 +26,7 @@ import {
   type IdentityRole,
 } from "./identity-model";
 import { PageHeader } from "./page-header";
+import { unconfirmed } from "./record-rows";
 import { ROLE_GUIDE } from "./roles";
 import { invitationLink, invitationMessage } from "./team-suggestions-model";
 import "./team-suggestions.css";
@@ -58,6 +59,7 @@ export function TeamManagement({
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<IdentityRole>("member");
   const [busy, setBusy] = useState(false);
+  const [changing, setChanging] = useState<string>();
   const [actionError, setActionError] = useState("");
   const [loadError, setLoadError] = useState("");
   const error = actionError || loadError;
@@ -127,15 +129,24 @@ export function TeamManagement({
   function changeInvitation(invite: IdentityInvitation, action: "resend" | "revoke") {
     return run(async () => {
       const { id } = invite;
+      // The earlier link can stop working before the server finishes sending mail.
+      setChanging(id);
       try {
         const result = await identityRequest<InvitationResult>(`invitations/${id}/${action}`, {});
         if (action === "resend") return issued(result, "resent");
         removeInvitation(id);
         return `The invitation for ${invite.email} was revoked.`;
       } catch (failure) {
-        if (failure instanceof AgencyRequestError && failure.code === "invitation_not_pending")
+        if (unconfirmed(failure)) {
+          dismiss(id);
+          await load();
+          throw new Error(`The invitation change for ${invite.email} could not be confirmed. Don't use the earlier link. Check the invitation before trying again.`);
+        }
+        if (failure instanceof AgencyRequestError && (failure.code === "invitation_not_pending" || failure.code === "not_found"))
           removeInvitation(id);
         throw failure;
+      } finally {
+        setChanging(undefined);
       }
     });
   }
@@ -158,7 +169,6 @@ export function TeamManagement({
       { invite: invitation, link },
       ...links.filter(({ invite }) => invite.id !== id),
     ]);
-    return `No email was sent to ${address}. Use “Copy invitation” and send it to them yourself.`;
   }
   async function copy({ invite, link }: ManualInvitation) {
     try {
@@ -226,7 +236,7 @@ export function TeamManagement({
           </p>
         </form>
       )}
-      {manager && fresh.map((item) => (
+      {manager && fresh.filter(({ invite }) => invite.id !== changing).map((item) => (
         <section
           key={item.invite.id}
           className="agency-team-link"
@@ -235,8 +245,9 @@ export function TeamManagement({
         >
           <h3 className="agency-team-subhead">Invitation link for {item.invite.email}</h3>
           <p>
-            Send this only to {item.invite.email}. It works only when they sign in with
-            that address. Copy it before choosing Done or leaving Team.
+            No email was sent to {item.invite.email}. Use “Copy invitation” before choosing
+            Done or leaving Team. Send it only to that address. The link works only
+            when they sign in with it.
           </p>
           <input readOnly value={item.link} aria-label="Invitation link" onFocus={(event) => event.target.select()} />
           <div>
