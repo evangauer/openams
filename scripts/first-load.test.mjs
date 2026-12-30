@@ -413,3 +413,17 @@ test("an account created by another import after preview is already present", as
   assert.equal(importTotals(second, outcomes).created, 0);
   assert.equal((await all("accounts")).length, 1);
 });
+
+test("an ID collision after preview leaves the row for review without claiming a save", async (t) => {
+  const { sender, all } = await openAgency(t);
+  const preview = (csv) => checkImport("accounts", source, read("accounts", csv).rows, sender);
+  const first = await preview("Name,Status,Type\nFixture Garden,Active,Business");
+  const other = await preview("ID,Name,Status,Type\nfixture garden,Fixture Mill,Active,Business");
+  assert.equal(first.ready, 1);
+  await runImport(other, new Map(), sender, () => false);
+  const outcomes = new Map();
+  await runImport(first, outcomes, sender, () => false);
+  assert.equal(outcomes.get(2).status, "error");
+  assert.equal(importTotals(first, outcomes).created, 0);
+  assert.deepEqual((await all("accounts")).map(({ data }) => data.name), ["Fixture Mill"]);
+});
