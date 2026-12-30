@@ -154,7 +154,7 @@ const ready = (book: Book, terms?: string, months: number | null = 12) => {
   return comparisonReady(book, deal, {
     ...choice,
     options: [option],
-    ...(terms !== undefined && { stay: { ...choice.stay, terms, months } }),
+    ...(terms !== undefined && choice.stay && { stay: { ...choice.stay, terms, months } }),
   });
 };
 const changed = bookWith({ coverage: "changed" });
