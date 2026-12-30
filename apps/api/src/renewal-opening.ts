@@ -60,7 +60,7 @@ function sentences(all: string[], room = TEXT_MAX) {
   return text;
 }
 /** The next step OpenAMS sets by itself. Any other one is a person's plan. */
-const automaticStep = ({ findings = [] }: Pick<RenewalData, "findings">) =>
+export const automaticStep = ({ findings = [] }: Pick<RenewalData, "findings">) =>
   sentences(findings.filter((f) => f.review).map((f) => f.text)) || REVIEW;
 /** The outcome OpenAMS writes by itself. Any other one is a person's. */
 const automaticOutcome = ({ findings = [] }: Pick<RenewalData, "findings">) =>

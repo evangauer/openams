@@ -17,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useUnsaved } from "@/components/ui/question";
 import { useAccountCommand } from "./account-command";
 import { SourcePicker } from "./form-source-picker";
 import { request, AgencyRequestError, type AmsRecord } from "./model";
@@ -63,19 +64,14 @@ export function ApplicationLibrary({ templates, saved, close }: Props) {
     setDirty(false);
     setError("");
   }
-  function leave() {
-    if (
-      locked ||
-      (dirty && !window.confirm("Discard unsaved template changes?"))
-    )
-      return;
-    if (mode === "list" || !templates.length) close();
-    else {
+  const { leave, question } = useUnsaved("Discard unsaved template changes?", dirty, locked);
+  const dismiss = () =>
+    leave(() => {
+      if (mode === "list" || !templates.length) return close();
       setMode("list");
       setError("");
       setDirty(false);
-    }
-  }
+    });
   function update(index: number, changes: Partial<ApplicationMapping>) {
     setDirty(true);
     setMapping((prev) =>
@@ -168,7 +164,7 @@ export function ApplicationLibrary({ templates, saved, close }: Props) {
     <Dialog
       open
       onOpenChange={(value) => {
-        if (!value) leave();
+        if (!value) dismiss();
       }}
     >
       <DialogContent
@@ -443,7 +439,7 @@ export function ApplicationLibrary({ templates, saved, close }: Props) {
                 type="button"
                 disabled={locked}
                 className="agency-button quiet"
-                onClick={leave}
+                onClick={dismiss}
               >
                 {mode === "list" ? "Back to forms" : "Cancel"}
               </button>
@@ -475,6 +471,7 @@ export function ApplicationLibrary({ templates, saved, close }: Props) {
             )}
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );

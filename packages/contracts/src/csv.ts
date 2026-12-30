@@ -6,8 +6,13 @@ export function utf8ByteLength(value: string): number {
 
 export function readCsvRows(
   text: string,
-  options?: { maxBytes?: number },
+  /**
+   * Commas between the cells, unless another separator is given, and no rows without a
+   * value, unless they are wanted for their place.
+   */
+  options?: { maxBytes?: number; separator?: string; blankRows?: boolean },
 ): string[][] {
+  const separator = options?.separator ?? ",";
   const maxBytes = options?.maxBytes ?? 200_000;
   if (utf8ByteLength(text) > maxBytes) {
     const label =
@@ -45,10 +50,10 @@ export function readCsvRows(
       } else cell += ch;
       continue;
     }
-    if (ch === "," || ch === "\n") {
+    if (ch === separator || ch === "\n") {
       pushCell();
       if (ch === "\n") {
-        if (row.some(Boolean)) rows.push(row);
+        if (options?.blankRows || row.some(Boolean)) rows.push(row);
         row = [];
       }
       continue;

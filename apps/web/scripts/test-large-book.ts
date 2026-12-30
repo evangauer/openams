@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { mount, settle } from "./dom";
+import { createElement } from "react";
 import { AMS_DATA_SCHEMAS } from "@openams/contracts";
 import { historyKey, readAccountHistory, withHistory } from "../src/features/agency/history";
-import { historyFilters, readSome } from "../src/features/agency/history-list";
+import { historyFilters, readSome, useMentions } from "../src/features/agency/history-list";
 import { groupAccountBook, matchingAccountIds } from "../src/features/agency/account-model";
 import {
   HISTORY,
@@ -104,6 +106,15 @@ try {
   assert.deepEqual([rest.items.length, rest.cursor], [0, null]);
   assert.deepEqual(historyFilters("", "archived"), { order: "recent", includeArchived: "only" });
   assert.deepEqual(historyFilters("", "ready"), { order: "recent", status: "ready" });
+
+  // An account is also found by what its notes say. The first page can hold only records that
+  // looked like a match, so the search goes on to the next.
+  serve((url) => url.searchParams.get("cursor") ? { items: [note("old", "a", "Ref SSE-501-7865")], nextCursor: null } : { items: [], nextCursor: "next" });
+  const Mentions = () => createElement("p", null, [...(useMentions("SSE5017865", ["notes"])?.ids ?? [])].join());
+  const { container, unmount } = await mount(createElement(Mentions));
+  await settle(320);
+  assert.equal(container.textContent, "a");
+  await unmount();
 } finally {
   globalThis.fetch = original;
 }

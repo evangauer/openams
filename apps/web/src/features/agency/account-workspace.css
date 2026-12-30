@@ -44,6 +44,7 @@
 }
 .account-heading-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 9px;
   flex-shrink: 0;
   padding-top: 2px;
@@ -113,15 +114,6 @@
 .account-search-bar .agency-search {
   min-width: 0;
   flex: 1;
-  border-color: var(--color-border-strong);
-  min-height: 39px;
-  border-radius: 8px;
-  background: var(--color-surface);
-}
-.account-search-bar input {
-  width: 100%;
-  min-width: 0;
-  font-size: 13px;
 }
 .account-search-bar > button {
   flex-shrink: 0;
@@ -129,77 +121,20 @@
 /* Account sections: Overview, Policies, Activity, Files, Details. Search sits at the end. */
 .account-tabbar {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   /* Every tab stays in view: the search moves to its own line first. */
   flex-wrap: wrap;
   gap: 8px 20px;
   margin-bottom: 16px;
 }
-.account-tabs {
-  display: flex;
-  gap: 2px;
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.account-tabs::-webkit-scrollbar {
-  display: none;
-}
-.account-tabs button {
-  position: relative;
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 8px;
-  height: 48px;
-  padding: 0 14px;
-  border: 0;
-  background: none;
-  color: var(--color-ink-muted);
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.account-tabs button:hover,
-.account-tabs button[aria-selected="true"] {
-  color: var(--color-ink);
-}
-.account-tabs button[aria-selected="true"] {
-  font-weight: 700;
-}
-.account-tabs button[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  right: 10px;
-  bottom: 0;
-  left: 10px;
-  height: 3px;
-  border-radius: 3px 3px 0 0;
-  background: currentColor;
-}
-.account-tabs button:focus-visible {
-  outline-offset: -3px;
-  border-radius: 10px;
-}
-.account-tabs button span {
-  min-width: 20px;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--color-surface-subtle);
-  font-size: 12px;
-  font-weight: 700;
-  text-align: center;
+.account-tabbar .portal-tabs {
+  flex: 1 1 auto;
 }
 .account-tabbar .account-search-bar {
   flex: 1 1 300px;
   max-width: 400px;
   min-width: 0;
-  padding-bottom: 8px;
-}
-.account-tabbar .account-search-bar .agency-search {
-  width: 100%;
 }
 .account-tab-panel {
   display: flex;
@@ -222,7 +157,6 @@
   .account-tabbar .account-search-bar {
     flex: none;
     max-width: none;
-    padding-bottom: 0;
   }
 }
 .account-section {
@@ -375,12 +309,14 @@
   font-size: 11px;
   color: var(--account-muted);
 }
-.account-due.due-now {
-  color: var(--color-accent-ink);
-  background: var(--color-accent-soft);
+.account-due[data-due] {
   width: fit-content;
   border-radius: 5px;
   padding: 3px 6px;
+}
+.account-due[data-due="today"] {
+  color: var(--color-accent-ink);
+  background: var(--color-accent-soft);
 }
 .account-row-owner {
   color: var(--account-muted);
@@ -1060,6 +996,7 @@
   }
   .account-context-column {
     display: flex;
+    align-items: stretch;
   }
   .account-section-heading {
     padding: 13px 13px 10px;
@@ -1398,13 +1335,6 @@
   accent-color: #9a470e;
   flex-shrink: 0;
 }
-.account-profile-footer {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: flex-end;
-  padding-top: 10px;
-}
 .account-consolidation-comparison {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1643,9 +1573,6 @@
   margin: 16px 0 0;
 }
 
-.account-profile-dialog > form {
-  padding: 0 20px 20px;
-}
 .agency-follow-up {
   margin: 12px 20px;
 }
@@ -1718,10 +1645,30 @@
   margin: 2px 0 0;
   font-weight: 600;
 }
+.client-line {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+}
+.client-line > * {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+/* On a phone, where a tap can call. Elsewhere the number is under Details. */
+.account-heading-actions .account-call {
+  display: none;
+}
 .agency-dialog .policy-changes[open] { flex-basis: 100%; }
 .agency-dialog .policy-changes p { margin: 10px 0; }
 .agency-dialog summary.agency-button { cursor: pointer; }
 @media (max-width: 640px) {
   .account-date-view :is(input, select, .account-text-button) { min-height: 44px; }
-  .account-workspace .account-tabs { flex-wrap: wrap; }
+  .client-line { gap: 0; margin-block: -6px; }
+  .client-line > * { padding-block: 6px; }
+  .account-heading .account-heading-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .account-heading-actions .account-call { display: inline-flex; }
+  .account-heading-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 }

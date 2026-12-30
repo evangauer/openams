@@ -6,6 +6,7 @@ import {
   issuedComparison,
   type AmsBinding,
   AmsIssuedPolicySchema,
+  type AmsMember,
   type AmsRecord,
 } from "@openams/contracts";
 import {
@@ -100,10 +101,10 @@ assert.deepEqual(blockers(record, b, b.applicant), [
   "Private signature",
 ]);
 assert.match(blockers(record, b, "New name")[0], /applicant name changed/);
-assert.equal(nextStep(data), "1 open condition · Jan 7, 2027");
+assert.deepEqual(nextStep(data), { text: "1 open condition", date: "2027-01-07" });
 assert.equal(bindingDue(b), "2027-01-07");
 const ready = { ...b, conditions: b.conditions.slice(0, 1) };
-assert.equal(bindingTask(ready), "Review bind request · Jan 10, 2027");
+assert.equal(bindingTask(ready), "Review bind request");
 const text = bindingDraft(ready);
 assert.match(text, /Example East/);
 assert.match(text, /1,250\.50/);
@@ -119,7 +120,7 @@ const sent = {
     followUpOn: today,
   },
 };
-assert.equal(bindingTask(sent), "Awaiting confirmation · Jan 10, 2027");
+assert.equal(bindingTask(sent), "Awaiting confirmation");
 assert.deepEqual(blockers(record, sent, b.applicant), [
   "Signed application",
   "Photos",
@@ -135,10 +136,7 @@ const flagged: AmsBinding = {
     assessment: { status: "review", details: "Changed wording" },
   },
 };
-assert.equal(
-  bindingTask(flagged),
-  "Review confirmation differences · Jan 10, 2027",
-);
+assert.equal(bindingTask(flagged), "Review confirmation differences");
 const stopped = {
   ...sent,
   stopped: { ...stamp, reason: "Revised instructions", reference: "Released" },
@@ -174,18 +172,34 @@ const book: Book = {
     record,
   ],
 };
+const members = [stamp.by, "manager"].map(
+  (id) => ({ id, name: id, role: "manager", active: true }) as AmsMember,
+);
 assert.deepEqual(
-  dueBindingReviews(book, stamp.by, today).map((r) => [r.id, r.account]),
+  dueBindingReviews(book, members, stamp.by, today).map((r) => [r.id, r.account]),
   [
     ["case", account.data.name],
     ["due", account.data.name],
   ],
 );
-assert.deepEqual(dueBindingReviews(book, "other", today), []);
+assert.deepEqual(dueBindingReviews(book, members, "other", today), []);
 assert.deepEqual(
-  dueBindingReviews({ ...book, accounts: [] }, stamp.by, today),
+  dueBindingReviews({ ...book, accounts: [] }, members, stamp.by, today),
   [],
 );
+// On a renewal they belong to whoever owns it.
+const renewing: Book = {
+  ...book,
+  renewals: [{ id: "case", data: { ownerId: "manager" } } as AmsRecord<"renewals">],
+  opportunities: [
+    { ...record, data: { ...data, renewal: { caseId: "case" } } } as unknown as Opportunity,
+  ],
+};
+assert.equal(dueBindingReviews(renewing, members, "manager", today).length, 1);
+assert.deepEqual(dueBindingReviews(renewing, members, stamp.by, today), []);
+// One who left leaves it to the producer.
+const left = members.map((m) => ({ ...m, active: m.id !== "manager" }));
+assert.equal(dueBindingReviews(renewing, left, stamp.by, today).length, 1);
 const p = {
   ...b,
   carrier: "example   east",

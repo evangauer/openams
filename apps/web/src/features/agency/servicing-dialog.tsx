@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { FIRST_RENEWAL_STEP } from "@openams/contracts";
 import {
   Dialog,
   DialogBody,
@@ -9,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useUnsaved } from "@/components/ui/question";
 import { useAccountCommand } from "./account-command";
 import { sameAccount } from "./account-identity-model";
 import type { SentEmail } from "./email-model";
@@ -479,7 +481,7 @@ function Planning({
               maxLength={500}
               defaultValue={
                 renewal
-                  ? "Review exposures, claims and outstanding service items"
+                  ? FIRST_RENEWAL_STEP
                   : item?.data.postBind.nextAction
               }
             />
@@ -520,13 +522,7 @@ export function ServicingDialog({
   const locked = save.busy || save.uncertain;
   const files =
     item && mode === "deliver" ? eligibleCopies(book, term, item) : [];
-  function dismiss() {
-    if (
-      !locked &&
-      (!dirty || window.confirm("Discard unsaved service details?"))
-    )
-      close();
-  }
+  const { leave, question } = useUnsaved("Discard unsaved service details?", dirty, locked);
   function submit(f: FormData) {
     if (locked) return;
     const data = servicingData(mode, f, term, files);
@@ -544,7 +540,7 @@ export function ServicingDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) dismiss();
+        if (!open) leave(close);
       }}
     >
       <DialogContent
@@ -624,7 +620,7 @@ export function ServicingDialog({
                   type="button"
                   disabled={locked}
                   className="agency-button"
-                  onClick={dismiss}
+                  onClick={() => leave(close)}
                 >
                   Cancel
                 </button>
@@ -639,6 +635,7 @@ export function ServicingDialog({
             )}
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );

@@ -5,6 +5,7 @@ const DUE: ReadonlySet<AmsKind> = new Set([
   "tasks",
   "renewals",
   "services",
+  "claims",
   "opportunities",
   "policies",
   "policychanges",
@@ -30,15 +31,31 @@ const FINISHED = new Set([
   "voided",
   "applied",
   "withdrawn",
+  "closed",
   "archived",
 ]);
 const names = new Intl.Collator("en-US", { numeric: true });
+
+/** The day open work is due: a task, a service request, or a claim's next follow-up. */
+export function workDue(record: AmsRecord): string | null {
+  const d = record.data as Record<string, unknown>;
+  const [day, finished] =
+    record.kind === "tasks"
+      ? [d.dueDate, "done"]
+      : record.kind === "services"
+        ? [d.dueDate, "completed"]
+        : record.kind === "claims"
+          ? [d.followUpDate, "closed"]
+          : [];
+  return day && !record.archivedAt && d.status !== finished ? String(day) : null;
+}
 
 /** The date a list shows for a record. */
 export function listDate(record: AmsRecord): string {
   const d = record.data as Record<string, unknown>;
   return String(
-    d.dueDate ||
+    workDue(record) ||
+      d.dueDate ||
       d.expirationDate ||
       d.dateOfLoss ||
       d.requestedDate ||

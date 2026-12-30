@@ -237,7 +237,7 @@ export function DeliveryPage({ data }: { data: PortalSnapshot }) {
           busy={busy}
           onClose={() => setReview(null)}
         >
-          <form onSubmit={(event) => void submit(event)}>
+          <form className="cp-drawer-form" onSubmit={(event) => void submit(event)}>
             <div className="cp-drawer-body cp-request-form">
               {review.row.messageReference && (
                 <label>
@@ -324,6 +324,8 @@ export function DeliveryPage({ data }: { data: PortalSnapshot }) {
                   {error}
                 </p>
               )}
+            </div>
+            <footer>
               <button
                 className="cp-button cp-primary"
                 disabled={
@@ -342,7 +344,7 @@ export function DeliveryPage({ data }: { data: PortalSnapshot }) {
                       ? "Allow future mail"
                       : "Queue another attempt"}
               </button>
-            </div>
+            </footer>
           </form>
         </Drawer>
       )}

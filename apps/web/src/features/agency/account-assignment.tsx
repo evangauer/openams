@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FormError } from "@/components/ui/form-error";
 import { useAccountCommand } from "./account-command";
 import type { AgencySession, AmsRecord } from "./model";
 
@@ -117,12 +118,8 @@ export function AccountAssignmentDialog({
               />
             </label>
           </fieldset>
-          {mutation.error && (
-            <p className="agency-error" role="alert">
-              {mutation.error}
-            </p>
-          )}
-          <div className="account-profile-footer">
+          <FormError message={mutation.error} />
+          <footer className="agency-form-footer">
             <button
               type="button"
               className="agency-button"
@@ -144,7 +141,7 @@ export function AccountAssignmentDialog({
                   ? "Retry same assignment"
                   : "Assign team"}
             </button>
-          </div>
+          </footer>
         </form>
       </DialogContent>
     </Dialog>

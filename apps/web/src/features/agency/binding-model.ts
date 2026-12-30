@@ -5,9 +5,11 @@ import {
   type AmsBinding,
   type AmsBindingAction,
   type AmsIssuedPolicy,
+  type AmsMember,
 } from "@openams/contracts";
-import { dateLabel, type AmsRecord, type Book } from "./model";
+import type { AmsRecord, Book } from "./model";
 import type { Opportunity } from "./opportunity-model";
+import { carrierOwners } from "./renewal-steps";
 
 export function currentBinding(d: Opportunity["data"]) {
   const b = d.binding;
@@ -24,6 +26,7 @@ export function bindingDue(b: AmsBinding) {
   return dates.sort()[0] || null;
 }
 
+/** What is next on bind work. `bindingDue` says by when. */
 export function bindingTask(b: AmsBinding) {
   const due = bindingDue(b);
   const phase = bindingPhase(b);
@@ -31,17 +34,14 @@ export function bindingTask(b: AmsBinding) {
   const conditionDue = open.some((c) => c.dueDate === due);
   if (phase === "stopped") return "Tracking ended";
   if (phase === "reconciled") return "Term reconciled";
-  let action: string;
-  if (b.download?.status === "held") action = "Carrier download on hold";
-  else if (b.confirmation?.assessment.status === "review")
-    action = "Review confirmation differences";
-  else if (open.length && (phase !== "requested" || conditionDue))
-    action = `${open.length} open condition${open.length === 1 ? "" : "s"}`;
-  else if (phase === "selected")
-    action = b.recipient ? "Review bind request" : "Prepare bind request";
-  else if (phase === "requested") action = "Awaiting confirmation";
-  else action = "Review issued term";
-  return due ? `${action} · ${dateLabel(due)}` : action;
+  if (b.download?.status === "held") return "Carrier download on hold";
+  if (b.confirmation?.assessment.status === "review")
+    return "Review confirmation differences";
+  if (open.length && (phase !== "requested" || conditionDue))
+    return `${open.length} open condition${open.length === 1 ? "" : "s"}`;
+  if (phase === "selected")
+    return b.recipient ? "Review bind request" : "Prepare bind request";
+  return phase === "requested" ? "Awaiting confirmation" : "Review issued term";
 }
 
 export function blockers(
@@ -142,7 +142,13 @@ export function bindingCommand(
   }
 }
 
-export function dueBindingReviews(book: Book, producerId: string, day: string) {
+export function dueBindingReviews(
+  book: Book,
+  members: readonly AmsMember[],
+  memberId: string,
+  day: string,
+) {
+  const ownerOf = carrierOwners(book, members);
   const accounts = new Map(
     (
       [
@@ -155,7 +161,7 @@ export function dueBindingReviews(book: Book, producerId: string, day: string) {
     .flatMap((record) => {
       const d = record.data;
       const b = currentBinding(d);
-      if (record.archivedAt || !b || d.producerId !== producerId) return [];
+      if (record.archivedAt || !b || ownerOf(d) !== memberId) return [];
       const due = bindingDue(b);
       if (!due || due > day) return [];
       const primary =

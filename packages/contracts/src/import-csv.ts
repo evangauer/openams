@@ -73,6 +73,8 @@ const accountHeaders = [
   "name",
   "legal_name",
   "dba",
+  // Optional: person or business. Blank means business.
+  "type",
   "status",
   "industry",
   "naics",
@@ -132,7 +134,7 @@ export const requiredImportHeaders: Record<ImportKind, readonly string[]> = {
 export const importTemplates: Record<ImportKind, string> = {
   accounts:
     accountHeaders.join(",") +
-    "\nexample-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215,,\n",
+    "\nexample-001,Example Manufacturing,Example Manufacturing LLC,,business,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215,,\n",
   policies:
     policyHeaders.join(",") +
     "\nexample-001,EXAMPLE-GL-001,General liability,Example Mutual,2026-01-01,2027-01-01,direct,12500,0,0,15,\n",
@@ -178,6 +180,7 @@ export function parseImportRow(
         country: "US",
       },
       // Only when supplied, so a file without these columns reads as before.
+      ...(r.type && { type: r.type }),
       ...(r.service_owner_email && {
         serviceOwnerEmail: r.service_owner_email,
       }),

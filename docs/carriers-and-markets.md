@@ -29,7 +29,9 @@ Only the name is required.
 
 If your book already names carriers that have no entry, they are listed under **On
 your records, not in the directory** with the number of active terms and open
-submissions on each. Choose **Add to directory** to start an entry from that name.
+submissions on each. A market you have only planned is listed too, and counts as a
+submission once you record that it was sent. Choose **Add to directory** to start an
+entry from that name.
 
 Use the filter and the search box to find an entry by name, other name, line, agency
 code or contact.

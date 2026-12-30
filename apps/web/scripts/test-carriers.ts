@@ -95,6 +95,8 @@ const book = {
       { carrier: "Riverbend Indemnity", status: "planned" },
     ]),
     deal("o2", "2026-11-01T00:00:00.000Z", [{ carrier: "Summit Specialty", status: "quoted" }]),
+    // Only planned: nothing has been sent.
+    deal("o3", null, [{ carrier: "Summit Specialty", status: "planned" }]),
   ],
 } as unknown as Book;
 const { rows, unlisted, index } = directory(book, "2026-12-01");
@@ -111,7 +113,7 @@ assert.deepEqual(
   [
     ["Taconic Mutual", 2, 200000, 0],
     ["Retired Casualty", 1, 50000, 0],
-    ["Riverbend Indemnity", 0, 0, 1],
+    ["Riverbend Indemnity", 0, 0, 0],
   ],
 );
 assert.equal(findCarrier(index, "lakeshore mutual ins co")?.id, "car_1");
@@ -150,6 +152,7 @@ assert.match(manager, /New 15% · Renewal 12\.5%/);
 assert.match(manager, /2 active terms/);
 assert.match(manager, /No submission address/);
 assert.match(manager, /On your records, not in the directory \(3\)/);
+assert.match(manager, /<strong>Riverbend Indemnity<\/strong><\/span><span>0 active terms<small>Planned market<\/small>/);
 assert.match(manager, /Add to directory/);
 assert.match(manager, /Archived entries/);
 // A viewer reads the directory and is offered no way to change it.

@@ -168,6 +168,17 @@
 .sp-quote .agency-field {
   padding-bottom: 14px;
 }
+.sp-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
+.sp-terms > .agency-field:first-child {
+  flex: 1 1 260px;
+}
+.sp-months {
+  width: 118px;
+}
 .sp-quote .sp-check > span {
   margin-left: auto;
   white-space: nowrap;
@@ -220,6 +231,10 @@
 }
 .sp-paper dd {
   margin: 0;
+}
+.sp-paper .sp-price-note {
+  display: block;
+  text-align: right;
 }
 .sp-paper .op-heading {
   margin: 0;

@@ -24,6 +24,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { useBackCloses } from "@/components/ui/back";
 import {
   AGENCY_SCHEMES,
   setAgencyScheme,
@@ -319,6 +320,8 @@ export function BrandNav({
   });
   const hoverOnly = useRef(false);
   const toolsCurrent = sidebar.rest.some((item) => isCurrent(item.view));
+  // In the phone menu, Back closes the menu it is in.
+  useBackCloses(() => setOpen(false), open && floating);
 
   function show() {
     window.clearTimeout(closeTimer.current);

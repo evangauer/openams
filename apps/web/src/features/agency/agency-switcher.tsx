@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown, Loader2, MailOpen, Plus } from "lucide-react";
+import { useBackCloses } from "@/components/ui/back";
 import type { IdentityMe } from "./identity-model";
 import { agencyInitials, agencyTone, menuFocusIndex, menuTypeaheadIndex } from "./agency-switcher-model";
 
@@ -61,6 +62,7 @@ export function AgencySwitcher({
     if (restoreFocus) button.current?.focus();
   };
 
+  useBackCloses(() => close(true), open);
   useEffect(() => {
     if (!open) { setQuery(""); return; }
     const list = items();

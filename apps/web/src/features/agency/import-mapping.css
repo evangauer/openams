@@ -19,7 +19,9 @@
   line-height: 1.7;
   margin: 0;
 }
+/* It scrolls, and holds on to its hidden labels, which would otherwise stretch the window. */
 .import-map-rows {
+  position: relative;
   list-style: none;
   margin: 12px 0 0;
   padding: 0;
@@ -235,6 +237,12 @@ li[data-state="attention"] .import-map-state {
   border-top: 1px solid #ecdcc6;
   overflow-wrap: anywhere;
 }
+@media (max-width: 600px) {
+  .import-problems li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
 .import-problems li strong {
   font-weight: 550;
   font-variant-numeric: tabular-nums;
@@ -308,24 +316,19 @@ li[data-state="attention"] .import-map-state {
   margin-top: 8px;
 }
 
-.import-validate {
-  padding: 0 28px 22px;
-}
 .agency-dialog .agency-form-footer.import-actions {
-  position: static;
   flex-wrap: wrap;
+}
+/* The smallest phones, where Close and Validate just fit side by side. */
+@media (max-width: 380px) {
+  .agency-dialog .agency-form-footer.import-actions {
+    gap: 6px;
+    padding-inline: 12px;
+  }
 }
 .agency-dialog .agency-import-review:focus {
   outline-offset: -2px;
 }
 .import-map-summary {
   overflow-wrap: anywhere;
-}
-@media (max-width: 600px) {
-  .import-validate {
-    padding-inline: 20px;
-  }
-  .import-validate .agency-button {
-    width: 100%;
-  }
 }

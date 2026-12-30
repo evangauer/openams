@@ -1,4 +1,5 @@
 import { checkReviewedSource } from "./renewal-marketing.js";
+import { carriersOf } from "./change-matching.js";
 import { HEIC, jpegName } from "./heic.js";
 import {
   activeApplication,
@@ -10,12 +11,18 @@ import {
   amsSubmissionAnswers,
   AMS_INTEREST_TYPES,
   applicationTitle,
+  carrierIndex,
   formDate,
   interestLine,
   itemDetails,
   itemName,
+  monthsLong,
   outstandingRequirements,
+  priceBasis,
+  renewalPrice,
   requestedContents,
+  sameCarrier,
+  termLength,
   withoutItems,
   type AmsItemKind,
   type AmsRecord,
@@ -26,6 +33,7 @@ import {
   AmsError,
   accountScope,
   digest,
+  onAccounts,
   type AmsRepository,
 } from "./repository.js";
 
@@ -172,6 +180,7 @@ export async function reviewSubmission(
     attachments: [],
     options: [],
     currentPremiumCents: null,
+    currentCovers: "",
     notice:
       selection.type === "application"
         ? "For underwriting review. This summary does not replace a signed carrier application or request binding."
@@ -324,10 +333,13 @@ export async function reviewSubmission(
       );
   } else {
     distinct(selection.options.map((o) => o.marketId));
-    preview.currentPremiumCents = selection.includeCurrentPremium
-      ? d.currentPremiumCents
-      : null;
-    preview.options = selection.options.map((option) => {
+    // A premium nobody filled in is saved as zero.
+    preview.currentPremiumCents =
+      (selection.includeCurrentPremium && d.currentPremiumCents) || null;
+    preview.currentCovers = expiring
+      ? termLength(expiring.data.effectiveDate, expiring.data.expirationDate)
+      : monthsLong(selection.currentMonths);
+    const options = selection.options.map((option) => {
       const market = d.markets.find((m) => m.id === option.marketId);
       if (!market || market.status !== "quoted" || market.premiumCents === null)
         invalid(
@@ -337,9 +349,51 @@ export async function reviewSubmission(
         // The carrier heading is one line of input, even for pasted names.
         carrier: market.carrier.replace(/\s+/g, " "),
         premiumCents: market.premiumCents,
+        covers: monthsLong(option.months),
         terms: option.terms,
       };
     });
+    const carriers = expiring ? await carriersOf(repository, tenant) : [];
+    if (selection.stay) {
+      const renewal = d.renewal && (await get("renewals", d.renewal.caseId));
+      const price = renewalPrice(
+        d,
+        renewal ? [renewal] : [],
+        await onAccounts(repository, tenant, "policies", scope),
+        carriers,
+      );
+      if (!price || price.stale)
+        invalid(
+          "Record the current carrier's renewal price again before you include it.",
+        );
+      if (price.coverage === "changed" && !selection.stay.terms)
+        invalid("Say what changes if the client stays with the current carrier.");
+      preview.options = [
+        {
+          carrier: price.carrier.replace(/\s+/g, " "),
+          premiumCents: price.premiumCents,
+          covers: price.covers || monthsLong(selection.stay.months),
+          terms: selection.stay.terms,
+          stay: true,
+        },
+        ...options,
+      ];
+    } else {
+      // On a renewal, a quote from the current carrier is the price of staying with it.
+      const index = carrierIndex(carriers);
+      const own = options.filter(
+        (option) =>
+          expiring && sameCarrier(index, option.carrier, expiring.data.carrier),
+      );
+      preview.options =
+        own.length === 1
+          ? [
+              { ...own[0], stay: true },
+              ...options.filter((option) => option !== own[0]),
+            ]
+          : options;
+    }
+    preview.notice = `${priceBasis(preview)} ${preview.notice}`;
   }
   if (Buffer.byteLength(JSON.stringify(preview)) > 90000)
     throw new AmsError(

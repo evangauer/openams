@@ -2,9 +2,9 @@
 
 1. In **Settings**, an administrator or manager can set the agency’s premium increase threshold. The default is 15%. Save the agency details. Teammates with the workspace open can refresh to pick up the change.
 2. Open **Renewals → Renewal marketing** and select the expiring term. Check the policy revision, outstanding requests and filed correspondence. Choose **Record offer & assign**. Enter the renewal premium before taxes and fees or select a recorded market quote. Enter the dates, compare coverage and identify the source. Select a filed document when available. Leave unknown amounts and dates blank.
-3. Choose an owner, follow-up date and next action. Record why the review matters. Saving creates one shared premium review task for the case, even when several terms are involved. Other follow-ups keep their own schedules. The reminder is internal.
+3. Choose an owner, follow-up date and next action. The owner takes over the renewal too, with its carrier follow-ups. Record why the review matters. Saving creates one shared premium review task for the case, even when several terms are involved. Other follow-ups keep their own schedules. The reminder is internal.
 4. Open the task and choose **Open renewal review**. The owner can accept the handoff, record what information is needed or record a decision covering the recorded offers. **Request information** records a waiting item. Send any actual request separately. A teammate can reassign work and read the earlier instructions in **Handoff history**.
-5. A decision completes the review task. It leaves a next action on the renewal. Close the renewal separately with issued replacement terms or a reason for loss. For marketed cases use **Finish renewal** after recording the outcome of each placement.
+5. A decision completes the review task. It leaves a next action on the renewal, which starts as the one already there. When the client stays, **Create next term** on the policy starts from the recorded offer's premium and dates, and says so. An offer that no longer matches the policy, or a quote that has changed since, is named and left out. Close the renewal separately with issued replacement terms or a reason for loss. For marketed cases use **Finish renewal** after recording the outcome of each placement. To count a client who stays as renewed there, record the current carrier's price as a quote in **Manage markets** and choose it in **Proposal to bind**.
 
 ## Start from incoming work
 
@@ -27,7 +27,9 @@ Consolidating accounts checks for this first. If the account being merged has an
 
 ### My day
 
-A renewal and its review task appear as one row on **My day**. The row shows the waiting reason or next action and opens the [renewal sheet](renewal-sheets.md). It opens the renewal review instead while a premium review or a policy download needs attention there. **Assigned to you** counts the open work you own, and its tab lists the same rows. **Needs you** appears only on work you own that is due soon. **Overdue** marks a passed date on anyone's work.
+**My day** opens on **Assigned to you** when you have open work, and on **All** otherwise. Open claims are listed with service requests under **Service**. A search looks in the tab you're on, and says when another one has a match.
+
+A renewal and its review task appear as one row. The row shows the waiting reason or next action, or a request such as loss runs when that is due sooner, and opens the [renewal sheet](renewal-sheets.md). It opens the renewal review instead while a premium review or a policy download needs attention there. **Assigned to you** counts the open work you own, and its tab lists the same rows. **Needs you** appears only on work you own that is due soon. **Overdue** marks a passed date on anyone's work.
 
 ## What needs review
 

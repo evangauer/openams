@@ -18,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useUnsaved } from "@/components/ui/question";
 import { useAccountCommand } from "./account-command";
 import { money, type AgencySession, type AmsRecord } from "./model";
 import {
@@ -162,17 +163,13 @@ export function CarrierEditor({
       reason,
     }));
   }
-  function dismiss() {
-    if (locked) return;
-    if (!dirty || window.confirm("Discard unsaved changes to this entry?"))
-      close();
-  }
+  const { leave, question } = useUnsaved("Discard unsaved changes to this entry?", dirty, locked);
   const error = problem || mutation.error;
   return (
     <Dialog
       open
       onOpenChange={(value) => {
-        if (!value) dismiss();
+        if (!value) leave(close);
       }}
     >
       <DialogContent
@@ -537,7 +534,7 @@ export function CarrierEditor({
                   type="button"
                   className="agency-button quiet"
                   disabled={locked}
-                  onClick={dismiss}
+                  onClick={() => leave(close)}
                 >
                   {writable ? "Cancel" : "Close"}
                 </button>
@@ -554,6 +551,7 @@ export function CarrierEditor({
             )}
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );

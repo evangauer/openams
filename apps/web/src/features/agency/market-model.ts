@@ -1,6 +1,7 @@
-import type { AmsMarketAction } from "@openams/contracts";
+import type { AmsMarketAction, AmsMember } from "@openams/contracts";
 import { dateLabel, type AmsRecord, type Book } from "./model";
 import type { Market, Opportunity } from "./opportunity-model";
+import { carrierOwners } from "./renewal-steps";
 
 export const actionLabels: Record<AmsMarketAction["type"], string> = {
   submission: "Record submission",
@@ -15,6 +16,7 @@ export type MarketRow = {
   record: Opportunity;
   market: Market;
   account: string;
+  ownerId: string;
   due: string | null;
   group: "due" | "upcoming" | "unscheduled" | "planned";
 };
@@ -22,6 +24,7 @@ export type MarketRow = {
 export function marketQueue(
   book: Book,
   today: string,
+  members: readonly AmsMember[],
   records = (book.opportunities || []) as Opportunity[],
 ) {
   const accounts = new Map(
@@ -32,6 +35,7 @@ export function marketQueue(
       ] as AmsRecord<"accounts">[]
     ).map((r) => [r.id, r]),
   );
+  const ownerOf = carrierOwners(book, members);
   const rows: MarketRow[] = [];
   for (const record of records) {
     if (record.archivedAt || record.data.closedAt) continue;
@@ -49,6 +53,7 @@ export function marketQueue(
         record,
         due,
         account: account.data.name,
+        ownerId: ownerOf(record.data),
         group:
           market.status === "planned"
             ? "planned"
@@ -72,12 +77,8 @@ export function marketQueue(
   );
 }
 
-export function dueForProducer(rows: MarketRow[], producerId: string) {
-  return rows.filter(
-    ({ group, record }) =>
-      group === "due" && record.data.producerId === producerId,
-  );
-}
+export const dueFor = (rows: MarketRow[], memberId: string) =>
+  rows.filter(({ group, ownerId }) => group === "due" && ownerId === memberId);
 
 /** Opens an email that carries a prepared packet. The packet says the rest. */
 export const submissionDraft = (account: string, line: string) => `Hello,

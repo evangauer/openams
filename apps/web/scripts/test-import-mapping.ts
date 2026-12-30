@@ -14,6 +14,7 @@ import {
   importTemplates,
   parseImportCsv,
   readCsvRows,
+  requiredImportHeaders,
   formatCsvRow,
   type ImportKind,
 } from "../src/features/agency/import-csv";
@@ -26,7 +27,6 @@ import {
   isTemplateHeaders,
   readImportTable,
   reconcileImportPlan,
-  requiredImportHeaders,
   suggestImportField,
   suggestImportMapping,
   type ImportMapping,
@@ -256,6 +256,35 @@ for (const cell of ["2/30/2026", "14/3/2026", "3/4/26", "2026-3-4", "3/4/2026 9:
     cell,
   );
 }
+// When a note was written: a day alone is that day everywhere, and a time is the time here.
+const noted = (at: string, order: "month_first" | "day_first" = "month_first") => {
+  const file = readImportTable(
+    `external_id,account_external_id,body,occurred_at,source_created_at\nn-1,ex-1,Called,${at},${at}\n`,
+  );
+  const [row] = readImportRows("notes", file, [], order);
+  assert.equal(row.values?.occurredAt, row.values?.sourceCreatedAt);
+  return row.values?.occurredAt ?? row.problem;
+};
+const here = (at: string) => new Date(at).toISOString();
+for (const [cell, order, at] of [
+  ["3/14/2026", "month_first", "2026-03-14T12:00:00Z"],
+  ["4/3/2026", "day_first", "2026-03-04T12:00:00Z"],
+  ["2026-03-14", "month_first", "2026-03-14T12:00:00Z"],
+  ["3/14/2026 12:00:00 AM", "month_first", "2026-03-14T12:00:00Z"],
+  ["3/14/2026 9:30 AM", "month_first", here("2026-03-14T09:30")],
+  ["3/14/2026 12:05 pm", "month_first", here("2026-03-14T12:05")],
+  ["2026-03-14 21:30:15.000", "month_first", here("2026-03-14T21:30")],
+  // What the template asks for stays as it is.
+  ["2025-01-10T15:00:00Z", "month_first", "2025-01-10T15:00:00Z"],
+  ["2025-01-10T00:00:00Z", "month_first", "2025-01-10T00:00:00Z"],
+] as const)
+  assert.equal(noted(cell, order), at, cell);
+for (const cell of ["14/3/2026", "3/14/2026 25:00", "yesterday", "9:30 AM"])
+  assert.match(String(noted(cell)), /^Occurred at is not a real date\./, cell);
+assert.deepEqual(
+  slashedDates("notes", { headers: ["Date"], rows: [["3/4/2026 9:30 AM"]] }, ["occurred_at"]),
+  { order: "month_first", example: "3/4/2026" },
+);
 // Everything wrong with a row is said at once.
 assert.equal(
   term({ policy_number: "", line: "", expiration_date: "never", premium: "" }).problem,
@@ -334,6 +363,25 @@ assert.deepEqual(
   readImportTable(problemCsv(returned, [{ line: 4, message: "Another reason" }])),
   { headers: returned.headers, rows: [["1", "Same id", "no", "Another reason"]] },
 );
+
+// Semicolons or tabs between the columns, whatever else is in the cells.
+for (const separator of [";", "\t"])
+  assert.deepEqual(readImportTable([["Name", "City"], ["Example, Dana", '"One; two"']].map((row) => row.join(separator)).join("\n")), {
+    headers: ["Name", "City"], rows: [["Example, Dana", "One; two"]],
+  });
+assert.deepEqual(readImportTable("Name\nExample; Dana").rows, [["Example; Dana"]]);
+// Excel leaves out empty last cells for 16 lines at a time. Any other short row stays short.
+const excel = (cut: (line: number) => number, end = "") => {
+  const lines = Array.from({ length: 40 }, (_, line) => ["Name", "City", "DBA", "Notes"].map((name) => (line ? "x" : name)).slice(0, cut(line)));
+  return readImportTable(lines.map((line) => line.join(",")).join("\n") + end).rows.map((row) => row.length);
+};
+assert.deepEqual(new Set(excel((line) => (line < 16 ? 4 : line < 32 ? 2 : 3))), new Set([4]));
+assert.deepEqual(excel((line) => (line === 20 ? 2 : 4)).filter((length) => length < 4), [2]);
+assert.equal(excel((line) => (line > 0 && line < 16 ? 3 : 4)).filter((length) => length < 4).length, 15);
+// A blank line counts as one of the 16, and the file can end with some.
+assert.deepEqual(new Set(excel((line) => (line === 3 || line === 20 ? 0 : line < 16 ? 4 : line < 32 ? 2 : 3), "\n\n\n")), new Set([4]));
+assert.throws(() => readImportTable("\n,,\n"), /has no header row/);
+assert.throws(() => readImportTable("Name,City\n\n,\n"), /headers but no data rows/);
 
 // A request holds up to 250 rows and stays under the size the server accepts.
 const long = (line: number, size: number) => ({
@@ -495,6 +543,19 @@ const problemList = (leaveOut: boolean | null) =>
   ).replace(/<!-- -->/g, "");
 const reasons = problemList(false);
 assert.match(reasons, /9 rows need attention/);
+// One row on its own says which row it repeats.
+assert.match(
+  renderToStaticMarkup(
+    createElement(ImportProblems, {
+      problems: [{ line: 4, message: "This is the same record as row 3." }],
+      download: () => {},
+      leaveOut: false,
+      others: 2,
+      onLeaveOut: () => {},
+    }),
+  ),
+  /This is the same record as row 3\./,
+);
 assert.match(
   reasons,
   /<strong>8 rows<\/strong><span>This is the same record as an earlier row\.<small>Row 1,200, 1,201, 1,202, 1,203, 1,204, 1,205 and 2 more/,

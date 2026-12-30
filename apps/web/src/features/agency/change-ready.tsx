@@ -56,7 +56,7 @@ function ReadyGroup({
   const { kind, rows } = group;
   const steep = rows.filter((row) => row.steep);
   const [whole, setWhole] = useState(rows.length <= SHORT);
-  const { shown, more } = useRowWindow(whole ? rows : steep);
+  const { shown, more } = useRowWindow(whole ? rows : steep, "ready");
   const count = rows.filter(chosen).length;
   const change = rows.reduce((sum, { plan }) => sum + plan.to - plan.from, 0);
   const priced = kind === "renewal" || kind === "endorsement";

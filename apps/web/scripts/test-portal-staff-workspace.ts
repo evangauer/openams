@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { setWorkspaceTenant } from "../src/features/agency/workspace-tenant";
 import {
   api,
@@ -6,6 +8,8 @@ import {
   downloadIdCardPreview,
   downloadIdCards,
 } from "../src/features/portal/api";
+import { PortalAccent } from "../src/features/portal/portal-theme";
+import { RequestsPage } from "../src/features/portal/service-pages";
 
 const attach = () =>
   attachFile(
@@ -69,4 +73,17 @@ try {
   globalThis.fetch = realFetch;
   setWorkspaceTenant(null);
 }
+
+// The team's list is one of the workspace's pages: the shared search box, and a menu for the
+// status under the page's own tabs.
+const list = renderToStaticMarkup(
+  createElement(
+    PortalAccent.Provider,
+    { value: "workspace" },
+    createElement(RequestsPage, { data: { requests: [], accounts: [] } as never, select() {} }),
+  ),
+);
+assert.match(list, /<label class="agency-search">.*<select aria-label="Request status">.*All on this page \(0\).*Waiting on client \(0\)/s);
+assert.doesNotMatch(list, /cp-tabs|cp-search|aria-pressed/);
+
 console.log("Client portal staff requests name the displayed agency; client requests do not. Failures read plainly.");

@@ -74,15 +74,17 @@ rules that decide the shape of a migration:
 - **One source name for the whole migration.** Records are matched by the source name
   plus the external ID (the source name is compared without regard to case). Choose one
   name, such as `Legacy export`, and use it for every file, in the command-line check
-  and in the web form. A different name later creates duplicates instead of matches.
+  and in the web form. A different name later creates duplicates instead of matches. An
+  agency leaving two systems needs a name for each: both can have a client 1001.
 - **Accounts** need a stable `external_id` from the previous system and a `name`.
   `status` is `active`, `inactive` or `prospect`; blank means `prospect`. `archived` is
-  refused. The previous system's user IDs are not people in this agency and are never
-  accepted. The optional `service_owner_email` and `producer_email` columns name the
-  account's team by the email each person signs in to OpenAMS with; the workspace
-  refuses a row whose email matches no active team member. Leave them blank or out
-  and staff assign team members after the import. The offline check cannot see the
-  team: it counts the emails and checks their shape only.
+  refused. `type` is `person` or `business`; blank means `business`. The previous
+  system's user IDs are not people in this agency and are never accepted. The optional
+  `service_owner_email` and `producer_email` columns name the account's team by the
+  email each person signs in to OpenAMS with; the workspace refuses a row whose email
+  matches no active team member. Leave them blank or out and staff assign team members
+  after the import. The offline check cannot see the team: it counts the emails and
+  checks their shape only.
 - **Policy terms always arrive as drafts.** There is no status column. An import cannot
   create an active, cancelled, nonrenewed or expired term, and cannot record a
   cancellation. After import, a manager records issuance as a separate, reviewed
@@ -143,17 +145,19 @@ Propose a column mapping for each kind and show it to the user as a table of sou
 header → OpenAMS header → transformation. Build it from the headers and the profile
 only. If a header does not say what a column holds, ask the user; do not look inside.
 
-For columns whose values must be translated (account status, task status, exposure
-type, billing), the script writes the distinct values and their counts to a file such as
-`~/openams-migration/review/account-status.csv`, with an empty column for the OpenAMS
-value. The user opens it, fills in the second column and saves it. The conversion script
-reads that file. You never do. The same applies to any spot check: the user looks at
-their own rows and tells you what they found.
+For columns whose values must be translated (account status and type, task status,
+exposure type, billing), the script writes the distinct values and their counts to a
+file such as `~/openams-migration/review/account-status.csv`, with an empty column for
+the OpenAMS value. The user opens it, fills in the second column and saves it. The
+conversion script reads that file. You never do. The same applies to any spot check: the
+user looks at their own rows and tells you what they found.
 
 Call out, and get a decision on:
 
 - columns with no OpenAMS column (drop, or fold into a note or `values_json`)
 - status values that need translating, and rows that would be `archived`
+- which accounts are people and which are businesses, and who is still a prospect, if the
+  export does not say
 - tasks that are complete (they become notes)
 - rows without a stable ID, and what the agency wants to use instead
 - policy rows with a blank premium, by count and row number
@@ -255,9 +259,11 @@ the model that calls them. Give the user this order and stay available for error
 
 1. Sign in to OpenAMS as an administrator or manager and open **Settings → Import
    agency records**.
-2. Enter the same source name used in the check.
-3. For each file, choose the record type and the file, then **Validate without
-   importing**. Read the result. Nothing is saved until they confirm.
+2. For each file, choose the record type and the file, and say where it is from. For the
+   first file, enter the source name used in the check, under **Another system** if the
+   agency already has clients from somewhere else. Later, choose that name again.
+3. Choose **Validate without importing** and read the result. Nothing is saved until they
+   confirm.
 4. Import `accounts` before validating `policies`, and `policies` before notes or tasks
    that link a policy. Related rows are matched against what is already in the workspace,
    so a later kind fails validation until the earlier files are imported.

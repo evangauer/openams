@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { FIRST_RENEWAL_STEP, priceNotes } from "@openams/contracts";
+import { readPdfText } from "../dist/document-text.js";
 import { setup, source } from "./support/submission-fixture.mjs";
 
 const day = new Date().toISOString().slice(0, 10);
@@ -122,8 +124,8 @@ async function fixture(t, count = 1) {
     const result = await market(r, data);
     return [saved(result, "renewals"), saved(result, "opportunities")];
   }
-  async function ready() {
-    const [record, d] = await pair(r, start(p));
+  async function ready(from = r) {
+    const [record, d] = await pair(from, start(p));
     return pair(record, review(p, d));
   }
   const quote = (d) => ({
@@ -138,8 +140,8 @@ async function fixture(t, count = 1) {
     })),
   });
   const bind = (d, data) => write(d, "opportunity.binding", data);
-  async function win() {
-    let [record, d] = await ready();
+  async function win(from) {
+    let [record, d] = await ready(from);
     d = await write(d, "update", quote(d));
     await send(
       d,
@@ -385,6 +387,51 @@ test("a review respects outstanding evidence and the next due date on the other 
   assert.equal(ready.data.followUpDate, day);
 });
 
+test("marketing moves its own next step along and leaves a person's plan alone", async (t) => {
+  const f = await fixture(t);
+  const after = (days) => new Date(Date.parse(day) + days * 86400000).toISOString().slice(0, 10);
+  const plan = ({ data }) => [data.nextAction, data.followUpDate];
+  const asked = (d) => ({
+    ...review(f.p, d),
+    losses: { status: "requested", note: "Asked the carrier", dueDate: after(5) },
+  });
+  let [r, d] = await f.pair(f.r, start(f.p));
+  assert.deepEqual(plan(r), ["Review exposures and collect loss runs", day]);
+  [r, d] = await f.pair(r, asked(d));
+  assert.deepEqual(plan(r), ["Follow up on renewal requirements", after(5)]);
+  [r, d] = await f.pair(r, review(f.p, d));
+  assert.deepEqual(plan(r), ["Review markets and prepare the renewal submission", day]);
+
+  // A person's step stays on its own date, whatever is asked for before or after it.
+  const mine = "Ask the owner about the new roof";
+  for (const theirs of [after(9), after(2)]) {
+    r = await f.write(r, "update", { nextAction: mine, followUpDate: theirs });
+    [r, d] = await f.pair(r, asked(d));
+    assert.deepEqual(plan(r), [mine, theirs]);
+    [r, d] = await f.pair(r, review(f.p, d));
+    assert.deepEqual(plan(r), [mine, theirs]);
+    const g = await fixture(t);
+    const planned = await g.write(g.r, "update", { nextAction: mine, followUpDate: theirs });
+    const [started] = await g.pair(planned, { ...start(g.p), dueDate: after(3) });
+    assert.deepEqual(plan(started), [mine, theirs]);
+  }
+
+  // The step a renewal review starts with is nobody's plan, so marketing takes over.
+  const h = await fixture(t);
+  const opened = await h.write(h.r, "update", { nextAction: FIRST_RENEWAL_STEP, followUpDate: after(9) });
+  const [begun, deal] = await h.pair(opened, start(h.p));
+  assert.deepEqual(plan(begun), ["Review exposures and collect loss runs", day]);
+  const [done] = await h.pair(begun, review(h.p, deal));
+  assert.deepEqual(plan(done), ["Review markets and prepare the renewal submission", day]);
+});
+
+test("a replacement draft makes recording it the next step", async (t) => {
+  const f = await fixture(t);
+  const planned = await f.write(f.r, "update", { nextAction: "Ask the owner about the new roof" });
+  const [r] = await f.win(planned);
+  assert.equal(r.data.nextAction, "Review replacement details and record issuance");
+});
+
 test("multi-term renewal separates partial retention from a full win or full loss", async (t) => {
   const f = await fixture(t, 2);
   const [r, d, p] = await f.win();
@@ -474,4 +521,232 @@ test("finishing a marketed renewal closes the review task and keeps its history"
   assert.equal(saved(closed, "tasks").id, saved(result, "tasks").id);
   assert.equal(saved(closed, "tasks").data.status, "done");
   assert.equal(saved(closed, "renewals").data.premiumReview.history.length, 1);
+});
+
+/** The current carrier's renewal price, read from a document rather than from a quote. */
+const offered = (p, over) => ({
+  type: "receive",
+  ownerId: actor,
+  dueDate: day,
+  nextAction: "Compare the offer with the other markets",
+  offer: {
+    ...term(p),
+    premiumCents: 210000,
+    // As long as the expiring term.
+    effectiveDate: next,
+    expirationDate: january(4),
+    coverage: "matches",
+    reference: "Renewal offer 12",
+    document: null,
+    ...over,
+  },
+});
+const compared = (d, stay, ...marketIds) => ({
+  type: "comparison",
+  includeCurrentPremium: true,
+  ...(stay && { stay }),
+  options: marketIds.map((marketId) => ({
+    marketId,
+    terms: "$1,000 deductible",
+    months: 24,
+  })),
+});
+
+test("the client's comparison starts with what it costs to stay", async (t) => {
+  const f = await fixture(t);
+  let [r, d] = await f.ready();
+  d = await f.write(d, "update", f.quote(d));
+  const [own, other] = d.data.markets.map((m) => m.id);
+  const compare = (selection, status = 200, deal = d) =>
+    f.post(
+      `opportunities/${deal.id}/review`,
+      { expectedVersion: deal.version, selection },
+      status,
+    );
+  const stay = { terms: "Same limits, higher wind deductible" };
+
+  // Nothing says what the current carrier would charge.
+  await compare(compared(d, stay, other), 422);
+  const plain = (await compare(compared(d, null, other))).preview;
+  assert.equal(plain.options.some((o) => o.stay), false);
+  assert.deepEqual(priceNotes(plain, plain.options[0]), ["$38.38 below current"]);
+
+  // The current carrier's own quote is the price of staying, wherever it was picked.
+  const quoted = (await compare(compared(d, null, other, own))).preview;
+  assert.deepEqual(
+    quoted.options.map((o) => [o.carrier, o.premiumCents, o.stay]),
+    [
+      ["Fixture East", 200250, true],
+      ["Fixture Alternative", 181212, undefined],
+    ],
+  );
+  assert.deepEqual(
+    quoted.options.map((o) => priceNotes(quoted, o)),
+    [
+      ["$152.00 above current"],
+      ["$190.38 less than staying", "$38.38 below current"],
+    ],
+  );
+
+  r = saved(await f.send(r, "renewal.review", offered(f.p)), "renewals");
+  const selection = compared(d, stay, other);
+  const { preview, reviewHash } = await compare(selection);
+  assert.deepEqual(preview.options[0], {
+    carrier: "Fixture East",
+    premiumCents: 210000,
+    covers: "24 months",
+    terms: stay.terms,
+    stay: true,
+  });
+  assert.deepEqual(priceNotes(preview, preview.options[1]), [
+    "$287.88 less than staying",
+    "$38.38 below current",
+  ]);
+  assert.doesNotMatch(JSON.stringify(preview), /Renewal offer 12/, "the reference stays internal");
+  // A yearly quote says so, and is not measured against prices for twice as long.
+  const yearly = compared(d, stay, other);
+  yearly.options[0].months = 12;
+  const mixed = (await compare(yearly)).preview;
+  assert.deepEqual(
+    mixed.options.map((o) => priceNotes(mixed, o)),
+    [["Covers 24 months", "$249.50 above current"], ["Covers 12 months"]],
+  );
+  assert.match(mixed.notice, /^Taxes and fees may be extra\./);
+
+  // Leaving it out is a choice, and the client's page then says nothing about it.
+  const without = (await compare(compared(d, null, other))).preview;
+  assert.equal(without.options.length, 1);
+
+  const filed = await f.post(
+    `opportunities/${d.id}/prepare`,
+    {
+      expectedVersion: d.version,
+      selection,
+      reviewHash,
+      commandId: randomUUID(),
+      reviewed: true,
+    },
+    201,
+  );
+  const text = (await readPdfText(await f.download(filed.records[0]))).text.replace(/\s+/g, " ");
+  for (const words of [
+    "Stay with Fixture East",
+    "$2,100.00",
+    "$249.50 above current",
+    stay.terms,
+    "$287.88 less than staying",
+    "Each price is for 24 months. Taxes and fees may be extra.",
+  ])
+    assert.ok(text.includes(words), words);
+  // Choosing a quote later still finds it in this comparison.
+  assert.deepEqual(filed.records[0].data.submissionOutput.comparison.options, [
+    { marketId: other, terms: "$1,000 deductible" },
+  ]);
+});
+
+test("a price to stay needs its wording when coverage changed, and a fresh offer when the policy did", async (t) => {
+  const f = await fixture(t);
+  let [r, d] = await f.ready();
+  d = await f.write(d, "update", f.quote(d));
+  const other = d.data.markets[1].id;
+  const compare = (stay, status = 200) =>
+    f.post(
+      `opportunities/${d.id}/review`,
+      { expectedVersion: d.version, selection: compared(d, stay, other) },
+      status,
+    );
+  const receive = async (over) => {
+    r = saved(await f.send(r, "renewal.review", offered(f.p, over)), "renewals");
+  };
+  await receive({ coverage: "changed" });
+  await compare({ terms: " " }, 422);
+  await compare({ terms: "Wind deductible goes to 2%" });
+  await receive({ coverage: "unknown", reference: "Renewal offer 13" });
+  assert.equal((await compare({ terms: "" })).preview.options[0].terms, "");
+  // A price that nobody has named yet can't be shown.
+  await receive({ premiumCents: null, reference: "Renewal offer 14" });
+  await compare({ terms: "" }, 422);
+  // An offer taken from another market's quote is not what the current carrier asks.
+  await receive({
+    premiumCents: d.data.markets[1].premiumCents,
+    reference: "Quote",
+    quote: { marketId: other, version: d.version },
+  });
+  await compare({ terms: "" }, 422);
+
+  await receive({ reference: "Renewal offer 15" });
+  await compare({ terms: "" });
+  const changed = await f.write(f.p, "policy.endorse", {
+    effectiveDate: day,
+    premiumDeltaCents: 500,
+    sourceReference: "Revised schedule",
+  });
+  [r, d] = await f.pair(r, review(changed, d));
+  await compare({ terms: "" }, 422);
+});
+
+test("a renewal the current carrier has already issued is the price of staying", async (t) => {
+  for (const [carrier, offer, premiumCents] of [
+    ["fixture  EAST", null, 230000],
+    // What it issued counts over what it offered before.
+    ["fixture  EAST", offered, 230000],
+    ["Fixture West", offered, 210000],
+    ["Fixture West", null, null],
+  ]) {
+    const f = await fixture(t);
+    let [r, d] = await f.ready();
+    d = await f.write(d, "update", f.quote(d));
+    if (offer) await f.send(r, "renewal.review", offer(f.p));
+    const draft = await f.command("policies", {
+      number: randomUUID(),
+      accountId: f.account.id,
+      previousPolicyId: f.p.id,
+      line: "Equipment",
+      carrier,
+      effectiveDate: next,
+      expirationDate: january(3),
+      premiumCents: 230000,
+    });
+    await f.write(draft, "policy.issue", issue);
+    const result = await f.post(
+      `opportunities/${d.id}/review`,
+      {
+        expectedVersion: d.version,
+        selection: compared(d, { terms: "" }, d.data.markets[1].id),
+      },
+      premiumCents ? 200 : 422,
+    );
+    if (premiumCents)
+      assert.deepEqual(result.preview.options[0], {
+        carrier: "Fixture East",
+        premiumCents,
+        covers: premiumCents === 230000 ? "12 months" : "24 months",
+        terms: "",
+        stay: true,
+      });
+  }
+});
+
+test("a quote under another of the current carrier's names is the price of staying", async (t) => {
+  const f = await fixture(t);
+  let [, d] = await f.ready();
+  const { markets, ...rest } = f.quote(d);
+  markets[0].carrier = "East Mutual";
+  d = await f.write(d, "update", { ...rest, markets });
+  const stays = async () => {
+    const { preview } = await f.post(`opportunities/${d.id}/review`, {
+      expectedVersion: d.version,
+      selection: compared(d, null, markets[1].id, markets[0].id),
+    });
+    return preview.options.map((o) => [o.carrier, !!o.stay]);
+  };
+  assert.deepEqual(await stays(), [
+    ["Fixture Alternative", false],
+    ["East Mutual", false],
+  ]);
+  await f.command("carriers", { name: "Fixture East", aliases: ["East Mutual"] });
+  assert.deepEqual(await stays(), [
+    ["East Mutual", true],
+    ["Fixture Alternative", false],
+  ]);
 });

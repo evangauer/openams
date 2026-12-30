@@ -74,8 +74,8 @@ function PolicyChoice({
       }));
   return (
     <div className="fd-choice">
-      <label className="dr-search">
-        <Search size={15} />
+      <label className="agency-search">
+        <Search size={17} />
         <input
           type="search"
           value={search}

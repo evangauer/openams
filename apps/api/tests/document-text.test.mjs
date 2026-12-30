@@ -7,9 +7,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { AmsListSchema, searchWords, searchWordMatches } from "@openams/contracts";
+import { AmsListSchema, searchWords } from "@openams/contracts";
 import {
-  documentText, PAGE_BREAK, readPdfText, readWaitingDocuments, searchPassage, textHasWord, foldedText, TEXT_LIMITS,
+  documentText, PAGE_BREAK, readPdfText, readWaitingDocuments, searchPassage, textHas, foldedText, TEXT_LIMITS,
   pictureSize, readPicture,
   withoutRecognition,
 } from "../dist/document-text.js";
@@ -108,12 +108,13 @@ test("matching whole text agrees with matching word by word", () => {
   const pool = "hail roof roofing garage a an client-side O'Brien naïve 88213 POL-1 Café".split(" ");
   let seed = 5;
   const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const matches = (term, word) => ([...term].length < 3 ? word === term : word.startsWith(term));
   for (let run = 0; run < 3000; run++) {
     const text = Array.from({ length: 1 + random(12) }, () => pool[random(pool.length)]).join(" ");
     for (const term of searchWords(pool[random(pool.length)].slice(0, 1 + random(8))))
       assert.equal(
-        textHasWord(foldedText(text), term),
-        searchWords(text).some((word) => searchWordMatches(term, word)),
+        textHas(foldedText(text), term),
+        searchWords(text).some((word) => matches(term, word)),
         `${term} in ${text}`,
       );
   }
@@ -125,7 +126,7 @@ test("search finds files by what is inside them and says what it could not look 
   const files = openFiles(folder);
   try {
     const contents = {
-      loss: await pdf([["Loss run for the bakery"], ["Claim 88213: hail damage to the garage roof"]]),
+      loss: await pdf([["Loss run for the bakery", "Adjuster: (614) 555-0164"], ["Claim 88213: hail damage to the garage roof"]]),
       scan: await pdf([[]]),
       dec: await pdf([["Declarations. Hail deductible 2 percent."]]),
       old: await pdf([["Hail schedule from an archived term"]]),
@@ -165,6 +166,9 @@ test("search finds files by what is inside them and says what it could not look 
 
     assert.deepEqual(ids(await search(repository, "file loss garag")), ["loss"], "one word from the name, others inside");
     assert.deepEqual(ids(await search(repository, "arage")), [], "word beginnings only");
+    const phone = await search(repository, "6145550164");
+    assert.deepEqual(ids(phone), ["loss"], "a number, however it was typed or printed");
+    assert.deepEqual(phone.texts.loss.passage.parts.filter((part) => part.hit).map((part) => part.text), ["614) 555-0164"]);
     assert.deepEqual(ids(await search(repository, "hail", { includeArchived: "only" })), ["old"]);
     const scoped = await repository.list(tenant, "documents", {
       ...AmsListSchema.parse({ order: "recent", search: "hail" }), accountIds: ["acct-b"],

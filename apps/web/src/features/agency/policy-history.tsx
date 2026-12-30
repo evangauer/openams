@@ -6,6 +6,7 @@ import {
   type AmsRecord,
 } from "@openams/contracts";
 import { dateLabel, type Book } from "./model";
+import { DueDay } from "./page-header";
 import { marketingPath, outcomeLabel } from "./renewal-model";
 import { renewalDay } from "./sale-model";
 
@@ -36,9 +37,19 @@ export function PolicyRenewal({
       : "";
     return (
       <p className="agency-form-note">
-        {isRenewalClosed(stage)
-          ? `${outcomeLabel(stage)}${shared}.`
-          : `Renewal open${shared}${followUpDate ? `, follow up ${dateLabel(followUpDate)}` : ""}.${nextAction ? ` ${nextAction.replace(/\.?$/, ".")}` : ""}`}{" "}
+        {isRenewalClosed(stage) ? (
+          `${outcomeLabel(stage)}${shared}.`
+        ) : (
+          <>
+            Renewal open{shared}
+            {followUpDate && (
+              <>
+                , follow up <DueDay date={followUpDate} day={day} />
+              </>
+            )}
+            .{nextAction && ` ${nextAction.replace(/\.?$/, ".")}`}
+          </>
+        )}{" "}
         <button
           type="button"
           className="account-text-button"

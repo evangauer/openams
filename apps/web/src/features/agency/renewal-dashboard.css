@@ -68,9 +68,16 @@
   font-size: 22px;
   margin-bottom: 6px;
 }
-.rd .rd-tabs {
-  margin-bottom: 16px;
-  flex-wrap: wrap;
+.rd-tabs + .rd-actions {
+  gap: 10px 16px;
+  margin-top: 14px;
+}
+.rd-tabs + .rd-actions label:not(.agency-search) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
 }
 .rd-views summary,
 .rd-market-wrap summary {
@@ -120,14 +127,6 @@
 }
 .rd input[type="checkbox"] {
   accent-color: var(--s-link, #205784);
-}
-.rd .rd-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  max-width: 410px;
-  min-width: 180px;
 }
 .rd-scroll {
   overflow-x: auto;
@@ -187,11 +186,6 @@
 .rd .later {
   color: #31584c;
   background: #e5f2eb;
-}
-.rd .rd-overdue {
-  color: #a52c19;
-  font-weight: 650;
-  white-space: nowrap;
 }
 .rd-heading strong {
   padding: 5px 10px;
@@ -362,12 +356,5 @@
   .rd label,
   .rd-step > * {
     min-width: 0;
-  }
-  .rd .rd-search {
-    flex-basis: 100%;
-  }
-  .rd .rd-tabs button {
-    font-size: 12px;
-    padding: 7px 10px;
   }
 }

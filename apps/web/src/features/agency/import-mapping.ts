@@ -2,6 +2,7 @@
 // OpenAMS import templates, entirely in the browser. Nothing here sends data anywhere; the
 // mapped rows are read as a template file's are (import-rows.ts), and only an explicit
 // "Validate" sends them to the dry run.
+import { clientWord, type ClientField } from "./import-clients";
 import {
   importHeaders,
   OFFLINE_IMPORT_MAX_BYTES,
@@ -30,11 +31,32 @@ export const importKindLabels: Record<ImportKind, string> = {
   tasks: "Open tasks",
 };
 
-export { requiredImportHeaders };
+/** The client's name, for a list that doesn't have the old system's ID for them. */
+export const CLIENT_NAME = "account_name";
+/** A name in two columns, the way lists of people often have it. */
+export const NAME_PARTS = ["first_name", "last_name"];
+/** The name those two make: the record's own, or the client's when it has none. */
+export const nameField = (kind: ImportKind) =>
+  kind === "accounts" || kind === "contacts" ? "name" : CLIENT_NAME;
+/** What a column can be matched to: the template's fields, names, and the client by name. */
+export const importFields = (kind: ImportKind): readonly string[] => [
+  ...(kind === "accounts" ? [] : [CLIENT_NAME]),
+  ...importHeaders[kind],
+  ...NAME_PARTS,
+];
+/** What a list has to have. A missing ID is made, and a client is found by name or by ID. */
+export const neededFields = (kind: ImportKind) =>
+  requiredImportHeaders[kind].filter((header) => !header.endsWith("external_id"));
+/** The two ways to say whose record a row is. One is enough. */
+export const clientFields = (kind: ImportKind) =>
+  kind === "accounts" ? [] : [CLIENT_NAME, "account_external_id"];
 
 const fieldLabels: Record<string, string> = {
-  external_id: "Source record ID",
-  account_external_id: "Account source ID",
+  external_id: "ID in the old system",
+  account_external_id: "Client's ID in the old system",
+  account_name: "Client name",
+  type: "Person or business",
+  status: "Client or prospect",
   source_created_at: "Created in source at",
   source_author: "Source author",
   legal_name: "Legal name",
@@ -64,9 +86,13 @@ const normalize = (value: string) =>
 
 // Common legacy names. Keys are normalized; the account ID means the record itself in an
 // accounts export and the parent account everywhere else.
-const accountId = ["clientid", "customerid", "accountid", "insuredid", "clientnumber", "customernumber", "accountnumber", "clientcode", "accountcode", "insuredcode"];
+const accountId = ["clientid", "customerid", "accountid", "insuredid", "clientnumber", "customernumber", "accountnumber", "clientcode", "accountcode", "insuredcode", "accountsourceid"];
+const accountName = ["accountname", "clientname", "customername", "insuredname", "businessname", "namedinsured", "insured", "client", "customer"];
 const sharedAliases: Record<string, string[]> = {
-  external_id: ["id", "recordid", "sourceid", "legacyid", "externalid", "uniqueid"],
+  external_id: ["id", "recordid", "sourceid", "legacyid", "externalid", "uniqueid", "sourcerecordid"],
+  [CLIENT_NAME]: accountName,
+  first_name: ["first", "firstname", "givenname", "insuredfirstname", "clientfirstname"],
+  last_name: ["last", "lastname", "surname", "familyname", "insuredlastname", "clientlastname"],
   source_created_at: ["createdat", "created", "datecreated", "createddate", "entereddate"],
   source_author: ["author", "createdby", "enteredby", "user", "owner"],
   email: ["emailaddress", "mail"],
@@ -84,15 +110,17 @@ const sharedAliases: Record<string, string[]> = {
 const kindAliases: Record<ImportKind, Record<string, string[]>> = {
   accounts: {
     external_id: accountId,
-    name: ["accountname", "clientname", "customername", "insured", "insuredname", "businessname", "namedinsured"],
+    name: [...accountName, "company", "companyname", "fullname"],
     legal_name: ["legalentity", "legalentityname", "entityname"],
     dba: ["doingbusinessas", "tradename"],
-    status: ["accountstatus", "clientstatus"],
+    type: ["accounttype", "clienttype", "customertype", "entitytype", "commercialorpersonal", "personalorcommercial"],
+    status: ["accountstatus", "clientstatus", "relationship"],
     industry: ["sector", "businesstype"],
     naics: ["naicscode"],
   },
   policies: {
     account_external_id: accountId,
+    [CLIENT_NAME]: ["name"],
     line: ["lob", "lineofbusiness", "coverage", "coverageline", "policytype"],
     carrier: ["insurer", "company", "writingcompany", "carriername", "insurancecompany"],
     effective_date: ["effective", "effdate", "eff", "inception", "inceptiondate", "startdate", "policyeffectivedate"],
@@ -105,6 +133,7 @@ const kindAliases: Record<ImportKind, Record<string, string[]>> = {
   },
   contacts: {
     account_external_id: accountId,
+    [CLIENT_NAME]: ["company", "companyname", "organization"],
     external_id: ["contactid"],
     name: ["contactname", "fullname"],
     title: ["jobtitle", "position", "role"],
@@ -121,6 +150,7 @@ const kindAliases: Record<ImportKind, Record<string, string[]>> = {
   },
   notes: {
     account_external_id: accountId,
+    [CLIENT_NAME]: ["name"],
     external_id: ["noteid", "activityid"],
     body: ["note", "notes", "notetext", "text", "comment", "comments", "activity"],
     category: ["type", "activitytype", "notetype"],
@@ -128,6 +158,7 @@ const kindAliases: Record<ImportKind, Record<string, string[]>> = {
   },
   tasks: {
     account_external_id: accountId,
+    [CLIENT_NAME]: ["name"],
     external_id: ["taskid", "activityid", "suspenseid"],
     title: ["subject", "task", "summary"],
     description: ["details", "notes", "note"],
@@ -136,33 +167,65 @@ const kindAliases: Record<ImportKind, Record<string, string[]>> = {
   },
 };
 
-/** The template header a legacy column name most likely means for this kind, if any. */
-export function suggestImportField(kind: ImportKind, sourceHeader: string): string | null {
+/** Fields a legacy column name may mean for this kind, the likeliest first. */
+function meanings(kind: ImportKind, sourceHeader: string) {
   const key = normalize(sourceHeader);
-  if (!key) return null;
-  const allowed = importHeaders[kind];
-  const exact = allowed.find((header) => normalize(header) === key);
-  if (exact) return exact;
-  const aliases = kindAliases[kind];
-  for (const header of allowed)
-    if (aliases[header]?.includes(key)) return header;
-  for (const header of allowed)
-    if (!aliases[header] && sharedAliases[header]?.includes(key)) return header;
-  return null;
+  if (!key) return [];
+  const fields = importFields(kind);
+  // Of two names for one field, the likelier comes first in its list.
+  return [
+    (field: string) => [normalize(field), normalize(importFieldLabel(field))],
+    (field: string) => kindAliases[kind][field] ?? [],
+    (field: string) => sharedAliases[field] ?? [],
+  ].flatMap((called, group) =>
+    fields.flatMap((field) => {
+      const at = called(field).indexOf(key);
+      return at < 0 ? [] : [{ field, rank: group * 100 + at }];
+    }),
+  );
+}
+/** The field a legacy column name most likely means for this kind, if any. */
+export const suggestImportField = (kind: ImportKind, sourceHeader: string): string | null =>
+  meanings(kind, sourceHeader)[0]?.field ?? null;
+
+/** "Type" can hold Personal and Commercial or Client and Prospect, so the words decide. */
+function fieldByWords(field: ClientField, cells: string[]): ClientField | null {
+  const says = (each: ClientField) => cells.some((cell) => clientWord(each, cell));
+  if (says(field) || !cells.some(Boolean)) return field;
+  const other = field === "type" ? "status" : "type";
+  return says(other) ? other : field === "status" ? field : null;
 }
 
 /**
- * Suggest a mapping: each column whose name is recognized gets its field, the first
+ * Suggest a mapping: each column whose name is recognized gets its field, the likeliest
  * claim wins so nothing is mapped twice, and everything else waits for a person.
  */
-export function suggestImportMapping(kind: ImportKind, sourceHeaders: readonly string[]): ImportMapping {
-  const claimed = new Set<string>();
-  return sourceHeaders.map((header) => {
+export function suggestImportMapping(
+  kind: ImportKind,
+  sourceHeaders: readonly string[],
+  rows: readonly string[][] = [],
+): ImportMapping {
+  const claims = sourceHeaders.map((header, index) => {
+    const [claim] = header === PROBLEM_COLUMN ? [] : meanings(kind, header);
+    if (!claim || kind !== "accounts" || (claim.field !== "type" && claim.field !== "status"))
+      return claim;
+    // With a row for each policy, Status is the policy's.
+    if (
+      normalize(header) === "status" &&
+      sourceHeaders.some((other) => suggestImportField("policies", other) === "policy_number")
+    )
+      return undefined;
+    const field = fieldByWords(claim.field, rows.map((row) => row[index] ?? ""));
+    // A column named Status comes before one that only reads like it.
+    return field ? { field, rank: claim.rank + 1000 * Number(field !== claim.field) } : undefined;
+  });
+  return sourceHeaders.map((header, index) => {
     if (header === PROBLEM_COLUMN) return IGNORE_COLUMN;
-    const target = suggestImportField(kind, header);
-    if (!target || claimed.has(target)) return null;
-    claimed.add(target);
-    return target;
+    const claim = claims[index];
+    const best = claims
+      .filter((each) => each && each.field === claim?.field)
+      .sort((a, b) => a!.rank - b!.rank)[0];
+    return claim && claim === best ? claim.field : null;
   });
 }
 
@@ -185,19 +248,36 @@ export interface ImportTable {
 
 /** Read a legacy export locally: a header row and its data rows, whatever their width. */
 export function readImportTable(text: string): ImportTable {
-  const all = readCsvRows(text, { maxBytes: OFFLINE_IMPORT_MAX_BYTES });
-  const headers = all.shift();
-  if (!headers || !headers.some(Boolean)) throw new Error("The CSV has no header row.");
-  if (!all.length) throw new Error("The CSV has headers but no data rows.");
-  if (all.length > OFFLINE_IMPORT_MAX_ROWS)
+  // Some systems put semicolons or tabs between the columns.
+  const [first] = text.split("\n", 1);
+  const separator = [",", ";", "\t"].find((each) => first.includes(each));
+  const all = readCsvRows(text, { maxBytes: OFFLINE_IMPORT_MAX_BYTES, separator, blankRows: true });
+  const written = all.filter((row) => row.some(Boolean));
+  const [headers] = written;
+  if (!headers) throw new Error("The CSV has no header row.");
+  // Excel leaves out the empty cells at the end of 16 lines together, if all of them are.
+  for (let from = 16; from < all.length; from += 16) {
+    const lines = all.slice(from, from + 16).filter((line) => line.length > 1);
+    if (lines.every((line) => line.length === lines[0].length))
+      for (const line of lines) while (line.length < headers.length) line.push("");
+  }
+  const rows = written.slice(1);
+  if (!rows.length) throw new Error("The CSV has headers but no data rows.");
+  if (rows.length > OFFLINE_IMPORT_MAX_ROWS)
     throw new Error(`Use a file with at most ${OFFLINE_IMPORT_MAX_ROWS.toLocaleString("en-US")} rows.`);
-  return { headers, rows: all };
+  return { headers, rows };
 }
 
 /** What a person sees for a column: its header, or its position when the header is blank. */
 export function sourceColumnName(table: ImportTable, index: number): string {
   return table.headers[index] || `Column ${index + 1}`;
 }
+
+/** Whether these columns supply a field. A first and a last name together make a name. */
+export const suppliedBy =
+  (kind: ImportKind, columns: readonly (string | null)[]) => (field: string) =>
+    columns.includes(field) ||
+    (field === nameField(kind) && NAME_PARTS.some((part) => columns.includes(part)));
 
 export interface ImportMappingCheck {
   /** Required template fields no column supplies. */
@@ -208,6 +288,8 @@ export interface ImportMappingCheck {
   undecided: string[];
   mapped: number;
   ignored: number;
+  /** No column gives the rows an ID, so the import makes one for each. */
+  makesIds: boolean;
   ready: boolean;
 }
 
@@ -216,7 +298,7 @@ export function checkImportMapping(
   table: ImportTable,
   mapping: ImportMapping,
 ): ImportMappingCheck {
-  const allowed = importHeaders[kind];
+  const allowed = importFields(kind);
   const byTarget = new Map<string, string[]>();
   const undecided: string[] = [];
   let ignored = 0;
@@ -227,7 +309,12 @@ export function checkImportMapping(
     else if (choice === null || !allowed.includes(choice)) undecided.push(name);
     else byTarget.set(choice, [...(byTarget.get(choice) ?? []), name]);
   });
-  const missing = requiredImportHeaders[kind].filter((header) => !byTarget.has(header));
+  const whose = clientFields(kind);
+  const given = suppliedBy(kind, [...byTarget.keys()]);
+  const missing = [
+    ...(whose.length && !whose.some(given) ? [CLIENT_NAME] : []),
+    ...neededFields(kind).filter((field) => !given(field)),
+  ];
   const duplicates = [...byTarget]
     .filter(([, columns]) => columns.length > 1)
     .map(([target, columns]) => ({ target, columns }));
@@ -237,6 +324,7 @@ export function checkImportMapping(
     undecided,
     mapped: [...byTarget.values()].reduce((sum, columns) => sum + columns.length, 0),
     ignored,
+    makesIds: importHeaders[kind].includes("external_id") && !byTarget.has("external_id"),
     ready: !missing.length && !duplicates.length && !undecided.length,
   };
 }
@@ -245,7 +333,13 @@ export function checkImportMapping(
 export function describeMappingIssues(check: ImportMappingCheck): string[] {
   const issues: string[] = [];
   if (check.missing.length)
-    issues.push(`Map a column to each required field: ${check.missing.map(importFieldLabel).join(", ")}.`);
+    issues.push(
+      `Map a column to each required field: ${check.missing
+        .map((field) =>
+          field === CLIENT_NAME ? "Client name, or their ID in the old system" : importFieldLabel(field),
+        )
+        .join("; ")}.`,
+    );
   for (const { target, columns } of check.duplicates)
     issues.push(`${importFieldLabel(target)} is chosen for ${columns.join(" and ")}; keep one.`);
   if (check.undecided.length)

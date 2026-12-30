@@ -28,6 +28,7 @@ import {
 } from "./api";
 import { isHeicName } from "../photo-types";
 import { Drawer, Empty, SearchBox, Status } from "./primitives";
+import { useKept } from "../agency/list-filters";
 
 /** Requests from every client, a page at a time. */
 export function RequestsPage({
@@ -37,9 +38,9 @@ export function RequestsPage({
   data: PortalSnapshot;
   select: (request: PortalRequest) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("all");
-  const [limit, setLimit] = useState(20);
+  const [query, setQuery] = useKept("requests", "");
+  const [filter, setFilter] = useKept("request status", "all");
+  const [limit, setLimit] = useKept("requests shown", 20);
   const requests = data.requests.filter(
     (r) =>
       (filter === "all" || r.status === filter) &&
@@ -50,31 +51,29 @@ export function RequestsPage({
   return (
     <>
       <div className="cp-toolbar">
-        <div className="cp-tabs" role="group" aria-label="Request status">
-          {["all", ...Object.keys(statusLabels)].map((key) => (
-            <button
-              key={key}
-              aria-pressed={filter === key}
-              onClick={() => {
-                setFilter(key);
-                setLimit(20);
-              }}
-            >
-              {key === "all" ? "All on this page" : statusLabel(key, true)}
-              <span>
-                {
-                  data.requests.filter((r) => key === "all" || r.status === key)
-                    .length
-                }
-              </span>
-            </button>
-          ))}
-        </div>
         <SearchBox
           value={query}
           onChange={setQuery}
           placeholder="Search this page of requests"
         />
+        {/* Not tabs: the page has a row of those above this. */}
+        <select
+          aria-label="Request status"
+          value={filter}
+          onChange={(e) => {
+            setFilter(e.target.value);
+            setLimit(20);
+          }}
+        >
+          {["all", ...Object.keys(statusLabels)].map((key) => {
+            const count = data.requests.filter((r) => key === "all" || r.status === key).length;
+            return (
+              <option key={key} value={key}>
+                {`${key === "all" ? "All on this page" : statusLabel(key, true)} (${count})`}
+              </option>
+            );
+          })}
+        </select>
       </div>
       <div className="cp-table-wrap">
         <table className="cp-table" data-narrow="stack">

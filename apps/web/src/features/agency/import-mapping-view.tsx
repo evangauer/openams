@@ -3,13 +3,15 @@
 // calling the API stay in import-dialog.tsx.
 import { useId, useState } from "react";
 import { ArrowDownToLine } from "lucide-react";
-import { importHeaders, type ImportKind } from "./import-csv";
+import type { ImportKind } from "./import-csv";
 import {
   IGNORE_COLUMN,
+  clientFields,
   describeMappingIssues,
   importFieldLabel,
+  importFields,
   importKindLabels,
-  requiredImportHeaders,
+  neededFields,
   sourceColumnName,
   type ImportMapping,
   type ImportMappingCheck,
@@ -41,8 +43,8 @@ export function ImportColumnMapping({
   onIgnoreUndecided?: () => void;
 }) {
   const id = useId();
-  const required = requiredImportHeaders[kind];
-  const optional = importHeaders[kind].filter((header) => !required.includes(header));
+  const required = [...clientFields(kind), ...neededFields(kind)];
+  const optional = importFields(kind).filter((header) => !required.includes(header));
   const used = new Map<string, number>();
   mapping.forEach((choice) => {
     if (choice && choice !== IGNORE_COLUMN) used.set(choice, (used.get(choice) ?? 0) + 1);
@@ -109,6 +111,10 @@ export function ImportColumnMapping({
             <strong>Ready to validate.</strong> {check.mapped} mapped, {check.ignored} ignored,{" "}
             {table.rows.length.toLocaleString()}{" "}
             {table.rows.length === 1 ? "row" : "rows"} read locally.
+            {check.makesIds &&
+              (kind === "accounts"
+                ? " This list has no IDs, so each client gets one made from their name and ZIP. Import it again and nobody is added twice."
+                : " This list has no IDs, so each row gets one made from what it says. Import it again and nothing is added twice.")}
           </p>
         ) : (
           <>
@@ -133,7 +139,7 @@ export function ImportColumnMapping({
   );
 }
 
-/** How the file writes something that could be read two ways, with one of its own values. */
+/** Something the file leaves open, with what it says itself. Without a value it asks. */
 export function ImportReading<T extends string>({
   label,
   value,
@@ -142,7 +148,7 @@ export function ImportReading<T extends string>({
   onChange,
 }: {
   label: string;
-  value: T;
+  value: T | "";
   options: Record<T, string>;
   note: string;
   onChange: (value: T) => void;
@@ -157,6 +163,11 @@ export function ImportReading<T extends string>({
           aria-describedby={id}
           onChange={(event) => onChange(event.target.value as T)}
         >
+          {!value && (
+            <option value="" disabled>
+              Choose…
+            </option>
+          )}
           {(Object.keys(options) as T[]).map((option) => (
             <option key={option} value={option}>
               {options[option]}
@@ -188,12 +199,14 @@ export function ImportProblems({
   onLeaveOut: (leave: boolean) => void;
 }) {
   const [all, showAll] = useState(false);
-  const groups = new Map<string, number[]>();
+  const groups = new Map<string, { said: string; lines: number[] }>();
   for (const { line, message } of problems) {
     const reason = message.replace(/\brow \d+\b/, "an earlier row");
-    groups.set(reason, [...(groups.get(reason) ?? []), line]);
+    const lines = [...(groups.get(reason)?.lines ?? []), line];
+    // Only a row on its own can name the row it repeats.
+    groups.set(reason, { said: lines.length > 1 ? reason : message, lines });
   }
-  const reasons = [...groups].sort((a, b) => b[1].length - a[1].length);
+  const reasons = [...groups.values()].sort((a, b) => b.lines.length - a.lines.length);
   const rows = (count: number) =>
     `${count.toLocaleString("en-US")} ${count === 1 ? "row" : "rows"}`;
   return (
@@ -202,11 +215,11 @@ export function ImportProblems({
         {rows(problems.length)} {problems.length === 1 ? "needs" : "need"} attention
       </h3>
       <ul>
-        {reasons.slice(0, all ? undefined : SHOWN_GROUPS).map(([reason, lines]) => (
-          <li key={reason}>
+        {reasons.slice(0, all ? undefined : SHOWN_GROUPS).map(({ said, lines }) => (
+          <li key={said}>
             <strong>{rows(lines.length)}</strong>
             <span>
-              {reason}
+              {said}
               <small>
                 Row {lines.slice(0, SHOWN_ROWS).map((n) => n.toLocaleString("en-US")).join(", ")}
                 {lines.length > SHOWN_ROWS &&

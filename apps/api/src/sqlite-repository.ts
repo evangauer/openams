@@ -11,7 +11,7 @@ import {
   AmsPolicySchema,
   AmsTaskSchema,
   POLICY_NUMBER_SEPARATORS,
-  searchWords,
+  searchTerms,
   type AmsAudit,
   type AmsDocumentTextInfo,
   type AmsKind,
@@ -28,6 +28,7 @@ import {
   matches,
   recentAt,
   revisionKey,
+  SEARCH_FIELDS,
   type AmsReceipt,
   type AmsRepository,
   type AmsTransaction,
@@ -55,6 +56,11 @@ const RECENT =
   "coalesce(CASE kind WHEN 'notes' THEN json_extract(value,'$.data.occurredAt') WHEN 'correspondence' THEN json_extract(value,'$.data.messageAt') END,json_extract(value,'$.createdAt'))";
 const ARCHIVED = "json_extract(value,'$.archivedAt')";
 const STATUS = `CASE WHEN ${ARCHIVED} IS NOT NULL THEN 'archived' ELSE coalesce(json_extract(value,'$.data.status'),json_extract(value,'$.data.stage'),'') END`;
+/** What a search reads in a record, in SQL. */
+const searchText = (kind: AmsKind) =>
+  SEARCH_FIELDS[kind]
+    ?.map((field) => `coalesce(json_extract(value,'$.data.${field}'),'')`)
+    .join("||' '||") ?? "value";
 const READ = `json_extract(value,'$.data.mediaType') IN (${READABLE.map((type) => `'${type}'`).join(",")})`;
 /** policyNumberKey() in SQL. */
 const NUMBER_KEY = [...POLICY_NUMBER_SEPARATORS].reduce(
@@ -230,16 +236,17 @@ export class SqliteAmsRepository implements AmsRepository {
         where.push(`${ARCHIVED} IS NULL`);
       const unsearched =
         inside && !after ? this.unsearched(where, values) : undefined;
-      for (const word of searchWords(options.search ?? ""))
+      const has = inside
+        ? `(${searchText(kind)} LIKE ? OR EXISTS(SELECT 1 FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id AND t.text LIKE ?))`
+        : `${searchText(kind)} LIKE ?`;
+      for (const ways of searchTerms(options.search ?? "")) {
         // LIKE ignores case for ASCII only; other words are left to matches().
-        if (/^[a-z0-9]+$/.test(word)) {
-          where.push(
-            inside
-              ? "(value LIKE ? OR EXISTS(SELECT 1 FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id AND t.text LIKE ?))"
-              : "value LIKE ?",
-          );
-          values.push(...Array(inside ? 2 : 1).fill(`%${word}%`));
-        }
+        const likes = ways.map((way) => way.filter((phrase) => /^[a-z0-9-]+$/.test(phrase)));
+        if (!likes.every((way) => way.length)) continue;
+        where.push(`(${likes.map((way) => way.map(() => has).join(" AND ")).join(" OR ")})`);
+        for (const phrase of likes.flat())
+          values.push(...Array(inside ? 2 : 1).fill(`%${phrase.replaceAll("-", "%")}%`));
+      }
       if (after && recent) {
         where.push(`(${RECENT},id) < (?,?)`);
         values.push(after.at ?? "", after.id);

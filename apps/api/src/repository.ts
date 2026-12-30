@@ -2,12 +2,12 @@ import { createHash } from "node:crypto";
 import {
   policyNumberKey,
   SEARCH_PREFIX_MIN,
-  searchWordMatches,
+  searchTerms,
   searchWords,
 } from "@openams/contracts";
 import {
   foldedText,
-  textHasWord,
+  textHas,
   type DocumentText,
   type DocumentToRead,
   type ScanToRead,
@@ -241,29 +241,27 @@ export function encodeCursor(position: CursorPosition, fingerprint: string) {
   );
 }
 /** The text a person would search for, by kind. Other kinds have no word search index. */
-const SEARCH_FIELDS: Partial<Record<AmsKind, readonly string[]>> = {
+export const SEARCH_FIELDS: Partial<Record<AmsKind, readonly string[]>> = {
   notes: ["body", "category"],
   correspondence: ["subject", "from", "to", "cc", "body"],
   documents: ["name", "description", "category"],
   reminders: ["title", "detail"],
   marketactivities: ["carrier"],
 };
-export function recordWords(record: AmsRecord): string[] {
+function recordText(record: AmsRecord): string {
   const data = record.data as Record<string, unknown>;
   const fields = SEARCH_FIELDS[record.kind];
-  return searchWords(
+  return (
     fields
-      ? fields.map((field) => String(data[field] ?? "")).join(" ")
-      : Object.values(data)
-          .filter((value) => typeof value === "string")
-          .join(" "),
-  );
+      ? fields.map((field) => String(data[field] ?? ""))
+      : Object.values(data).filter((value) => typeof value === "string")
+  ).join("\n");
 }
 /** The longest word beginning kept in the index. */
 const PREFIX_MAX = 8;
 /** Index entries for a record's words: each word's beginnings, or the whole short word. */
 export function searchTokens(record: AmsRecord): string[] {
-  return SEARCH_FIELDS[record.kind] ? wordTokens(recordWords(record)) : [];
+  return SEARCH_FIELDS[record.kind] ? wordTokens(searchWords(recordText(record))) : [];
 }
 export function wordTokens(words: string[]): string[] {
   const tokens = new Set<string>();
@@ -275,26 +273,46 @@ export function wordTokens(words: string[]): string[] {
   }
   return [...tokens];
 }
-/** The one index entry to look up for a search: its longest word. null: nothing to search. */
-export function searchToken(search: string): string | null {
-  const [longest] = searchWords(search).sort(
-    (a, b) => [...b].length - [...a].length,
+/**
+ * The most index entries looked up for one way to write a number. With the one for its
+ * words that is half of IN_LIMIT, for a file is looked up by its name and by its text.
+ */
+const LOOKUPS_MAX = 14;
+const longest = (words: string[]) =>
+  words.reduce((most, word) => ([...word].length > [...most].length ? word : most));
+/** The beginnings of words, one of which is in every text with this word or number. */
+function phraseLookup(phrase: string): string[] {
+  const parts = phrase.split("-");
+  const main = longest(parts);
+  const end = parts.indexOf(main) + 1;
+  const found =
+    parts.length === 1 || [...main].length >= SEARCH_PREFIX_MIN
+      ? // Its longest part, and with each part that may be in front of it without a dash.
+        parts.slice(0, end).map((_, at) => parts.slice(at, end).join(""))
+      : // It can be in any pieces. Look for one of three or more letters or digits with at
+        // most four after it: what is in front, such as a year, is in too many records.
+        parts
+          .map((_, at) => parts.slice(at).join(""))
+          .filter((rest) => rest.length >= SEARCH_PREFIX_MIN)
+          .map((rest) => rest.slice(0, Math.max(SEARCH_PREFIX_MIN, rest.length - 4)));
+  return found.map((entry) => [...entry].slice(0, PREFIX_MAX).join("")).slice(-LOOKUPS_MAX);
+}
+/** The index entries to look up for a search, any of which will do: those of the longest thing typed. */
+export function searchLookup(search: string): string[] {
+  const entries = searchTerms(search).map((ways) =>
+    ways.flatMap((way) => phraseLookup(longest(way))),
   );
-  return longest ? [...longest].slice(0, PREFIX_MAX).join("") : null;
+  const shortest = (words: string[]) => Math.min(...words.map((word) => [...word].length));
+  entries.sort((a, b) => shortest(b) - shortest(a));
+  return [...new Set(entries[0])];
 }
 /** `text` is what was read inside the record's file, if it has one. */
 export function matchesSearch(record: AmsRecord, search: string, text = ""): boolean {
-  const wanted = searchWords(search);
-  const words = recordWords(record);
+  const terms = searchTerms(search);
+  const own = foldedText(recordText(record).normalize("NFC"));
   const inside = foldedText(text);
-  return (
-    wanted.length > 0 &&
-    wanted.every(
-      (term) =>
-        words.some((word) => searchWordMatches(term, word)) ||
-        (inside !== "" && textHasWord(inside, term)),
-    )
-  );
+  const has = (phrase: string) => textHas(own, phrase) || textHas(inside, phrase);
+  return terms.length > 0 && terms.every((ways) => ways.some((way) => way.every(has)));
 }
 /**
  * When a record happened, for newest-first lists: a call when it was made and an email

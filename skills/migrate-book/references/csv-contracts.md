@@ -6,6 +6,10 @@ parsing rules live in `packages/contracts/src/import-csv.ts` (re-exported by
 `apps/api/src/import.ts`, and the field limits from `packages/contracts/src/index.ts`.
 If this page and the code disagree, the code is right.
 
+This is the strict format, which the offline check, access keys and the migration report
+need. The import screen also reads a plain list with its own column names and no IDs; see
+"Bring in a whole file" in `docs/migration-reconciliation.md`.
+
 Fictional samples for every kind are in `apps/web/public/samples/`. All examples below
 are made up.
 
@@ -64,8 +68,8 @@ Other matching rules:
 ## accounts
 
 ```csv
-external_id,name,legal_name,dba,status,industry,naics,email,phone,website,address,city,state,zip,service_owner_email,producer_email
-example-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215,,
+external_id,name,legal_name,dba,type,status,industry,naics,email,phone,website,address,city,state,zip,service_owner_email,producer_email
+example-001,Example Manufacturing,Example Manufacturing LLC,,business,active,Manufacturing,332710,office@example.test,555-0100,,100 Example Way,Columbus,OH,43215,,
 ```
 
 | Column | Required | Format and rules |
@@ -74,6 +78,7 @@ example-001,Example Manufacturing,Example Manufacturing LLC,,active,Manufacturin
 | `name` | yes | 1 to 500 characters |
 | `legal_name` | no | Up to 500 characters |
 | `dba` | no | Up to 500 characters |
+| `type` | no | `person` or `business`. Blank means `business`. The column can be left out. |
 | `status` | no | `active`, `inactive` or `prospect`. Blank means `prospect`. `archived` is refused. |
 | `industry` | no | Up to 500 characters |
 | `naics` | no | Up to 10 characters |
@@ -93,8 +98,7 @@ message does not repeat the address. A user ID or name from the previous system 
 never accepted. The offline check cannot see the team, so it only counts these emails
 and checks their shape.
 
-Not importable: tags, custom fields, the person/business type (imported accounts are
-businesses until edited) and archival. There are no columns for them.
+Not importable: tags, custom fields and archival. There are no columns for them.
 
 ## policies
 
@@ -254,6 +258,11 @@ which form the source uses.
 → `inactive`; leads and suspects → `prospect`. Rows the old system marks as deleted or
 archived cannot be imported as `archived`: leave them out or import them as `inactive`,
 as the user decides.
+
+**Person or business.** Map the previous system's client type or department to `person` or
+`business` with the user, for example personal lines → `person` and commercial →
+`business`. If the export has neither, ask how the agency tells them apart. A file without
+the column makes every account a business.
 
 **Policy status.** There is nowhere to put it. If the user wants the old status kept
 for the review that follows, hold a worklist in the migration folder (policy number,

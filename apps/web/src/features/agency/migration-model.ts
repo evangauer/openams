@@ -1,5 +1,6 @@
 import { amsCanWrite, type AmsRole } from "@openams/contracts";
 import {
+  dateLabel,
   human,
   type AgencySession,
   type AmsCommand,
@@ -28,6 +29,8 @@ export interface MigrationRow {
   file: string;
   line?: number;
   identity: string;
+  /** What a person knows it by. */
+  title: string;
   record?: AmsRecord;
   outcome: Outcome;
   checks: string[];
@@ -53,6 +56,14 @@ const term = (
 ) => JSON.stringify([account, lower(carrier), lower(number), date]);
 const docKey = (account: unknown, name: unknown, policy: string) =>
   JSON.stringify([account, name, policy]);
+/** A row's or record's own name, number or day, and the client it belongs to. */
+const titled = (d: Fields, client?: string) =>
+  [
+    d.name ?? d.title ?? d.number ?? (d.occurredAt && dateLabel(String(d.occurredAt).slice(0, 10))),
+    client,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 /** What makes two source rows the same record. */
 export function sourceKey(kind: MigrationKind, d: Fields) {
   if (kind === "policies")
@@ -152,6 +163,7 @@ export function reconcileMigration(
   ).filter((a) => lower(a.data.source) === name && a.data.externalId);
   const byAccount = group(accounts, (a) => a.data.externalId);
   const external = new Map(accounts.map((a) => [a.id, a.data.externalId]));
+  const clients = new Map(accounts.map((a) => [a.id, a.data.name]));
   const policies = ((book.policies ?? []) as Policy[]).filter((p) =>
     external.has(p.data.accountId),
   );
@@ -171,17 +183,17 @@ export function reconcileMigration(
   for (const kind of migrationKinds) {
     const batches = files.filter((f) => f.kind === kind);
     if (!batches.length) continue;
-    const saved: { key: string; record: AmsRecord; title: string }[] = [];
+    const saved: { key: string; record: AmsRecord; identity: string }[] = [];
     if (kind === "accounts" || kind === "owners") {
       for (const a of accounts)
         saved.push({
           key: a.data.externalId,
           record: a,
-          title: a.data.externalId,
+          identity: a.data.externalId,
         });
     } else if (kind === "policies") {
       for (const p of policies)
-        saved.push({ key: keyOfPolicy(p), record: p, title: p.data.number });
+        saved.push({ key: keyOfPolicy(p), record: p, identity: p.data.number });
     } else if (kind === "documents") {
       for (const r of (book.documents ?? []) as AmsRecord<"documents">[]) {
         const d = r.data;
@@ -192,7 +204,7 @@ export function reconcileMigration(
         saved.push({
           key: docKey(external.get(d.accountId), d.name, policy),
           record: r,
-          title: d.name,
+          identity: d.name,
         });
       }
     } else {
@@ -204,7 +216,7 @@ export function reconcileMigration(
           saved.push({
             key: origin.externalId,
             record,
-            title: origin.externalId,
+            identity: origin.externalId,
           });
       }
     }
@@ -279,11 +291,15 @@ export function reconcileMigration(
               ? "Different"
               : "Matched";
 
+      const identity = String(raw.externalId ?? raw.number ?? raw.name ?? id);
       const row: MigrationRow = {
         kind,
         file,
         line,
-        identity: String(raw.externalId ?? raw.number ?? raw.name ?? id),
+        identity,
+        title:
+          titled(raw, kind === "accounts" ? undefined : account[0]?.data.name) ||
+          identity,
         record,
         outcome,
         checks,
@@ -351,10 +367,15 @@ export function reconcileMigration(
       );
     const outside =
       scope === "batch" ? [] : saved.filter((s) => !expected.has(s.key));
-    for (const { record, title } of outside)
+    for (const { record, identity } of outside)
       rows.push({
         kind,
-        identity: title,
+        identity,
+        title:
+          titled(
+            record.data as Fields,
+            clients.get((record.data as { accountId?: string }).accountId ?? ""),
+          ) || identity,
         record,
         file: "",
         outcome: "Outside files",

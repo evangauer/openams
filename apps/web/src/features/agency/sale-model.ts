@@ -155,8 +155,14 @@ export function boundFields(
     premium: dollars(binding.premiumCents),
     rate: listedRate(book, binding.carrier, renews(deal)),
     notes: `Agreed terms: ${binding.terms}`.slice(0, 10_000),
+    sourceReference: binding.confirmation?.reference ?? "",
   };
 }
+/** True when nobody said what to ask for, so a renewal starts from the old policy's limits. */
+export const copiesExpiring = (book: Book, deal: Opportunity["data"]) =>
+  !!deal.renewal &&
+  !deal.preparation?.contents &&
+  requestedOn(book, deal).coverages.length > 0;
 /** The carrier an opportunity renews away from or stays with. */
 export const renews = (deal: Opportunity["data"]) =>
   deal.renewal ? deal.currentCarrier : "";

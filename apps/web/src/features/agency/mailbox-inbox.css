@@ -168,14 +168,31 @@
 .mailbox-more {
   margin-top: 16px;
 }
+/* Not a grid: the close button could not leave its row to stay in view. */
 .agency-dialog.mailbox-dialog {
-  display: grid;
-  gap: 16px;
-  padding: 24px;
+  --edge: 24px;
+  padding: var(--edge);
   width: min(680px, calc(100vw - 32px));
   max-width: calc(100vw - 32px) !important;
   max-height: calc(100dvh - 40px);
   overflow-y: auto;
+}
+.agency-dialog.mailbox-dialog > * + *:not(.ui-dialog-close) {
+  margin-top: 16px;
+}
+/* What sticks in a padded window starts from inside its padding. */
+html[data-theme] .agency-dialog.mailbox-dialog > .ui-dialog-close {
+  bottom: calc(100% - 58px + var(--edge));
+  margin-right: calc(20px - var(--edge));
+}
+/* A button bar reaches the window's edges. The form around it is not a grid, where the bar
+   could not leave its own row either. */
+.agency-dialog.mailbox-dialog:has(.agency-form-footer) {
+  padding-bottom: 0;
+}
+.agency-dialog.mailbox-dialog .agency-form-footer {
+  margin: 16px calc(-1 * var(--edge)) 0;
+  padding-inline: var(--edge);
 }
 .agency-dialog.mailbox-review {
   width: min(780px, calc(100vw - 32px));
@@ -338,7 +355,7 @@ html[data-theme] .agency-dialog.mailbox-dialog > .ui-dialog-header {
     grid-template-columns: 1fr;
   }
   .agency-dialog.mailbox-dialog {
-    padding: 20px;
+    --edge: 20px;
   }
 }
 .mailbox-schedule {

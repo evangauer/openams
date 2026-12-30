@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {
   AmsAccountSchema,
+  AmsClaimSchema,
+  AmsOpportunitySchema,
   AmsPolicySchema,
   AmsRenewalSchema,
   AmsRenewalSheetSchema,
@@ -164,7 +166,7 @@ assert.deepEqual(
 
 assert.deepEqual(homeStatus(first, "member", day, true), { label: "Waiting", tone: "off" });
 const late = { waiting: false, due: "2026-12-20", ownerId: "other", status: "open" };
-assert.deepEqual(homeStatus(late, "member", day, true), { label: "Overdue", tone: "you" });
+assert.deepEqual(homeStatus(late, "member", day, true), { label: "Overdue", tone: "late" });
 const today = { ...late, due: day };
 assert.deepEqual(homeStatus({ ...today, ownerId: "member" }, "member", day, true), {
   label: "Needs you",
@@ -178,6 +180,48 @@ assert.deepEqual(homeStatus({ ...today, ownerId: null }, "member", day, true), {
 assert.deepEqual(homeStatus({ ...today, due: "2027-01-30", status: "marketing" }, "member", day, false), {
   label: "Marketing",
 });
+
+// An open claim is work too, on the day its next follow-up is due. A closed one is not.
+const claim = (id: string, data: Record<string, unknown>) =>
+  ({
+    id,
+    kind: "claims",
+    archivedAt: null,
+    data: AmsClaimSchema.parse({
+      accountId: "account",
+      policyId: policy.id,
+      dateOfLoss: "2026-12-01",
+      reportedDate: "2026-12-02",
+      description: "Water damage in the print room\nThe client is drying the stock.",
+      ownerId: "member",
+      ...data,
+    }),
+  }) as unknown as AmsRecord<"claims">;
+const withClaims = homeWork(
+  {
+    ...book,
+    claims: [
+      claim("chase", { followUpDate: "2026-12-19", claimNumber: "55219", status: "open" }),
+      claim("undated", { description: "Forklift struck a parked van" }),
+      claim("settled", { followUpDate: "2026-12-19", status: "closed" }),
+      { ...claim("removed", { followUpDate: "2026-12-19" }), archivedAt: "2026-12-20T00:00:00.000Z" },
+    ],
+  },
+  day,
+);
+const claims = withClaims.filter((row) => row.type === "Claim");
+assert.equal(withClaims.length, rows.length + 2);
+assert.deepEqual(
+  claims.map((row) => [row.record.id, row.title, row.detail, row.due, row.ownerId]),
+  [
+    ["chase", "Water damage in the print room", "Claim 55219", "2026-12-19", "member"],
+    ["undated", "Forklift struck a parked van", "Claim, no carrier number yet", "", "member"],
+  ],
+);
+// The oldest work comes first, and a claim nobody has dated comes last.
+assert.equal(withClaims[0], claims[0]);
+assert.equal(withClaims.at(-1), claims[1]);
+assert.equal(homeStatus(claims[0], "member", day, true).label, "Overdue");
 
 // The personal count and the "Assigned to you" tab share one definition: every row the person owns.
 assert.equal(rows.filter((row) => row.ownerId === "member").length, 3);
@@ -199,6 +243,47 @@ for (const record of [ordinary, reviewed]) {
   assert.equal(row.opens, "sheet");
 }
 assert.equal(first.opens, "review");
+
+// What a marketed renewal still waits for shows on its own day when that is before the
+// next step, and leaves the step and its date alone.
+const asking = (dueDate: string | null, status = "requested") => {
+  const record = renewal("asking", {
+    nextAction: "Ask about the new roof",
+    followUpDate: "2027-01-15",
+    marketing: [{ policyId: policy.id, opportunityId: "deal", draftId: null }],
+  });
+  const deal = {
+    id: "deal",
+    kind: "opportunities",
+    archivedAt: null,
+    version: "deal-1",
+    data: {
+      ...AmsOpportunitySchema.parse({
+        accountId: "account",
+        producerId: "member",
+        title: "Equipment 2027",
+        line: "Equipment",
+        targetYear: 2027,
+        preparation: {
+          requirements: [
+            { id: "renewal_exposures", label: "Updated exposures", dueDate: "2027-01-20" },
+            { id: "renewal_losses", label: "Loss runs and claims review", dueDate, status },
+          ],
+        },
+      }),
+      renewal: { caseId: "asking", policyId: policy.id, policyVersion: policy.version },
+    },
+  } as unknown as AmsRecord<"opportunities">;
+  const [row] = homeWork({ ...book, tasks: [], services: [], renewals: [record], opportunities: [deal] }, day);
+  return [row.detail, row.due];
+};
+assert.deepEqual(asking("2027-01-05"), ["Loss runs and claims review", "2027-01-05"]);
+for (const [due, status] of [
+  ["2027-01-05", "received"],
+  ["2027-01-16", "requested"],
+  [null, "requested"],
+] as const)
+  assert.deepEqual(asking(due, status), ["Ask about the new roof", "2027-01-15"]);
 
 // A prospect step has no case or review task. Keep it visible and actionable.
 const sheet = (id: string, data: Record<string, unknown>) =>

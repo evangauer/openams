@@ -21,10 +21,13 @@ export function Choice({
   day,
   timeZone,
   contact,
+  months,
 }: {
   record: Opportunity;
   /** The person this account's instructions usually come from. */
   contact: string;
+  /** How long the term starts out: as long as the one it renews, or a year. */
+  months: number;
   files: AmsRecord<"documents">[];
   day: string;
   timeZone: string;
@@ -51,7 +54,7 @@ export function Choice({
     record.data.preparation?.effectiveDate || record.data.expirationDate || "";
   const [term, setTerm] = useState({
     from: start,
-    to: start && addMonths(start, 12),
+    to: start && addMonths(start, months),
   });
   const file = comparisons.find((f) => f.id === proposal);
   const wording = file?.data.submissionOutput?.comparison?.options.find(

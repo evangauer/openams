@@ -8,7 +8,7 @@ import { AmsListSchema } from "@openams/contracts";
 import { createAmsRouter } from "../dist/routes.js";
 import { planImport, applyImport } from "../dist/import.js";
 import { AmsService } from "../dist/service.js";
-import { importKey, matchesSearch, searchToken, versioned } from "../dist/repository.js";
+import { importKey, matchesSearch, searchLookup, searchTokens, versioned } from "../dist/repository.js";
 import { backend, openFiles, openRepository } from "./support/backend.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -176,8 +176,70 @@ test("search words", () => {
   const row = note("n", 1, "acct-a", "Re: POL-88213 — certificate for J. O'Brien, naïveté");
   for (const text of ["pol 882", "certif", "CERTIFICATE", "o'brien", "j", "naïv"]) assert.ok(matchesSearch(row, text), text);
   for (const text of ["ertificate", "88", "", "-"]) assert.ok(!matchesSearch(row, text), text);
-  assert.equal(searchToken("a certificateholder"), "certific");
-  assert.equal(searchToken("—"), null);
+  assert.deepEqual(searchLookup("a certificateholder"), ["certific"]);
+  assert.deepEqual(searchLookup("—"), []);
+});
+
+test("a phone or policy number is found however it was typed or saved", async () => {
+  const written = {
+    phone: "Call 614-555-0164 about the roof",
+    fax: "Fax (614) 555 0164",
+    pasted: "Text from 6145550164",
+    abroad: "Text from +16145550164",
+    half: "Text from 614-5550164",
+    apart: "614 claims, 555 calls and 0164 notes",
+    policy: "BOP-0012345 renews",
+    term: "BOP0012345-26 renews",
+    spaced: "Policy BOP 0012345 26",
+    general: "DEMO-GL-1042 is quoted",
+    joined: "DEMOGL1042 is quoted",
+    partly: "DEMO-GL1042 is quoted",
+    tax: "Tax ID 12-3456789",
+    dash: "Policy 7700-1234 renews",
+    long: "Policy FIX-258-123456-70 renews",
+    pieces: "Policy 5-123-456-01 renews",
+    pairs: "Policy FIX 012 34 56 renews",
+    ends: "Policy 60123-45-67 renews",
+    year: "Policy FIX-2026-00123 renews",
+    amount: "Paid $25.00, renews 11/2026",
+    day: "Renews 11/2/2026",
+    mail: "Write to fictional.assistant.to.dana2@example.test",
+  };
+  const rows = Object.entries(written).map(([id, body], n) => note(id, n, "acct-a", body));
+  const phones = ["phone", "fax", "pasted", "abroad", "half"];
+  const found = {
+    "614-555-0164": phones, "6145550164": phones, "(614) 555-0164": phones, "+1 614.555.0164": phones, "text 614 555 0164": ["pasted", "abroad", "half"],
+    "5550164": ["phone", "fax", "half"],
+    "BOP-0012345": ["policy", "term", "spaced"], BOP0012345: ["policy", "term", "spaced"], bop001: ["policy", "term", "spaced"],
+    "BOP-0012345-26": ["term", "spaced"],
+    "DEMO-GL-1042": ["general", "joined", "partly"], DEMOGL1042: ["general", "joined", "partly"], "demogl-1042 quoted": ["general", "joined", "partly"],
+    "fictional.assistant.to.dana2@example.test": ["mail"],
+    // Typed without its dashes, a number is found wherever they are in the text.
+    "12-3456789": ["tax"], "123456789": ["tax"],
+    "77001234": ["dash"], "7700-1234": ["dash"], "7700123": ["dash"],
+    FIX25812345670: ["long"], "FIX-258-123456-70": ["long"], "25812345670": ["long"],
+    "512345601": ["pieces"], "5-123-456-01": ["pieces"],
+    FIX0123456: ["pairs"], "FIX 0123456": ["pairs"], "0123456": ["pairs"],
+    "601234567": ["ends"], FIX202600123: ["year"], fix2026001: ["year"],
+    "2581234567": [], // ten digits are a phone number
+    "2500": [], "1/1/2026": [], "1/12/2026": [], "11/2/2026": ["day"], "614-555-0199": [], "BOP-0012346": [],
+  };
+  const repository = openRepository(":memory:");
+  try {
+    await seed(repository, rows);
+    for (const [search, ids] of Object.entries(found)) {
+      const matching = rows.filter((row) => matchesSearch(row, search));
+      assert.deepEqual(matching.map((row) => row.id), ids, search);
+      // The hosted database only reads records that have one of these entries in its index.
+      const lookup = searchLookup(search);
+      for (const row of matching)
+        assert.ok(searchTokens(row).some((entry) => lookup.includes(entry)), `${search}, looked up for ${row.id}`);
+      const listed = await pages(repository, "notes", { search, order: "recent", limit: 2 });
+      assert.deepEqual(listed.rows.map((row) => row.id).reverse(), ids, `${search}, listed`);
+    }
+  } finally {
+    repository.close();
+  }
 });
 
 async function api(repository, files) {

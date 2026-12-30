@@ -1,10 +1,16 @@
 import { useLayoutEffect, type RefObject } from "react";
 import type { Answers } from "@/components/ui/question";
 
-/** Asked before the page changes, which closes the window open on it. */
-export type LeaveSheet = RefObject<(() => boolean) | null>;
+/** Set while a page has unsaved work: asks about it, and goes on once it may be lost. */
+export type LeaveSheet = RefObject<((go: () => void) => void) | null>;
 
-/** The browser's Back and closing the tab would lose a window's work just as closing it does. */
+/** Goes on, once nothing on the page is unsaved or they said to discard it. */
+export function leaveThen(leaveSheet: LeaveSheet, go: () => void) {
+  if (leaveSheet.current) leaveSheet.current(go);
+  else go();
+}
+
+/** Leaving the page and closing the tab would lose this work just as closing its window does. */
 export function useLeaveSheet(
   leaveSheet: LeaveSheet,
   unsaved: boolean,
@@ -15,9 +21,14 @@ export function useLeaveSheet(
   useLayoutEffect(() => {
     if (!unsaved && !locked) return;
     const before = leaveSheet.current;
-    leaveSheet.current = () => {
-      if (!locked) ask({});
-      return false;
+    leaveSheet.current = (go) => {
+      if (locked) return;
+      ask({
+        discard: () => {
+          leaveSheet.current = before;
+          leaveThen(leaveSheet, go);
+        },
+      });
     };
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();

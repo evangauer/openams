@@ -625,15 +625,24 @@ html:is([data-theme="portal"], [data-theme="brand"]) .portal-status[data-tone="y
 html:is([data-theme="portal"], [data-theme="brand"]) .portal-status[data-tone="you"]::before {
   background: var(--portal-amber-dot);
 }
+html:is([data-theme="portal"], [data-theme="brand"]) .portal-status[data-tone="late"] {
+  color: var(--portal-danger);
+}
+html:is([data-theme="portal"], [data-theme="brand"]) .portal-status[data-tone="late"]::before {
+  background: var(--portal-danger);
+}
 html:is([data-theme="portal"], [data-theme="brand"]) .portal-status[data-tone="off"]::before {
   background: var(--portal-dot-off);
 }
 
 /* ================================================================ tabs + search */
 
+/* One look for every row of tabs: a page's sections (.agency-tabs) and a list's filters (.portal-tabs). */
 html:is([data-theme="portal"], [data-theme="brand"]) .portal-tabs,
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs {
+  --tab-pad: 16px;
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   min-width: 0;
   margin: 0;
@@ -653,9 +662,10 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs button {
   align-items: center;
   gap: 8px;
   height: 50px;
-  padding: 0 16px;
+  padding: 0 var(--tab-pad);
   border: 0;
   background: none;
+  box-shadow: none;
   color: var(--portal-navy);
   font-size: 15px;
   font-weight: 500;
@@ -678,12 +688,12 @@ html:is([data-theme="portal"], [data-theme="brand"]) .portal-tabs button:hover,
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs button:hover {
   color: var(--portal-teal-ink);
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .portal-tabs button[aria-pressed="true"],
+html:is([data-theme="portal"], [data-theme="brand"]) .portal-tabs button:is([aria-pressed="true"], [aria-selected="true"]),
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs button[aria-current] {
   color: var(--portal-teal-ink);
   font-weight: 700;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .portal-tabs button[aria-pressed="true"]::after,
+html:is([data-theme="portal"], [data-theme="brand"]) .portal-tabs button:is([aria-pressed="true"], [aria-selected="true"])::after,
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs button[aria-current]::after {
   content: "";
   position: absolute;
@@ -694,36 +704,19 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs button[aria-cu
   border-radius: 3px 3px 0 0;
   background: var(--portal-teal);
 }
-/* Financial sections read as filter chips, a level above the status tabs. */
+/* Windows high contrast keeps only the system's own colors. */
+@media (forced-colors: active) {
+  html:is([data-theme="portal"], [data-theme="brand"]) .portal-tabs button:is([aria-pressed="true"], [aria-selected="true"])::after,
+  html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs button[aria-current]::after {
+    background: Highlight;
+  }
+}
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs {
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 2px 0 10px;
-  border-bottom: 0;
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs button {
-  height: 44px;
-  padding: 0 16px;
-  border: 1px solid var(--portal-line-strong);
-  border-radius: 10px;
-  background: #ffffff;
-  font-weight: 600;
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs button:hover {
-  border-color: var(--portal-gray-1);
-  color: var(--portal-navy);
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs button[aria-current] {
-  border-color: var(--portal-navy);
-  background: var(--portal-navy);
-  color: #ffffff;
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs button[aria-current]::after {
-  display: none;
+  margin-bottom: 14px;
 }
 
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-search,
-html:is([data-theme="portal"], [data-theme="brand"]) .portal-search {
+/* One search box. It clears what a page sets for its own labels and inputs. */
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-search {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -735,15 +728,16 @@ html:is([data-theme="portal"], [data-theme="brand"]) .portal-search {
   border-radius: 10px;
   background: var(--portal-band);
   color: var(--portal-muted);
+  font-weight: 400;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-search > svg,
-html:is([data-theme="portal"], [data-theme="brand"]) .portal-search > svg {
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-search > svg {
   flex-shrink: 0;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-search input,
-html:is([data-theme="portal"], [data-theme="brand"]) .portal-search input {
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-search input {
   width: 100%;
   min-width: 0;
+  margin: 0;
+  padding: 0;
   border: 0;
   outline: none;
   background: none;
@@ -751,21 +745,22 @@ html:is([data-theme="portal"], [data-theme="brand"]) .portal-search input {
   font: inherit;
   font-size: 15px;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-search input:focus-visible,
-html:is([data-theme="portal"], [data-theme="brand"]) .portal-search input:focus-visible {
+html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-search, .agency-lookup-search) input:focus-visible {
   outline: none;
   box-shadow: none;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-search input::placeholder,
-html:is([data-theme="portal"], [data-theme="brand"]) .portal-search input::placeholder {
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-search input::placeholder {
   color: var(--portal-gray-6);
   opacity: 1;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-search:focus-within,
-html:is([data-theme="portal"], [data-theme="brand"]) .portal-search:focus-within {
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-search:focus-within {
   border-color: var(--portal-teal);
   background: #ffffff;
   box-shadow: 0 0 0 3px rgba(var(--portal-accent-rgb), 0.16);
+}
+/* In a narrow column the box fills it. */
+html:is([data-theme="portal"], [data-theme="brand"]) :is(.fm-filters, .fm-targets, .fd-choice) > .agency-search {
+  width: 100%;
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-app select:where(:not(.hf *)),
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-dialog select {
@@ -778,21 +773,42 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-dialog select {
   font-size: 14px;
 }
 
+/* Menus beside the search box are as tall as it is. */
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-search ~ select,
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-search ~ .cp-filters select {
+  min-height: 48px;
+}
+
 /* ================================================================ list views */
 
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar {
   gap: 12px 14px;
   margin: 6px 0 16px;
 }
+/* The status tabs have a row of their own, above the search box and the buttons. */
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar > .portal-status-tabs {
-  flex: 1 1 360px;
+  flex: 1 1 100%;
 }
 /* The tabs drive the same filter, so the select steps aside. */
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar > select {
   display: none;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar > .agency-toolbar-spacer {
+@media (max-width: 1280px) {
+  html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar > .agency-toolbar-spacer {
+    display: none;
+  }
+}
+/* Under a page's section tabs the select stays instead, so tabs never sit on tabs. */
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs ~ .agency-table-toolbar > .portal-status-tabs {
   display: none;
+}
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs ~ .agency-table-toolbar > select {
+  display: block;
+}
+@media (min-width: 781px) {
+  html:is([data-theme="portal"], [data-theme="brand"]) .agency-tabs ~ .agency-table-toolbar > .agency-toolbar-spacer {
+    display: block;
+  }
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar > .agency-button.primary {
   min-height: 48px;
@@ -1074,11 +1090,6 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-mini-icon {
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-task-circle {
   border: 2px solid var(--portal-gray-2);
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-overdue {
-  color: var(--portal-amber);
-  font-weight: 700;
-}
-
 /* Stat tiles: big number first, label under it. */
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-metrics {
   gap: 20px;
@@ -1139,14 +1150,17 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-alert button {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* Above an open window, where most saves happen, and clear of its buttons. A press goes
+   through to what is under it. */
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-save-message {
   position: fixed;
-  z-index: 45;
+  z-index: 75;
   left: 50%;
-  bottom: 24px;
+  top: 16px;
+  width: max-content;
   max-width: calc(100vw - 32px);
   margin: 0;
-  padding: 12px 12px 12px 16px;
+  padding: 12px 18px 12px 16px;
   gap: 10px;
   border-radius: 14px;
   background: var(--portal-navy);
@@ -1155,21 +1169,10 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-save-message {
   font-weight: 600;
   box-shadow: 0 18px 40px -12px rgba(var(--portal-shadow-rgb), 0.5);
   transform: translateX(-50%);
+  pointer-events: none;
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-save-message > svg {
   color: var(--portal-cta);
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-save-message button {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  color: rgba(255, 255, 255, 0.85);
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-save-message button:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
 }
 
 /* ================================================================ role picker */
@@ -1485,10 +1488,10 @@ html:is([data-theme="portal"], [data-theme="brand"]) .ui-dialog-description {
   font-size: 14px;
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .ui-dialog-close {
-  top: 20px;
-  right: 20px;
+  bottom: calc(100% - 58px);
   width: 38px;
   height: 38px;
+  margin: -38px 20px 0 auto;
   border-radius: 10px;
   background: var(--portal-canvas);
   color: var(--portal-navy-soft);
@@ -1580,9 +1583,11 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-email-detail .accou
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-email-detail {
   padding: 0 28px 20px;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .agency-import-review,
-html:is([data-theme="portal"], [data-theme="brand"]) .account-profile-dialog > form {
+html:is([data-theme="portal"], [data-theme="brand"]) .agency-import-review {
   padding: 0 28px 22px;
+}
+html:is([data-theme="portal"], [data-theme="brand"]) :is(.account-profile-dialog, .fm-dialog) > form {
+  --edge: 28px;
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-import-rows,
 html:is([data-theme="portal"], [data-theme="brand"]) .account-consolidation-comparison > div,
@@ -1924,6 +1929,9 @@ html:is([data-theme="portal"], [data-theme="brand"]) .portal-due[data-soon] {
   color: var(--portal-amber);
   font-weight: 600;
 }
+html:is([data-theme="portal"], [data-theme="brand"]) .portal-due[data-late] {
+  color: var(--portal-danger);
+}
 html:is([data-theme="portal"], [data-theme="brand"]) .portal-rows-empty {
   display: flex;
   align-items: center;
@@ -1951,7 +1959,9 @@ html:is([data-theme="portal"], [data-theme="brand"]) .portal-rows-empty span {
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .portal-more {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
+  gap: 10px;
   margin-top: 12px;
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .portal-more button {
@@ -2185,20 +2195,6 @@ html:is([data-theme="portal"], [data-theme="brand"]) .account-context-column {
 html:is([data-theme="portal"], [data-theme="brand"]) .account-search-bar {
   gap: 16px;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .account-search-bar .agency-search {
-  width: auto;
-  min-height: 48px;
-  border-color: transparent;
-  border-radius: 10px;
-  background: var(--portal-band);
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .account-search-bar .agency-search:focus-within {
-  border-color: var(--portal-teal);
-  background: #ffffff;
-}
-html:is([data-theme="portal"], [data-theme="brand"]) .account-search-bar input {
-  font-size: 15px;
-}
 html:is([data-theme="portal"], [data-theme="brand"]) .account-section-heading {
   padding: 20px 24px 12px;
 }
@@ -2262,7 +2258,8 @@ html:is([data-theme="portal"], [data-theme="brand"]) .account-attention-list > l
   border-top-color: var(--portal-hairline);
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .account-attention-open {
-  grid-template-columns: minmax(110px, 1fr) 128px 120px 16px;
+  /* The date fits "128 days overdue". */
+  grid-template-columns: minmax(110px, 1fr) 140px 120px 16px;
   gap: 14px;
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .account-attention-open strong {
@@ -2285,11 +2282,13 @@ html:is([data-theme="portal"], [data-theme="brand"]) .account-due {
   font-weight: 600;
   white-space: nowrap;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .account-due.due-now {
-  padding: 3px 9px;
-  border-radius: 6px;
+html:is([data-theme="portal"], [data-theme="brand"]) .account-due[data-due="today"] {
   background: var(--portal-amber-soft);
   color: var(--portal-amber);
+}
+html:is([data-theme="portal"], [data-theme="brand"]) .account-due[data-due="late"] {
+  background: var(--portal-danger-soft);
+  color: var(--portal-danger);
 }
 html:is([data-theme="portal"], [data-theme="brand"]) .account-row-owner {
   border-left-color: var(--portal-line);
@@ -2782,7 +2781,7 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
     grid-template-columns: minmax(0, 1fr) 290px;
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .account-attention-open {
-    grid-template-columns: minmax(100px, 1fr) 118px 16px;
+    grid-template-columns: minmax(100px, 1fr) 140px 16px;
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-top-role {
     display: none;
@@ -2849,7 +2848,7 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .account-attention-open {
-    grid-template-columns: minmax(100px, 1fr) 120px 110px 16px;
+    grid-template-columns: minmax(100px, 1fr) 140px 110px 16px;
   }
 }
 @media (max-width: 900px) {
@@ -2858,9 +2857,6 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
   }
 }
 @media (max-width: 1280px) {
-  html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar > .portal-status-tabs {
-    flex-basis: 100%;
-  }
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar > .agency-search {
     flex: 1 1 260px;
     width: auto;
@@ -3181,19 +3177,11 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
     flex-wrap: wrap;
     align-items: flex-start;
   }
-  html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar > .portal-status-tabs {
-    flex-basis: 100%;
-  }
-  html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar .agency-search,
-  html:is([data-theme="portal"], [data-theme="brand"]) .portal-search {
+  html:is([data-theme="portal"], [data-theme="brand"]) .agency-search {
     width: 100%;
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar > .agency-button {
     flex: 1;
-  }
-  html:is([data-theme="portal"], [data-theme="brand"]) .agency-save-message {
-    bottom: 72px;
-    width: max-content;
   }
   
   
@@ -3212,9 +3200,11 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-detail-actions,
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-detail-body,
-  html:is([data-theme="portal"], [data-theme="brand"]) .account-profile-dialog > form,
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-form-footer {
     padding-inline: 20px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.account-profile-dialog, .fm-dialog) > form {
+    --edge: 20px;
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-form-grid {
     padding: 18px 20px;
@@ -3248,10 +3238,8 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
     background: #ffffff;
     box-shadow: var(--portal-shadow);
   }
-  html:is([data-theme="portal"], [data-theme="brand"]) .agency-records td,
-  html:is([data-theme="portal"], [data-theme="brand"]) .agency-records td:first-child,
-  html:is([data-theme="portal"], [data-theme="brand"]) .portal-rows td,
-  html:is([data-theme="portal"], [data-theme="brand"]) .portal-rows td:first-child {
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-records, .portal-rows) td,
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-records, .portal-rows) td:first-child {
     display: block;
     grid-column: 1;
     width: auto;
@@ -3399,12 +3387,23 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-statement-review ar
   html:is([data-theme="portal"], [data-theme="brand"]) .agency-reminder-list {
     padding-inline: 16px;
   }
+  /* The title gets the whole line; its date and owner go below it. */
   html:is([data-theme="portal"], [data-theme="brand"]) .account-attention-open {
-    grid-template-columns: minmax(70px, 1fr) auto 12px;
-    gap: 8px;
+    grid-template-columns: auto minmax(0, 1fr) 12px;
+    gap: 6px 8px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .account-attention-open > :first-child {
+    grid-column: 1 / 3;
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .account-due {
+    grid-column: 1;
+    grid-row: 2;
     font-size: 12px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) .account-row-owner {
+    grid-column: 2;
+    grid-row: 2;
+    margin-top: 0;
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .account-note-composer {
     margin-inline: 16px;
@@ -3578,9 +3577,6 @@ html:is([data-theme="portal"], [data-theme="brand"]) :is(.agency-metrics, .porta
   font-size: clamp(18px, 14cqi, 30px);
   font-variant-numeric: tabular-nums;
 }
-html:is([data-theme="portal"], [data-theme="brand"]) .portal-tabs {
-  flex-wrap: wrap;
-}
 html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar .account-export {
   padding-inline: 12px;
   width: auto;
@@ -3603,7 +3599,7 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar .acco
     margin-top: 4px;
     font-size: 13px;
   }
-  .agency-due-summary b { color: #9d3919; }
+  .agency-due-summary b { color: var(--color-danger); }
   /* The count and View all link keep urgent queues reachable above the list. */
   html:is([data-theme="portal"], [data-theme="brand"]) .portal-greeting ~ .op-my-markets {
     padding: 12px 16px;
@@ -3611,6 +3607,7 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar .acco
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .portal-greeting ~ .op-my-markets .agency-section-heading {
     margin-bottom: 0;
+    padding: 0;
   }
   html:is([data-theme="portal"], [data-theme="brand"]) .portal-greeting ~ .op-my-markets .agency-work-list {
     display: none;
@@ -3623,8 +3620,10 @@ html:is([data-theme="portal"], [data-theme="brand"]) .agency-table-toolbar .acco
   html:is([data-theme="portal"], [data-theme="brand"]) .portal-stat:last-of-type {
     grid-column: 1 / -1;
   }
-  html:is([data-theme="portal"], [data-theme="brand"]) .portal-tabs button {
-    padding-inline: 10px;
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.portal-tabs, .agency-tabs) {
+    --tab-pad: 10px;
+  }
+  html:is([data-theme="portal"], [data-theme="brand"]) :is(.portal-tabs, .agency-tabs) button {
     font-size: 14px;
     height: 44px;
     gap: 5px;

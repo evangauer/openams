@@ -15,8 +15,6 @@
 .op-scope,
 .op-filters,
 .op-heading,
-.op-scope button,
-.op-filters label,
 .op-link {
   display: flex;
   align-items: center;
@@ -29,21 +27,13 @@
   border-bottom: 1px solid var(--color-border-hairline);
 }
 .op-scope {
-  gap: 22px;
-  font-size: 13px;
+  padding-inline: 4px 20px;
   color: var(--color-ink-muted);
 }
-.op-scope button {
-  border-bottom: 2px solid transparent;
-  padding: 15px 0 13px;
-  color: inherit;
+/* The row draws the line when something stands beside the tabs. */
+.op-panel .op-scope > .portal-tabs {
+  border-bottom: 0;
 }
-.op-scope button[aria-pressed="true"] {
-  color: var(--color-accent-ink);
-  border-color: var(--color-accent);
-  font-weight: 600;
-}
-.op-scope button span,
 .op-stage {
   display: inline-block;
   font-size: 11.5px;
@@ -52,10 +42,18 @@
   border-radius: 20px;
   padding: 2px 8px;
 }
-.op-scope button[aria-pressed="true"] span,
-.op-stage:is([data-stage="won"], [data-stage="quoted"], [data-stage="ready"]) {
+.op-stage:is([data-stage="quoted"], [data-stage="ready"]) {
   background: var(--color-accent-soft);
   color: var(--color-accent-ink);
+}
+.op-stage[data-stage="won"] {
+  background: color-mix(in srgb, var(--color-success) 13%, var(--color-surface));
+  color: var(--color-success);
+}
+.op-stage[data-stage="lost"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 50%, transparent);
+  color: var(--color-ink-muted);
 }
 .op-scope > span {
   margin-left: auto;
@@ -73,30 +71,12 @@
 .op-filters {
   padding-block: 14px;
 }
-.op-filters label,
 .op-filters select {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: 7px;
-  padding: 8px 10px;
-  color: var(--color-ink-muted);
-  font: inherit;
-  font-size: 12px;
   min-width: 0;
   max-width: 100%;
 }
-.op-filters label {
+.op-filters .agency-search {
   flex: 1 1 235px;
-}
-.op-filters label:focus-within {
-  box-shadow: var(--shadow-focus);
-}
-.op-filters input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  outline: none;
 }
 .op-columns {
   display: grid;
@@ -117,6 +97,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* What is next can be cut short, never its date. */
+.op-row .agency-step {
+  display: flex;
+}
+.op-row .agency-step > span {
+  flex: none;
+  white-space: pre;
+}
+.op-row .agency-step > span:first-child {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .op-labels {
   font-size: 11px;
@@ -347,13 +340,9 @@
   .op-row svg {
     display: none;
   }
-  .op-scope,
   .op-filters {
     padding-inline: 12px;
     gap: 10px;
-  }
-  .op-scope button {
-    gap: 4px;
   }
   .op-filters select {
     flex: 1 1 128px;
@@ -361,7 +350,7 @@
   .op-filters select:last-child {
     flex-basis: 175px;
   }
-  .op-filters label {
+  .op-filters .agency-search {
     flex-basis: 100%;
   }
   .op-scope > span {
@@ -493,7 +482,7 @@
   font-weight: 400;
   color: var(--color-ink-muted);
 }
-.issued-more[open] > :is(.op-grid, .pc) {
+.issued-more[open] > :is(.op-grid, .pc, .bind-block) {
   margin-top: 14px;
 }
 .op-confirm {
@@ -534,13 +523,6 @@
   white-space: nowrap;
 }
 @container (max-width: 510px) {
-  .op-follow-ups .op-scope {
-    gap: 0 14px;
-    padding-block: 6px;
-  }
-  .op-follow-ups .op-scope button {
-    padding-block: 9px 7px;
-  }
   .op-follow-ups .op-filters select:last-child {
     flex-basis: 128px;
   }

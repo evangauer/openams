@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FormError } from "@/components/ui/form-error";
 import { brokerWorkflowTitle } from "@openams/contracts";
 import { useAccountCommand } from "./account-command";
 import { today, type AgencySession, type AmsRecord } from "./model";
@@ -361,12 +362,8 @@ export function WorkflowDialog({
               Add step
             </button>
           </fieldset>
-          {mutation.error && (
-            <p className="agency-error" role="alert">
-              {mutation.error}
-            </p>
-          )}
-          <div className="account-profile-footer">
+          <FormError message={mutation.error} />
+          <footer className="agency-form-footer">
             <button
               type="button"
               className="agency-button"
@@ -382,7 +379,7 @@ export function WorkflowDialog({
                   ? "Retry same workflow"
                   : `Create ${steps.length} tasks`}
             </button>
-          </div>
+          </footer>
         </form>
       </DialogContent>
     </Dialog>

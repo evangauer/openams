@@ -24,10 +24,9 @@
 }
 
 /* ============================================================== overview */
-.fm-tabs {
-  margin: -6px 0 22px;
-}
 .agency-app .fm-tabs button span[data-new] {
+  padding: 1px 8px;
+  border-radius: 999px;
   background: var(--f-accent);
   color: var(--f-on-accent);
   font-weight: 650;
@@ -298,54 +297,9 @@
   padding: 12px 12px 10px;
   border-bottom: 1px solid var(--f-line);
 }
-.fm-filters [role="tablist"] {
-  display: flex;
-  gap: 4px;
-}
-.fm-filters [role="tab"] {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 9px;
-  font-size: 13px;
-  font-weight: 550;
-  color: var(--f-subtle);
-}
-.fm-filters [role="tab"] em {
-  font-style: normal;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.8;
-}
-.fm-filters [role="tab"]:hover {
-  background: var(--f-canvas);
-}
-.fm-filters [role="tab"][aria-selected="true"] {
-  background: var(--f-ink);
-  color: #fff;
-}
-.fm-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 11px;
-  border: 1px solid var(--f-line-strong);
-  border-radius: 10px;
-  background: #fff;
-  color: var(--f-subtle);
-}
-.fm-search input {
-  flex: 1;
-  min-width: 0;
-  min-height: 36px;
-  border: 0;
-  background: none;
-  font-size: 14px;
-  outline: none;
-}
-.fm-search:focus-within {
-  border-color: var(--f-ink);
+/* Four filters beside the open submission: they sit closer than on a full-width list. */
+.agency-app .fm-filters .portal-tabs {
+  --tab-pad: 9px;
 }
 .fm-list > .fm-quiet {
   padding: 22px 16px;
@@ -488,8 +442,9 @@
   gap: 8px;
   margin-top: 18px;
 }
-.fm-outcome {
+.fm-detail .fm-outcome {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-top: 18px;
@@ -504,7 +459,7 @@
   color: var(--f-success);
 }
 .fm-outcome > span {
-  flex: 1;
+  flex: 1 1 200px;
 }
 .fm-outcome[data-tone="quiet"] {
   background: var(--f-canvas);
@@ -591,16 +546,16 @@
   width: min(560px, calc(100vw - 32px));
 }
 .fm-dialog form {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 16px;
-  padding: 6px 20px 22px;
 }
 .fm-targets {
   display: grid;
   gap: 8px;
   border: 0;
 }
-.fm-targets > label:not(.fm-search) {
+.fm-targets > label:not(.agency-search) {
   display: flex;
   align-items: flex-start;
   gap: 11px;
@@ -662,10 +617,6 @@
   width: 16px;
   height: 16px;
   accent-color: var(--s-ink, #16181d);
-}
-.fm-dialog-actions {
-  display: flex;
-  gap: 8px;
 }
 .fm-reasons {
   display: flex;

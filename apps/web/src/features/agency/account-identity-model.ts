@@ -1,17 +1,27 @@
 import { findAccount, type AmsRecord, type Book } from "./model";
+import { fold } from "./search-text";
 
-/** Names many accounts at once, each under the account it was joined into. */
-export function accountNamer(book: Book) {
-  const accounts = new Map(
+/** Every account by its ID, to go through many records without a search for each. */
+export const accountsById = (book: Book) =>
+  new Map(
     [...(book.archivedAccounts || []), ...(book.accounts || [])].map(
-      (record) => [record.id, record.data as AmsRecord<"accounts">["data"]],
+      (record) => [record.id, record as AmsRecord<"accounts">],
     ),
   );
+/** Names many accounts at once, each under the account it was joined into. */
+export function accountNamer(book: Book) {
+  const accounts = accountsById(book);
   return (id: string | null | undefined) => {
     const account = id ? accounts.get(id) : undefined;
-    return (accounts.get(account?.consolidation?.targetId ?? "") ?? account)
-      ?.name;
+    return (accounts.get(account?.data.consolidation?.targetId ?? "") ?? account)
+      ?.data.name;
   };
+}
+/** The account each of many records is under, which is the one theirs was joined into. */
+export function canonicalIds(book: Book) {
+  const accounts = accountsById(book);
+  return (id: string | null | undefined) =>
+    id ? accounts.get(id)?.data.consolidation?.targetId || id : null;
 }
 export function canonicalAccountId(
   book: Book,
@@ -42,7 +52,7 @@ export function sameAccount(
   );
 }
 const normalize = (value: string) =>
-  value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  fold(value).replace(/[^\p{L}\p{N}]/gu, "");
 const phone = (value: string) =>
   value.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
 /** Review hints only: shared phones/addresses do not prove a duplicate. */

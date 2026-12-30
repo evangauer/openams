@@ -11,8 +11,6 @@
 .rm h2,
 .rm-row,
 .rm-back,
-.rm-filters,
-.rm-filters label,
 .rm-market button,
 .rm-check {
   display: flex;
@@ -24,8 +22,7 @@
 .rm-lines {
   flex-wrap: wrap;
 }
-.rm-flex,
-.rm-filters {
+.rm-flex {
   justify-content: space-between;
 }
 .rm button.op-link {
@@ -101,9 +98,7 @@
 }
 .rm-lines button,
 .rm-requirements > div,
-.rm-review,
-.rm-filters label,
-.rm-filters select {
+.rm-review {
   padding: 10px 12px;
   border-radius: 10px;
   background: var(--color-surface);
@@ -256,28 +251,6 @@
 .rm-row [data-late="true"] {
   color: var(--color-danger, #9d3927);
 }
-.rm-filters {
-  padding: 15px 20px;
-  border-bottom: 1px solid var(--color-border);
-}
-.rm-filters label {
-  flex: 1;
-  min-width: 0;
-  max-width: 460px;
-}
-.rm-filters select,
-.rm-filters label {
-  font-size: 13px;
-}
-.rm-filters input {
-  background: none;
-  width: 100%;
-  min-width: 0;
-  outline: none;
-}
-.rm-filters label:focus-within {
-  outline: 2px solid var(--color-ink);
-}
 .rm-check {
   align-items: flex-start;
   font-size: 13px;
@@ -311,13 +284,9 @@
   }
 }
 @media (max-width: 750px) {
-  .rm .agency-page-header,
-  .rm-filters {
+  .rm .agency-page-header {
     flex-direction: column;
     align-items: stretch;
-  }
-  .rm-filters label {
-    max-width: none;
   }
   .rm-layout,
   .rm aside,
@@ -358,11 +327,13 @@
     white-space: normal;
   }
 }
-.rm .op-scope {
-  gap: 0 14px;
+/* Nine filters fit on one line of a laptop. */
+.agency-app .rm .op-scope {
+  padding-inline: 10px;
 }
-.rm .op-scope button {
+.agency-app .rm .op-scope button {
   gap: 5px;
+  padding-inline: 10px;
 }
 .rm .rm-review .agency-field {
   min-width: 0;

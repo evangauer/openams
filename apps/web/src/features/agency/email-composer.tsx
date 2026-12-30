@@ -401,12 +401,16 @@ export function EmailComposer({
   const attached = documents.filter((d) => fields.documentIds.includes(d.id));
   const leave = () => {
     if (busy) return;
-    if (dirty && editing && !closing) {
-      setClosing(true);
-      return;
-    }
-    close();
+    // Pressed again while it asks, such as Back twice: that never throws the email away.
+    if (dirty && editing) setClosing(!closing);
+    else close();
   };
+  // Beside the buttons that stay in view, or a save from the top would seem to do nothing.
+  const result = error ? (
+    <p role="alert" className="email-result failed">{error}</p>
+  ) : notice ? (
+    <p role="status" className="email-result">{notice}</p>
+  ) : null;
 
   return (
     <Dialog open onOpenChange={(open) => !open && leave()}>
@@ -501,8 +505,16 @@ export function EmailComposer({
               )}
             </dl>
             <div className="email-review-body">{message.body}</div>
-            {error && <p role="alert" className="agency-form-error">{error}</p>}
-            <div className="email-actions">
+            <footer className="agency-form-footer">
+              {result}
+              <button
+                type="button"
+                className="agency-button"
+                disabled={Boolean(busy)}
+                onClick={() => setReviewing(false)}
+              >
+                Back to editing
+              </button>
               <button
                 className="agency-button primary"
                 type="submit"
@@ -513,15 +525,7 @@ export function EmailComposer({
                   ? "Sending…"
                   : `Send to ${message.to.length + message.cc.length === 1 ? message.to[0] : `${message.to.length + message.cc.length} people`}`}
               </button>
-              <button
-                type="button"
-                className="agency-button"
-                disabled={Boolean(busy)}
-                onClick={() => setReviewing(false)}
-              >
-                Back to editing
-              </button>
-            </div>
+            </footer>
           </form>
         ) : (
           <form
@@ -809,31 +813,7 @@ export function EmailComposer({
                 )}
               </div>
             )}
-            {error && <p role="alert" className="agency-form-error">{error}</p>}
-            {notice && <p role="status">{notice}</p>}
             <div className="email-actions">
-              {sender && (
-                <button
-                  className="agency-button primary"
-                  type="submit"
-                  disabled={Boolean(busy) || Boolean(problem)}
-                >
-                  Review and send
-                </button>
-              )}
-              <button
-                type="button"
-                className={`agency-button${sender ? "" : " primary"}`}
-                disabled={Boolean(busy) || (!dirty && Boolean(message))}
-                onClick={() =>
-                  void run("save", async () => {
-                    await save();
-                    setNotice("Draft saved. Only you can see it.");
-                  })
-                }
-              >
-                {message && !dirty ? "Draft saved" : "Save draft"}
-              </button>
               <button
                 type="button"
                 className="agency-button"
@@ -874,7 +854,32 @@ export function EmailComposer({
                 </button>
               )}
             </div>
-            {sender && problem && <p className="account-profile-help">{problem}</p>}
+            <footer className="agency-form-footer">
+              {result ||
+                (sender && problem && <p className="email-result">{problem}</p>)}
+              <button
+                type="button"
+                className={`agency-button${sender ? "" : " primary"}`}
+                disabled={Boolean(busy) || (!dirty && Boolean(message))}
+                onClick={() =>
+                  void run("save", async () => {
+                    await save();
+                    setNotice("Draft saved. Only you can see it.");
+                  })
+                }
+              >
+                {message && !dirty ? "Draft saved" : "Save draft"}
+              </button>
+              {sender && (
+                <button
+                  className="agency-button primary"
+                  type="submit"
+                  disabled={Boolean(busy) || Boolean(problem)}
+                >
+                  Review and send
+                </button>
+              )}
+            </footer>
           </form>
         )}
       </DialogContent>

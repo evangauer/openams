@@ -29,6 +29,7 @@ const row = (record: AmsRecord, over: Partial<MigrationRow> = {}): MigrationRow 
   kind: "policies",
   file: "policies.csv",
   identity: record.id,
+  title: record.id,
   record,
   outcome: "Matched",
   checks: ["Review draft term"],

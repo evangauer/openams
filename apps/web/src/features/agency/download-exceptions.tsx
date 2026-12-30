@@ -9,15 +9,16 @@ import {
   Search,
 } from "lucide-react";
 import type { OpportunityProps } from "./opportunities";
-import { dateLabel } from "./model";
+import { dateLabel, dueLabel } from "./model";
 import {
   categories,
-  dueLabel,
   exceptionRows,
   exceptionGroups,
 } from "./exception-model";
 import { ExceptionDetail } from "./exception-detail";
 import { useAgencyDay } from "./exception-day";
+import { searchFor } from "./search-text";
+import { useKept } from "./list-filters";
 import "./download-reconciliation.css";
 import "./download-exceptions.css";
 
@@ -43,12 +44,10 @@ export function DownloadExceptions({
   refresh: () => Promise<void>;
 }) {
   const day = useAgencyDay(session.timeZone);
-  const [filter, setFilter] = useState<Filter>(
-    initial && Object.hasOwn(labels, initial) ? (initial as Filter) : "open",
-  );
-  const [owner, byOwner] = useState("");
-  const [type, byType] = useState("");
-  const [search, find] = useState("");
+  const [filter, setFilter] = useKept<Filter>("filter", initial && Object.hasOwn(labels, initial) ? (initial as Filter) : "open");
+  const [owner, byOwner] = useKept("owner", "");
+  const [type, byType] = useKept("type", "");
+  const [search, find] = useKept("search", "");
   const [expanded, expand] = useState("");
   const [busy, wait] = useState(false);
   const rows = useMemo(
@@ -59,21 +58,13 @@ export function DownloadExceptions({
     () => exceptionGroups(rows, day, session.actor.userId),
     [rows, day, session.actor.userId],
   );
-  const needle = search.toLowerCase().trim();
+  const finds = searchFor(search);
   const shown = groups[filter].filter(
     (r) =>
       (!type || r.category === type) &&
       (!owner ||
         (owner === "unassigned" ? r.needsOwner : r.owner?.id === owner)) &&
-      (!needle ||
-        [
-          r.number,
-          r.carrier,
-          r.reference,
-          r.account,
-          r.owner?.name,
-          r.issue,
-        ].some((v) => v?.toLowerCase().includes(needle))),
+      finds(r.number, r.carrier, r.reference, r.account, r.owner?.name, r.issue),
   );
   const owners = new Map(
     rows.flatMap((r) => (r.owner ? [[r.owner.id, r.owner.name] as const] : [])),
@@ -157,8 +148,8 @@ export function DownloadExceptions({
           and changes that need a recheck.
         </p>
         <div className="dr-between ex-filters">
-          <label className="dr-search">
-            <Search size={16} />
+          <label className="agency-search">
+            <Search size={17} />
             <input
               value={search}
               type="search"

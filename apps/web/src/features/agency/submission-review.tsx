@@ -4,12 +4,19 @@ import { isHeicName } from "../photo-types";
 import {
   outstandingRequirements,
   applicationTitle,
+  carrierIndex,
+  currentPrice,
+  optionName,
+  priceNotes,
+  renewalPrice,
+  sameCarrier,
   type AmsSubmissionPreview,
   type AmsSubmissionReview,
 } from "@openams/contracts";
 import { Download, FileText } from "lucide-react";
 import { dateLabel, money, type AmsRecord, type Book } from "./model";
 import { quotedMarkets, type Opportunity } from "./opportunity-model";
+import { DueDay } from "./page-header";
 import { requestedOn } from "./sale-model";
 import { toggle } from "./submission-application";
 
@@ -23,29 +30,30 @@ export type ComparisonChoice = Extract<
 >;
 type Document = AmsRecord<"documents">;
 
+/** What a packet still needs, and by when. */
 export function packetBlockers(
   book: Book,
   record: Opportunity,
   marketId: string | null,
-) {
+): { text: string; dueDate?: string | null }[] {
   const d = record.data;
   return [
     ...(!d.preparation?.effectiveDate
-      ? ["Enter the requested effective date."]
+      ? [{ text: "Enter the requested effective date." }]
       : []),
     ...(!d.requestedCoverage && !requestedOn(book, d).coverages.length
-      ? ["Enter the requested coverage."]
+      ? [{ text: "Enter the requested coverage." }]
       : []),
-    ...(d.missingInfo ? [d.missingInfo] : []),
-    ...outstandingRequirements(d.preparation, marketId).map((item) =>
-      [
+    ...(d.missingInfo ? [{ text: d.missingInfo }] : []),
+    ...outstandingRequirements(d.preparation, marketId).map((item) => ({
+      text: [
         item.label,
         d.markets.find((m) => m.id === item.marketId)?.carrier,
-        item.dueDate && `due ${dateLabel(item.dueDate)}`,
       ]
         .filter(Boolean)
         .join(" · "),
-    ),
+      dueDate: item.dueDate,
+    })),
   ];
 }
 
@@ -53,12 +61,14 @@ export function PacketSelection({
   record,
   book,
   selection,
+  day,
   update,
   edit,
 }: {
   record: Opportunity;
   book: Book;
   selection: ApplicationChoice;
+  day: string;
   update: (value: ApplicationChoice) => void;
   edit: () => void;
 }) {
@@ -117,8 +127,16 @@ export function PacketSelection({
         <div className="sp-warning">
           <strong>Resolve before review</strong>
           <ul>
-            {blockers.map((item, i) => (
-              <li key={i}>{item}</li>
+            {blockers.map(({ text, dueDate }, i) => (
+              <li key={i}>
+                {text}
+                {dueDate && (
+                  <>
+                    {" · due "}
+                    <DueDay date={dueDate} day={day} />
+                  </>
+                )}
+              </li>
             ))}
           </ul>
           <button type="button" className="op-link" onClick={edit}>
@@ -209,32 +227,196 @@ export function PacketSelection({
   );
 }
 
+/** What a submission would replace, and what the current carrier charges to renew it. */
+function staying(book: Book, { data }: Opportunity) {
+  const policies = (book.policies || []) as AmsRecord<"policies">[];
+  const carriers = (book.carriers || []) as AmsRecord<"carriers">[];
+  const policy = policies.find((p) => p.id === data.renewal?.policyId);
+  const index = carrierIndex(carriers);
+  const own = quotedMarkets(data.markets).filter(
+    (m) => policy && sameCarrier(index, m.carrier, policy.data.carrier),
+  );
+  const price = renewalPrice(
+    data,
+    (book.renewals || []) as AmsRecord<"renewals">[],
+    policies,
+    carriers,
+  );
+  return {
+    policy,
+    price: price?.stale ? null : price,
+    outdated: price?.stale ? price : null,
+    /** Its quotes, when its price came as one of those. */
+    own,
+  };
+}
+/**
+ * Staying is part of every renewal comparison unless someone leaves it out. How long a price
+ * is for is only taken from its own dates. A carrier can offer 6 months after 12.
+ */
+export function startingComparison(
+  book: Book,
+  record: Opportunity,
+): ComparisonChoice {
+  const { price, own } = staying(book, record);
+  return {
+    type: "comparison",
+    includeCurrentPremium: !!record.data.renewal,
+    currentMonths: null,
+    stay: price && {
+      terms:
+        price.coverage === "matches"
+          ? "Same coverage as your current policy."
+          : "",
+      months: null,
+    },
+    options:
+      own.length === 1 && !price
+        ? [{ marketId: own[0].id, terms: own[0].terms, months: null }]
+        : [],
+  };
+}
+/** Every price says what it buys and for how long, and a changed renewal what changes. */
+export function comparisonReady(
+  book: Book,
+  record: Opportunity,
+  { options, stay, includeCurrentPremium, currentMonths }: ComparisonChoice,
+) {
+  const { policy, price } = staying(book, record);
+  return (
+    options.length > 0 &&
+    options.every((o) => o.terms.trim() && o.months) &&
+    (!stay ||
+      ((!!stay.terms.trim() || price?.coverage !== "changed") &&
+        !!(price?.covers || stay.months))) &&
+    (!includeCurrentPremium || !!policy || !!currentMonths)
+  );
+}
+
+/** How long a price covers. Prices for different lengths of time aren't compared. */
+function MonthsCovered({
+  months,
+  update,
+}: {
+  months: number | null;
+  update: (months: number | null) => void;
+}) {
+  return (
+    <label className="agency-field sp-months">
+      <span>Months covered</span>
+      <input
+        type="number"
+        required
+        min={1}
+        max={60}
+        value={months ?? ""}
+        onChange={(e) => update(Number(e.target.value) || null)}
+      />
+    </label>
+  );
+}
+
 export function ComparisonSelection({
   record,
+  book,
   selection,
   update,
 }: {
   record: Opportunity;
+  book: Book;
   selection: ComparisonChoice;
   update: (value: ComparisonChoice) => void;
 }) {
   const quotes = quotedMarkets(record.data.markets);
   const current = record.data.currentPremiumCents;
+  const { policy, price, outdated, own } = staying(book, record);
+  const { stay } = selection;
+  // One quote from the current carrier is what it costs to stay. The page can't tell which of two is.
+  const chosen = stay ? [] : own.filter((m) => selection.options.some((o) => o.marketId === m.id));
   return (
     <>
-      <h3>Choose quotes for the client</h3>
+      <h3>Choose what the client compares</h3>
       <p className="op-hint">
         Check limits, deductibles and exclusions. Edit the wording for this
         comparison without changing the original quote. Only selected options
         appear.
       </p>
+      {outdated && (
+        <div className="sp-warning">
+          The policy changed after {outdated.carrier} offered{" "}
+          {money(outdated.premiumCents)} to renew it. Record the offer again to
+          show the client what it costs to stay.
+        </div>
+      )}
+      {price && (
+        <div className="sp-quote">
+          <label className="sp-check">
+            <input
+              type="checkbox"
+              checked={!!stay}
+              onChange={() =>
+                update({
+                  ...selection,
+                  stay: stay ? null : startingComparison(book, record).stay,
+                })
+              }
+            />
+            <strong>Stay with {price.carrier}</strong>
+            <span>{money(price.premiumCents)}</span>
+          </label>
+          {stay && (
+            <div className="sp-terms">
+              <label className="agency-field">
+                <span>
+                  {price.coverage === "changed"
+                    ? "What changes in the coverage"
+                    : "Client-facing terms (optional)"}
+                </span>
+                <textarea
+                  required={price.coverage === "changed"}
+                  rows={2}
+                  maxLength={2000}
+                  value={stay.terms}
+                  onChange={(e) =>
+                    update({
+                      ...selection,
+                      stay: { ...stay, terms: e.target.value },
+                    })
+                  }
+                />
+              </label>
+              {!price.covers && (
+                <MonthsCovered
+                  months={stay.months}
+                  update={(months) =>
+                    update({ ...selection, stay: { ...stay, months } })
+                  }
+                />
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {!quotes.length && (
         <div className="sp-warning">
           Record a quote with a premium on the opportunity first.
         </div>
       )}
+      {chosen.length > 1 && (
+        <div className="sp-warning">
+          You chose {chosen.length} quotes from the current carrier. Choose one
+          of them to show the client what it costs to stay.
+        </div>
+      )}
       {quotes.map((m) => {
         const item = selection.options.find((o) => o.marketId === m.id);
+        const change = (patch: Partial<NonNullable<typeof item>>) =>
+          update({
+            ...selection,
+            options: selection.options.map((o) =>
+              o === item ? { ...o, ...patch } : o,
+            ),
+          });
         return (
           <div className="sp-quote" key={m.id}>
             <label className="sp-check">
@@ -248,47 +430,62 @@ export function ComparisonSelection({
                       ? selection.options.filter((o) => o !== item)
                       : [
                           ...selection.options,
-                          { marketId: m.id, terms: m.terms },
+                          { marketId: m.id, terms: m.terms, months: null },
                         ],
                   })
                 }
               />
-              <strong>{m.carrier}</strong>
+              <strong>
+                {!stay && own.includes(m) && chosen.every((each) => each === m) && "Stay with "}
+                {m.carrier}
+              </strong>
               <span>{money(m.premiumCents)}</span>
             </label>
             {item && (
-              <label className="agency-field">
-                <span>Client-facing terms</span>
-                <textarea
-                  required
-                  rows={3}
-                  maxLength={2000}
-                  value={item.terms}
-                  onChange={(e) =>
-                    update({
-                      ...selection,
-                      options: selection.options.map((o) =>
-                        o === item ? { ...o, terms: e.target.value } : o,
-                      ),
-                    })
-                  }
+              <div className="sp-terms">
+                <label className="agency-field">
+                  <span>Client-facing terms</span>
+                  <textarea
+                    required
+                    rows={3}
+                    maxLength={2000}
+                    value={item.terms}
+                    onChange={(e) => change({ terms: e.target.value })}
+                  />
+                </label>
+                <MonthsCovered
+                  months={item.months}
+                  update={(months) => change({ months })}
                 />
-              </label>
+              </div>
             )}
           </div>
         );
       })}
-      {current !== null && (
-        <label className="sp-check">
-          <input
-            type="checkbox"
-            checked={selection.includeCurrentPremium}
-            onChange={(e) =>
-              update({ ...selection, includeCurrentPremium: e.target.checked })
-            }
-          />
-          <span>Compare with current premium of {money(current)}</span>
-        </label>
+      {!!current && (
+        <>
+          <label className="sp-check">
+            <input
+              type="checkbox"
+              checked={selection.includeCurrentPremium}
+              onChange={(e) =>
+                update({
+                  ...selection,
+                  includeCurrentPremium: e.target.checked,
+                })
+              }
+            />
+            <span>Compare with current premium of {money(current)}</span>
+          </label>
+          {selection.includeCurrentPremium && !policy && (
+            <MonthsCovered
+              months={selection.currentMonths}
+              update={(currentMonths) =>
+                update({ ...selection, currentMonths })
+              }
+            />
+          )}
+        </>
       )}
       <p className="op-hint">
         Only the selected quotes and the wording above appear with the client
@@ -337,30 +534,22 @@ export function SubmissionReview({
         </section>
       ))}
       {view.currentPremiumCents !== null && (
-        <p>Current premium · {money(view.currentPremiumCents)}</p>
+        <p>Current premium · {currentPrice(view)}</p>
       )}
-      {view.options.map((option, i) => {
-        const diff =
-          view.currentPremiumCents === null
-            ? null
-            : option.premiumCents - view.currentPremiumCents;
-        return (
-          <section key={i}>
-            <div className="op-heading">
-              <strong>{option.carrier}</strong>
-              <strong>{money(option.premiumCents)}</strong>
-            </div>
-            {diff !== null && (
-              <small>
-                {diff === 0
-                  ? "Same as current"
-                  : `${money(Math.abs(diff))} ${diff > 0 ? "above" : "below"} current`}
-              </small>
-            )}
-            <p>{option.terms}</p>
-          </section>
-        );
-      })}
+      {view.options.map((option, i) => (
+        <section key={i}>
+          <div className="op-heading">
+            <strong>{optionName(option)}</strong>
+            <strong>{money(option.premiumCents)}</strong>
+          </div>
+          {priceNotes(view, option).map((note) => (
+            <small className="sp-price-note" key={note}>
+              {note}
+            </small>
+          ))}
+          {option.terms && <p>{option.terms}</p>}
+        </section>
+      ))}
       {!!view.attachments.length && (
         <section>
           <h4>Enclosed documents</h4>
@@ -416,7 +605,12 @@ export function PreparedFiles({
           <span>
             {doc.data.name}
             <small>
-              {dateLabel(doc.createdAt)} · Revision{" "}
+              {dateLabel(doc.createdAt)} at{" "}
+              {new Date(doc.createdAt).toLocaleTimeString("en-US", {
+                hour: "numeric",
+                minute: "2-digit",
+              })}{" "}
+              · Revision{" "}
               {doc.data.submissionOutput?.sourceRevision}
             </small>
           </span>

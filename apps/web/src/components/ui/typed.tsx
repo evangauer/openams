@@ -40,8 +40,8 @@ export const openDialogs = new Set<{
 export const typing = () =>
   [...openDialogs].some(({ busy, unsaved }) => busy || unsaved());
 /**
- * For the browser's Back, which changes the page and closes the dialog on it. Typed text
- * holds the change until they say whether it can go.
+ * For the client's portal, where the browser's Back changes the page and closes the dialog
+ * on it. Typed text holds the change until they say whether it can go.
  */
 export function leavePage(go: () => void, stay: () => void) {
   const dialogs = [...openDialogs];

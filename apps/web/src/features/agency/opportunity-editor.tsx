@@ -16,6 +16,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useUnsaved } from "@/components/ui/question";
+import { useBackCloses } from "@/components/ui/back";
 import { marketingPath, sourceWarning } from "./renewal-model";
 import { useAccountCommand } from "./account-command";
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
@@ -30,7 +32,8 @@ import {
 import { PreparedFiles } from "./submission-review";
 import { HistoryStatus, useAccountHistory } from "./history";
 import { RecordRevisions } from "./record-revisions";
-import { bindingTask, currentBinding } from "./binding-model";
+import { bindingDue, bindingTask, currentBinding } from "./binding-model";
+import { NextStep } from "./page-header";
 import { MarketSubmissions } from "./market-submissions";
 import {
   OutcomeFields,
@@ -45,7 +48,8 @@ type Props = OpportunityProps & {
   record?: Opportunity;
   previous?: Opportunity;
   intake?: Intake;
-  close: () => void;
+  /** Closes this window, then does what comes next. */
+  close: (then?: () => void) => void;
   nextAttempt: (record: Opportunity) => void;
   prepare: () => void;
   showBinding: () => void;
@@ -204,11 +208,19 @@ export function OpportunityEditor(props: Props) {
       reason: "",
     }));
   }
-  function dismiss() {
-    if (locked) return;
-    if (!dirty || window.confirm("Discard unsaved opportunity changes?"))
-      close();
-  }
+  const { leave, question } = useUnsaved("Discard unsaved opportunity changes?", dirty, locked);
+  /** Closes what is on top: a sale or loss being recorded first, then the window. */
+  const dismiss = () =>
+    leave(() => {
+      if (mode === "details") return close();
+      setMode("details");
+      sale.reset();
+      setDirty(false);
+      setProblem("");
+      mutation.clearConflict();
+    });
+  // It is on top of the window, so leaving the page closes them both.
+  useBackCloses(dismiss, mode !== "details");
 
   return (
     <Dialog
@@ -256,6 +268,10 @@ export function OpportunityEditor(props: Props) {
               <fieldset disabled={locked} onChange={() => setDirty(true)}>
                 <SaleFields
                   sale={sale}
+                  set={(fields) => {
+                    setDirty(true);
+                    sale.setFields(fields);
+                  }}
                   record={record}
                   book={book}
                   session={session}
@@ -342,9 +358,17 @@ export function OpportunityEditor(props: Props) {
                     <div className="sp-entry">
                       <div>
                         <strong>
-                          {d?.binding
-                            ? bindingTask(d.binding)
-                            : "Client decision"}
+                          {d?.binding ? (
+                            <NextStep
+                              step={{
+                                text: bindingTask(d.binding),
+                                date: bindingDue(d.binding),
+                              }}
+                              day={day}
+                            />
+                          ) : (
+                            "Client decision"
+                          )}
                         </strong>
                         <p>
                           {d?.binding
@@ -376,10 +400,7 @@ export function OpportunityEditor(props: Props) {
                     type="button"
                     disabled={dirty || locked}
                     className="op-link"
-                    onClick={() => {
-                      close();
-                      navigate(`forms/submissions/${sourceId}`);
-                    }}
+                    onClick={() => navigate(`forms/submissions/${sourceId}`)}
                   >
                     View filed intake{intake && ` · ${intake.data.formName}`}
                   </button>
@@ -389,10 +410,7 @@ export function OpportunityEditor(props: Props) {
                     type="button"
                     disabled={dirty || locked}
                     className="op-link"
-                    onClick={() => {
-                      close();
-                      open(prior);
-                    }}
+                    onClick={() => open(prior)}
                   >
                     Previous attempt · {prior.data.targetYear} ·{" "}
                     {prior.data.outcomeReason}
@@ -403,10 +421,7 @@ export function OpportunityEditor(props: Props) {
                     type="button"
                     disabled={dirty || locked}
                     className="op-link"
-                    onClick={() => {
-                      close();
-                      open(selected);
-                    }}
+                    onClick={() => open(selected)}
                   >
                     Open account
                   </button>
@@ -735,15 +750,7 @@ export function OpportunityEditor(props: Props) {
                   type="button"
                   className="agency-button quiet"
                   disabled={locked}
-                  onClick={
-                    mode === "details"
-                      ? dismiss
-                      : () => {
-                          setMode("details");
-                          setDirty(false);
-                          setProblem("");
-                        }
-                  }
+                  onClick={dismiss}
                 >
                   {mode !== "details"
                     ? "Back"
@@ -774,6 +781,7 @@ export function OpportunityEditor(props: Props) {
             )}
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );

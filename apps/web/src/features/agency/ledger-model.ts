@@ -1,5 +1,6 @@
 import type { AmsData, AmsLedgerAccount } from "@openams/contracts";
 import { accountNamer } from "./account-identity-model";
+import { checksum } from "./checksum";
 import type { AmsRecord, Book } from "./model";
 
 type Journal = AmsRecord<"journals">;
@@ -78,19 +79,8 @@ export interface BookEntry {
   journals: Journal[];
 }
 /** 11 characters at most: QuickBooks Desktop keeps no more of a journal number. */
-export function entryNumber(key: string) {
-  let one = 0xdeadbeef,
-    two = 0x41c6ce57;
-  for (let index = 0; index < key.length; index += 1) {
-    const code = key.charCodeAt(index);
-    one = Math.imul(one ^ code, 2654435761);
-    two = Math.imul(two ^ code, 1597334677);
-  }
-  one = Math.imul(one ^ (one >>> 16), 2246822507) ^ Math.imul(two ^ (two >>> 13), 3266489909);
-  two = Math.imul(two ^ (two >>> 16), 2246822507) ^ Math.imul(one ^ (one >>> 13), 3266489909);
-  const hash = 4294967296 * (2097151 & two) + (one >>> 0);
-  return `AM${(hash % 36 ** 9).toString(36).toUpperCase().padStart(9, "0")}`;
-}
+export const entryNumber = (key: string) =>
+  `AM${(checksum(key) % 36 ** 9).toString(36).toUpperCase().padStart(9, "0")}`;
 /**
  * The ledger between two days, oldest first. A carrier pays a whole statement at once,
  * so the rows of one file that share a payment date are one entry, as on the bank

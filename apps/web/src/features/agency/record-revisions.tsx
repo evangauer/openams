@@ -11,6 +11,7 @@ import {
   type AmsRecord,
   type Book,
 } from "./model";
+import { PhoneLink } from "./phone";
 
 /** A saved field's name as people read it. */
 export const detailLabel = (key: string) =>
@@ -35,8 +36,10 @@ export function DetailValue({
 }): ReactNode {
   if (field.endsWith("Cents")) return money(Number(value));
   if (field.endsWith("Bps")) return `${Number(value) / 100}%`;
-  if (field.endsWith("Date") || field.endsWith("At")) return dateLabel(value);
+  if (/Date$|At$|^dateOf/.test(field)) return dateLabel(value);
   if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "string" && /phone$|^mobile$/i.test(field))
+    return <PhoneLink number={value} className="agency-text-link" />;
   if (typeof value === "string" && field.endsWith("Id")) {
     const member = session.members.find((m) => m.id === value);
     const related = Object.values(book)

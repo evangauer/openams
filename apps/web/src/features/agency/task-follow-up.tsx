@@ -13,6 +13,7 @@ import {
   type Book,
 } from "./model";
 import { useSessionLive } from "./session-guard";
+import { DueDate } from "./page-header";
 
 export function TaskFollowUp({
   task,
@@ -461,7 +462,7 @@ function ReminderRow({
         </button>
         <p>
           {record.data.type === "escalation" ? "Escalation" : "Follow-up"} ·{" "}
-          {dateLabel(record.data.dueDate)} ·{" "}
+          <DueDate date={record.data.dueDate} day={today(session.timeZone)} /> ·{" "}
           {session.members.find((m) => m.id === record.data.ownerId)?.name ||
             "Unavailable recipient"}
         </p>

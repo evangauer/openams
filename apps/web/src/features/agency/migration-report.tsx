@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowDownToLine } from "lucide-react";
 import { money, type AgencySession, type AmsRecord, type Book } from "./model";
 import { PageHeader } from "./page-header";
 import { exportRows } from "./csv-export";
+import { importSources } from "./import-clients";
 import { importKindLabels } from "./import-mapping";
 import {
   inventoryHeaders,
@@ -180,7 +181,7 @@ export function MigrationResults({
         {list.slice(0, size).map((r, i) => (
           <div className="migration-row" key={i}>
             <div>
-              <strong>{r.identity}</strong>
+              <strong>{r.title}</strong>
               <small>
                 {r.file ? r.file + " · Row " + r.line : labels[r.kind]}
               </small>
@@ -364,22 +365,7 @@ export function MigrationReport({
   openRecord: (record: AmsRecord) => void;
   saved?: (records: AmsRecord[]) => void;
 }) {
-  const sources = useMemo(
-    () =>
-      [
-        ...new Set(
-          (
-            [
-              ...(book.accounts ?? []),
-              ...(book.archivedAccounts ?? []),
-            ] as AmsRecord<"accounts">[]
-          )
-            .filter((a) => a.data.externalId && a.data.source)
-            .map((a) => a.data.source),
-        ),
-      ].sort(),
-    [book],
-  );
+  const sources = useMemo(() => importSources(book), [book]);
   const [source, setSource] = useState("");
   const [files, setFiles] = useState<MigrationFile[]>([]);
   const [error, setError] = useState("");

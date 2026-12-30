@@ -6,7 +6,8 @@ import {
   quotedMarkets,
   type Market,
 } from "./opportunity-model";
-import { dateLabel, human, money } from "./model";
+import { human, money } from "./model";
+import { DueDay } from "./page-header";
 import { findCarrier, type CarrierIndex } from "@openams/contracts";
 import { CarrierReach } from "./carrier-reach";
 import "./carriers.css";
@@ -155,7 +156,7 @@ export function MarketSubmissions({
             </div>
             {market.tracking?.followUpOn && !readOnly && (
               <p className="op-hint">
-                Follow up {dateLabel(market.tracking.followUpOn)}
+                Follow up <DueDay date={market.tracking.followUpOn} day={today} />
               </p>
             )}
             {market.id === chosen && (

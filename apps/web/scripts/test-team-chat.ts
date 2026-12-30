@@ -1,7 +1,10 @@
 // Team chat's failure rules: what each refusal means, how long to wait before trying
-// again, and what an undelivered message honestly says.
+// again, and what an undelivered message honestly says. Then how Back leaves it on a phone.
 import assert from "node:assert/strict";
-import { AgencyRequestError } from "../src/features/agency/model";
+import { click, get, getAll, goBack, goForward, mount, press, settle } from "./dom";
+import "./screens";
+import { createElement } from "react";
+import { AgencyRequestError, type AgencySession } from "../src/features/agency/model";
 import {
   CONVERSATION_MAX_MS,
   CONVERSATION_POLL_MS,
@@ -56,4 +59,52 @@ assert.equal(undeliveredLabel("rejected", "Teammate not found."), "Not sent: Tea
 assert.equal(undeliveredLabel("rejected", "Teammate not found"), "Not sent: Teammate not found.");
 assert.equal(undeliveredLabel("rejected"), "Not sent: the message was refused.");
 
-console.log("Team chat: failures classified, backoff capped, undelivered messages labelled honestly.");
+// On a phone it covers the page. Back leaves a conversation, then the list of them, and Forward
+// closes both. On a wide screen it stands beside the page, which Back leaves.
+const session = {
+  chatEnabled: true, workspaceName: "Fixture Agency",
+  actor: { userId: "me", tenantId: "agency", role: "admin", name: "Riley Fixture" },
+  members: [
+    { id: "me", name: "Riley Fixture", role: "admin", active: true },
+    { id: "other", name: "Jordan Example", role: "member", active: true },
+  ],
+} as unknown as AgencySession;
+globalThis.fetch = (async (url: string) =>
+  Response.json(url.endsWith("pulse") ? { now: new Date().toISOString(), seen: {}, threads: [] } : { messages: [], read: 0 })) as typeof fetch;
+const { visit } = await import("../src/components/ui/back");
+const { TeamChatProvider, useTeamChat } = await import("../src/features/agency/team-chat");
+const Page = () => createElement("button", { onClick: useTeamChat()!.toggle }, "Chat");
+for (const phone of [true, false]) {
+  Object.assign(globalThis, { matchMedia: () => ({ matches: phone }) });
+  const { container, unmount } = await mount(createElement(TeamChatProvider, { session, children: createElement(Page) }));
+  const shown = () => getAll(container, "[id='team-chat-title']").map((title) => title.textContent);
+  const open = async () => {
+    await click(get(container, "button", "Chat"));
+    await click(getAll(container, "button").find((button) => button.textContent.includes("Jordan Example"))!);
+    await settle();
+    assert.deepEqual(shown(), ["Jordan Example"]);
+  };
+  const go = async (address: string) => {
+    await press("Tab");
+    visit(address);
+  };
+  await go("#home");
+  await go("#tasks");
+  await open();
+  await goBack();
+  assert.deepEqual([shown(), location.hash], phone ? [["Team chat"], "#tasks"] : [["Jordan Example"], "#home"]);
+  if (phone) {
+    await goBack();
+    assert.deepEqual([shown(), location.hash], [[], "#tasks"]);
+    await open();
+    await click(get(container, "[aria-label='Close team chat']"));
+    await go("#next");
+    await goBack();
+    await open();
+    await goForward();
+    assert.deepEqual([shown(), location.hash], [[], "#next"]);
+  }
+  await unmount();
+}
+
+console.log("Team chat: failures classified, backoff capped, undelivered messages labelled honestly, and Back leaves it on a phone.");

@@ -35,7 +35,7 @@ import {
   matches,
   recentAt,
   revisionKey,
-  searchToken,
+  searchLookup,
   searchTokens,
   statusKey,
   type AmsQuery,
@@ -339,22 +339,22 @@ export class FirestoreAmsRepository implements AmsRepository {
     const fingerprint = listFingerprint(tenantId, kind, options) + (indexed ? "i" : "");
     const after = decodeCursor(options.cursor, fingerprint);
     if (accounts && !accounts.length) return { items: [], nextCursor: null };
-    const token = options.search ? searchToken(options.search) : null;
-    if (options.search && !token) return { items: [], nextCursor: null };
+    const lookup = options.search ? searchLookup(options.search) : [];
+    if (options.search && !lookup.length) return { items: [], nextCursor: null };
     const inside = kind === "documents" && options.search ? options.search : null;
     let base: Query = collection;
     // One filter per query, the most selective: matches() applies the rest.
     if (indexed) {
       if (accounts) base = base.where("accountId", "in", accounts);
-      else if (token && SEARCHABLE.has(kind))
+      else if (lookup.length && SEARCHABLE.has(kind))
         base = inside
           ? base.where(
               Filter.or(
-                Filter.where("words", "array-contains", token),
-                Filter.where("textWords", "array-contains", token),
+                Filter.where("words", "array-contains-any", lookup),
+                Filter.where("textWords", "array-contains-any", lookup),
               ),
             )
-          : base.where("words", "array-contains", token);
+          : base.where("words", "array-contains-any", lookup);
       else if (options.includeArchived === "only")
         base = base.where("status", "==", "archived");
       else if (options.status && options.includeArchived === "false")

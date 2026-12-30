@@ -1,9 +1,11 @@
 import {
+  carrierIndex,
   isContested,
   isRenewalClosed,
   isRenewalItem,
   nextTerms,
   outstandingRequirements,
+  sameCarrier,
   takesOver,
   type AmsMember,
   type AmsRenewalMarketing,
@@ -20,6 +22,7 @@ import {
 import { exceptionRows, type ExceptionRow } from "./exception-model";
 import { bindingDue, currentBinding } from "./binding-model";
 import { quotedMarkets, type Opportunity } from "./opportunity-model";
+import { addMonths, termMonths } from "./sale-model";
 
 export type Renewal = AmsRecord<"renewals">;
 export type Policy = AmsRecord<"policies">;
@@ -47,6 +50,8 @@ export type Case = {
   closed: boolean;
   attention?: Line;
   download?: Line;
+  /** What is still to come from the client or a carrier, and is due first. */
+  request?: { label: string; due: string };
   outcome?: "renewed" | "lost" | "partial";
   /** How many of its policies a closed one kept. */
   retained: number;
@@ -125,6 +130,75 @@ export function outcomeLabel(value: string) {
     : value === "renewed"
       ? "Renewed"
       : "Lost";
+}
+
+/** The current carrier's offer for a policy's next term, and whether it still stands. */
+function carrierOffer(book: Book, policy: Policy) {
+  for (const { archivedAt, data } of (book.renewals || []) as Renewal[]) {
+    if (archivedAt || isRenewalClosed(data.stage)) continue;
+    const offer = data.premiumReview?.offers.find(
+      (o) => o.policyId === policy.id,
+    );
+    if (!offer?.premiumCents) continue;
+    const { quote } = offer;
+    let stands = offer.policyVersion === policy.version;
+    if (quote) {
+      // One taken from a market's quote counts when that market is the current carrier.
+      const placed = data.marketing?.find((m) => m.policyId === policy.id);
+      const deal = ((book.opportunities || []) as Opportunity[]).find(
+        (one) => one.id === placed?.opportunityId,
+      );
+      const market = deal?.data.markets.find((m) => m.id === quote.marketId);
+      const carriers = (book.carriers || []) as AmsRecord<"carriers">[];
+      if (
+        !market ||
+        !sameCarrier(
+          carrierIndex(carriers),
+          market.carrier,
+          policy.data.carrier,
+        )
+      )
+        continue;
+      stands &&=
+        !deal?.archivedAt &&
+        market.status === "quoted" &&
+        market.premiumCents === offer.premiumCents;
+    }
+    return { offer, stands };
+  }
+}
+/** What a policy's next term starts from, and where its premium comes from. */
+export function nextTermStart(book: Book, policy: Policy) {
+  const { number, effectiveDate, expirationDate, premiumCents } = policy.data;
+  const { taxCents, feeCents } = policy.data;
+  const found = carrierOffer(book, policy);
+  const offer = found?.stands ? found.offer : undefined;
+  // A term can't begin before the one it follows ends, so an offer that does lends no dates.
+  const early = !!offer?.effectiveDate && offer.effectiveDate < expirationDate;
+  const dates = offer?.effectiveDate && !early ? offer : undefined;
+  const begins = dates?.effectiveDate ?? expirationDate;
+  return {
+    values: {
+      number,
+      effectiveDate: begins,
+      // The next term is as long as this one, unless the offer says otherwise.
+      expirationDate:
+        dates?.expirationDate && dates.expirationDate > begins
+          ? dates.expirationDate
+          : addMonths(begins, termMonths(effectiveDate, expirationDate)),
+      premiumCents: offer?.premiumCents ?? premiumCents,
+      taxCents,
+      feeCents,
+    },
+    note:
+      (offer
+        ? `The premium is the renewal offer on file (${offer.reference}).`
+        : `The premium is this term’s${found ? `, because the renewal offer on file (${found.offer.reference}) is out of date` : ""}. Change it to what the carrier charges for the next one.`) +
+      (early ? " It starts before this term ends, so check the dates." : "") +
+      (taxCents || feeCents
+        ? " Taxes and fees are this term’s, so check them too."
+        : ""),
+  };
 }
 
 /** The book without a renewal's expiring policies, which can't replace themselves. */
@@ -275,6 +349,7 @@ export function renewalCases(
     const placements = new Map(d.marketing?.map((m) => [m.policyId, m]));
     let quotes = 0,
       premium = 0;
+    let request: Case["request"];
     const policyFor = (id?: string | null) => {
       const p = id ? policies.get(id) : undefined;
       return p && root(p.data.accountId) === account.id ? p : undefined;
@@ -299,8 +374,14 @@ export function renewalCases(
           if (issue.due) dates.push(issue.due);
         }
         quotes += quotedMarkets(deal.data.markets).length;
-        for (const item of outstandingRequirements(deal.data.preparation))
-          if (item.dueDate) dates.push(item.dueDate);
+        for (const { label, dueDate } of outstandingRequirements(
+          deal.data.preparation,
+        ))
+          if (dueDate) {
+            dates.push(dueDate);
+            if (!request || dueDate < request.due)
+              request = { label, due: dueDate };
+          }
         for (const m of deal.data.markets)
           if (m.tracking?.followUpOn && m.status === "submitted")
             dates.push(m.tracking.followUpOn);
@@ -400,6 +481,7 @@ export function renewalCases(
       premium,
       quotes,
       lines,
+      request: closed ? undefined : request,
       outcome: complete
         ? won === 0
           ? "lost"

@@ -5,6 +5,7 @@ import { amsCanWrite, type PremiumReviewInput } from "@openams/contracts";
 import { useAccountCommand } from "./account-command";
 import { sameAccount } from "./account-identity-model";
 import { dateLabel, human, money, type AmsRecord } from "./model";
+import { DueDay } from "./page-header";
 import type { OpportunityProps } from "./opportunities";
 import {
   managerNames,
@@ -29,11 +30,13 @@ export function PremiumHandoff({
   current,
   line,
   props,
+  day,
   write,
 }: {
   current: Case;
   line: Line;
   props: OpportunityProps;
+  day: string;
   write: boolean;
 }) {
   const { session, book, open, saved } = props;
@@ -171,7 +174,7 @@ export function PremiumHandoff({
             {!current.closed && (
               <p>
                 {d.nextAction || "Review expiring terms"} · Due{" "}
-                {dateLabel(d.followUpDate || d.expirationDate)}
+                <DueDay date={d.followUpDate || d.expirationDate} day={day} />
               </p>
             )}
             <p>
@@ -547,7 +550,7 @@ export function PremiumHandoff({
                     name="nextAction"
                     required
                     maxLength={500}
-                    defaultValue={mode === "assign" ? d.nextAction : ""}
+                    defaultValue={d.nextAction}
                   />
                 </label>
                 <label className="agency-field">
@@ -566,7 +569,9 @@ export function PremiumHandoff({
                 ? "Complete the review for all linked evidence and offers. The renewal stays open."
                 : mode === "reconcile"
                   ? "Use this after OpenAMS reports a waiting client reply that cannot be opened. Your note joins the handoff history. Assignment and follow-up stay as they are. No message will be sent."
-                  : "One shared follow-up for this renewal. No message will be sent."}
+                  : assign
+                    ? "Whoever you choose also owns the renewal, its next step and its carrier follow-ups. No message will be sent."
+                    : "One shared follow-up for this renewal. No message will be sent."}
             </p>
             <div className="rm-actions">
               <button className="agency-button primary" type="submit">

@@ -37,7 +37,7 @@ import {
 import { carrierNameOptions } from "./carrier-model";
 import { accountingOf, shareOf } from "./producer-model";
 import { directoryRate } from "./carrier-change-model";
-import { addMonths, lineNames, renewalPlan, termMonths } from "./sale-model";
+import { addMonths, lineNames, renewalPlan } from "./sale-model";
 import {
   AgencyRequestError,
   command,
@@ -67,17 +67,25 @@ import {
   startContents,
   type SavedContents,
 } from "./contents-model";
-import { closingNotes, policiesSeen, renewalResult, withoutExpiring } from "./renewal-model";
+import {
+  closingNotes,
+  nextTermStart,
+  policiesSeen,
+  renewalResult,
+  withoutExpiring,
+} from "./renewal-model";
 import { ExposureFacts } from "./exposure-facts";
 import { ContentsEditor } from "./policy-contents";
 import {
   accountDuplicateCandidates,
+  canonicalIds,
   sameAccount,
 } from "./account-identity-model";
 import { DOCUMENT_TYPES, useFileTypes } from "../photo-types";
 import { originalsForTerm } from "./servicing-model";
 import { HistoryStatus, useAccountHistory } from "./history";
 import { Choice, Picker, initialsOf, type PickerOption } from "./picker";
+import { searchName } from "./search-text";
 
 export interface EditIntent {
   kind: AmsKind;
@@ -162,16 +170,7 @@ function starting(intent: EditIntent, book: Book): Values {
           (String(d.effectiveDate) > today() ? d.effectiveDate : undefined),
       };
     return intent.action === "policy.renew" && d
-      ? {
-          number: d.number,
-          effectiveDate: d.expirationDate,
-          // The next term is as long as this one.
-          expirationDate: addMonths(
-            String(d.expirationDate),
-            termMonths(String(d.effectiveDate), String(d.expirationDate)),
-          ),
-          premiumCents: d.premiumCents,
-        }
+      ? nextTermStart(book, intent.record as AmsRecord<"policies">).values
       : intent.initial || {};
   }
   return {
@@ -382,8 +381,13 @@ export function AgencyEditor({
         ) ?? undefined,
     };
   }
+  // Said about the premium as it was filled in, whatever someone types over it.
+  const noteOn = (record?: AmsRecord) =>
+    action === "policy.renew"
+      ? nextTermStart(book, record as AmsRecord<"policies">).note
+      : "";
+  const [priceNote, setPriceNote] = useState(() => noteOn(intent.record));
   const touched = useRef(new Set<string>());
-  const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
   const form = useRef<HTMLFormElement>(null);
   // A new account starts with a search of the book, so the same client isn't added twice.
   const [lookup, setLookup] = useState(
@@ -465,6 +469,11 @@ export function AgencyEditor({
         intent.accountId &&
         spec.key === "accountId" &&
         action !== "policy.correct"
+      ) &&
+      !(
+        action === "policy.renew" &&
+        ["taxCents", "feeCents"].includes(spec.key) &&
+        !(current?.data as Values)[spec.key]
       ) &&
       !(
         intent.kind === "accounts" &&
@@ -595,6 +604,9 @@ export function AgencyEditor({
         discrepancy: changedDate ? discrepancy : "",
       };
     }
+    // The next term keeps this one's taxes and fees unless it is given others. An empty box is none.
+    if (action === "policy.renew")
+      data = { ...data, taxCents: data.taxCents ?? 0, feeCents: data.feeCents ?? 0 };
     if (deciding)
       data.policies = policiesSeen(seen, [
         ...(current as AmsRecord<"renewals">).data.policyIds,
@@ -739,6 +751,7 @@ export function AgencyEditor({
           session.timeZone,
         ),
       );
+      setPriceNote(noteOn(result.record));
       pending.current = null;
       setContents(startContents(result.record.data as SavedContents));
       setShowContents(action === "update");
@@ -870,12 +883,6 @@ export function AgencyEditor({
         className="agency-dialog"
         data-brand="openams"
         showClose={!busy && !uncertain}
-        onCloseAutoFocus={event => {
-          if (opener.current instanceof HTMLElement && opener.current.isConnected) {
-            event.preventDefault();
-            opener.current.focus();
-          }
-        }}
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -1169,6 +1176,9 @@ export function AgencyEditor({
                       : "The original record and every saved revision remain in the audit history.")}
               </p>
             )}
+            {action === "policy.renew" && (
+              <p className="agency-form-note">{priceNote}</p>
+            )}
             {adding && (
               <p className="agency-form-note">
                 {issued
@@ -1228,12 +1238,6 @@ export function AgencyEditor({
   );
 }
 
-const digitsOf = (value: unknown) => String(value || "").replace(/\D/g, "");
-const squash = (value: unknown) =>
-  String(value || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9@.]/g, "");
-
 /**
  * Step one of a new account: search accounts and their people by name, email or
  * phone. A match opens that account; otherwise the typed text starts the new one.
@@ -1255,38 +1259,33 @@ function AccountLookup({
   const [active, setActive] = useState(-1);
   const text = query.trim();
   const results = useMemo(() => {
-    const needle = squash(text);
-    const digits = text.replace(/\D/g, "");
-    if (needle.length < 2) return [];
-    const hit = (value: unknown) => squash(value).includes(needle);
-    const phoneHit = (value: unknown) =>
-      digits.length >= 4 && digitsOf(value).includes(digits);
-    const accounts = ((book.accounts || []) as AmsRecord<"accounts">[]).filter(
-      (account) => !account.archivedAt && !account.data.consolidation,
+    if (text.length < 2) return [];
+    const finds = searchName(text);
+    const canonical = canonicalIds(book);
+    const accounts = new Map(
+      ((book.accounts || []) as AmsRecord<"accounts">[])
+        .filter((account) => !account.archivedAt && !account.data.consolidation)
+        .map((account) => [account.id, account]),
     );
     const found = new Map<
       string,
       { account: AmsRecord<"accounts">; why: string }
     >();
-    for (const account of accounts) {
+    for (const account of accounts.values()) {
       const d = account.data;
       // Say why it matched when the reason isn't the name itself.
-      if ([d.name, d.legalName, d.dba].some(hit))
+      if (finds(d.name, d.legalName, d.dba))
         found.set(account.id, { account, why: "" });
-      else if (hit(d.email))
+      else if (finds(d.email))
         found.set(account.id, { account, why: `Email: ${d.email}` });
-      else if (phoneHit(d.phone))
+      else if (finds(d.phone))
         found.set(account.id, { account, why: `Phone: ${d.phone}` });
     }
     for (const contact of (book.contacts || []) as AmsRecord<"contacts">[]) {
       const d = contact.data;
-      const account = accounts.find((row) => row.id === d.accountId);
+      const account = accounts.get(canonical(d.accountId) ?? "");
       if (!account || found.has(account.id)) continue;
-      if (
-        [d.name, d.email].some(hit) ||
-        phoneHit(d.phone) ||
-        phoneHit(d.mobile)
-      )
+      if (finds(d.name, d.email, d.phone, d.mobile))
         found.set(account.id, {
           account,
           why: `Contact: ${d.name}${d.title ? `, ${d.title}` : ""}`,

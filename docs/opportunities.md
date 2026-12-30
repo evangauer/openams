@@ -67,10 +67,12 @@ review guide](application-forms.md) for permissions and supported files.
 ## Follow up with markets
 
 Open **Opportunities → Market follow-ups**. The queue includes planned markets
-and submissions still awaiting a response on open opportunities. Filter by
-producer, year or reference. **Due now** includes overdue and today’s items in
+and submissions still awaiting a response on open opportunities. A renewal's markets
+belong to whoever owns the renewal, and the others to the opportunity's producer.
+Filter by owner, year or reference. **Due now** includes overdue and today’s items in
 the agency calendar. **No date** finds earlier submissions awaiting a schedule.
-**My day** shows the assigned producer’s first five due markets, earliest first.
+**My day** shows the owner’s first five due markets, earliest first. The producer gets a
+renewal's markets when its owner has left or can't record them.
 Choose a row to open that exact market.
 
 1. Choose the planned market. If it has a saved packet, **Email this packet** opens a
@@ -94,12 +96,13 @@ Choose a row to open that exact market.
    workflow for status changes on tracked submissions. The submission reference
    can still be corrected in the opportunity editor.
 
-Recording a submission advances an earlier stage to **Submitted**. Recording a
-quote advances it to **Quoted** unless already **Presented**. Withdrawing the
-last current quote returns a quoted or presented opportunity to **Submitted**.
-Reassigning the opportunity moves its due items to the new producer. Closing it
-or archiving the account removes its markets from the active queue. These dates
-are independent of lost-opportunity tasks. Nothing is sent by itself.
+Recording a submission advances an earlier stage to **Submitted**. Recording a quote
+advances it to **Quoted** unless already **Presented**. Withdrawing the last current
+quote returns a quoted or presented opportunity to **Submitted**. Reassigning the
+opportunity moves its due items to the new producer. For a renewal, reassign the
+renewal instead. Closing the opportunity or archiving the account removes its
+markets from the active queue. These dates are independent of lost-opportunity
+tasks. Nothing is sent by itself.
 
 ## Record market responses
 
@@ -126,6 +129,18 @@ each premium. Edit the client-facing terms to explain limits, deductibles,
 conditions and exclusions. Remove internal comments. These edits apply only to
 this copy. Including the current premium and the price difference is optional.
 The PDF omits other markets, submission references, attachments and intake answers.
+
+For a renewal, the comparison also shows what it costs to stay. **Stay with** the
+current carrier comes first, at the price of the next term it has already issued, of its
+recorded offer or of its quote, and each other quote says how much more or less it is than
+staying. If the renewal changes the coverage, say what changes. Clear the box to leave
+staying out. When the policy has changed since the offer was recorded, the price is left
+out until you record the offer again.
+
+**Months covered** says how long each price is for. Enter it for every price you choose.
+Only a renewal offer with both of its dates says it by itself. A difference is shown only
+between prices for the same length of time. The page also says that taxes and fees may be
+extra.
 
 Choose **Review comparison**, confirm the wording and **Save to account**.
 Find saved packets and comparisons under **Prepared files** on the opportunity
@@ -195,18 +210,21 @@ obtain any required signatures and verify coverage themselves.
    against the proposal and policy](carrier-files.md#reconcile-an-issuance-download).
    A hold or outdated review blocks issuance and the final win until resolved.
    The producer sees dated holds in bind work.
-5. **Issued term**. Choose **Not in OpenAMS yet: add it now** and enter the number and
-   the carrier's confirmation; the agreed terms fill in the rest. If the policy is
-   already under **Policy terms**, choose that active term on the same account. At least the
-   carrier or line must match. Compare the dates, premium, taxes and fees, then check
-   limits, deductibles, exclusions and endorsements against the original documents.
-   Document the review and resolve any differences before choosing **Reconcile and
-   record win**. This links the reviewed policy version and closes the opportunity. A
-   policy that was already on file stays unchanged.
+5. **Issued term**. Choose **Not in OpenAMS yet: add it now** and enter the number
+   and the carrier's confirmation; the agreed terms fill in the rest. For a renewal
+   whose application lists no coverages, **What it covers** starts with the expiring
+   policy's limits and says so. Change them to what the carrier issued. If the
+   policy is already under **Policy terms**, choose that active term on the same
+   account. At least the carrier or line must match. Compare the dates, premium,
+   taxes and fees, then check limits, deductibles, exclusions and endorsements
+   against the original documents. Document the review and resolve any differences
+   before choosing **Reconcile and record win**. This links the reviewed policy
+   version and closes the opportunity. A policy that was already on file stays
+   unchanged.
 
 Use **Opportunities → Bind work** for open choices, earliest reviews first.
-**My day → Bind reviews** shows the assigned producer items due today or
-overdue, including unresolved conditions. The opportunity stays **Presented**
+**My day → Bind reviews** shows the producer, or the owner of a renewal, items due
+today or overdue, including unresolved conditions. The opportunity stays **Presented**
 until the outcome is recorded.
 
 To change a selected quote, choose **End tracking** and explain why. If a
@@ -427,7 +445,9 @@ number, line or market. Select the expiring policy within a case to work on it.
 1. Choose **Start marketing**. Check the producer and review date. Include
    the incumbent if appropriate and enter other markets one per line. A
    nonrenewal notice leaves the incumbent unchecked. Each term has its own
-   submission. Planned markets have no recorded contact.
+   submission. Planned markets have no recorded contact. A next step someone wrote on
+   the renewal stays, with its date, also while you record the reviews below. **My day**
+   shows a request that is due before it.
 2. In **Review exposures and loss runs**, compare current operations, schedules
    and claims with the expiring term. Review open service items and scheduled
    changes. **Review loss run request draft** writes the request for you to email or

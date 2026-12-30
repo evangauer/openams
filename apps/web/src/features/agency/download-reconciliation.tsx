@@ -9,6 +9,7 @@ import {
   Search,
 } from "lucide-react";
 import type { Al3Preview } from "@openams/contracts/al3-preview";
+import { useUnsaved } from "@/components/ui/question";
 import { type AmsRecord, dateLabel, money, request, today } from "./model";
 import type { OpportunityProps } from "./opportunities";
 import { CarrierFiles, downloadOriginal } from "./carrier-files";
@@ -21,6 +22,8 @@ import {
   type Placement,
 } from "./download-model";
 import { DownloadDecision } from "./download-decision";
+import { searchFor } from "./search-text";
+import { useKept } from "./list-filters";
 import "./download-reconciliation.css";
 
 type Props = OpportunityProps & { target?: string; file?: string };
@@ -58,22 +61,20 @@ function Status({ row }: { row: Placement }) {
 function Queue({ props, rows }: { props: Props; rows: Placement[] }) {
   const { session, navigate } = props;
   const day = today(session.timeZone);
-  const [filter, setFilter] = useState("open");
-  const [search, setSearch] = useState("");
-  const needle = search.toLowerCase().trim();
+  const [filter, setFilter] = useKept("filter", "open");
+  const [search, setSearch] = useKept("search", "");
+  const finds = searchFor(search);
   const names = new Map(session.members.map((m) => [m.id, m.name]));
-  const items = rows.filter(
-    (r) =>
-      !needle ||
-      [
-        r.account.data.name,
-        r.binding.applicant,
-        r.binding.line,
-        r.binding.carrier,
-        r.policy?.data.number,
-        r.deal.data.title,
-        names.get(r.deal.data.producerId),
-      ].some((s) => s?.toLowerCase().includes(needle)),
+  const items = rows.filter((r) =>
+    finds(
+      r.account.data.name,
+      r.binding.applicant,
+      r.binding.line,
+      r.binding.carrier,
+      r.policy?.data.number,
+      r.deal.data.title,
+      names.get(r.deal.data.producerId),
+    ),
   );
   const groups: [string, string, Placement[]][] = [
     ["open", "Open", items.filter((r) => r.state !== "complete")],
@@ -113,7 +114,7 @@ function Queue({ props, rows }: { props: Props; rows: Placement[] }) {
         </div>
       </header>
       <section className="dr-panel dr-queue">
-        <div className="dr-actions dr-filters">
+        <div className="portal-tabs" role="group" aria-label="Show reviews">
           {groups.map(([value, label, matches]) => (
             <button
               key={value}
@@ -124,12 +125,12 @@ function Queue({ props, rows }: { props: Props; rows: Placement[] }) {
             </button>
           ))}
         </div>
-        <label className="dr-search">
+        <label className="agency-search">
           <Search size={17} />
           <input
             type="search"
             value={search}
-            placeholder="Search accounts, markets, policies or producers"
+            placeholder="Account, market, policy or producer"
             aria-label="Search download reviews"
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -401,8 +402,7 @@ function DownloadFile({
       : undefined;
   const option = target ? choices[Number(target)] : prior;
   const amend = !!prior && option?.placement.deal.id === selected?.deal.id;
-  const proceed = () =>
-    !dirty || window.confirm("Discard unsaved download review changes?");
+  const { leave, question } = useUnsaved("Discard unsaved download review changes?", dirty);
   const content = chosen && option && (
     <DownloadDecision
       key={`${option.placement.deal.version}/${option.policy.version}/${chosen.message}/${chosen.transaction}/${edit}`}
@@ -487,12 +487,13 @@ function DownloadFile({
                 disabled={locked || closed}
                 value={chosen ? String(entries.indexOf(chosen)) : ""}
                 onChange={(e) => {
-                  if (proceed()) {
-                    choose(e.target.value);
+                  const next = e.target.value;
+                  leave(() => {
+                    choose(next);
                     pick("");
                     mark(false);
                     setEdit(false);
-                  }
+                  });
                 }}
               >
                 <option disabled value="">
@@ -531,10 +532,11 @@ function DownloadFile({
                     disabled={locked}
                     value={target}
                     onChange={(e) => {
-                      if (proceed()) {
-                        pick(e.target.value);
+                      const next = e.target.value;
+                      leave(() => {
+                        pick(next);
                         mark(false);
-                      }
+                      });
                     }}
                   >
                     <option value="">
@@ -586,6 +588,7 @@ function DownloadFile({
         )}
       </section>
       {content}
+      {question}
     </>
   );
 }

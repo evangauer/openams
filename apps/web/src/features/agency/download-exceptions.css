@@ -48,10 +48,8 @@
 .ex .ex-filters {
   justify-content: flex-start;
 }
-.ex .ex-filters .dr-search {
-  flex: 1;
-  min-width: min(100%, 222px);
-  width: auto;
+.ex .ex-filters .agency-search {
+  flex: 1 1 222px;
 }
 .ex .ex-filters select {
   max-width: min(100%, 220px);
@@ -178,8 +176,8 @@
     flex: 1;
     max-width: 100%;
   }
-  .ex .ex-filters .dr-search {
-    min-width: 100%;
+  .ex .ex-filters .agency-search {
+    flex-basis: 100%;
   }
   .ex-detail {
     padding: 14px 4px 18px 10px;

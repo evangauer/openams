@@ -39,6 +39,7 @@ export function IssuedPolicyFields({
   session,
   accountId,
   renewed = "",
+  copied = false,
 }: {
   fields: IssuedFields;
   set: (fields: IssuedFields) => void;
@@ -47,6 +48,8 @@ export function IssuedPolicyFields({
   accountId: string;
   /** The expiring policy's carrier, when this is a renewal. */
   renewed?: string;
+  /** The coverages are the expiring policy's, not what was quoted. */
+  copied?: boolean;
 }) {
   const id = useId();
   const change = (patch: Partial<IssuedFields>) =>
@@ -193,7 +196,7 @@ export function IssuedPolicyFields({
           placeholder: "Declarations page, binder or email, and where it is",
         })}
       </label>
-      <details className="agency-span issued-more">
+      <details className="agency-span issued-more" open={copied || undefined}>
         <summary>
           What it covers{" "}
           <small>
@@ -203,6 +206,12 @@ export function IssuedPolicyFields({
             ) || "Coverages, vehicles, drivers, property, lienholders"}
           </small>
         </summary>
+        {copied && (
+          <p className="bind-block">
+            These limits and deductibles are from the expiring policy. Change
+            them to what the carrier issued.
+          </p>
+        )}
         <ContentsEditor
           line={fields.line}
           draft={fields.contents}

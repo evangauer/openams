@@ -9,9 +9,8 @@ import {
   type CarrierResponse,
 } from "@openams/contracts";
 import type { OpportunityProps } from "./opportunities";
-import { dateLabel, findAccount, request } from "./model";
+import { dateLabel, dueLabel, findAccount, request } from "./model";
 import {
-  dueLabel,
   exceptionGroups,
   exceptionPath,
   exceptionRows,

@@ -1,11 +1,12 @@
 import { sheetWork } from "./renewal-steps";
-import { canonicalAccountId, sameAccount } from "./account-identity-model";
+import { canonicalIds, sameAccount } from "./account-identity-model";
 import {
   amsPolicyStatusAt,
   isRenewalClosed,
   isRenewalOf,
 } from "@openams/contracts";
 import {
+  claimLabel,
   human,
   isHistoryKind,
   recordAccount,
@@ -14,6 +15,7 @@ import {
   type AmsRecord,
   type Book,
 } from "./model";
+import { searchFor } from "./search-text";
 
 export const accountRecordKinds: AmsKind[] = [
   "policies",
@@ -67,10 +69,11 @@ export function accountBook(
 /** One pass over the book for the account directory, instead of one scan per row. */
 export function groupAccountBook(book: Book, readable: AmsKind[]) {
   const grouped = new Map<string, Book>();
+  const canonical = canonicalIds(book);
   for (const kind of [...accountRecordKinds, "renewalsheets" as const]) {
     if (!readable.includes(kind) || isHistoryKind(kind)) continue;
     for (const record of book[kind] || []) {
-      const id = canonicalAccountId(book, recordAccount(record));
+      const id = canonical(recordAccount(record));
       if (!id || record.archivedAt) continue;
       const scoped = grouped.get(id) || {};
       (scoped[kind] ||= []).push(record);
@@ -153,8 +156,8 @@ export function accountAttention(book: Book, date: string): AccountAttention[] {
     if (d.status === "closed") continue;
     items.push({
       record,
-      title: d.claimNumber || "Claim follow-up",
-      detail: "Claim",
+      title: recordTitle(record),
+      detail: claimLabel(record),
       date: d.followUpDate,
       ownerId: d.ownerId,
       urgent: false,
@@ -247,18 +250,12 @@ export function searchAccount(
   query: string,
   kind: AmsKind | "all" = "all",
 ) {
-  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const finds = searchFor(query);
   return accountRecordKinds
     .filter((k) => kind === "all" || kind === k)
     .flatMap((k) => book[k] || [])
     .filter(
-      (record) =>
-        !record.archivedAt &&
-        terms.every((term) =>
-          `${human(record.kind)} ${JSON.stringify(record.data)}`
-            .toLocaleLowerCase()
-            .includes(term),
-        ),
+      (record) => !record.archivedAt && finds(human(record.kind), record),
     )
     .sort(
       (a, b) =>
@@ -285,15 +282,14 @@ export function matchingAccountIds(
   query: string,
   readable: AmsKind[],
 ) {
-  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const finds = searchFor(query);
+  const canonical = canonicalIds(book);
   const ids = new Set<string>();
   for (const kind of ["accounts", ...accountRecordKinds] as AmsKind[]) {
     if (!readable.includes(kind) || isHistoryKind(kind)) continue;
     for (const record of book[kind] || []) {
-      const id = canonicalAccountId(book, recordAccount(record));
-      if (!id || record.archivedAt) continue;
-      const haystack = JSON.stringify(record.data).toLocaleLowerCase();
-      if (terms.every((term) => haystack.includes(term))) ids.add(id);
+      const id = canonical(recordAccount(record));
+      if (id && !record.archivedAt && finds(record)) ids.add(id);
     }
   }
   return ids;

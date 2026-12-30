@@ -689,130 +689,134 @@ export function RequestConversation({
           setCommandId(crypto.randomUUID());
         }}
       >
-        {draftVersion !== request.version && (
-          <div className="cp-callout">
-            There is a newer update above.{" "}
-            <button
-              type="button"
-              className="cp-text-button"
-              onClick={() => {
-                setEditing(false);
-                setError("");
-                setCommandId(crypto.randomUUID());
-              }}
-            >
-              Use latest version
-            </button>
-          </div>
-        )}
-        {team && (
-          <label>
-            Message visibility
-            <select
-              value={internal ? "internal" : "client"}
-              disabled={busy}
-              onChange={(event) => {
-                setInternal(event.target.value === "internal");
-                setBody("");
-              }}
-            >
-              <option value="client">Client update</option>
-              <option value="internal">Internal note · staff only</option>
-            </select>
-          </label>
-        )}
-        {team && !internal && (
-          <div className="cp-form-row">
-            <label>
-              Assigned to
-              <select value={owner} onChange={(e) => setOwner(e.target.value)}>
-                <option value="">Unassigned</option>
-                {data.members.map((m) => (
-                  <option value={m.id} key={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Status
-              <select
-                aria-label="Request status"
-                value={status}
-                onChange={(e) =>
-                  setStatus(e.target.value as PortalRequest["status"])
-                }
+        <div className="cp-reply-fields">
+          {draftVersion !== request.version && (
+            <div className="cp-callout">
+              There is a newer update above.{" "}
+              <button
+                type="button"
+                className="cp-text-button"
+                onClick={() => {
+                  setEditing(false);
+                  setError("");
+                  setCommandId(crypto.randomUUID());
+                }}
               >
-                {Object.keys(statusLabels).map((value) => (
-                  <option key={value} value={value}>
-                    {statusLabel(value, true)}
-                  </option>
-                ))}
+                Use latest version
+              </button>
+            </div>
+          )}
+          {team && (
+            <label>
+              Message visibility
+              <select
+                value={internal ? "internal" : "client"}
+                disabled={busy}
+                onChange={(event) => {
+                  setInternal(event.target.value === "internal");
+                  setBody("");
+                }}
+              >
+                <option value="client">Client update</option>
+                <option value="internal">Internal note · staff only</option>
               </select>
             </label>
-          </div>
-        )}
-        <label>
-          {internal ? "Internal note" : team ? "Client update" : "Your reply"}
-          <textarea
-            rows={3}
-            disabled={busy}
-            maxLength={10000}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            required={
-              team
-                ? internal ||
-                  files.length > 0 ||
-                  ["waiting", "completed"].includes(status)
-                : files.length === 0
-            }
-            placeholder={
-              internal
-                ? "Only your agency team can read this note. It will not email the client."
-                : team
-                  ? "This message will be visible to the client."
-                  : "Add a reply for your agency team…"
-            }
-          />
-        </label>
-        {canAttach && (
-          <FilePicker
-            files={files}
-            onChange={setFiles}
-            disabled={busy}
-            note={
-              !team
-                ? data.portal
-                  ? "Each file is checked before your team sees it."
-                  : "Sent to your team and kept in Documents."
-                : internal
-                  ? "Filed to the account for your team only."
-                  : "Filed to the account and shared with the client."
-            }
-          />
-        )}
+          )}
+          {team && !internal && (
+            <div className="cp-form-row">
+              <label>
+                Assigned to
+                <select value={owner} onChange={(e) => setOwner(e.target.value)}>
+                  <option value="">Unassigned</option>
+                  {data.members.map((m) => (
+                    <option value={m.id} key={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Status
+                <select
+                  aria-label="Request status"
+                  value={status}
+                  onChange={(e) =>
+                    setStatus(e.target.value as PortalRequest["status"])
+                  }
+                >
+                  {Object.keys(statusLabels).map((value) => (
+                    <option key={value} value={value}>
+                      {statusLabel(value, true)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+          <label>
+            {internal ? "Internal note" : team ? "Client update" : "Your reply"}
+            <textarea
+              rows={3}
+              disabled={busy}
+              maxLength={10000}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              required={
+                team
+                  ? internal ||
+                    files.length > 0 ||
+                    ["waiting", "completed"].includes(status)
+                  : files.length === 0
+              }
+              placeholder={
+                internal
+                  ? "Only your agency team can read this note. It will not email the client."
+                  : team
+                    ? "This message will be visible to the client."
+                    : "Add a reply for your agency team…"
+              }
+            />
+          </label>
+          {canAttach && (
+            <FilePicker
+              files={files}
+              onChange={setFiles}
+              disabled={busy}
+              note={
+                !team
+                  ? data.portal
+                    ? "Each file is checked before your team sees it."
+                    : "Sent to your team and kept in Documents."
+                  : internal
+                    ? "Filed to the account for your team only."
+                    : "Filed to the account and shared with the client."
+              }
+            />
+          )}
+        </div>
         {error && (
           <div className="cp-error" role="alert">
             {error}
           </div>
         )}
-        <button className="cp-button cp-primary" disabled={cannotSend}>
-          {busy
-            ? team
-              ? "Saving…"
-              : uploadStatus || "Sending…"
-            : internal
-              ? "Save internal note"
-              : team
-                ? "Save update"
-                : files.length && !body.trim()
-                  ? files.length > 1
-                    ? "Send files"
-                    : "Send file"
-                  : "Send reply"}
-          <Send size={16} />
-        </button>
+        <footer>
+          <button className="cp-button cp-primary" disabled={cannotSend}>
+            {busy
+              ? team
+                ? "Saving…"
+                : uploadStatus || "Sending…"
+              : internal
+                ? "Save internal note"
+                : team
+                  ? "Save update"
+                  : files.length && !body.trim()
+                    ? files.length > 1
+                      ? "Send files"
+                      : "Send file"
+                    : "Send reply"}
+            <Send size={16} />
+          </button>
+        </footer>
       </form>
     </Drawer>
   );
