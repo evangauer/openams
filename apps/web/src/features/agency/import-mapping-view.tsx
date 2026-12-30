@@ -63,9 +63,8 @@ export function ImportColumnMapping({
     <fieldset className="import-map" aria-describedby={`${id}-help`}>
       <legend>Match your columns to {importKindLabels[kind].toLowerCase()}</legend>
       <p id={`${id}-help`}>
-        This file doesn&apos;t use the template headers. Choose the OpenAMS field for each
-        column, or ignore it. Matching happens in this browser; nothing is sent until you
-        validate. Sample values come from the first data row.
+        Choose the OpenAMS field for each column or ignore it. Matching happens in this
+        browser and nothing is sent until you validate. Sample values come from the first data row.
       </p>
       <ol className="import-map-rows">
         {table.headers.map((_, index) => {

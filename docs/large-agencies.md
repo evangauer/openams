@@ -152,7 +152,8 @@ earlier release keeps working by scanning: complete, but slow for a large histor
 lists are not in date order. An agency indexed before `links` and `records` were added keeps
 its indexed lists, but reads every policy and change-log entry to check a carrier file.
 An agency indexed before account names were added to `links` keeps its policy and history
-indexes, but checks all accounts when matching an import by name. To update the indexes:
+indexes, but checks all accounts when matching an import by name. The steps below update
+the indexes.
 
 1. Deploy the indexes and wait until they are built.
 2. Release the API everywhere. An older process still running would save records without

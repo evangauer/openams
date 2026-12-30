@@ -214,7 +214,7 @@ assert.deepEqual(
   ["2001", "2002", again(2)],
 );
 // The same list, now with IDs. Two who share the ID that was made before can't both have it.
-const first = account({ name: "Renamed Since", externalId: "sam example 43215", ...zip("43215") });
+const first = account({ name: "Renamed Since", externalId: "sam example 43215", generatedFromName: "Sam Example", ...zip("43215") });
 const since = sourceClients({ accounts: [first] }, "Old list");
 assert.deepEqual(ids(read("accounts", ["Name,ZIP", "Sam Example,43215"], { clients: since })), ["sam example 43215"]);
 assert.deepEqual(
@@ -226,7 +226,7 @@ assert.deepEqual(
 // Two IDs from the source itself are two clients, whatever else they share.
 assert.deepEqual(ids(read("accounts", ["ID,Name,ZIP", "1009,Fixture Bakery,43215"], { clients })), ["1009"]);
 // It can have ZIPs now too. Someone with another phone keeps the ID the list has for them.
-const caller = account({ name: "Dana Example", externalId: "dana example", phone: "614-555-0104" });
+const caller = account({ name: "Dana Example", externalId: "dana example", generatedFromName: "Dana Example", phone: "614-555-0104" });
 const fuller = sourceClients({ accounts: [caller] }, "Old list");
 assert.deepEqual(
   read("accounts", ["ID,Name,ZIP,Phone", "4,Dana Example,43085,614-555-0199", "5,Dana Example,43215,(614) 555-0104"], { clients: fuller })
@@ -293,7 +293,7 @@ const notHere = "No client from this source has this name. Import the client fir
 assert.equal(read("policies", policies("Nobody"), { clients })[0]!.problem, notHere);
 // Two with one name are two wherever the second came from: a father from the list, and his son,
 // whom it was asked about and who was then added by hand.
-const father = account({ name: "Sam Example", externalId: "sam example 43215", ...zip("43215") });
+const father = account({ name: "Sam Example", externalId: "sam example 43215", generatedFromName: "Sam Example", ...zip("43215") });
 const son = account({ name: "Sam Example", source: "", ...zip("43215") });
 const closed = (record: AmsRecord<"accounts">) => ({ ...record, archivedAt: "2026-01-09T15:00:00.000Z" });
 const madeUp = (accounts: AmsRecord[] = [], archivedAccounts: AmsRecord<"accounts">[] = []) =>
@@ -325,16 +325,16 @@ assert.deepEqual(
   ["2001", unknown("correct the ID"), unknown("correct the ID"), "1001", unknown("add a column with the client's name"), elsewhere("Fixture Bakery"), archived("ID"), fromNewer],
 );
 // Unless the clients came from the same list before it had IDs. Theirs were made from the name.
-const florist = account({ name: "Florist", externalId: "florist" });
+const florist = account({ name: "Florist", externalId: "florist", generatedFromName: "Florist" });
 assert.deepEqual(lines(["12,Sam Example,One", "13,FLORIST,Two"], madeUp([father, florist])), ["sam example 43215", "florist"]);
 assert.deepEqual(lines(["12,Sam Example,One"], madeUp([father, son])), [shared]);
 assert.deepEqual(lines(["12,Renamed Since,One", "12,Sam Example,Two"], madeUp([first])), ["sam example 43215", "sam example 43215"]);
 assert.deepEqual(lines(["13,Florist,One"], madeUp([], [closed(florist)])), [archived("name")]);
-// The new ID can be the archived one's, unless the source has given them another.
-const away = account({ name: "Sam Example", externalId: "sam example 43085", ...zip("43085") });
+// A new ID cannot disambiguate two clients with this name, even if one is archived.
+const away = account({ name: "Sam Example", externalId: "sam example 43085", generatedFromName: "Sam Example", ...zip("43085") });
 assert.deepEqual(
   [away, cousin, second].map((other) => lines(["12,Sam Example,One"], madeUp([father], [closed(other)]))[0]),
-  [oneArchived, oneArchived, "sam example 43215"],
+  [oneArchived, oneArchived, oneArchived],
 );
 // Someone joined into a client who was archived since is archived with them.
 const primary = account({ name: "Example Holdings", source: "" });
@@ -351,12 +351,36 @@ assert.deepEqual(
   ],
 );
 // A list with two new IDs for one name has two clients, and one of them isn't here. Once the
-// second is in under the list's own ID, the first is whoever is left.
+// second is here, an unknown ID still needs an explicit choice between them.
 const two = ["12,Sam Example,One", "78,Sam Example,Two", '12,"Example, Sam",Three', "13,Florist,Four"];
 const twoIds =
   "This list has more than one ID for this name, and you have one client with it. If they're different clients, import the other one first. If not, use one ID for them.";
 assert.deepEqual(lines(two, madeUp([father, florist])), [twoIds, twoIds, twoIds, "florist"]);
-assert.deepEqual(lines(two, madeUp([father, florist, second])), ["sam example 43215", "78", "sam example 43215", "florist"]);
+assert.deepEqual(lines(two, madeUp([father, florist, second])), [shared, "78", shared, "florist"]);
+
+// A supplied ID is never evidence of a former name, even if it is lowercase
+// or contains a space. A generated ID cannot take a different client's key.
+const opaque = madeUp([
+  account({ name: "Fixture Bakery", externalId: "west" }),
+  account({ name: "Fixture Laundry", externalId: "old 19" }),
+]);
+assert.deepEqual(lines([",West,One", "new-99,Fixture Laundry,Two"], opaque), [
+  notHere, unknown("correct the ID"),
+]);
+assert.match(read("accounts", ["Name", "West"], { clients: opaque })[0]!.problem!, /already has the ID/);
+const generated = read("accounts", ["Name", "Fixture Garden", "Fixture Mill"]);
+const garden = madeUp(generated.map((row) => account(row.values!)));
+const conflict = ["900,Fixture Garden,One", "900,Fixture Mill,Two"];
+for (const order of [conflict, [...conflict].reverse()]) {
+  const result = lines([order[0]!, ...Array.from({ length: 250 }, (_, i) => `,Fixture Mill,Person ${i}`), order[1]!], garden);
+  for (const at of [0, 251]) assert.match(String(result[at]), /same ID to different clients/);
+  assert.equal(result[1], "fixture mill");
+}
+assert.deepEqual(lines(["900,Fixture Garden,One", "900,Fixture Garden,Two"], garden), [
+  "fixture garden", "fixture garden",
+]);
+for (const row of read("accounts", ["ID,Name", "900,Fixture Garden", "900,Fixture Mill"], { clients: garden }))
+  assert.match(row.problem!, /same ID to different clients/);
 
 // Whoever was archived stays that way, whichever of the two lists has IDs.
 assert.deepEqual(ids(read("accounts", ["Name", "Closed Example"], { clients })), ["4001"]);
@@ -378,11 +402,11 @@ const notesOn = (list: string[], refused: number[], ...some: Parameters<typeof m
 const noted = (rows: string[], ...rest: [number[], ...Parameters<typeof madeUp>]) =>
   notesOn(["Name,ZIP,Phone,Email", ...rows], ...rest);
 const sams = ["Sam Example,43215,614-555-0101,", '"EXAMPLE, SAM",43085,614-555-0202,not an email', "Dana Example,43215,,", "Total,,,"];
-assert.deepEqual(noted(sams, [3]), { doubles: [], unsure: [], mistakable: ["EXAMPLE, SAM"] });
+assert.deepEqual(noted(sams, [3]), { retained: [], doubles: [], unsure: [], mistakable: ["EXAMPLE, SAM"] });
 assert.deepEqual(noted(sams, [3], [father]).mistakable, ["EXAMPLE, SAM"]);
 assert.deepEqual(noted(sams, [3], [father, second]).mistakable, []);
 assert.deepEqual(noted(sams, [2], [father]).mistakable, []);
-assert.deepEqual(noted(sams, []), { doubles: [], unsure: [], mistakable: [] });
+assert.deepEqual(noted(sams, []), { retained: [], doubles: [], unsure: [], mistakable: [] });
 assert.deepEqual(noted([...sams, "Sam Example,43017,,"], [3]).mistakable, []);
 assert.deepEqual(noted([...sams, "Sam Example,43215,614-555-0303,"], []).mistakable, []);
 // Nor when an archived one has it, because that holds the policies.
@@ -426,6 +450,19 @@ const notes = ids(read("notes", [
 ], { clients }));
 assert.equal(new Set(notes).size, 2);
 for (const id of notes) assert.match(String(id), /^1001 2026 01 10t15 00 00z \d+$/);
+
+// An ID-less follow-up belongs to one policy term. Case alone does not
+// change the term, but another number, carrier or effective date does.
+for (const kind of ["notes", "tasks"] as const) {
+  const follow = (term: string) => ids(read(kind, [
+    `Client ID,${kind === "notes" ? "Body,Date" : "Title,Due date"},Policy number,Policy carrier,Policy effective date`,
+    `1001,Check renewal,11/1/2026,${term}`,
+  ]))[0];
+  const key = follow("FX-1,Fixture Mutual,1/1/2026");
+  assert.equal(key, follow("fx-1,FIXTURE MUTUAL,01/01/2026"));
+  for (const term of ["FX1,Fixture Mutual,1/1/2026", "FX-1,Other Mutual,1/1/2026", "FX-1,Fixture Mutual,1/1/2027"])
+    assert.notEqual(key, follow(term));
+}
 
 // The result names the client, not the ID.
 const session = {
@@ -535,6 +572,17 @@ const bar = (page: Page) => getAll(get(page, "footer"), "button").map((each) => 
     await pick(question(container, label)!, value);
   await validate(container);
   assert.match(container.textContent, /Nothing new to import: every row is already present/);
+  await unmount();
+}
+
+// A later file with IDs cannot silently discard the new one.
+{
+  saved.set("Old list:sam example 43215", first.data);
+  const { container, unmount } = await show({ accounts: [first] });
+  await choose(container, "numbered.csv", ["ID,Name,Type,Status", "991,Sam Example,Person,Active"]);
+  await pick(where(container)!, "Old list");
+  await validate(container);
+  assert.match(container.textContent, /use “sam example 43215”. The new ID “991” was not saved/);
   await unmount();
 }
 

@@ -117,9 +117,19 @@ async function readFile(file: File): Promise<Loaded> {
   return { file, table: readImportTable(text), windows };
 }
 /** Clients to look at before they are imported. */
-function ClientNotes({ unsure, doubles, mistakable }: ReturnType<typeof clientNotes>) {
+function ClientNotes({ unsure, doubles, mistakable, retained }: ReturnType<typeof clientNotes>) {
   return (
     <>
+      {retained.length > 0 && (
+        <details className="import-draft-note">
+          <summary>Existing clients kept their original IDs. See which IDs to use in later files.</summary>
+          <ul>
+            {retained.map(({ line, name, identity, suppliedId }) => (
+              <li key={line}>Row {line} · {name} — use “{identity}”. The new ID “{suppliedId}” was not saved.</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {unsure.length > 0 && (
         <p className="import-draft-note">
           {listed(unsure)} {unsure.length === 1 ? "is" : "are"} counted as already
@@ -571,6 +581,9 @@ export function ImportDialog({
             {rowsText(table.rows.length)} read locally. Nothing is sent until you
             validate.
           </p>
+        )}
+        {table && !review && (mapping.includes("occurred_at") || mapping.includes("source_created_at")) && (
+          <p className="import-map-template">Times without a time zone are read as UTC.</p>
         )}
         {loaded?.windows && (
           <p className="import-map-template" role="status">

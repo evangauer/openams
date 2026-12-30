@@ -103,6 +103,9 @@ function differences(
   const data = record.data as Fields;
   const {
     accountExternalId,
+    matchedAccountName,
+    suppliedAccountId,
+    generatedFromName,
     policyNumber,
     policyCarrier,
     policyEffectiveDate,

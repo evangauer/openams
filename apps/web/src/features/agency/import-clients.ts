@@ -5,21 +5,16 @@ import { accountsById } from "./account-identity-model";
 import { checksum } from "./checksum";
 import type { ImportKind } from "./import-csv";
 import type { AmsRecord, Book } from "./model";
-import { fold } from "./search-text";
+import {
+  accountImportNames,
+  importNameKey as plain,
+  importNameReadings as readings,
+} from "@openams/contracts/import-csv";
 
 type Account = AmsRecord<"accounts">;
 /** A row's cells, by the field each is for. */
 type Cells = Record<string, string>;
 
-/** Without capitals, accents and punctuation, so "Smith & Sons" is also "smith and sons". */
-const plain = (text: string) =>
-  fold(text)
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-/** A name as it is written, and turned around at its one comma: "Example, Sam" is Sam Example. */
-const readings = (name: string) => [
-  ...new Set([name, name.replace(/^([^,]+),([^,]+)$/, "$2 $1")].map(plain).filter(Boolean)),
-];
 /** The five digits. A spreadsheet drops the zero in front of 02139, and some lists add four. */
 function zipCode(zip: string) {
   const digits = /^(\d{3,5})(?:-\d{4})?$/.exec(zip.trim());
@@ -64,9 +59,19 @@ export function madeId(kind: Exclude<ImportKind, "policies">, cells: Cells) {
     notes: [cells.occurred_at, String(checksum(cells.body ?? ""))],
     tasks: [cells.due_date, cells.title],
   }[kind];
+  // The same follow-up can be due on two terms. Match the API's term key,
+  // including punctuation in the policy number and ignoring only case.
+  const term = (kind === "tasks" || kind === "notes") && cells.policy_number
+    ? JSON.stringify([
+        cells.policy_carrier?.toLowerCase(),
+        cells.policy_number.toLowerCase(),
+        cells.policy_effective_date,
+      ])
+    : "";
   const id = [
     cells.account_external_id,
     ...said.map((text) => plain(text ?? "") || text),
+    term && String(checksum(term)),
   ]
     .filter(Boolean)
     .join(" ");
@@ -108,12 +113,6 @@ export function isTotal({ name, address, city, phone, email }: Cells) {
     [address, city, phone, email].every((cell) => !cell || COUNT.test(cell))
   );
 }
-
-/** Whether an ID was made from a client's name, because the list they came from had none. */
-export const isMade = (id: string, name: string) =>
-  id === plain(name) || (id.includes(" ") && id === plain(id));
-/** The name an ID was made from. It stays the same when the client is called something else here. */
-const nameIn = (id: string) => (id === plain(id) ? id.replace(/ \d{5}$/, "") : "");
 
 /** Words in many names that say nothing about whose they are. */
 const COMMON = /^(the|and|of|inc|llc|llp|pllc|co|corp|ltd|company|corporation)$/;
@@ -181,6 +180,8 @@ export function underNames() {
 /** The clients imported from one source, which is where a list's other records belong. */
 export interface SourceClients {
   has: (externalId: string) => boolean;
+  generated: (externalId: string) => boolean;
+  canonical: (externalId: string) => string | undefined;
   /** Whether the client with this ID is archived. */
   archived: (externalId: string) => boolean;
   /** The IDs of the source's clients with this name. More than one leaves it open who is meant. */
@@ -208,9 +209,7 @@ export function sourceClients(book: Book, source: string): SourceClients {
     index.get(account.data.consolidation?.targetId ?? "") ?? account;
   /** Every name of an account, and of the one it was joined into. */
   const names = (account: Account) =>
-    [account, client(account)].flatMap(({ data: { name, legalName, dba, externalId } }) =>
-      [name, legalName, dba, nameIn(externalId)].filter(Boolean),
-    );
+    [account, client(account)].flatMap(({ data }) => accountImportNames(data));
   /**
    * Finds clients by name: the account's, its legal name or its DBA. A ZIP tells two with
    * one name apart, and accounts that were joined are one client.
@@ -265,6 +264,11 @@ export function sourceClients(book: Book, source: string): SourceClients {
       if (!reached.has(by)) reached.set(by, account);
   return {
     has: (externalId) => ids.has(externalId),
+    generated: (externalId) => !!ids.get(externalId)?.data.generatedFromName,
+    canonical: (externalId) => {
+      const account = ids.get(externalId);
+      return account && client(account).id;
+    },
     archived: (externalId) => {
       const account = ids.get(externalId);
       return !!account && !!client(account).archivedAt;

@@ -316,6 +316,9 @@ export function answerFor(
 }
 /** The most reviewed import rows saved together. A set is saved whole or not at all. */
 export const IMPORT_SET = 50;
+// A colon cannot occur in a real account ID. This tenant-local counter protects
+// name lookups, including the absence of another account with the same name.
+export const IMPORT_DIRECTORY = "import:accounts";
 /** What the calling workflow has already checked. Nothing here comes from a request. */
 interface Verified {
   document?: boolean;
@@ -406,6 +409,7 @@ export class AmsService {
   async saveImport(
     actor: AmsActor,
     rows: AmsCommand[],
+    directoryEpoch?: number,
   ): Promise<AmsCommandResult[]> {
     if (!["admin", "manager"].includes(actor.role))
       throw new AmsError(
@@ -432,6 +436,15 @@ export class AmsService {
       this.deps.timeZone?.(actor.tenantId),
     ]);
     return repository.transact(actor.tenantId, async (tx) => {
+      if (
+        directoryEpoch !== undefined &&
+        (await tx.accountEpoch(IMPORT_DIRECTORY)) !== directoryEpoch
+      )
+        throw new AmsError(
+          409,
+          "import_changed",
+          "The client list changed. Refresh and validate the file again.",
+        );
       // Read at once what each row would otherwise wait for in turn. The rest of the
       // agency waits for less time to save its own work.
       const accounts = new Set(
@@ -1301,6 +1314,19 @@ export class AmsService {
           AMS_DATA_SCHEMAS[kind] as unknown as z.ZodType<AmsData<K>>,
           value,
         );
+        if (kind === "accounts" && !verified.import) {
+          const account = data as AmsData<"accounts">;
+          const prior = (previous as AmsRecord<"accounts"> | undefined)?.data;
+          // A rename preserves the original import name. Replacing the source
+          // identity retires it, even if the editor sent back the whole record.
+          if (
+            prior?.generatedFromName &&
+            prior.externalId === account.externalId &&
+            prior.source.toLowerCase() === account.source.toLowerCase()
+          )
+            account.generatedFromName = prior.generatedFromName;
+          else delete account.generatedFromName;
+        }
         if (kind === "renewals") {
           recordRenewalDates(
             data as AmsData<"renewals">,
@@ -4724,6 +4750,8 @@ export class AmsService {
         accountIds.add(id);
         await tx.advanceAccountEpoch(id);
       }
+      if (records.some((record) => record.kind === "accounts"))
+        await tx.advanceAccountEpoch(IMPORT_DIRECTORY);
       const sequence = await tx.nextSequence();
       if (verified.carrierSequence !== undefined && sequence !== verified.carrierSequence + 1)
         throw new AmsError(409, "stale_record", "Records changed during the carrier check. Recheck the file.");

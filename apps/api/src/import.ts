@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { accountImportNames, importNameReadings } from "@openams/contracts/import-csv";
 import {
   AmsAccountSchema,
   AmsPolicySchema,
@@ -14,11 +15,12 @@ import {
   AmsError,
   digest,
   importKey,
+  nameLink,
   numberLink,
   repeatableId,
   type AmsRepository,
 } from "./repository.js";
-import { AmsService, IMPORT_SET, parseAms } from "./service.js";
+import { AmsService, IMPORT_DIRECTORY, IMPORT_SET, parseAms } from "./service.js";
 
 /** Leaves room to answer before the web app stops waiting (60 seconds). */
 const APPLY_TIME_MS = 40_000;
@@ -84,10 +86,21 @@ async function saved(
 ) {
   const accounts = new Map<string, AmsRecord<"accounts">>();
   const attributed = new Map<string, AmsRecord>();
+  const names = kind === "accounts" ? [] : wanted(rows, "matchedAccountName");
+  const supplied = kind === "accounts" ? [] : wanted(rows, "suppliedAccountId");
+  const claimed = new Set<string>();
+  let directoryEpoch: number | undefined;
   await repository.transact(tenant, async (tx) => {
     accounts.clear();
     attributed.clear();
+    claimed.clear();
+    // Read before the indexed lookup. A new matching account, a rename or a
+    // consolidation after this point invalidates the write transaction.
+    if (names.length) directoryEpoch = await tx.accountEpoch(IMPORT_DIRECTORY);
     await Promise.all([
+      ...supplied.map(async (externalId) => {
+        if (await tx.keyOwner(accountKey({ source, externalId }))) claimed.add(externalId);
+      }),
       ...wanted(
         rows,
         kind === "accounts" ? "externalId" : "accountExternalId",
@@ -111,6 +124,19 @@ async function saved(
       }),
     ]);
   });
+  const byName = new Map<string, Set<string>>();
+  if (names.length) {
+    const keys = names.flatMap(importNameReadings).map(nameLink);
+    for (const account of await repository.linked(tenant, "accounts", keys)) {
+      const root = account.data.consolidation?.targetId ?? account.id;
+      for (const key of accountImportNames(account.data).flatMap(importNameReadings))
+        byName.set(key, (byName.get(key) ?? new Set()).add(root));
+    }
+  }
+  const uniqueName = (name: string, account: AmsRecord<"accounts">) => {
+    const roots = new Set(importNameReadings(name).flatMap((key) => [...(byName.get(key) ?? [])]));
+    return roots.size === 1 && roots.has(account.data.consolidation?.targetId ?? account.id);
+  };
   const numbers =
     kind === "policies"
       ? wanted(rows, "number")
@@ -129,7 +155,7 @@ async function saved(
       // A voided term stays on record beside the one that replaced it.
       if (!terms.has(key) || terms.get(key)!.archivedAt) terms.set(key, policy);
     }
-  return { accounts, attributed, terms };
+  return { accounts, attributed, terms, directoryEpoch, uniqueName, claimed };
 }
 const termOf = (
   accountId: string,
@@ -151,6 +177,14 @@ export async function planImport(
   repository: AmsRepository,
   team?: ImportTeam,
 ): Promise<AmsImportPlan> {
+  return (await prepareImport(actor, input, repository, team)).plan;
+}
+async function prepareImport(
+  actor: AmsActor,
+  input: unknown,
+  repository: AmsRepository,
+  team?: ImportTeam,
+) {
   if (!["admin", "manager"].includes(actor.role))
     throw new AmsError(
       403,
@@ -158,11 +192,20 @@ export async function planImport(
       "An agency administrator or manager must review imports.",
     );
   const request = parseAms(AmsImportSchema, input);
-  const { accounts, attributed, terms } = await saved(
+  const { accounts, attributed, terms, directoryEpoch, uniqueName, claimed } = await saved(
     repository,
     actor.tenantId,
     request,
   );
+  const resolved = new Map<string, Set<string>>();
+  for (const { suppliedAccountId, accountExternalId } of request.rows) {
+    if (typeof suppliedAccountId !== "string" || typeof accountExternalId !== "string") continue;
+    const account = accounts.get(accountExternalId.trim());
+    if (account) {
+      const root = account.data.consolidation?.targetId ?? account.id;
+      resolved.set(suppliedAccountId, (resolved.get(suppliedAccountId) ?? new Set()).add(root));
+    }
+  }
   const seen = new Set<string>();
   // An owner is named by the email they sign in to OpenAMS with. A previous
   // system's user ID is not an agency identity and is never accepted.
@@ -199,6 +242,8 @@ export async function planImport(
           ...fields,
           source: request.source,
         });
+        if (data.generatedFromName && data.generatedFromName !== data.name)
+          throw new Error("Use the original client name for an ID made by the importer.");
         if (!data.externalId)
           throw new Error(
             "Each account needs its stable external ID from the source system.",
@@ -233,7 +278,7 @@ export async function planImport(
           data,
         };
       }
-      const { accountExternalId, ...values } = raw;
+      const { accountExternalId, matchedAccountName, suppliedAccountId, ...values } = raw;
       if (typeof accountExternalId !== "string" || !accountExternalId)
         throw new Error(
           "Supply accountExternalId to match an imported account.",
@@ -243,6 +288,18 @@ export async function planImport(
         throw new Error(
           "Import the active account from this source before its related records.",
         );
+      if (
+        matchedAccountName !== undefined &&
+        (typeof matchedAccountName !== "string" || !uniqueName(matchedAccountName, account))
+      )
+        throw new Error("The client name no longer has one match. Refresh and supply the correct client ID.");
+      if (
+        suppliedAccountId !== undefined &&
+        (!matchedAccountName || !account.data.generatedFromName ||
+          typeof suppliedAccountId !== "string" || !suppliedAccountId.trim() ||
+          claimed.has(suppliedAccountId.trim()) || resolved.get(suppliedAccountId)?.size !== 1)
+      )
+        throw new Error("Check the source ID and supply the correct client ID.");
       if (request.kind !== "policies") {
         const {
           externalId,
@@ -389,7 +446,7 @@ export async function planImport(
       };
     }
   });
-  return {
+  const plan: AmsImportPlan = {
     kind: request.kind,
     source: request.source,
     fingerprint: digest(request),
@@ -401,6 +458,7 @@ export async function planImport(
       .filter((r) => r.status === "ready")
       .reduce((sum, r) => sum + Number(r.data?.premiumCents || 0), 0),
   };
+  return { plan, directoryEpoch };
 }
 export async function applyImport(
   actor: AmsActor,
@@ -410,7 +468,7 @@ export async function applyImport(
   expectedFingerprint: unknown,
   team?: ImportTeam,
 ) {
-  const plan = await planImport(actor, input, repository, team);
+  const { plan, directoryEpoch } = await prepareImport(actor, input, repository, team);
   if (plan.fingerprint !== expectedFingerprint)
     throw new AmsError(
       409,
@@ -449,6 +507,7 @@ export async function applyImport(
         data: row.data!,
         reason: `Reviewed ${plan.source} import; CSV row ${row.line}; batch ${plan.fingerprint.slice(0, 12)}`,
       })),
+      directoryEpoch,
     );
     results.forEach((result, index) =>
       outcomes.push({
@@ -485,6 +544,11 @@ export async function applyImport(
     try {
       await save(rows);
     } catch (error) {
+      if (refused(error) && error.code === "import_changed") {
+        // The whole snapshot expired. Individual retries cannot repair it.
+        failed([...rows, ...waiting], error);
+        break;
+      }
       if (!refused(error)) {
         failed(rows, error);
         stopped = true;

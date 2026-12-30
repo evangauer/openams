@@ -755,3 +755,90 @@ test("an import that runs out of time stops between sets and carries on when it 
     [100, 100, false, true],
   );
 });
+
+test("a name-derived client link must still be unique when the set is written", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const service = new AmsService({ repository, members: async () => [] });
+  const source = "Fixture ledger";
+  const create = async (externalId, name, extra = {}) => {
+    const input = { kind: "accounts", source, rows: [{ name, externalId, ...extra }] };
+    const plan = await planImport(actor, input, repository);
+    const result = await applyImport(actor, input, repository, service, plan.fingerprint);
+    assert.equal(result.created, 1);
+    return repository.get(actor.tenantId, "accounts", result.outcomes[0].recordId);
+  };
+  const garden = await create("fixture garden", "Fixture Garden", { generatedFromName: "Fixture Garden" });
+  const mill = await create("fixture mill", "Fixture Mill", { generatedFromName: "Fixture Mill" });
+  const contact = (account) => ({
+    externalId: "person-" + account.id,
+    accountExternalId: account.data.externalId,
+    matchedAccountName: account.data.name,
+    suppliedAccountId: "900",
+    name: "Fixture Contact",
+  });
+  const contacts = (...rows) => ({ kind: "contacts", source, rows });
+  const first = contact(garden);
+  const other = contact(mill);
+  for (const rows of [[first, other], [other, first]]) {
+    const conflict = await planImport(actor, contacts(...rows), repository);
+    assert.deepEqual([conflict.ready, conflict.errors], [0, 2]);
+  }
+  const input = contacts(first);
+  const plan = await planImport(actor, input, repository);
+  assert.equal(plan.ready, 1);
+  assert.equal("matchedAccountName" in plan.rows[0].data, false);
+  const concurrent = {
+    saveImport: async (...args) => {
+      // Between the API's second lookup and the transaction, someone else
+      // enters a client with this DBA. A stale snapshot must never file a row.
+      await create("1002", "Fixture Greenhouse", { dba: "Gárden, Fixture" });
+      return service.saveImport(...args);
+    },
+  };
+  const result = await applyImport(actor, input, repository, concurrent, plan.fingerprint);
+  assert.deepEqual([result.created, result.errors], [0, 1]);
+  assert.match(result.outcomes[0].message, /client list changed/);
+  assert.equal((await planImport(actor, input, repository)).errors, 1);
+  await assert.rejects(
+    applyImport(actor, input, repository, service, plan.fingerprint),
+    (error) => error.code === "import_invalid",
+  );
+  assert.equal((await repository.list(actor.tenantId, "contacts", AmsListSchema.parse({}))).items.length, 0);
+  // Giving the actual source ID can resolve the ambiguity.
+  const exact = contacts({ name: first.name, externalId: first.externalId, accountExternalId: first.accountExternalId });
+  const checked = await planImport(actor, exact, repository);
+  assert.equal((await applyImport(actor, exact, repository, service, checked.fingerprint)).created, 1);
+  await create("900", "Fixture Orchard");
+  assert.equal((await planImport(actor, contacts(other), repository)).errors, 1);
+});
+
+test("only an ID-less client keeps its import name, and only until its source ID changes", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const service = new AmsService({ repository, members: async () => [] });
+  const source = "Fixture ledger";
+  const name = "Fixture Garage";
+  const input = { kind: "accounts", source, rows: [
+    { name, externalId: "fixture garage", generatedFromName: name },
+    { name: "Fixture Laundry", externalId: "old 19" },
+  ] };
+  const plan = await planImport(actor, input, repository);
+  const saved = await applyImport(actor, input, repository, service, plan.fingerprint);
+  const account = await repository.get(actor.tenantId, "accounts", saved.outcomes[0].recordId);
+  const change = async (prior, data) => (await service.execute(actor, {
+    id: randomUUID(), kind: "accounts", action: "update", data,
+    recordId: prior.id, expectedVersion: prior.version, reason: "Fictional correction",
+  })).records[0];
+  const check = async (accountExternalId, matchedAccountName) =>
+    (await planImport(actor, { kind: "contacts", source, rows: [{
+      name: "Fixture Contact", externalId: "person", accountExternalId, matchedAccountName, suppliedAccountId: "991",
+    }] }, repository)).ready;
+  assert.equal(await check("old 19", "Fixture Laundry"), 0);
+  const renamed = await change(account, { name: "Fixture Repair" });
+  assert.equal(renamed.data.generatedFromName, name);
+  assert.equal(await check("fixture garage", name), 1);
+  const corrected = await change(renamed, { externalId: "99" });
+  assert.equal(corrected.data.generatedFromName, undefined);
+  assert.equal(await check("99", name), 0);
+});
