@@ -609,4 +609,36 @@ assert.ok(dom.activeElement === main);
 assert.equal(location.hash, "#tasks");
 
 await unmount();
+
+// Leaving a demo with a dirty sheet must ask once, then switch session and page together.
+const previousFetch = globalThis.fetch;
+const switches: unknown[] = [];
+globalThis.fetch = (async (url: string, init?: RequestInit) => {
+  if (url === "/api/agency/session" && !switches.length)
+    return Response.json({ ...session, demo: { tenantId: "fixture-demo" } });
+  if (url === "/api/agency/local-session" && init?.method === "POST") {
+    switches.push(JSON.parse(String(init.body)));
+    return Response.json({});
+  }
+  return previousFetch(url, init);
+}) as typeof fetch;
+const demo = await mount(createElement(AgencyWorkspace, { local: true }));
+for (let turn = 0; turn < 5; turn++) await settle();
+await enterAddress(sheet);
+await settle();
+const split = starting("label", "Commission split", demo.container).querySelector("input")!;
+await click(split);
+await type("half");
+const leaveDemo = () => click(starting("button", "Leave demo", get(demo.container, ".agency-demo-banner")));
+await leaveDemo();
+assert.deepEqual([question(), location.hash, switches], ["Discard unsaved changes?", sheet, []]);
+await reply("Keep editing");
+assert.deepEqual([location.hash, typed(split), switches], [sheet, "half", []]);
+await leaveDemo();
+await reply("Discard");
+for (let turn = 0; turn < 5; turn++) await settle();
+assert.deepEqual(switches, [{ role: "admin", mode: "agency" }]);
+assert.deepEqual([question(), location.hash, getAll(demo.container, ".agency-demo-banner").length], [null, "#home", 0]);
+await demo.unmount();
+globalThis.fetch = previousFetch;
 console.log("My day, late work, Back, lists and saves behave across the workspace.");

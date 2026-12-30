@@ -1222,10 +1222,11 @@ export function AgencyWorkspace({
     ...(publicDemo
       ? { link: publicDemo.link }
       : {
-          exit: () => {
-            leaveThen(leaveSheet, () => void localSignIn("admin", "agency"));
-            go("home");
-          },
+          exit: () =>
+            leaveThen(leaveSheet, () => {
+              void localSignIn("admin", "agency");
+              go("home");
+            }),
         }),
   };
   return (
