@@ -2,7 +2,7 @@
 // thing. Checked against a history that treats entries the way browsers and Next.js do.
 import assert from "node:assert/strict";
 import {
-  click, enterAddress, get, getAll, goBack, goBackTwice, goForward, jumpBack, mount, press, settle,
+  click, enterAddress, get, getAll, goBack, goBackTwice, goForward, jumpBack, mount, press, question, reply, settle, type,
 } from "./dom";
 import { act, createElement, useEffect, useState } from "react";
 
@@ -402,6 +402,7 @@ await close("first");
 // The mobile menu closes on a wide screen. Its old step must not consume Back.
 await import("./screens");
 const { PortalMenuButton } = await import("../src/features/agency/themes/portal-parts");
+const { matchMedia } = globalThis;
 const narrow = { matches: true, addEventListener, removeEventListener };
 Object.assign(globalThis, { matchMedia: () => narrow });
 const menu = await mount(createElement(PortalMenuButton));
@@ -416,5 +417,38 @@ assert.equal(document.documentElement.dataset.portalNav, undefined);
 await goBack();
 at("#home");
 await menu.unmount();
+Object.assign(globalThis, { matchMedia });
+
+// Discard follows a page chosen from history. Keep editing forgets that choice, so a later
+// ordinary Back still just closes the editor.
+const { Dialog, DialogContent } = await import("../src/components/ui/dialog");
+function Editor() {
+  const [editing, edit] = useState(false);
+  return createElement(Dialog, { open: editing, onOpenChange: edit },
+    createElement("button", { onClick: () => edit(true) }, "New task"),
+    createElement(DialogContent, null, createElement("input", { type: "text" })),
+  );
+}
+const editor = await mount(createElement(Editor));
+await go("#tasks");
+for (const keep of [true, false]) {
+  await click(get(editor.container, "button", "New task"));
+  const field = get(editor.container, "input");
+  await click(field);
+  await type("draft");
+  await jumpBack(2);
+  at("#tasks");
+  assert.equal(question(), "Discard what you typed?");
+  if (keep) {
+    await reply("Keep editing");
+    assert.equal((field as unknown as HTMLInputElement).value, "draft");
+    await goBack();
+  }
+  await reply("Discard");
+  await settle(5);
+  assert.equal(getAll(editor.container, "input").length, 0);
+  at(keep ? "#tasks" : "#home");
+}
+await editor.unmount();
 await page.unmount();
 console.log("Back closes what is open first, in one press, and leaves the page as it was.");

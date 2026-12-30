@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, type FormEvent } from "react";
+import { afterDiscard } from "./back";
 import { useQuestion, type Answers } from "./question";
 
 type Field = {
@@ -89,7 +90,7 @@ export function useTyped(
     if (busy) return event.preventDefault();
     if (!unsaved()) return;
     event.preventDefault();
-    ask({});
+    ask({ discard: afterDiscard() });
   };
   return {
     leave,

@@ -172,12 +172,24 @@ if (typeof window !== "undefined") {
 /** While this is true the address can be ahead of the page, which stays as it is. */
 export const pageStays = () => closing !== null;
 
+/** Remember a chosen destination while the page goes back to ask about unsaved work. */
+function repeatMove() {
+  const to = place(entry());
+  return () => {
+    const by = to - place(entry());
+    if (by) window.history.go(by);
+  };
+}
+
+/** Only a jump to another page should continue after Discard. A single Back just closes. */
+export const afterDiscard = () => closing?.leave ? repeatMove() : undefined;
+
 /** Undoes the move to another address that was just made. Returns what makes it after all. */
 export function undoMove() {
-  const to = place(entry());
+  const go = repeatMove();
   closing = { ...before, gone: true };
   settle();
-  return () => window.history.go(to - place(entry()));
+  return go;
 }
 
 /** Opens another page of the app. */
