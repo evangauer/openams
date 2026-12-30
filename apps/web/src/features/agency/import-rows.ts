@@ -2,6 +2,7 @@
 // that can't be read says why and keeps its place, so one bad cell never holds up the
 // rest of a book.
 import { AmsDate } from "@openams/contracts";
+import { importNameKey } from "@openams/contracts/import-csv";
 import {
   clientWord,
   earlierRows,
@@ -370,7 +371,7 @@ export function readImportRows(
   const earlier = earlierRows();
   const makesIds = kind !== "policies" && !headers.includes("external_id");
   const whose = clientFields(kind).filter(suppliedBy(kind, headers));
-  return table.rows.map((row, index): ImportFileRow => {
+  const rows = table.rows.map((row, index): ImportFileRow => {
     const line = index + 2;
     const cells = cellsOf(kind, headers, row);
     if (row.length !== table.headers.length)
@@ -450,6 +451,23 @@ export function readImportRows(
     if (problems.length) read.problem = problems.join(" ");
     return read;
   });
+  // Before splitting the file into batches, hold every conflicting ID, including
+  // its first occurrence. A blank or rejected row must not choose the winner.
+  if (kind === "accounts" && !makesIds) {
+    const names = new Map<string, string | null>();
+    for (const { identity, name } of rows) {
+      if (!identity || !name) continue;
+      const key = importNameKey(name) || name;
+      const prior = names.get(identity);
+      names.set(identity, prior === undefined || prior === key ? key : null);
+    }
+    for (const row of rows) {
+      if (names.get(row.identity) !== null) continue;
+      row.values = null;
+      row.problem = "This list gives the same ID to different clients. Check every row with this ID.";
+    }
+  }
+  return rows;
 }
 
 /** Which clients of a checked list to point out before it is imported, by name. */

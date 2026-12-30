@@ -347,6 +347,20 @@ for (const file of [conflict, ...conflict.map((row) => [row])])
   assert.deepEqual(lines(file, garden), file.map(() => unknown));
 assert.deepEqual(lines([",Fixture Garden,One", ",Fixture Mill,Two"], garden), ["fixture garden", "fixture mill"]);
 
+// Never let the first client take a shared source ID, even across API batches.
+const sharedId = ["900,Fixture Garden", "900,Fixture Mill"];
+const separators = Array.from({ length: 250 }, (_, i) => `id-${i},Fictional client ${i}`);
+for (const order of [sharedId, [...sharedId].reverse()]) {
+  for (const from of [madeUp(), madeUp([account({ name: "Fixture Garden", externalId: "fixture garden" })])]) {
+    const rows = read("accounts", ["ID,Name", order[0]!, ...separators, order[1]!], { clients: from });
+    for (const row of [rows[0]!, rows.at(-1)!]) {
+      assert.match(row.problem!, /same ID to different clients/);
+      assert.equal(row.values, null);
+    }
+    assert.equal(rows.filter((row) => !row.problem).length, 250);
+  }
+}
+
 // An archived client also needs review when a new ID appears.
 assert.deepEqual(ids(read("accounts", ["Name", "Closed Example"], { clients })), ["4001"]);
 assert.match(read("accounts", ["ID,Name", "13,Florist"], { clients: madeUp([], [closed(florist)]) })[0]!.problem!, conflictId);
