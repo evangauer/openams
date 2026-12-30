@@ -173,13 +173,16 @@ request of its own, so a clean file always reaches the team. This uses no new co
 setting or index. A revoked grant or archived account during a scan prevents
 publication. Concurrent workers and late completions cannot bypass the active lease.
 
-Interrupted writes and scanner outages retry safely. Five failed processing attempts
-close the job. Incomplete/rejected/cancelled bytes are eligible for cleanup after 48 hours;
-quota is released only after confirmed deletion. A denied deletion retains its reservation
-and retries. Published files retain their permanent storage charge. Restored jobs cannot
+Interrupted writes and scanner outages retry safely. A Cloud Storage request with no
+answer after 8 seconds is sent again on another connection, at most twice, and the first
+answer counts. Five failed processing attempts close the job.
+Incomplete/rejected/cancelled bytes are eligible for cleanup after 48 hours; quota is
+released only after confirmed deletion. A denied deletion retains its reservation and
+retries. Published files retain their permanent storage charge. Restored jobs cannot
 operate on a different bucket namespace. Do not add a lifecycle rule to permanent
-`ams-documents/` files. The UI shows up to 50 incomplete/rejected upload records from the
-past two weeks.
+`ams-documents/` files. One that deletes `portal-quarantine/` objects after 30 days is
+safe, and clears the rare copy a late request leaves there once its file is published.
+The UI shows up to 50 incomplete/rejected upload records from the past two weeks.
 
 ## Background work, recovery and operating limits
 
