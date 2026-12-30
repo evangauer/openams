@@ -339,33 +339,36 @@ export function TextCodeForm({ start, onDone }: {
   onDone: (step: SignInStep) => void;
 }) {
   const [number, setNumber] = useState("");
-  const [challenge, setChallenge] = useState<PhoneChallenge | null>(null);
+  const [challenge, setChallenge] = useState<{ destination: string; verification: PhoneChallenge } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const captcha = useRef<HTMLDivElement>(null);
   return <>
     {challenge ? <>
-      {/* In full, so a number from another country typed without its code is noticed. */}
-      <p>Enter the code texted to <strong>{shownPhone(internationalPhone(number))}</strong>.</p>
+      <p>Enter the code texted to <strong>{shownPhone(challenge.destination)}</strong>.</p>
       <CodeForm label="Text message code" submitLabel="Continue" busy={busy} error={error} onSubmit={async (code) => {
         setBusy(true); setError("");
-        try { onDone(await challenge.submit(code)); }
+        try { onDone(await challenge.verification.submit(code)); }
         catch (failure) { setError(signInErrorMessage(failure)); }
         finally { setBusy(false); }
       }} />
       <button className="agency-button" disabled={busy} onClick={() => { setChallenge(null); setError(""); }}>Send a new code</button>
     </> : <form className="agency-hosted-form" onSubmit={async (event) => {
       event.preventDefault();
-      if (!captcha.current) return;
+      if (busy || !captcha.current) return;
       setBusy(true); setError("");
-      try { setChallenge(await start(number, captcha.current)); }
-      catch (failure) { setError(signInErrorMessage(failure)); }
+      try {
+        const verification = await start(number, captcha.current);
+        // Keep the submitted number with its code, independent of any later input events.
+        setChallenge({ verification, destination: internationalPhone(number) });
+      } catch (failure) { setError(signInErrorMessage(failure)); }
       finally { setBusy(false); }
     }}>
       <label className="agency-field"><span>Mobile number</span>
-        <input type="tel" autoComplete="tel" required maxLength={30} placeholder="(202) 555-0123" value={number} onChange={(event) => setNumber(event.target.value)} />
+        <input type="tel" autoComplete="tel" required disabled={busy} maxLength={30} placeholder="(202) 555-0123" value={number} onChange={(event) => setNumber(event.target.value)} />
+        <small>We use +1 for 10-digit numbers. For other countries, start with + and the country code.</small>
       </label>
-      <label className="agency-hosted-note"><input type="checkbox" required /> I agree to receive a sign-in code by text. Message and data rates may apply. Google processes this number for authentication and abuse prevention.</label>
+      <label className="agency-hosted-note"><input type="checkbox" disabled={busy} required /> I agree to receive a sign-in code by text. Message and data rates may apply. Google processes this number for authentication and abuse prevention.</label>
       <button className="agency-button primary" disabled={busy}>{busy ? "Sending…" : "Text me a code"}</button>
       {error && <p role="alert">{error}</p>}
     </form>}

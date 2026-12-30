@@ -46,16 +46,33 @@ const enter = async (page: DomElement, text: string) => {
     "Enter your 10-digit mobile number. Outside the U.S. and Canada, start with + and the country code.");
   await unmount();
 }
-// A number typed the usual way goes out with its country code, and is shown back in full.
-{
+// A late edit or clear must not change the number on the code step. Cover both sign-in
+// and linking with the shared form and a delayed answer from the provider.
+for (const edit of ["2025550199", ""]) {
+  const pending = Promise.withResolvers<void>();
   const sent: string[] = [];
   const { container, unmount } = await mount(createElement(TextCodeForm, {
-    start: async (number: string) => { sent.push(internationalPhone(number)); return { submit: async () => ({ kind: "done" as const }) }; },
+    start: async (number: string) => {
+      sent.push(internationalPhone(number));
+      await pending.promise;
+      return { submit: async () => ({ kind: "done" as const }) };
+    },
     onDone: () => {},
   }));
+  assert.match(container.textContent, /use \+1/i);
   await enter(container, "202-555-0123");
   assert.deepEqual(sent, ["+12025550123"]);
+  const field = get(container, "[type='tel']");
+  assert.equal(field.disabled, true);
+  // Simulate an input event already on its way when the field was disabled.
+  await act(async () => { (field as unknown as { enter: (value: string) => void }).enter(edit); });
+  await act(async () => pending.resolve());
   assert.match(container.textContent, /Enter the code texted to \+1 \(202\) 555-0123\./);
+  await click(get(container, "button", "Send a new code"));
+  assert.equal(get(container, "[type='tel']").disabled, false);
+  await enter(container, "+44 20 7946 0018");
+  assert.deepEqual(sent, ["+12025550123", "+442079460018"]);
+  assert.match(container.textContent, /Enter the code texted to \+442079460018\./);
   await unmount();
 }
 console.log("Text sign-in checks passed.");
