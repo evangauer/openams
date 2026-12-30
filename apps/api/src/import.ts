@@ -85,11 +85,13 @@ async function saved(
   { source, kind, rows }: AmsImport,
 ) {
   const accounts = new Map<string, AmsRecord<"accounts">>();
+  const joined = new Map<string, string>();
   const attributed = new Map<string, AmsRecord>();
   const names = kind === "accounts" ? [] : wanted(rows, "matchedAccountName");
   let directoryEpoch: number | undefined;
   await repository.transact(tenant, async (tx) => {
     accounts.clear();
+    joined.clear();
     attributed.clear();
     // Read before the indexed lookup. A new matching account, a rename or a
     // consolidation after this point invalidates the write transaction.
@@ -103,10 +105,19 @@ async function saved(
         const account = id ? await tx.get("accounts", id) : null;
         // An account keeps the key of an id it was corrected from.
         if (
-          account?.data.externalId === externalId &&
-          account.data.source.toLowerCase() === source.toLowerCase()
-        )
-          accounts.set(externalId, account);
+          account?.data.externalId !== externalId ||
+          account.data.source.toLowerCase() !== source.toLowerCase()
+        ) return;
+        // Joining accounts keeps existing terms on their original records.
+        // Include every retained ID when looking for a policy replay.
+        if (kind === "policies") {
+          const primary = account.data.consolidation
+            ? await tx.get("accounts", account.data.consolidation.targetId)
+            : account;
+          if (!primary || primary.archivedAt) return;
+          for (const id of primary.data.consolidatedAccountIds) joined.set(id, primary.id);
+        }
+        accounts.set(externalId, account);
       }),
       ...(["accounts", "policies"].includes(kind)
         ? []
@@ -145,7 +156,7 @@ async function saved(
       numbers.map(numberLink),
     )) {
       const { accountId, carrier, number, effectiveDate } = policy.data;
-      const key = termOf(accountId, carrier, number, effectiveDate);
+      const key = termOf(joined.get(accountId) ?? accountId, carrier, number, effectiveDate);
       // A voided term stays on record beside the one that replaced it.
       if (!terms.has(key) || terms.get(key)!.archivedAt) terms.set(key, policy);
     }
@@ -403,12 +414,16 @@ async function prepareImport(
         );
       data.producerId = owner(producerEmail, "producer");
       const identity = `${accountExternalId}:${data.carrier.toLowerCase()}:${data.number.toLowerCase()}:${data.effectiveDate}`;
-      if (seen.has(identity))
-        throw new Error("Duplicate policy term inside this file.");
-      seen.add(identity);
-      const found = terms.get(
-        termOf(account.id, data.carrier, data.number, data.effectiveDate),
+      const key = termOf(
+        account.data.consolidation?.targetId ?? account.id,
+        data.carrier, data.number, data.effectiveDate,
       );
+      if (seen.has(key))
+        throw new Error("Duplicate policy term inside this file.");
+      seen.add(key);
+      const found = terms.get(key);
+      if (found && found.data.accountId !== account.id)
+        throw new Error("A joined account already has this policy term. Check its original client ID before retrying.");
       if (found && found.data.premiumCents !== data.premiumCents)
         throw new Error(
           "The matching policy term has a different premium. Compare the source and stored term before retrying. The stored term will be preserved.",

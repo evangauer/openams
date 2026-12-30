@@ -834,6 +834,43 @@ test("a name-derived client link must still be unique when the set is written", 
   assert.equal((await planImport(actor, contacts({ ...other, suppliedAccountId: "900" }), repository)).errors, 1);
 });
 
+test("a policy replay cannot create a second term after clients are joined", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const service = new AmsService({ repository, members: async () => [] });
+  const source = "Fixture ledger";
+  const name = "Fixture Park";
+  const create = async (externalId) => (await service.execute(actor, {
+    id: randomUUID(), kind: "accounts", action: "create", data: { source, name, externalId },
+  })).records[0];
+  const first = await create("1001");
+  const policy = (accountExternalId, number = "FX-1") => ({
+    accountExternalId, matchedAccountName: name, number, carrier: "Fixture Mutual",
+    line: "Property", effectiveDate: "2026-01-01", expirationDate: "2027-01-01",
+    premiumCents: 10000,
+  });
+  const input = (...rows) => ({ kind: "policies", source, rows });
+  const original = input(policy("1001"));
+  const plan = await planImport(actor, original, repository);
+  assert.equal((await applyImport(actor, original, repository, service, plan.fingerprint)).created, 1);
+  const kept = await create("1002");
+  await service.execute(actor, {
+    id: randomUUID(), kind: "accounts", action: "account.consolidate",
+    recordId: first.id, expectedVersion: first.version, reason: "Duplicate fictional client",
+    data: { targetId: kept.id, targetVersion: kept.version },
+  });
+  assert.equal((await planImport(actor, original, repository)).existing, 1);
+  const replay = input(policy("1002"));
+  const checked = await planImport(actor, replay, repository);
+  assert.equal(checked.ready, 0);
+  assert.match(checked.rows[0].message, /joined/);
+  await assert.rejects(applyImport(actor, replay, repository, service, checked.fingerprint),
+    (error) => error.code === "import_invalid");
+  const both = input(policy("1002", "FX-2"), policy("1001", "FX-2"));
+  assert.equal((await planImport(actor, both, repository)).errors, 1);
+  assert.equal((await repository.list(actor.tenantId, "policies", AmsListSchema.parse({}))).items.length, 1);
+});
+
 test("a client ID and name must agree through validation and save", async (t) => {
   const repository = openRepository(":memory:");
   t.after(() => repository.close());
