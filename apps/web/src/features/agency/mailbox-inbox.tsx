@@ -41,6 +41,7 @@ import {
 import { MailboxSchedule } from "./mailbox-schedule";
 import "./mailbox-inbox.css";
 
+type MailboxOption = Pick<AmsMailbox, "id" | "address" | "provider">;
 const providerName = (provider: AmsMailboxProvider) =>
   provider === "gmail" ? "Gmail" : "Microsoft 365";
 const post = <T,>(path: string, body: unknown = {}) =>
@@ -81,7 +82,17 @@ export function MailboxInbox({
     nextCursor: null,
   });
   const [status, setStatus] = useKept<AmsMailboxMessageStatus>("status", "review");
-  const [connectionId, setConnectionId] = useKept("mailbox", "");
+  // Back and refresh fetch only the first page. Keep the selected address available
+  // for the filter and review until its own page is loaded again.
+  const [filter, setFilter] = useKept<MailboxOption | null>(
+    `mailbox:${session.actor.tenantId}:${session.actor.userId}`,
+    null,
+  );
+  const connectionId = filter?.id ?? "";
+  const listed = connections?.items ?? [];
+  const options = filter && !listed.some((c) => c.id === filter.id)
+    ? [...listed, filter]
+    : listed;
   const [selected, setSelected] = useState<AmsIncomingMessage | null>(null);
   const [folder, setFolder] = useState<AmsMailbox | null>(null);
   const [history, setHistory] = useState<AmsMailbox | null>(null);
@@ -516,10 +527,15 @@ export function MailboxInbox({
               Mailbox
               <select
                 value={connectionId}
-                onChange={(e) => setConnectionId(e.target.value)}
+                onChange={(e) => {
+                  const item = options.find((c) => c.id === e.target.value);
+                  setFilter(item
+                    ? { id: item.id, address: item.address, provider: item.provider }
+                    : null);
+                }}
               >
                 <option value="">All mailboxes</option>
-                {connections?.items.map((c) => (
+                {options.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.address} · {providerName(c.provider)}
                   </option>
@@ -536,7 +552,7 @@ export function MailboxInbox({
                 key={value}
                 className="agency-button"
                 onClick={() => {
-                  setConnectionId("");
+                  setFilter(null);
                   setStatus(value);
                 }}
               >
@@ -618,7 +634,7 @@ export function MailboxInbox({
         <MessageReview
           key={selected.id}
           message={selected}
-          mailbox={connections?.items.find(
+          mailbox={options.find(
             (c) => c.id === selected.connectionId,
           )}
           book={book}
@@ -944,7 +960,7 @@ function MessageReview({
 }: {
   routeRenewal?: (id: string) => void;
   message: AmsIncomingMessage;
-  mailbox?: AmsMailbox;
+  mailbox?: MailboxOption;
   book: Book;
   close: () => void;
   changed: (message: AmsIncomingMessage) => void;
@@ -998,8 +1014,11 @@ function MessageReview({
     }
   }
   return (
-    <Dialog open onOpenChange={close}>
-      <DialogContent className="agency-dialog mailbox-dialog mailbox-review">
+    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
+      <DialogContent
+        className="agency-dialog mailbox-dialog mailbox-review"
+        showClose={!busy}
+      >
         <DialogHeader>
           <DialogTitle>{message.subject}</DialogTitle>
           <DialogDescription>

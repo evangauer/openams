@@ -1,7 +1,7 @@
 // Reviewing incoming mail: one bar of buttons outside the forms, so it stays in view however
 // long the message is, and what filing and dismissing send. Fictional mail.
 import assert from "node:assert/strict";
-import { choose, click, dom, get, getAll, mount, settle, type } from "./dom";
+import { choose, click, dom, get, getAll, goBack, mount, settle, type, type DomElement } from "./dom";
 import "./screens";
 import { createElement } from "react";
 import { AmsAccountSchema, type AmsIncomingMessage, type AmsRecord } from "@openams/contracts";
@@ -20,17 +20,34 @@ const mail = (id: string, more: Partial<AmsIncomingMessage> = {}) => ({
 const inbox = [mail("one"), mail("two"), mail("three", { status: "error", originalAvailable: false })];
 const sent: [string, unknown][] = [];
 const lists: string[] = [];
+const dismissal = Promise.withResolvers<void>();
+const mailbox = (id: string) => ({
+  id, address: `${id}@example.test`, provider: "gmail", state: "connected", hasMore: false,
+});
+const filters: (string | null)[] = [];
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const path = url.replace("/api/agency/mailboxes", "");
-  if (path.includes("status=")) lists.push(new URLSearchParams(path.split("?")[1]).get("status")!);
-  if (!init?.body) return Response.json(path ? { items: inbox, nextCursor: null } : { items: [], providers: [], syncMode: "manual", nextCursor: null, attention: [] });
+  if (path.startsWith("/messages?")) {
+    const query = new URLSearchParams(path.split("?")[1]);
+    lists.push(query.get("status")!);
+    filters.push(query.get("connectionId"));
+    return Response.json({ items: inbox, nextCursor: null });
+  }
+  if (!init?.body) {
+    const second = path === "?cursor=more";
+    return Response.json({
+      items: [mailbox(second ? "box" : "first")], providers: [], syncMode: "manual",
+      nextCursor: second ? null : "more", attention: [],
+    });
+  }
   const [, , id, action] = path.split("/");
   sent.push([`${id}/${action}`, JSON.parse(String(init.body))]);
+  if (action === "dismiss") await dismissal.promise;
   const status = action === "file" ? "filed" : action === "dismiss" ? "dismissed" : "review";
   return Response.json(mail(id!, { status, revision: 4 }));
 }) as typeof fetch;
 const session = {
-  actor: { userId: "me", tenantId: "agency", role: "admin" }, mailboxReviewEnabled: true, writableKinds: ["correspondence"],
+  actor: { userId: "me", tenantId: "agency", role: "admin" }, members: [], mailboxReviewEnabled: true, writableKinds: ["correspondence"],
 } as unknown as AgencySession;
 
 const { MailboxInbox } = await import("../src/features/agency/mailbox-inbox");
@@ -79,8 +96,13 @@ reason.focus();
 await type("Not ours");
 assert.deepEqual(bar(), ["Keep message", "Dismiss message"]);
 await click(get(window(), "button", "Dismiss message"));
-await settle();
 assert.deepEqual(sent.splice(0), [["two/dismiss", { expectedRevision: 3, reason: "Not ours" }]]);
+// Back must not let a delayed answer replace the next message and the text typed there.
+await goBack();
+assert.equal(get(window(), "h2").textContent, "Offer two");
+assert.deepEqual(bar(), ["Keep message (off)", "Saving… (off)"]);
+dismissal.resolve();
+await settle();
 assert.deepEqual(bar(), ["Return to review"]);
 await click(get(window(), "[aria-label='Close']"));
 
@@ -97,10 +119,30 @@ assert.equal(lists.at(-1), "review");
 await choose(getAll(container, "select").find((list) => list.textContent.includes("Dismissed"))!, "dismissed");
 await settle();
 assert.equal(lists.at(-1), "dismissed");
+const mailboxFilter = (page: DomElement) =>
+  getAll(page, "select").find((list) => list.textContent.includes("All mailboxes"))!;
+await click(get(container, "button", "More mailboxes"));
+await settle();
+await choose(mailboxFilter(container), "box");
+await settle();
+assert.equal(filters.at(-1), "box");
 await unmount();
 lists.length = 0;
+filters.length = 0;
 const again = await show();
 await settle();
 assert.deepEqual([...new Set(lists)], ["dismissed"]);
+assert.deepEqual(filters, ["box"]);
+const list = mailboxFilter(again.container);
+const shown = () => (list as unknown as HTMLSelectElement).value;
+assert.equal(shown(), "box");
+assert.match(list.textContent, /box@example\.test/);
+await click(get(again.container, "button", "More mailboxes"));
+await settle();
+assert.equal(getAll(list, "option[value='box']").length, 1);
+await choose(list, "");
+await settle();
+assert.equal(shown(), "");
+assert.equal(filters.at(-1), null);
 await again.unmount();
 console.log("Mail review: one bar of buttons in view, filing and dismissing, and a list that stays as it was");
