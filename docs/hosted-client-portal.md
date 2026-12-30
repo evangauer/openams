@@ -145,9 +145,18 @@ results and requests exceeding 45 seconds fail closed. The service must require 
 invocation, accept only the application runtime, and have a separate identity without
 data or secret permissions. Do not give an untrusted-file scanner the app's identity.
 
+An `infected` answer can carry a `reason` when no virus was found: `encrypted` for a file
+a password keeps the scanner out of, or `limits` for one that holds more than it may go
+through. The client and the team are then told how to send it instead. ClamD's own
+`Heuristics.Encrypted` and `Heuristics.Limits.Exceeded` alerts are read the same way.
+OpenAMS ignores any other reason; keep the name of a detected virus inside the scanner.
+
 Configure bounded scans, encrypted/archive
 rejection, signature refresh, process health checks and adequate memory using the
 [ClamAV deployment documentation](https://docs.clamav.net/manual/Installing/Docker.html).
+Many carrier PDFs are encrypted only to stop edits and open without a password. Have the
+scanner check a decrypted copy of those as well as the original. Time it on long color
+scans at the 20 MB limit: they are the slowest files clients ordinarily send.
 The application requires a valid scanner version and signatures no older than 72 hours,
 checks every file using INSTREAM, and fails closed on stale signatures, errors or timeouts.
 
@@ -169,7 +178,8 @@ close the job. Incomplete/rejected/cancelled bytes are eligible for cleanup afte
 quota is released only after confirmed deletion. A denied deletion retains its reservation
 and retries. Published files retain their permanent storage charge. Restored jobs cannot
 operate on a different bucket namespace. Do not add a lifecycle rule to permanent
-`ams-documents/` files. The UI shows up to 50 recent incomplete/rejected upload records.
+`ams-documents/` files. The UI shows up to 50 incomplete/rejected upload records from the
+past two weeks.
 
 ## Background work, recovery and operating limits
 

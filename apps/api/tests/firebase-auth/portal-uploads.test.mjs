@@ -261,6 +261,35 @@ test("portal uploads quarantine, scan and recover atomically", async (t) => {
     },
   );
   await t.test(
+    "a refused file says why to its own client, and leaves their page after two weeks",
+    async () => {
+      const f = await fixture();
+      f.scan(async () => ({
+        status: "infected",
+        engine: "fixture/1",
+        reason: "encrypted",
+      }));
+      const job = await f.upload();
+      await f.uploads.run([f.tenant]);
+      const seen = async (account = f.account.id) =>
+        (await f.uploads.list(f.tenant, account)).map((row) => [
+          row.id,
+          row.state,
+          row.reason,
+        ]);
+      assert.deepEqual(await seen(), [[job.id, "rejected", "encrypted"]]);
+      assert.deepEqual(await seen("other-account"), []);
+      assert.equal((await f.upload(job.id)).reason, "encrypted");
+      // Its bytes are long gone by then.
+      f.advance(13 * 24 * 3600000);
+      await f.uploads.run([f.tenant]);
+      assert.equal(f.objects.size, 0);
+      assert.deepEqual(await seen(), [[job.id, "rejected", "encrypted"]]);
+      f.advance(24 * 3600000 + 1);
+      assert.deepEqual(await seen(), []);
+    },
+  );
+  await t.test(
     "quota is not released when deletion is forbidden; a later cleanup preserves published bytes",
     async () => {
       const f = await fixture();

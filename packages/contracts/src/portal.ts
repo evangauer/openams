@@ -161,6 +161,11 @@ export type PortalUpload = {
   createdAt: string;
   /** The conversation the client sent this file to, when it was sent from one. */
   requestId?: string;
+  /**
+   * Set on a rejected file in which no virus was found: it is password-protected, or it
+   * holds more than the check can go through. The client can send it another way.
+   */
+  reason?: "encrypted" | "limits";
 };
 /**
  * A certificate the agency issued and lets this client issue again to a new holder.
