@@ -32,6 +32,7 @@ import {
 import { DOCUMENT_TYPES, isHeicName, useFileTypes } from "../photo-types";
 import { certificateRequestText } from "./certificate-request";
 import { Drawer, Status } from "./primitives";
+import { refusedBecause } from "./upload-status";
 
 const holderAddress = ({ holderAddress: a }: Holder) =>
   [
@@ -132,6 +133,8 @@ const waitingFile = (upload: PortalUpload, team: boolean) => {
     Date.now() - new Date(upload.createdAt).getTime() < 120000
       ? "queued"
       : upload.state;
+  const refused = refusedBecause(upload, team ? "team" : "client");
+  if (refused) return team ? `Sent by the client. ${refused}` : refused;
   return state === "rejected"
     ? team
       ? "Sent by the client. It did not pass the security check."

@@ -29,6 +29,7 @@ import {
 import { isHeicName } from "../photo-types";
 import { Drawer, Empty, SearchBox, Status } from "./primitives";
 import { useKept } from "../agency/list-filters";
+import { refusedBecause } from "./upload-status";
 
 /** Requests from every client, a page at a time. */
 export function RequestsPage({
@@ -232,11 +233,14 @@ export function DocumentsPage({
         </p>
       )}
       {Boolean(data.pendingUploads?.length) && (
-        <section className="cp-upload-activity" aria-label="Upload activity">
-          <h2>Upload activity</h2>
+        <section
+          className="cp-upload-activity"
+          aria-label="Sent by clients, not filed yet"
+        >
+          <h2>Sent by clients, not filed yet</h2>
           <p className="cp-help-text">
-            Files clients sent become available after a security scan. Showing
-            the latest 50 uploads awaiting review or removal.
+            A client’s file goes to their account once it passes a security
+            check. These haven’t: the latest 50 from the past two weeks.
           </p>
           <div className="cp-table-wrap">
             <table className="cp-table" data-narrow="stack">
@@ -255,18 +259,17 @@ export function DocumentsPage({
                       {accountName(data, row.accountId)}
                     </td>
                     <td data-label="Status">
-                      {
+                      {refusedBecause(row, "team") ||
                         {
                           uploading: "The client's upload did not finish",
-                          queued: "Waiting for scan",
-                          processing: "Scanning",
-                          rejected: "File rejected",
-                          failed: "Scan unavailable",
+                          queued: "Waiting for its security check",
+                          processing: "Being checked",
+                          rejected: "It did not pass the security check",
+                          failed: "The security check could not be completed",
                           cancelled: "Upload cancelled",
                           recovering: "Removing incomplete upload",
                           published: "Available",
-                        }[row.state]
-                      }
+                        }[row.state]}
                     </td>
                   </tr>
                 ))}
@@ -276,8 +279,8 @@ export function DocumentsPage({
         </section>
       )}
       <p className="cp-help-text cp-help-lead">
-        Clients see only the files you share here. Unsharing a file also stops
-        them downloading it.
+        Clients see only the files you share. Unsharing a file also stops them
+        downloading it.
       </p>
       <div className="cp-table-wrap">
         <table className="cp-table" data-narrow="stack">

@@ -808,12 +808,15 @@ export function mountTeamSelfService(
   const sharedFor = async (tenant: string, accountId: string) =>
     new Set(
       (
-        await deps.store.list<{ id: string }>(
+        await deps.store.list<{ id: string; accountId?: string }>(
           tenant,
           "shares",
           deps.hosted ? { accountId } : {},
         )
-      ).map((row) => row.id),
+      )
+        // A local store's oldest shares don't say whose they are.
+        .filter((row) => !row.accountId || row.accountId === accountId)
+        .map((row) => row.id),
     );
   const account = async (tenant: string, id: string) => {
     const record = await deps.repository.get(tenant, "accounts", id);
@@ -821,6 +824,14 @@ export function mountTeamSelfService(
       throw notFound();
     return record;
   };
+  /** What this account's clients can open, by record. Its files are shown by their own IDs. */
+  router.get(
+    "/ams/portal/accounts/:id/shared",
+    handle(async (req, res, { tenantId }) => {
+      const { id } = await account(tenantId, parseAms(AmsId, req.params.id));
+      res.json({ shared: [...(await sharedFor(tenantId, id))] });
+    }),
+  );
   router.get(
     "/ams/portal/accounts/:id/self-service",
     handle(async (req, res, actor) => {

@@ -372,6 +372,33 @@ test("staff attach files to replies, and clients issue certificate copies and ID
   );
   assert.equal((await call(`/portal/id-cards/${auto.id}`, client)).status, 404);
 
+  // The account's Files list reads and changes which files its clients can open.
+  const sharedWith = async (id) =>
+    (await get(`/ams/portal/accounts/${id}/shared`, "staff")).shared.sort();
+  const firstFile = original.data.documentId;
+  const already = await sharedWith(account.id);
+  assert.equal(already.includes(firstFile), false);
+  for (const shared of [true, false]) {
+    await post(`/ams/portal/documents/${firstFile}/share`, "staff", { shared });
+    assert.deepEqual(
+      await sharedWith(account.id),
+      shared ? [...already, firstFile].sort() : already,
+    );
+    assert.deepEqual(await sharedWith(other.id), []);
+    assert.equal(
+      (await call(`/portal/documents/${firstFile}/content`, client)).status,
+      shared ? 200 : 404,
+    );
+  }
+  for (const [id, who, status] of [
+    [randomUUID(), "staff", 404],
+    [account.id, client, 401],
+  ])
+    assert.equal(
+      (await call(`/ams/portal/accounts/${id}/shared`, who)).status,
+      status,
+    );
+
   const offers = await get(
     `/ams/portal/accounts/${account.id}/self-service`,
     "staff",

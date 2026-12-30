@@ -325,6 +325,26 @@ test("staff look up and withdraw account access independently of large agency li
     nextInbox.requests.map((r) => r.id),
     [requests[0].id],
   );
+  assert.equal(nextInbox.nextCursor, null);
+  if (db) {
+    // The hosted store's first requests have no sort key. They get a page of their own
+    // after the others, and only then.
+    const early = { ...requests[0], id: randomUUID(), title: "Early request" };
+    await db
+      .doc(`portal_agencies/${tenant}/requests/${early.id}`)
+      .create({ accountId: a.id, value: JSON.stringify(early) });
+    const found = [];
+    let next = inbox.nextCursor;
+    while (next) {
+      const page = await call(
+        `portal/sections/inbox?${new URLSearchParams({ cursor: next })}`,
+      );
+      const { requests: rows, nextCursor } = await page.json();
+      found.push(...rows.map((r) => r.id));
+      next = nextCursor;
+    }
+    assert.deepEqual(found, [requests[0].id, early.id]);
+  }
   // The files page lists the latest first, a page at a time, for one account or all.
   const files25 = async (query = "") => {
     const page = await (

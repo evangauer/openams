@@ -1,11 +1,21 @@
 import net from "node:net";
 import { once } from "node:events";
+import type { PortalUpload } from "@openams/contracts";
 import { portalDeadline } from "./portal-deadline.js";
 
-export type PortalScan = { status: "clean" | "infected"; engine: string };
+export type PortalScan = {
+  status: "clean" | "infected";
+  engine: string;
+  /** Why ClamAV refused a file in which it found no virus. */
+  reason?: PortalUpload["reason"];
+};
 export interface PortalScanner {
   scan(bytes: Buffer): Promise<PortalScan>;
 }
+
+/** Only these reach the client. The name of a virus stays with the scanner. */
+const refusal = (reason: unknown): Pick<PortalScan, "reason"> =>
+  reason === "encrypted" || reason === "limits" ? { reason } : {};
 
 /** Scanner connections carry bytes only, never names, tenants or object paths. */
 export function portalScannerFromEnv(
@@ -114,6 +124,7 @@ export function createRemotePortalScanner(options: {
           return {
             status: result.status as "clean" | "infected",
             engine: result.engine,
+            ...(result.status === "infected" ? refusal(result.reason) : {}),
           };
         }, options.timeoutMs ?? 45000);
       } catch {
@@ -207,8 +218,19 @@ export function createPortalScanner(options: {
       const answer = await request("INSTREAM", bytes);
       if (answer === "stream: OK")
         return { status: "clean", engine: `${match[1]}/${match[2]}` };
-      if (/^stream: .{1,200} FOUND$/.test(answer))
-        return { status: "infected", engine: `${match[1]}/${match[2]}` };
+      const found = /^stream: (.{1,200}) FOUND$/.exec(answer);
+      if (found)
+        return {
+          status: "infected",
+          engine: `${match[1]}/${match[2]}`,
+          ...refusal(
+            found[1].startsWith("Heuristics.Encrypted.")
+              ? "encrypted"
+              : found[1].startsWith("Heuristics.Limits.Exceeded")
+                ? "limits"
+                : undefined,
+          ),
+        };
       throw new Error("Scanner did not approve this file.");
     },
   };

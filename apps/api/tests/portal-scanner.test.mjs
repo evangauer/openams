@@ -119,6 +119,45 @@ test("scanner rejects malware and fails closed on stale, oversized, unexpected o
     if (setup.version) assert.equal(received.length, 0);
   }
 });
+test("a refused file carries a reason only when no virus was found in it, and never a virus's name", async (t) => {
+  for (const [name, reason] of [
+    ["Heuristics.Encrypted.PDF", "encrypted"],
+    ["Heuristics.Encrypted.Zip", "encrypted"],
+    ["Heuristics.Limits.Exceeded.MaxFileSize", "limits"],
+    ["Example-Test", undefined],
+  ]) {
+    const { scanner } = await fixture(t, { answer: `stream: ${name} FOUND` });
+    const { engine, ...scan } = await scanner.scan(Buffer.from("test"));
+    assert.match(engine, /^1\.5\.5\//);
+    assert.deepEqual(scan, { status: "infected", ...(reason && { reason }) });
+  }
+  const { createRemotePortalScanner } =
+    await import("../dist/portal-scanner.js");
+  for (const [status, sent, reason] of [
+    ["infected", "encrypted", "encrypted"],
+    ["infected", "limits", "limits"],
+    ["infected", "Example-Test", undefined],
+    ["infected", { encrypted: true }, undefined],
+    ["clean", "encrypted", undefined],
+  ]) {
+    const remote = createRemotePortalScanner({
+      url: "https://scanner.example",
+      authorize: async () => "Bearer synthetic",
+      fetch: async () =>
+        Response.json({
+          status,
+          reason: sent,
+          engine: "1.5.5/28196",
+          signatureTime: new Date().toISOString(),
+        }),
+    });
+    assert.deepEqual(await remote.scan(Buffer.from("test")), {
+      status,
+      engine: "1.5.5/28196",
+      ...(reason && { reason }),
+    });
+  }
+});
 test(
   "real local ClamAV accepts a clean file and rejects the harmless EICAR test file",
   { skip: !process.env.AMS_TEST_CLAMD_PORT },

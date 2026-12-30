@@ -145,9 +145,18 @@ results and requests exceeding 45 seconds fail closed. The service must require 
 invocation, accept only the application runtime, and have a separate identity without
 data or secret permissions. Do not give an untrusted-file scanner the app's identity.
 
+An `infected` answer can carry a `reason` when no virus was found: `encrypted` for a file
+a password keeps the scanner out of, or `limits` for one that holds more than it may go
+through. The client and the team are then told how to send it instead. ClamD's own
+`Heuristics.Encrypted` and `Heuristics.Limits.Exceeded` alerts are read the same way.
+OpenAMS ignores any other reason; keep the name of a detected virus inside the scanner.
+
 Configure bounded scans, encrypted/archive
 rejection, signature refresh, process health checks and adequate memory using the
 [ClamAV deployment documentation](https://docs.clamav.net/manual/Installing/Docker.html).
+Many carrier PDFs are encrypted only to stop edits and open without a password. Have the
+scanner check a decrypted copy of those as well as the original. Time it on long color
+scans at the 20 MB limit: they are the slowest files clients ordinarily send.
 The application requires a valid scanner version and signatures no older than 72 hours,
 checks every file using INSTREAM, and fails closed on stale signatures, errors or timeouts.
 
@@ -155,21 +164,25 @@ Authorization precedes buffering at both the web proxy and API. Files are limite
 20 MB and verified against supported file signatures. Ingestion reserves storage for
 both quarantine and permanent copies, then writes a durable journal. Files remain
 unavailable while queued/scanning. The worker rechecks current access and publishes
-only clean bytes. Document metadata, its share, a staff review request, audit and optional
-notification commit together. A file the client sent from a conversation joins that
-conversation as its own message in the same commit instead of opening a review request;
+only clean bytes. Document metadata, its share, a request named after the file, audit and
+optional notification commit together. A file the client sent from a conversation joins
+that conversation as its own message in the same commit instead of opening a request;
 the conversation is checked against the client's account when the upload is accepted
 and again at publication, and one that is gone or full by then leaves the file as a
-review request, so a clean file always reaches the team. This uses no new collection,
+request of its own, so a clean file always reaches the team. This uses no new collection,
 setting or index. A revoked grant or archived account during a scan prevents
 publication. Concurrent workers and late completions cannot bypass the active lease.
 
-Interrupted writes and scanner outages retry safely. Five failed processing attempts
-close the job. Incomplete/rejected/cancelled bytes are eligible for cleanup after 48 hours;
-quota is released only after confirmed deletion. A denied deletion retains its reservation
-and retries. Published files retain their permanent storage charge. Restored jobs cannot
+Interrupted writes and scanner outages retry safely. A Cloud Storage request with no
+answer after 8 seconds is sent again on another connection, at most twice, and the first
+answer counts. Five failed processing attempts close the job.
+Incomplete/rejected/cancelled bytes are eligible for cleanup after 48 hours; quota is
+released only after confirmed deletion. A denied deletion retains its reservation and
+retries. Published files retain their permanent storage charge. Restored jobs cannot
 operate on a different bucket namespace. Do not add a lifecycle rule to permanent
-`ams-documents/` files. The UI shows up to 50 recent incomplete/rejected upload records.
+`ams-documents/` files. One that deletes `portal-quarantine/` objects after 30 days is
+safe, and clears the rare copy a late request leaves there once its file is published.
+The UI shows up to 50 incomplete/rejected upload records from the past two weeks.
 
 ## Background work, recovery and operating limits
 
