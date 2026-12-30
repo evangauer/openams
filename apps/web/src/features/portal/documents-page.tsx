@@ -1,7 +1,7 @@
 "use client";
 // The client's files: what the agency shared, what the client sent, and sending more.
 import { useEffect, useRef, useState } from "react";
-import { Download, FileText, Upload, X } from "lucide-react";
+import { CircleAlert, Download, FileText, Upload, X } from "lucide-react";
 import {
   day,
   download,
@@ -13,6 +13,7 @@ import {
 } from "./api";
 import { DOCUMENT_TYPES, isHeicName, useFileTypes } from "../photo-types";
 import { Empty, SearchBox } from "./primitives";
+import { refusedBecause } from "./upload-status";
 
 const MOST = 20 * 1024 * 1024;
 const categoryName = (category: string) =>
@@ -235,15 +236,24 @@ export function DocumentsPage({
         </p>
       )}
       {Boolean(data.pendingUploads?.length) && (
-        <section className="cp-upload-activity" aria-label="Files on their way">
-          <h2>On their way</h2>
+        <section
+          className="cp-upload-activity"
+          aria-label="Files not with your agency yet"
+        >
+          <h2>Not with your agency yet</h2>
           <ul className="cp-list">
             {data.pendingUploads!.map((row) => (
               <li className="cp-file-row" key={row.id}>
-                <FileText size={21} />
+                {["rejected", "failed"].includes(row.state) ? (
+                  <CircleAlert size={21} />
+                ) : (
+                  <FileText size={21} />
+                )}
                 <div>
                   <strong>{row.name}</strong>
-                  <span>{uploadState[row.state]}</span>
+                  <span>
+                    {refusedBecause(row, "client") || uploadState[row.state]}
+                  </span>
                 </div>
               </li>
             ))}

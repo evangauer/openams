@@ -100,6 +100,7 @@ The gateway integration test runs with `npm test`, or directly with
    own message there.
 5. Upload a file from the client Documents page. It is an actual immutable AMS document.
    In the team Documents page, share or unshare a file and verify client download access.
+   **Share with client** next to a file on the account's own page does the same.
 6. In **Client access**, invite a fictional contact to a specific account. Open the
    single-use link in a separate browser profile to test the client boundary.
    Revoke that access and refresh the client view: the session is no longer accepted.
@@ -183,7 +184,8 @@ even when the agency is read-only. Each contact on an account can see the same
 shared files and client-visible conversations. Revoking one contact leaves other
 contacts’ grants intact. Only the visible staff inbox polls every 15 seconds. Client access, account
 selection, documents, and self-service use separate pages. Documents show the newest files
-first and can be narrowed to one account. Other document and inbox filters and counts
+first and can be narrowed to one account; people who can add files can also share them
+from the account's own **Files** list. Other document and inbox filters and counts
 refer to the displayed page. New activity appears first in the inbox.
 Firestore requests saved before activity indexing remain accessible in subsequent
 pages, sorted within each historical page. Updating a request adds it to the recent

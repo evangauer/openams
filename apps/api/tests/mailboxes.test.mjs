@@ -985,6 +985,8 @@ test(`${backend}: automation requires deployment opt-in, active manager consent 
   }).runDue(admit);
   assert.ok((await worker.list(member)).items[0].automation.dueAt);
   assert.equal(f.calls.pages.length, 0);
+  // The hosted store tries a skipped mailbox again after five minutes.
+  f.advance(300_000);
   await workerFor(f, {
     members: async (t) =>
       (await f.deps.members(t)).filter((m) => m.id !== manager.userId),

@@ -13,6 +13,42 @@ const statusOf = (error: unknown) => {
   return Number(value?.code ?? value?.status);
 };
 
+/** How long a request may go unanswered before it is sent again, and how many go out in all. */
+const PATIENCE_MS = 8_000;
+const MAX_REQUESTS = 3;
+const LATE: unique symbol = Symbol("late");
+
+/**
+ * One Cloud Storage connection can stall for the best part of a minute, seen on a server
+ * that had only just started, and the client library has no time limit that works. So a
+ * request with no answer is sent again on another connection, and the first answer
+ * counts. The earlier request is left to end by itself: use this only for reads, and for
+ * writes that can create an object but never replace one.
+ */
+async function answered<T>(
+  request: () => Promise<T>,
+  patienceMs: number,
+): Promise<T> {
+  const sent = [request()];
+  while (sent.length < MAX_REQUESTS) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<typeof LATE>((resolve) => {
+      timer = setTimeout(resolve, patienceMs, LATE);
+    });
+    try {
+      const first = await Promise.race([...sent, late]);
+      if (first !== LATE) return first as T;
+    } finally {
+      clearTimeout(timer);
+    }
+    console.warn(
+      `Cloud Storage gave no answer in ${patienceMs / 1000} s; sending the request again.`,
+    );
+    sent.push(request());
+  }
+  return Promise.race(sent);
+}
+
 /**
  * Write-once document bytes in Cloud Storage. Objects are created with an
  * `ifGenerationMatch: 0` precondition, so an existing object is never replaced;
@@ -34,6 +70,7 @@ export class CloudStorageAmsFiles implements AmsFiles {
       quota?: AmsStorageQuota;
       strictRemoval?: boolean;
       maxReadBytes?: number;
+      patienceMs?: number;
     } = {},
   ) {
     const prefix = options.prefix ?? "ams-documents";
@@ -43,9 +80,11 @@ export class CloudStorageAmsFiles implements AmsFiles {
     this.quota = options.quota;
     this.strictRemoval = options.strictRemoval ?? false;
     this.maxReadBytes = options.maxReadBytes;
+    this.patienceMs = options.patienceMs ?? PATIENCE_MS;
   }
   private strictRemoval: boolean;
   private maxReadBytes?: number;
+  private patienceMs: number;
   private file(key: string) {
     if (typeof key !== "string" || key.length > 1024) throw invalidPath();
     const segments = key.split("/");
@@ -63,7 +102,10 @@ export class CloudStorageAmsFiles implements AmsFiles {
       throw invalidPath();
     return this.bucket.file(key);
   }
-  private async read(file: ReturnType<AmsBucket["file"]>) {
+  private read(file: ReturnType<AmsBucket["file"]>) {
+    return answered(() => this.download(file), this.patienceMs);
+  }
+  private async download(file: ReturnType<AmsBucket["file"]>) {
     if (this.maxReadBytes === undefined) return (await file.download())[0];
     const chunks: Buffer[] = [];
     let total = 0;
@@ -104,25 +146,33 @@ export class CloudStorageAmsFiles implements AmsFiles {
     // Keys are `<prefix>/<tenantId>/...` (checked by this.file), so the agency is known.
     const tenantId = key.split("/")[this.prefix.split("/").length]!;
     await this.quota?.reserve(tenantId, Buffer.byteLength(bytes));
+    let requests = 0;
     try {
-      await file.save(bytes, {
-        resumable: false,
-        validation: "md5",
-        contentType: mediaType || "application/octet-stream",
-        metadata: {
-          cacheControl: "private, no-store",
-          contentDisposition: "attachment",
-          metadata: { sha256 },
-        },
-        preconditionOpts: { ifGenerationMatch: 0 },
-      });
+      await answered(() => {
+        requests += 1;
+        // A handle of its own: the client library keeps each upload's result on it.
+        return this.file(key).save(bytes, {
+          resumable: false,
+          validation: "md5",
+          contentType: mediaType || "application/octet-stream",
+          metadata: {
+            cacheControl: "private, no-store",
+            contentDisposition: "attachment",
+            metadata: { sha256 },
+          },
+          preconditionOpts: { ifGenerationMatch: 0 },
+        });
+      }, this.patienceMs);
     } catch (error) {
+      const exists = statusOf(error) === 412;
       // No new object was created here (it already existed, or the write failed). A
       // failed release leaves the agency over-counted rather than failing the request.
-      await this.quota
-        ?.release(tenantId, Buffer.byteLength(bytes))
-        .catch(() => undefined);
-      if (statusOf(error) !== 412) throw error;
+      // After a second request, "it already existed" means the first one got through.
+      if (!exists || requests === 1)
+        await this.quota
+          ?.release(tenantId, Buffer.byteLength(bytes))
+          .catch(() => undefined);
+      if (!exists) throw error;
       await this.compare(file, sha256);
     }
   }
