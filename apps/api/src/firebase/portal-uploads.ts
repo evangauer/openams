@@ -439,8 +439,9 @@ export class FirestorePortalUploads implements PortalUploads {
           accountId: job.accountId,
           clientName: job.clientName,
           kind: "message",
-          title: "New document to review",
-          body: `Uploaded document: ${job.name}`,
+          // Both sides see this title in a list, so it names the file.
+          title: `Sent a file: ${job.name}`.slice(0, 160),
+          body: "Sent a file.",
           policyId: null,
           status: "open",
           ownerId: null,
@@ -452,8 +453,11 @@ export class FirestorePortalUploads implements PortalUploads {
               id: job.id,
               author: job.clientName,
               audience: "client",
-              body: `Uploaded document: ${job.name}`,
+              body: "Sent a file.",
               at,
+              attachments: [
+                { id: document.id, name: job.name, bytes: job.bytes },
+              ],
             },
           ],
         };
