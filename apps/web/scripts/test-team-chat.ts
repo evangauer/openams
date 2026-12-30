@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { click, get, getAll, goBack, goForward, mount, press, settle } from "./dom";
 import "./screens";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { AgencyRequestError, type AgencySession } from "../src/features/agency/model";
 import {
   CONVERSATION_MAX_MS,
@@ -74,8 +74,14 @@ globalThis.fetch = (async (url: string) =>
 const { visit } = await import("../src/components/ui/back");
 const { TeamChatProvider, useTeamChat } = await import("../src/features/agency/team-chat");
 const Page = () => createElement("button", { onClick: useTeamChat()!.toggle }, "Chat");
-for (const phone of [true, false]) {
-  Object.assign(globalThis, { matchMedia: () => ({ matches: phone }) });
+for (const [initial, phone] of [[true, true], [false, false], [false, true], [true, false]]) {
+  const listeners = new Set<() => void>();
+  const screen = {
+    matches: initial,
+    addEventListener: (type: string, fn: () => void) => { if (type === "change") listeners.add(fn); },
+    removeEventListener: (type: string, fn: () => void) => { if (type === "change") listeners.delete(fn); },
+  };
+  Object.assign(globalThis, { matchMedia: () => screen });
   const { container, unmount } = await mount(createElement(TeamChatProvider, { session, children: createElement(Page) }));
   const shown = () => getAll(container, "[id='team-chat-title']").map((title) => title.textContent);
   const open = async () => {
@@ -91,6 +97,11 @@ for (const phone of [true, false]) {
   await go("#home");
   await go("#tasks");
   await open();
+  // Rotate with a conversation open. Back should follow the current layout.
+  if (initial !== phone) await act(async () => {
+    screen.matches = phone;
+    for (const changed of [...listeners]) changed();
+  });
   await goBack();
   assert.deepEqual([shown(), location.hash], phone ? [["Team chat"], "#tasks"] : [["Jordan Example"], "#home"]);
   if (phone) {
@@ -105,6 +116,7 @@ for (const phone of [true, false]) {
     assert.deepEqual([shown(), location.hash], [[], "#next"]);
   }
   await unmount();
+  assert.equal(listeners.size, 0);
 }
 
 console.log("Team chat: failures classified, backoff capped, undelivered messages labelled honestly, and Back leaves it on a phone.");

@@ -354,7 +354,14 @@ function ChatPanel({
   const leave = () => (thread ? setThread(null) : close());
   // On a phone the panel covers the page (team-chat.css), so Back leaves it too: a
   // conversation first, then the list of them.
-  const [covers] = useState(() => window.matchMedia("(max-width: 640px)").matches);
+  const [narrow] = useState(() => window.matchMedia("(max-width: 640px)"));
+  const [covers, setCovers] = useState(narrow.matches);
+  useEffect(() => {
+    const resized = () => setCovers(narrow.matches);
+    narrow.addEventListener("change", resized);
+    resized();
+    return () => narrow.removeEventListener("change", resized);
+  }, [narrow]);
   useBackCloses(close, covers);
   useBackCloses(() => setThread(null), covers && !!thread);
 
