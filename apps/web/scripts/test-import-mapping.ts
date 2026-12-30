@@ -4,7 +4,6 @@
 // the dry run must reconcile before import. scripts/first-load.test.mjs sends a whole book.
 // Fictional data only.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -632,26 +631,5 @@ assert.ok(reasons.indexOf("an earlier row") < reasons.indexOf("Policy number is 
 assert.match(reasons, /Leave these rows out and import the other 4,991/);
 assert.doesNotMatch(reasons, /checked=""/);
 assert.doesNotMatch(problemList(null), /Leave these rows out/);
-
-// The dialog: nothing is sent while reading or mapping, and an import waits for a balanced
-// dry run and for a person to leave out the rows it can't use.
-const dialog = readFileSync(new URL("../src/features/agency/import-dialog.tsx", import.meta.url), "utf8");
-const body = (name: string) => {
-  const start = dialog.indexOf(`function ${name}(`);
-  assert.ok(start > 0, name);
-  return dialog.slice(start, dialog.indexOf("\n  }\n", start));
-};
-for (const name of ["chooseFile", "chooseColumn", "ignoreUndecided", "invalidate"])
-  assert.doesNotMatch(body(name), /request|fetch\(|sender\(/, `${name} sends nothing`);
-assert.equal(dialog.match(/sender\(/g)?.length, 2);
-assert.match(body("validate"), /checkImport\(/);
-assert.match(body("validate"), /if \(!signal\.aborted\)\n\s+setReview\(/);
-assert.match(body("apply"), /if \(!check \|\| !canImport \|\| busy\) return;/);
-assert.match(
-  dialog,
-  /const canImport =\s+current &&\s+!!check &&\s+!!reconciliation\?\.balanced &&\s+check\.ready > 0 &&\s+\(!check\.errors \|\| leaveOut\)/,
-);
-for (const name of ["chooseFile", "chooseColumn", "ignoreUndecided"]) assert.match(body(name), /invalidate\(\)/);
-assert.match(body("ignoreUndecided"), /mapping\[index\] \?\? IGNORE_COLUMN/);
 
 console.log("import mapping regression passed.");

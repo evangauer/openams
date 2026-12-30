@@ -340,7 +340,7 @@ assert.deepEqual(lines([",West,One", "new-99,Fixture Laundry,Two"], opaque), [
 ]);
 assert.match(read("accounts", ["Name", "West"], { clients: opaque })[0]!.problem!, /already has the ID/);
 const generated = read("accounts", ["Name", "Fixture Garden", "Fixture Mill"]);
-const garden = madeUp(generated.map((row) => account(row.values!)));
+const garden = madeUp(generated.map(({ name, identity }) => account({ name, externalId: identity })));
 const conflict = ["900,Fixture Garden,One", "900,Fixture Mill,Two"];
 // The same unknown ID is rejected whether files arrive together or separately.
 for (const file of [conflict, ...conflict.map((row) => [row])])
@@ -622,9 +622,17 @@ const bar = (page: Page) => getAll(get(page, "footer"), "button").map((each) => 
     await pick(where(container)!, "Old list");
     await validate(container);
   };
+  const before = sent.length;
   await wrongly("other system.csv", ["Client ID,Name,Status,Type", "1001,Zed Plumbing,Client,Business", "1003,New Example,Client,Business"]);
   assert.match(container.textContent, /1 rowThe client with this ID is called Fixture Bakery here\. If this list is from another system/);
   assert.equal(getAll(container, "button").filter((each) => each.textContent.startsWith("Import 1")).length, 0);
+  // No save until the user has seen the errors and explicitly left them out.
+  await click(get(get(container, ".import-leave"), "input"));
+  assert.ok(bar(container).includes("Import 1 reviewed record"));
+  // A new mapping invalidates the review and sends nothing on its own.
+  await pick(question(container, "OpenAMS field for column Client ID")!, "__ignore__");
+  assert.deepEqual(bar(container), ["Close", "Validate without importing"]);
+  assert.deepEqual(sent.slice(before).map((request) => request.path), ["import/validate"]);
   // Someone found by name who has another phone is named, and nobody else is.
   await wrongly("calls.csv", ["Name,Phone,Status,Type", "Zoe Example,614-555-0199,Lead,Person", "New Example,,Lead,Person"]);
   assert.match(
