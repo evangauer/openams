@@ -83,8 +83,7 @@ assert.deepEqual(
   ids(read("accounts", plain)),
 );
 assert.deepEqual(read("accounts", plain).map((row) => row.values?.type), ["business", "person", "business"]);
-// Two with one name in different places are two clients. In one place they need a look, and so
-// do two with one phone, or one without a ZIP: that is how a list with a row per policy says it.
+// Only name and ZIP are identity fields here. Offices can share a phone or email.
 const again = (row: number) =>
   `This looks like the same client as row ${row}. If it's someone else, add them by hand before you import policies, or theirs go to that client.`;
 assert.deepEqual(ids(read("accounts", ["Name,ZIP", "Sam Example,43215", "Sam Example,43085", "Sam Example,43215"])), [
@@ -96,7 +95,7 @@ assert.deepEqual(
     "Maria Example,43017,614-555-0102,maria@example.test", "Maria Example,43016,614-555-0103,Maria@Example.test", "Maria Example,,,",
     "Maria Example,43014,,other.maria@example.test",
   ])),
-  ["maria example 43215", again(2), again(2), "maria example 43017", again(5), again(2), "maria example 43014"],
+  ["maria example 43215", again(2), "maria example 43085", "maria example 43017", "maria example 43016", again(2), "maria example 43014"],
 );
 // "Example, Sam" is Sam Example here too.
 assert.deepEqual(
@@ -208,10 +207,10 @@ assert.deepEqual(
   ["1001", again(2), "fixture bakery 90210",
     "More than one client already has this name. Add this one by hand if it is new.", "new example 43215"],
 );
-// Two offices with one phone are two clients once the agency has both. A third one is asked about.
+// A shared phone does not join a new office to either of two existing ones.
 assert.deepEqual(
   ids(read("accounts", ["Name,ZIP,Phone", "Example Dental,43215,555-0101", "Example Dental,43085,555-0101", "Example Dental,43017,555-0101"], { clients })),
-  ["2001", "2002", again(2)],
+  ["2001", "2002", "example dental 43017"],
 );
 // A new ID never takes over an existing client by name, in either row order.
 const first = account({ name: "Sam Example", externalId: "sam example 43215", ...zip("43215") });
@@ -238,17 +237,6 @@ assert.deepEqual(
     ["1001", "Fixture Bakery of Ohio Inc."], ["3001", "Joined Garage"], ["1001", "The Company"], ["9", "Zed Plumbing"]]
     .map(([id, name]) => clients.otherwise(id, name)),
   ["Fixture Bakery", "Joined Garage", "Closed Example", "Fixture Bakery", "Fixture Bakery", "Fixture Bakery", null, "Fixture Bakery", null],
-);
-
-// Someone found by name alone, with another phone and email, may be someone else.
-const zoe = account({ name: "Zoë Example", externalId: "zoe example", phone: "614-555-0101", email: "zoe@example.test" });
-const met = sourceClients({ accounts: [zoe] }, "Old list");
-assert.deepEqual(
-  read("accounts", [
-    "Name,Phone,Email", "Zoe Example,(614) 555-0199,other@example.test", "Zoe Example,,another.zoe@example.test", "Zoe Example,+1 614 555 0101,other@example.test",
-    "Zoe Example,,ZOE@example.test", "Zoe Example,,", "New Example,614-555-0199,",
-  ], { clients: met }).map((row) => row.unsure ?? false),
-  [true, true, false, false, false, false],
 );
 
 // Policies and the rest find their client by name, or by an ID that is known.
@@ -335,7 +323,7 @@ Object.assign(folded.data, { consolidation: { targetId: primary.id } });
 assert.deepEqual(
   [[primary, folded], [folded]].map((here) => {
     const from = here.length === 2 ? madeUp(here) : madeUp(here, [closed(primary)]);
-    return [lines(["79,Sam Example,One", ",Example Holdings,Two"], from), from.double("Sam Example", {})];
+    return [lines(["79,Sam Example,One", ",Example Holdings,Two"], from), from.double("Sam Example")];
   }),
   [
     [["79", "79"], { name: "Sam Example (here as Example Holdings)", archived: false }],
@@ -394,11 +382,11 @@ const notesOn = (list: string[], refused: number[], ...some: Parameters<typeof m
 const noted = (rows: string[], ...rest: [number[], ...Parameters<typeof madeUp>]) =>
   notesOn(["Name,ZIP,Phone,Email", ...rows], ...rest);
 const sams = ["Sam Example,43215,614-555-0101,", '"EXAMPLE, SAM",43085,614-555-0202,not an email', "Dana Example,43215,,", "Total,,,"];
-assert.deepEqual(noted(sams, [3]), { doubles: [], unsure: [], mistakable: ["EXAMPLE, SAM"] });
+assert.deepEqual(noted(sams, [3]), { doubles: [], mistakable: ["EXAMPLE, SAM"] });
 assert.deepEqual(noted(sams, [3], [father]).mistakable, ["EXAMPLE, SAM"]);
 assert.deepEqual(noted(sams, [3], [father, second]).mistakable, []);
 assert.deepEqual(noted(sams, [2], [father]).mistakable, []);
-assert.deepEqual(noted(sams, []), { doubles: [], unsure: [], mistakable: [] });
+assert.deepEqual(noted(sams, []), { doubles: [], mistakable: [] });
 assert.deepEqual(noted([...sams, "Sam Example,43017,,"], [3]).mistakable, []);
 assert.deepEqual(noted([...sams, "Sam Example,43215,614-555-0303,"], []).mistakable, []);
 // Nor when an archived one has it, because that holds the policies.
@@ -417,9 +405,7 @@ assert.deepEqual(
     .map((row) => notesOn(["ID,Name,ZIP", row], [], [second, oven]).mistakable),
   [["Sam Example"], ["Sam Example"], [], ["Sam Example"]],
 );
-// Somebody new may be here already: under the name, archived or from another source, or with a
-// word of it and the same phone or email, such as after a wedding or a typo. Two who only share
-// a phone are two, and so are two who also share a word like LLC.
+// Only exact names (including legal names and DBAs) produce duplicate warnings.
 const group = account({ name: "Riley Fixture Group", externalId: "7", phone: "(614) 555-0177" });
 const partners = account({ name: "Harbor Dental", legalName: "Harbor Partners LLC", source: "Newer list", externalId: "8", phone: "614-555-0166" });
 const former = account({ name: "Zed Fixture Jr", source: "", email: "zed@example.test" });
@@ -429,9 +415,8 @@ assert.deepEqual(
     "The Example LLC,,614-555-0166,", "Harbor Partners LLC,,,", "Harbor Dental,,,", "Zed Newname,,,ZED@example.test", "Zed Fixture,,,", "Sam Example,43017,,", "New Example,,,",
   ], [], [group, partners], [closed(former), closed(second)]).doubles.map(({ name, archived }) => [name, archived]),
   [
-    ["Riley Fixture (here as Riley Fixture Group)", false], ["Riley Newname (here as Riley Fixture Group)", false],
-    ["Ryley Fixture (here as Riley Fixture Group)", false], ["Harbor Partners LLC (here as Harbor Dental)", false], ["Harbor Dental", false],
-    ["Zed Newname (archived as Zed Fixture Jr)", true], ["Sam Example (archived)", true],
+    ["Harbor Partners LLC (here as Harbor Dental)", false], ["Harbor Dental", false],
+    ["Sam Example (archived)", true],
   ],
 );
 const nobody = checkImportMapping("policies", readImportTable("Policy #,LOB\nFX-1,Property"), ["policy_number", "line"]);
@@ -661,7 +646,7 @@ const bar = (page: Page) => getAll(get(page, "footer"), "button").map((each) => 
 // A second system's list. Its clients share IDs with others, so nothing is ready until it is clear
 // where the list is from, and the one row that could go in waits for a choice.
 {
-  const { container, unmount } = await show({ accounts: [bakery, zoe] });
+  const { container, unmount } = await show({ accounts: [bakery] });
   const wrongly = async (name: string, lines: string[]) => {
     await choose(container, name, lines);
     await pick(where(container)!, "Old list");
@@ -678,13 +663,7 @@ const bar = (page: Page) => getAll(get(page, "footer"), "button").map((each) => 
   await pick(question(container, "OpenAMS field for column Client ID")!, "__ignore__");
   assert.deepEqual(bar(container), ["Close", "Validate without importing"]);
   assert.deepEqual(sent.slice(before).map((request) => request.path), ["import/validate"]);
-  // Someone found by name who has another phone is named, and nobody else is.
-  await wrongly("calls.csv", ["Name,Phone,Status,Type", "Zoe Example,614-555-0199,Lead,Person", "New Example,,Lead,Person"]);
-  assert.match(
-    container.textContent,
-    /Zoe Example is counted as already present because of the name, but the phone or email is different\. If it’s someone else, add them by hand before you import policies, or theirs go to the client you have\./,
-  );
-  // So is someone who is left out while another client has the name.
+  // A skipped name still needs attention if it could be mistaken for a saved one.
   await wrongly("two.csv", ["Name,ZIP,Email,Status,Type", "New Example,43215,,Lead,Person", "New Example,43085,not an email,Lead,Person"]);
   assert.match(
     container.textContent,

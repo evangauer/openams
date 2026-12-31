@@ -52,8 +52,6 @@ export interface ImportFileRow {
   name?: string;
   /** The same record as an earlier row in this file. */
   repeats?: true;
-  /** Taken for a client the agency has by name, who has another phone and email. */
-  unsure?: true;
 }
 /** What a person adds to a list that doesn't say it, and the clients it can name. */
 export interface ImportAnswers extends Partial<Record<ClientField, string>> {
@@ -323,10 +321,7 @@ function findClient(
     return "No client from this source has this name. Import the client first, or use the name they have here.";
   cells.account_external_id = own[0];
 }
-/**
- * Gives a client the ID they already have, or else one made from their name and ZIP. Tells
- * whether they were found by name alone, although their phone and email are others.
- */
+/** Keep the original ID, or derive a repeatable one from name and ZIP. */
 function identify(
   cells: Record<string, string>,
   clients: SourceClients | null | undefined,
@@ -337,14 +332,14 @@ function identify(
   if (own && clients?.has(own)) {
     const other = checkName(clients, own, name);
     if (other) problems.push(other);
-    return false;
+    return;
   }
   const here = clients?.named(name, zip) ?? [];
   const [same, another] = here.length ? here : clients?.gone(name, zip) ?? [];
   if (own) {
     if (same)
       problems.push("This source already has a client with this name under another ID. Check the external record ID in Edit account. Use it for the same client, or add a different client by hand.");
-    return false;
+    return;
   }
   const made = madeId("accounts", cells);
   const taken = same && !another ? same : "";
@@ -353,7 +348,6 @@ function identify(
   if (!taken && clients?.has(made))
     problems.push("Another client already has the ID made from this name and ZIP. Supply the correct external record ID.");
   cells.external_id = taken || made;
-  return !!taken && clients!.reachedOtherwise(taken, cells);
 }
 
 /** Every data row of the file, in order, each with what it sends or why it can't. */
@@ -405,11 +399,8 @@ export function readImportRows(
         `${blank.map(importFieldLabel).join(" and ")} ${blank.length === 1 ? "is" : "are"} blank.`,
       );
     plainCells(cells, order, fractions, problems);
-    const unsure =
-      kind === "accounts" && cells.name && (makesIds || own)
-        ? identify(cells, clients, problems)
-        : false;
     if (kind === "accounts") {
+      if (cells.name && (makesIds || own)) identify(cells, clients, problems);
       for (const field of ["status", "type"] as const)
         if (!cells[field] && answers[field]) cells[field] = answers[field];
     } else {
@@ -418,7 +409,7 @@ export function readImportRows(
       if (makesIds) cells.external_id = madeId(kind, cells);
     }
     const identity = cells.external_id || cells.policy_number || "";
-    const read: ImportFileRow = { line, identity, values: null, ...(unsure && { unsure }) };
+    const read: ImportFileRow = { line, identity, values: null };
     if (kind === "accounts" && cells.name) read.name = cells.name;
     if (kind === "policies" && /^-?\d+(\.\d{1,2})?$/.test(cells.premium ?? ""))
       read.premiumCents = Math.round(Number(cells.premium) * 100);
@@ -442,7 +433,6 @@ export function readImportRows(
     if (read.values) {
       const key = sourceKey(kind, read.values);
       const named = kind === "accounts" && !own ? earlier(line, cells) : undefined;
-      // Two with one phone are still two when the agency has them both.
       const same = seen.get(key) ?? (clients?.has(cells.external_id) ? undefined : named);
       if (same) {
         read.repeats = true;
@@ -488,9 +478,7 @@ export function clientNotes(
   const names = (some: ImportFileRow[]) => some.flatMap(({ name }) => name ?? []);
   return {
     /** New, although the agency has someone who may be the same. */
-    doubles: added.flatMap(({ name, values }) => (name && clients.double(name, values!)) || []),
-    /** Taken for one it has by name, although the phone and email are others. */
-    unsure: names(rows.filter((row) => row.unsure && !row.problem)),
+    doubles: added.flatMap(({ name }) => (name && clients.double(name)) || []),
     /** Refused, so that a policy with only their name goes to the one client who has it. */
     mistakable: names(
       rows.filter(

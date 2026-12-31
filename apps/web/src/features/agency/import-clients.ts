@@ -114,33 +114,9 @@ export function isTotal({ name, address, city, phone, email }: Cells) {
   );
 }
 
-/** Words in many names that say nothing about whose they are. */
-const COMMON = /^(the|and|of|inc|llc|llp|pllc|co|corp|ltd|company|corporation)$/;
-const ownWords = (name: string) =>
-  plain(name)
-    .split(" ")
-    .filter((word) => word && !COMMON.test(word));
-interface Reached {
-  phone?: string;
-  email?: string;
-}
-/** Whether two with one name share a phone or an email. Null when neither can be compared. */
-function reachedAlike(...both: Reached[]) {
-  const [phone, other] = both.map(({ phone = "" }) => phone.replace(/\D/g, ""));
-  const [email, second] = both.map(({ email = "" }) => email.trim().toLowerCase());
-  const shared = [
-    // One can have the country or the area code and the other not.
-    phone && other && (phone.endsWith(other) || other.endsWith(phone)),
-    email && second && email === second,
-  ].filter((each) => typeof each === "boolean");
-  return shared.length ? shared.includes(true) : null;
-}
-/**
- * Finds the earlier row of a list without IDs that is the same client. With one name, a ZIP
- * tells two apart, unless a row has none or they share a phone or an email.
- */
+/** Match repeated names within an ID-less list. A different ZIP distinguishes offices. */
 export function earlierRows() {
-  const rows = new Map<string, { line: number; zip: string; cells: Cells }[]>();
+  const rows = new Map<string, { line: number; zip: string }[]>();
   return (line: number, cells: Cells) => {
     const names = readings(cells.name);
     const zip = zipCode(cells.zip ?? "");
@@ -148,11 +124,11 @@ export function earlierRows() {
       .flatMap((name) => rows.get(name) ?? [])
       .find(
         (other) =>
-          !zip || !other.zip || zip === other.zip || reachedAlike(cells, other.cells),
+          !zip || !other.zip || zip === other.zip,
       );
     if (!same)
       for (const name of names)
-        rows.set(name, [...(rows.get(name) ?? []), { line, zip, cells }]);
+        rows.set(name, [...(rows.get(name) ?? []), { line, zip }]);
     return same?.line;
   };
 }
@@ -183,15 +159,10 @@ export interface SourceClients {
   anyone: (name: string) => Account[];
   /** Everyone with it who is archived. */
   formerly: (name: string) => Account[];
-  /**
-   * Who a new client may be the same as, archived or not, and what they are called here:
-   * someone with the name, or with a word of it and the same phone or email.
-   */
-  double: (name: string, cells: Reached) => { name: string; archived: boolean } | null;
+  /** A client with this exact name, including an archived client or one from another source. */
+  double: (name: string) => { name: string; archived: boolean } | null;
   /** What the client with this ID is called here, when the name given is somebody else's. */
   otherwise: (externalId: string, name: string) => string | null;
-  /** Whether the client with this ID has another phone and email than this row, as far as both say. */
-  reachedOtherwise: (externalId: string, cells: Cells) => boolean;
 }
 export function sourceClients(book: Book, source: string): SourceClients {
   const index = accountsById(book);
@@ -241,18 +212,6 @@ export function sourceClients(book: Book, source: string): SourceClients {
   const ids = new Map(
     [...index.values()].filter(from).map((account) => [account.data.externalId, account]),
   );
-  /**
-   * What someone can be found by when their name has changed: each word of it, with the end of
-   * their phone number, which can lack an area code, or with their email.
-   */
-  const reaches = (names: string[], { phone = "", email = "" }: Reached) =>
-    [phone.replace(/\D/g, "").slice(-7), email.trim().toLowerCase()]
-      .filter(Boolean)
-      .flatMap((by) => names.flatMap(ownWords).map((word) => `${word} ${by}`));
-  const reached = new Map<string, Account>();
-  for (const account of [...accounts, ...closed])
-    for (const by of reaches(names(account), account.data))
-      if (!reached.has(by)) reached.set(by, account);
   return {
     has: (externalId) => ids.has(externalId),
     archived: (externalId) => {
@@ -263,13 +222,8 @@ export function sourceClients(book: Book, source: string): SourceClients {
     gone,
     anyone: (name) => anyone(name),
     formerly: (name) => formerly(name),
-    double: (name, cells) => {
-      const found =
-        anyone(name)[0] ??
-        formerly(name)[0] ??
-        reaches([name], cells)
-          .map((by) => reached.get(by))
-          .find(Boolean);
+    double: (name) => {
+      const found = anyone(name)[0] ?? formerly(name)[0];
       if (!found) return null;
       const { data, archivedAt } = client(found);
       const as = readings(name).includes(plain(data.name)) ? "" : `as ${data.name}`;
@@ -282,10 +236,6 @@ export function sourceClients(book: Book, source: string): SourceClients {
       const owner = client(account);
       const matches = owner.archivedAt ? formerly(name) : anyone(name);
       return matches.some((match) => client(match).id === owner.id) ? null : owner.data.name;
-    },
-    reachedOtherwise: (externalId, cells) => {
-      const account = ids.get(externalId);
-      return !!account && reachedAlike(cells, account.data) === false;
     },
   };
 }

@@ -117,17 +117,9 @@ async function readFile(file: File): Promise<Loaded> {
   return { file, table: readImportTable(text), windows };
 }
 /** Clients to look at before they are imported. */
-function ClientNotes({ unsure, doubles, mistakable }: ReturnType<typeof clientNotes>) {
+function ClientNotes({ doubles, mistakable }: ReturnType<typeof clientNotes>) {
   return (
     <>
-      {unsure.length > 0 && (
-        <p className="import-draft-note">
-          {listed(unsure)} {unsure.length === 1 ? "is" : "are"} counted as already
-          present because of the name, but the phone or email is different. If
-          it’s someone else, add them by hand before you import policies, or
-          theirs go to the client you have.
-        </p>
-      )}
       {mistakable.length > 0 && (
         <p className="import-draft-note">
           There {mistakable.length === 1 ? "is also a client" : "are also clients"} called{" "}
