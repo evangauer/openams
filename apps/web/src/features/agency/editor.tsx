@@ -25,6 +25,7 @@ import {
   AmsId,
   AmsIssuedPolicySchema,
   commissionRemaining,
+  wholeMonths,
 } from "@openams/contracts";
 import {
   fields,
@@ -169,9 +170,7 @@ function starting(intent: EditIntent, book: Book): Values {
           // Never before the term itself begins.
           (String(d.effectiveDate) > today() ? d.effectiveDate : undefined),
       };
-    return intent.action === "policy.renew" && d
-      ? nextTermStart(book, intent.record as AmsRecord<"policies">).values
-      : intent.initial || {};
+    return intent.initial || {};
   }
   return {
     ...(intent.kind === "notes"
@@ -334,6 +333,12 @@ export function AgencyEditor({
           : actionFields[action] || [];
   if (adding && issued) specs.push(...issuedEvidence);
   const has = (key: string) => specs.some((spec) => spec.key === key);
+  // Keep the suggested dates and premium together until the user reloads.
+  const renewalFor = (record?: AmsRecord) =>
+    action === "policy.renew"
+      ? nextTermStart(book, record as AmsRecord<"policies">)
+      : null;
+  const [renewal, setRenewal] = useState(() => renewalFor(intent.record));
   const [values, setValues] = useState(() => {
     const initial = defaults(
       specs,
@@ -350,7 +355,7 @@ export function AgencyEditor({
               ? { ownerId: session.defaultOwnerId }
               : {}
           : {}),
-        ...starting(intent, book),
+        ...(renewal?.values ?? starting(intent, book)),
       },
       session.timeZone,
     );
@@ -381,12 +386,6 @@ export function AgencyEditor({
         ) ?? undefined,
     };
   }
-  // Said about the premium as it was filled in, whatever someone types over it.
-  const noteOn = (record?: AmsRecord) =>
-    action === "policy.renew"
-      ? nextTermStart(book, record as AmsRecord<"policies">).note
-      : "";
-  const [priceNote, setPriceNote] = useState(() => noteOn(intent.record));
   const touched = useRef(new Set<string>());
   const form = useRef<HTMLFormElement>(null);
   // A new account starts with a search of the book, so the same client isn't added twice.
@@ -527,8 +526,18 @@ export function AgencyEditor({
         value &&
         has("expirationDate") &&
         !touched.current.has("expirationDate")
-      )
-        next.expirationDate = addMonths(value, 12);
+      ) {
+        if (renewal) {
+          const { effectiveDate, expirationDate } = renewal.values;
+          const months = wholeMonths(effectiveDate, expirationDate);
+          next.expirationDate = months
+            ? addMonths(value, months)
+            : plusDays(
+                value,
+                (Date.parse(expirationDate) - Date.parse(effectiveDate)) / 86_400_000,
+              );
+        } else next.expirationDate = addMonths(value, 12);
+      }
       // The account names the producer and the carrier directory the rate.
       if (adding && (key === "accountId" || key === "carrier")) {
         const follows = key === "carrier" ? "commissionBps" : "producerId";
@@ -744,14 +753,16 @@ export function AgencyEditor({
       setCurrent(result.record);
       setReviewedRequest(false);
       setDiscrepancy("");
+      const nextTerm = renewalFor(result.record);
+      setRenewal(nextTerm);
+      if (nextTerm) touched.current.delete("expirationDate");
       setValues(
         defaults(
           specs,
-          starting({ ...intent, record: result.record }, latest),
+          nextTerm?.values ?? starting({ ...intent, record: result.record }, latest),
           session.timeZone,
         ),
       );
-      setPriceNote(noteOn(result.record));
       pending.current = null;
       setContents(startContents(result.record.data as SavedContents));
       setShowContents(action === "update");
@@ -1176,8 +1187,13 @@ export function AgencyEditor({
                       : "The original record and every saved revision remain in the audit history.")}
               </p>
             )}
-            {action === "policy.renew" && (
-              <p className="agency-form-note">{priceNote}</p>
+            {renewal && (
+              <p className="agency-form-note">
+                {renewal.note}
+                {(values.effectiveDate !== renewal.values.effectiveDate ||
+                  values.expirationDate !== renewal.values.expirationDate) &&
+                  " Check the premium for the new dates."}
+              </p>
             )}
             {adding && (
               <p className="agency-form-note">

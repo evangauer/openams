@@ -160,11 +160,12 @@ const session = {
   writableKinds: ["accounts", "policies", "renewals", "opportunities"],
 } as unknown as AgencySession;
 /** What the box with this label starts with: inside the label, or right after it. */
-const valueOf = (container: DomElement, text: string) => {
+const inputFor = (container: DomElement, text: string) => {
   const label = getAll(container, "label").find((each) => each.textContent.startsWith(text))!;
   const box = label.querySelector("input") ?? label.parentElement!.querySelector("input");
-  return (box as DomElement & { value: string }).value;
+  return box as DomElement & { value: string; enter: (value: string) => void };
 };
+const valueOf = (container: DomElement, text: string) => inputFor(container, text).value;
 
 // "Create next term" shows that price and says where it is from. It shows taxes and fees
 // when this term has them, because the next one starts with the same.
@@ -192,6 +193,38 @@ for (const [offers, term, premium, note] of [
   await unmount();
 }
 
+// A new start preserves the offered term even when it differs from the current year.
+// Use calendar months when possible, and the number of days for a short term.
+for (const [end, moved] of [
+  ["2027-08-01", "2027-09-01"],
+  ["2028-02-01", "2028-03-01"],
+  ["2027-02-15", "2027-03-15"],
+]) {
+  const annual: Policy = { ...policy, data: { ...policy.data, effectiveDate: "2026-02-01" } };
+  const book = { ...bookWith([{ ...offer, expirationDate: end }]), policies: [annual] };
+  const editor = createElement(AgencyEditor, {
+    intent: { kind: "policies", record: annual, action: "policy.renew" },
+    book, session, close: nothing, saved: nothing, refresh: async () => {},
+  });
+  const { container, unmount } = await mount(
+    createElement(HistoryProvider, { book, setBook: nothing, session, children: editor }),
+  );
+  const change = (label: string, value: string) => act(async () => inputFor(container, label).enter(value));
+  const startDate = "New term effective date", expiration = "New term expiration date";
+  assert.equal(valueOf(container, expiration), end);
+  await change(startDate, "2027-03-01");
+  assert.equal(valueOf(container, expiration), moved);
+  assert.match(container.textContent, /Check the premium for the new dates/);
+  await change(startDate, "2027-02-01");
+  assert.equal(valueOf(container, expiration), end);
+  assert.doesNotMatch(container.textContent, /Check the premium for the new dates/);
+  assert.equal(valueOf(container, "New term premium"), "1920");
+  await change(expiration, "2027-11-30");
+  await change(startDate, "2027-02-02");
+  assert.equal(valueOf(container, expiration), "2027-11-30");
+  await unmount();
+}
+
 // Emptying the taxes means none, not this term's. A policy someone corrected meanwhile makes
 // the offer out of date, and the note says so once it is loaded again.
 {
@@ -210,14 +243,16 @@ for (const [offers, term, premium, note] of [
   const { container, unmount } = await mount(
     createElement(HistoryProvider, { book, setBook: nothing, session, children: editor }),
   );
-  const label = getAll(container, "label").find((each) => each.textContent === "Taxes")!;
-  await act(async () => { (label.parentElement!.querySelector("input") as DomElement & { enter: (value: string) => void }).enter(""); });
+  await act(async () => inputFor(container, "Taxes").enter(""));
+  await act(async () => inputFor(container, "New term expiration date").enter("2027-10-01"));
   await click(getAll(container, "button").find((each) => each.getAttribute("type") === "submit")!);
   await settle();
   assert.deepEqual(sent.map(({ taxCents, feeCents }) => [taxCents, feeCents]), [[0, 0]]);
   await click(getAll(container, "button").find((each) => each.textContent.startsWith("Reload current record"))!);
   await settle();
   assert.equal(Number(valueOf(container, "New term premium")), 1900);
+  await act(async () => inputFor(container, "New term effective date").enter("2027-03-01"));
+  assert.equal(valueOf(container, "New term expiration date"), "2027-09-01");
   assert.match(container.textContent, /The premium is this term’s, because the renewal offer on file \(Renewal offer 12\) is out of date/);
   await unmount();
 }
