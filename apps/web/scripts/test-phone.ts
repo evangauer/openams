@@ -8,6 +8,7 @@ import { PhoneLink, clientNumber, dial } from "../src/features/agency/phone";
 
 const numbers: [string, string | undefined][] = [
   ["(555) 555-0164", "tel:5555550164"],
+  ["(202) 555\u20110123", "tel:2025550123"],
   ["+1 555.555.0164", "tel:+15555550164"],
   ["555-0164", "tel:5550164"],
   // An extension follows after a pause.

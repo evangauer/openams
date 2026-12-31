@@ -19,7 +19,7 @@ assert.equal(plain(searchExcerpt("<b>hail</b>  \n damage", "hail")), "<b>hail</b
 // A phone or policy number is one mark, however it was typed or written.
 const marked = (written: string, typed: string) =>
   assert.deepEqual(hits(searchExcerpt(`Call Dana, ${written}, about the roof`, typed)), [written], `${typed} in ${written}`);
-for (const typed of ["614-555-0164", "6145550164", "(614) 555-0164", "+1 614.555.0164", "1-614-555-0164", "16145550164"])
+for (const typed of ["614-555-0164", "6145550164", "(614) 555-0164", "+1 614.555.0164", "+1 (614) 555\u20110164", "1-614-555-0164", "16145550164"])
   for (const written of ["614-555-0164", "6145550164", "614) 555-0164", "614 555 0164", "614.555.0164", "16145550164"])
     marked(written, typed);
 for (const typed of ["BOP-0012345", "BOP0012345", "bop.001"]) marked("BOP-0012345", typed);

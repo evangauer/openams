@@ -1716,6 +1716,10 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .account-heading-actions .account-call { display: inline-flex; }
+  .account-heading-actions .account-call {
+    display: inline-flex;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .account-heading-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 }

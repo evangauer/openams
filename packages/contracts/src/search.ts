@@ -14,7 +14,7 @@ export const searchWords = (text: string): string[] => [
 
 /** A phone number, however it is spaced, apart from the 1 in front of it. Ten digits are one. */
 const PHONE =
-  /(?<!\S)(?:\+?1[\s.-]*)?\(?(\d{3})\)?[\s.-]*(\d{3})[\s.-]*(\d{4})(?![\p{L}\p{N}]|[-./]\d)/gu;
+  /(?<!\S)(?:\+?1[\s.\p{Pd}]*)?\(?(\d{3})\)?[\s.\p{Pd}]*(\d{3})[\s.\p{Pd}]*(\d{4})(?![\p{L}\p{N}]|[\p{Pd}./]\d)/gu;
 /**
  * What a search asks for. Each thing typed is a list of ways to find it, any of which will
  * do, and a way is the phrases that all have to be in the text. A phrase is a word, or the

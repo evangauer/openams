@@ -54,7 +54,7 @@ function saved(record: AmsRecord) {
 }
 
 /** The 1 in front of a number copied from a phone. It is rarely saved. */
-const COUNTRY_CODE = /^\+?1[\s.-]*(?=\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}$)/;
+const COUNTRY_CODE = /^\+?1[\s.\p{Pd}]*(?=\(?\d{3}\)?[\s.\p{Pd}]*\d{3}[\s.\p{Pd}]*\d{4}$)/u;
 
 /** Tells whether everything typed is somewhere in these texts and records. */
 export function searchFor(query: string) {

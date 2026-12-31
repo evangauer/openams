@@ -395,7 +395,7 @@ export function AccountWorkspace({
               aria-label={`Call ${call.name}, ${call.number}`}
             >
               <Phone size={15} />
-              Call
+              {call.name === d.name ? "Call" : `Call ${call.name}`}
             </PhoneLink>
           )}
           {canEmail && (

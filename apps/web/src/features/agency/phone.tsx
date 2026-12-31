@@ -14,6 +14,7 @@ const EXTENSION = /^[ ,;(]*(?:extension|ext|x|#)[ .:=#]*(\d{1,6})(?!\d)/i;
 export function dial(text: string) {
   if (!text) return;
   const source = text
+    .replace(/\p{Pd}/gu, "-")
     // The zero in +44 (0)20 is only for calls inside that country.
     .replace(/(\+\d{1,3} ?)\(0\)/g, "$1")
     .replace(/\((\d{2,4})\)(?=[ ./-]*\d)/g, "$1")

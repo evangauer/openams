@@ -238,6 +238,7 @@ await click(get(about, "button"));
 await settle();
 assert.deepEqual([windows(), location.hash], [[], `#accounts/${bakery.id}`]);
 const call = get(get(container, ".account-heading-actions"), "a");
+assert.equal(call.textContent, "Call Dana Example");
 assert.deepEqual([call.getAttribute("aria-label"), call.getAttribute("href")], ["Call Dana Example, 555-555-0164 x12", "tel:5555550164,12"]);
 await goBack();
 assert.deepEqual([windows(), location.hash], [[], "#tasks"]);
