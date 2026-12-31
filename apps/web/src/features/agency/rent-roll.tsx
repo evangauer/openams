@@ -1,10 +1,19 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { Plus, Trash2, Upload } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { MAX_RENT_UNITS, type AmsBuildingSchedule, type AmsRentUnit } from "@openams/contracts";
 import { money } from "./model";
-import { rentSummary } from "./property-schedule";
+import { rentSummary, scheduleForRoll } from "./property-schedule";
+import { UnitImport } from "./unit-import";
 
 function Amount({
   label,
@@ -40,19 +49,32 @@ const attributes = [
 ] as const;
 
 export function RentRollFields({
+  name,
+  street,
+  facts,
   schedule,
   set,
 }: {
+  name: string;
+  street: string;
+  facts: unknown;
   schedule: AmsBuildingSchedule | null | undefined;
   set: (value: AmsBuildingSchedule | null) => void;
 }) {
   const rows = schedule?.rentRoll ?? [];
-  const totals = rentSummary(schedule);
+  const effective = scheduleForRoll(schedule, facts);
+  const totals = rentSummary(effective);
+  const [importing, setImporting] = useState(false);
+  const [imported, setImported] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
-  const list = useRef<HTMLDivElement>(null);
+  const labels = new Map<string, number>();
+  for (const row of rows) {
+    const label = row.unit.trim().toLowerCase();
+    labels.set(label, (labels.get(label) ?? 0) + 1);
+  }
   const change = (patch: Partial<AmsBuildingSchedule>) => {
-    const next = { rentRoll: rows, ...schedule, ...patch };
+    const next = { rentRoll: rows, ...(patch.rentRoll ? effective : schedule), ...patch };
     set(
       next.rentRoll.length ||
         attributes.some(([key]) => next[key] !== undefined) ||
@@ -67,9 +89,6 @@ export function RentRollFields({
     setRemoving(null);
     setExpanded(rows.length);
     change({ rentRoll: [...rows, { unit: "", use: "residential", tenant: "" }] });
-    requestAnimationFrame(() =>
-      list.current?.querySelector<HTMLInputElement>(".rr-unit:last-child input")?.focus(),
-    );
   }
   return (
     <section className="agency-field agency-span rr-fields" aria-label="Building schedule">
@@ -83,6 +102,11 @@ export function RentRollFields({
               min={min}
               max={max}
               inputMode="numeric"
+              placeholder={
+                key === "units" && effective?.units !== undefined
+                  ? String(effective.units)
+                  : undefined
+              }
               value={schedule?.[key] ?? ""}
               onChange={(e) =>
                 change({ [key]: e.target.value ? Number(e.target.value) : undefined })
@@ -98,17 +122,57 @@ export function RentRollFields({
           />
         )}
       </div>
+      {schedule?.units === undefined && effective?.units !== undefined && (
+        <p>Total units defaults to {effective.units} from the exposure schedule.</p>
+      )}
       <div className="rr-heading">
         <h3>Rent roll {rows.length ? `· ${rows.length}` : ""}</h3>
-        <button
-          type="button"
-          className="agency-button"
-          onClick={add}
-          disabled={rows.length >= MAX_RENT_UNITS}
-        >
-          <Plus size={14} /> Add unit
-        </button>
+        <div className="rr-actions">
+          <Dialog open={importing} onOpenChange={setImporting}>
+            <DialogTrigger asChild>
+              <button
+                type="button"
+                className="agency-button"
+                disabled={rows.length >= MAX_RENT_UNITS}
+              >
+                <Upload size={14} /> Import units
+              </button>
+            </DialogTrigger>
+            <DialogContent className="agency-dialog rr-dialog" data-brand="openams" guard={false}>
+              <DialogHeader>
+                <DialogTitle>Import units</DialogTitle>
+                <DialogDescription>
+                  {[name, street].filter(Boolean).join(" · ") || "New building"}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="rr-body">
+                <UnitImport
+                  draft={{ name, street, schedule: effective }}
+                  close={() => setImporting(false)}
+                  apply={(value) => {
+                    set(value);
+                    setExpanded(null);
+                    setRemoving(null);
+                    setImported(true);
+                    setImporting(false);
+                  }}
+                />
+              </div>
+            </DialogContent>
+          </Dialog>
+          <button
+            type="button"
+            className="agency-button"
+            onClick={add}
+            disabled={rows.length >= MAX_RENT_UNITS}
+          >
+            <Plus size={14} /> Add unit
+          </button>
+        </div>
       </div>
+      {imported && rows.length > 0 && (
+        <p role="status">Units added to this draft. Save the building to keep your changes.</p>
+      )}
       {!rows.length ? (
         <p>Enter annual income above or add units to calculate it from monthly rents.</p>
       ) : (
@@ -125,13 +189,10 @@ export function RentRollFields({
           </p>
         </>
       )}
-      <div ref={list} className="rr-list">
+      <div className="rr-list">
         {rows.map((row, index) => {
           const id = row.unit || String(index + 1);
-          const duplicate = rows.some(
-            (other, i) =>
-              i !== index && other.unit.trim().toLowerCase() === row.unit.trim().toLowerCase(),
-          );
+          const duplicate = (labels.get(row.unit.trim().toLowerCase()) ?? 0) > 1;
           const vacant = row.use === "vacant";
           const hasLease = row.tenant || row.monthlyRentCents || row.leaseStart || row.leaseEnd;
           const invalid = !row.unit.trim()
@@ -168,121 +229,126 @@ export function RentRollFields({
                       : money(row.monthlyRentCents)}
                 </span>
               </button>
-              <div hidden={expanded !== index} onInvalidCapture={() => setExpanded(index)}>
-                <div className="account-exposure-fields">
-                  <label>
-                    Unit number or name
-                    <input
-                      required
-                      maxLength={60}
-                      value={row.unit}
-                      onChange={(e) => edit(index, { unit: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Use
-                    <select
-                      value={row.use}
-                      onChange={(e) => edit(index, { use: e.target.value as AmsRentUnit["use"] })}
-                    >
-                      <option value="residential">Residential</option>
-                      <option value="commercial">Commercial</option>
-                      <option value="other">Other</option>
-                      <option value="vacant">Vacant</option>
-                    </select>
-                  </label>
-                  <label>
-                    Square feet
-                    <input
-                      type="number"
-                      min={1}
-                      max={1_000_000_000}
-                      inputMode="numeric"
-                      value={row.squareFeet ?? ""}
-                      onChange={(e) =>
-                        edit(index, {
-                          squareFeet: e.target.value ? Number(e.target.value) : undefined,
-                        })
-                      }
-                    />
-                  </label>
-                  {(!vacant || hasLease) && (
-                    <>
-                      <label>
-                        Tenant
-                        <input
-                          maxLength={150}
-                          value={row.tenant}
-                          onChange={(e) => edit(index, { tenant: e.target.value })}
-                        />
-                      </label>
-                      <Amount
-                        label="Monthly rent ($)"
-                        cents={row.monthlyRentCents}
-                        set={(monthlyRentCents) => edit(index, { monthlyRentCents })}
+              {expanded === index && (
+                <div>
+                  <div className="account-exposure-fields">
+                    <label>
+                      Unit number or name
+                      <input
+                        required
+                        autoFocus={!row.unit}
+                        maxLength={60}
+                        value={row.unit}
+                        onChange={(e) => edit(index, { unit: e.target.value })}
                       />
-                      <label>
-                        Lease start
-                        <input
-                          type="date"
-                          value={row.leaseStart ?? ""}
-                          onChange={(e) => edit(index, { leaseStart: e.target.value || undefined })}
+                    </label>
+                    <label>
+                      Use
+                      <select
+                        value={row.use}
+                        onChange={(e) => edit(index, { use: e.target.value as AmsRentUnit["use"] })}
+                      >
+                        <option value="residential">Residential</option>
+                        <option value="commercial">Commercial</option>
+                        <option value="other">Other</option>
+                        <option value="vacant">Vacant</option>
+                      </select>
+                    </label>
+                    <label>
+                      Square feet
+                      <input
+                        type="number"
+                        min={1}
+                        max={1_000_000_000}
+                        inputMode="numeric"
+                        value={row.squareFeet ?? ""}
+                        onChange={(e) =>
+                          edit(index, {
+                            squareFeet: e.target.value ? Number(e.target.value) : undefined,
+                          })
+                        }
+                      />
+                    </label>
+                    {(!vacant || hasLease) && (
+                      <>
+                        <label>
+                          Tenant
+                          <input
+                            maxLength={150}
+                            value={row.tenant}
+                            onChange={(e) => edit(index, { tenant: e.target.value })}
+                          />
+                        </label>
+                        <Amount
+                          label="Monthly rent ($)"
+                          cents={row.monthlyRentCents}
+                          set={(monthlyRentCents) => edit(index, { monthlyRentCents })}
                         />
-                      </label>
-                      <label>
-                        Lease end
-                        <input
-                          type="date"
-                          min={row.leaseStart}
-                          value={row.leaseEnd ?? ""}
-                          onChange={(e) => edit(index, { leaseEnd: e.target.value || undefined })}
-                        />
-                      </label>
-                    </>
-                  )}
+                        <label>
+                          Lease start
+                          <input
+                            type="date"
+                            value={row.leaseStart ?? ""}
+                            onChange={(e) =>
+                              edit(index, { leaseStart: e.target.value || undefined })
+                            }
+                          />
+                        </label>
+                        <label>
+                          Lease end
+                          <input
+                            type="date"
+                            min={row.leaseStart}
+                            value={row.leaseEnd ?? ""}
+                            onChange={(e) => edit(index, { leaseEnd: e.target.value || undefined })}
+                          />
+                        </label>
+                      </>
+                    )}
+                  </div>
+                  <div className="rr-heading">
+                    {removing === index ? (
+                      <>
+                        <button
+                          type="button"
+                          className="agency-button"
+                          onClick={() => {
+                            setRemoving(null);
+                            setExpanded(null);
+                            change({ rentRoll: rows.filter((_, i) => i !== index) });
+                          }}
+                        >
+                          Confirm removal
+                        </button>
+                        <button
+                          type="button"
+                          className="agency-button"
+                          onClick={() => setRemoving(null)}
+                        >
+                          Keep unit
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="account-text-button"
+                          onClick={() => setRemoving(index)}
+                        >
+                          <Trash2 size={14} /> Remove unit
+                        </button>
+                        <button
+                          type="button"
+                          className="agency-button"
+                          onClick={() => setExpanded(null)}
+                        >
+                          Done
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <div className="rr-heading">
-                  {removing === index ? (
-                    <>
-                      <button
-                        type="button"
-                        className="agency-button"
-                        onClick={() => {
-                          setRemoving(null);
-                          setExpanded(null);
-                          change({ rentRoll: rows.filter((_, i) => i !== index) });
-                        }}
-                      >
-                        Confirm removal
-                      </button>
-                      <button
-                        type="button"
-                        className="agency-button"
-                        onClick={() => setRemoving(null)}
-                      >
-                        Keep unit
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className="account-text-button"
-                        onClick={() => setRemoving(index)}
-                      >
-                        <Trash2 size={14} /> Remove unit
-                      </button>
-                      <button
-                        type="button"
-                        className="agency-button"
-                        onClick={() => setExpanded(null)}
-                      >
-                        Done
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
+              )}
             </div>
           );
         })}

@@ -9,6 +9,17 @@ import {
 export type Building = AmsData<"exposures">;
 export type Exposure = AmsRecord<"exposures">;
 
+// Older buildings may already declare their unit count as an exposure fact.
+// Carry it into the roll so a partial file cannot look like a complete year's rent.
+export function scheduleForRoll(schedule: AmsBuildingSchedule | null | undefined, facts: unknown) {
+  if (schedule?.units !== undefined || !facts || typeof facts !== "object" || !("units" in facts))
+    return schedule;
+  const text = String(facts.units).trim();
+  if (!/^\d+$/.test(text)) return schedule;
+  const units = Number(text);
+  return units > 0 && units <= 1_000_000 ? { rentRoll: [], ...schedule, units } : schedule;
+}
+
 export function rentSummary(schedule?: AmsBuildingSchedule | null) {
   const roll = schedule?.rentRoll ?? [];
   const count = roll.length;
@@ -29,7 +40,7 @@ export function rentSummary(schedule?: AmsBuildingSchedule | null) {
   };
 }
 
-function numeric(text: string, currency = false) {
+export function numeric(text: string, currency = false) {
   const raw = currency ? text.replace(/^\$\s*/, "") : text;
   if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(raw)) return;
   const value = Number(raw.replaceAll(",", ""));
@@ -70,7 +81,7 @@ export const buildingColumns = [
 const dollars = (cents?: number) => (cents === undefined ? "" : (cents / 100).toFixed(2));
 export function buildingFacts(data: Building, format = dollars) {
   const { values: v, buildingSchedule: s } = data;
-  const rent = rentSummary(s);
+  const rent = rentSummary(scheduleForRoll(s, v));
   const facts = {
     Construction: v.construction,
     "Year built": v.yearBuilt,
@@ -115,20 +126,21 @@ export function statementRows(insured: string, buildings: Building[]) {
   ];
 }
 
+export const unitColumns = [
+  "Building",
+  "Address",
+  "Unit",
+  "Tenant",
+  "Use",
+  "Sq ft",
+  "Monthly rent",
+  "Lease start",
+  "Lease end",
+] as const;
+
 export function rentRollRows(buildings: Building[]) {
   return [
-    [
-      "Building",
-      "Address",
-      "Unit",
-      "Tenant",
-      "Use",
-      "Sq ft",
-      "Monthly rent",
-      "Lease start",
-      "Lease end",
-      "Certificate review",
-    ],
+    [...unitColumns, "Certificate review"],
     ...buildings.flatMap((data) =>
       (data.buildingSchedule?.rentRoll ?? []).map((row) => [
         data.name,

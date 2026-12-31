@@ -54,13 +54,16 @@ export function DialogContent({
   children,
   showClose = true,
   guard = true,
+  carried = false,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
   showClose?: boolean;
   /** Off for a dialog that asks in its own words, or whose text is only a search. */
   guard?: boolean;
+  /** Unsaved values brought over from a different form. */
+  carried?: boolean;
 }) {
-  const typed = useTyped(guard);
+  const typed = useTyped(guard, { carried });
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="ui-dialog-overlay" />

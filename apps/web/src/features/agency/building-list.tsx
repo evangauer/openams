@@ -1,6 +1,12 @@
 import { Pencil } from "lucide-react";
 import { money } from "./model";
-import { buildingValueCents, rentSummary, buildingFacts, type Building } from "./property-schedule";
+import {
+  buildingValueCents,
+  rentSummary,
+  buildingFacts,
+  scheduleForRoll,
+  type Building,
+} from "./property-schedule";
 
 const amount = (value?: number) => (value === undefined ? "—" : money(value));
 function total(values: (number | undefined)[]) {
@@ -16,7 +22,7 @@ export function BuildingList({
   buildings: Building[];
   edit?: (index: number) => void;
 }) {
-  const rents = buildings.map((b) => rentSummary(b.buildingSchedule));
+  const rents = buildings.map((b) => rentSummary(scheduleForRoll(b.buildingSchedule, b.values)));
   const values = buildings.map(buildingValueCents);
   const incomplete = rents.some((r) => r.annual === undefined) || values.includes(undefined);
   if (!buildings.length) return null;

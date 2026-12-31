@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Building2, Download, Plus, Upload } from "lucide-react";
+import * as Menu from "@radix-ui/react-dropdown-menu";
+import { Building2, ChevronDown, Download, Plus, Upload } from "lucide-react";
 import type { AmsRecord } from "@openams/contracts";
 import {
   Dialog,
@@ -14,6 +15,7 @@ import {
 import { exportRows } from "./csv-export";
 import type { EditIntent } from "./editor";
 import { BuildingImport } from "./building-import";
+import { UnitImport } from "./unit-import";
 import { BuildingList } from "./building-list";
 import { rentRollRows, statementRows, type Exposure } from "./property-schedule";
 
@@ -26,10 +28,10 @@ export function PropertyDialog({
   account: AmsRecord<"accounts">;
   records: Exposure[];
   edit?: (intent: EditIntent) => void;
-  saved: (records: AmsRecord[]) => void;
+  saved: (records: AmsRecord[], announce?: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [importing, setImporting] = useState(false);
+  const [importing, setImporting] = useState<"buildings" | "units" | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const active = records
@@ -41,6 +43,10 @@ export function PropertyDialog({
     );
   const buildings = active.map((row) => row.data);
   const hasUnits = buildings.some((b) => b.buildingSchedule?.rentRoll.length);
+  function closeImport(note?: string) {
+    setImporting(null);
+    setMessage(note ?? "");
+  }
   if (!edit && !buildings.length) return null;
   return (
     <Dialog
@@ -48,8 +54,7 @@ export function PropertyDialog({
       onOpenChange={(value) => {
         if (!busy) {
           setOpen(value);
-          setImporting(false);
-          setMessage("");
+          closeImport();
         }
       }}
     >
@@ -66,22 +71,26 @@ export function PropertyDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            {importing ? "Import buildings" : "Rent rolls & statement of values"}
+            {importing ? `Import ${importing}` : "Rent rolls & statement of values"}
           </DialogTitle>
           <DialogDescription>{account.data.name}</DialogDescription>
         </DialogHeader>
         <div className="rr-body">
-          {importing && edit ? (
+          {importing === "units" && edit ? (
+            <UnitImport
+              records={active}
+              saved={(rows) => saved(rows, false)}
+              lock={setBusy}
+              close={closeImport}
+            />
+          ) : importing === "buildings" && edit ? (
             <BuildingImport
               account={account}
               buildings={buildings}
               saved={saved}
               lock={setBusy}
               busy={busy}
-              close={(note) => {
-                setImporting(false);
-                setMessage(note ?? "");
-              }}
+              close={closeImport}
             />
           ) : (
             <>
@@ -109,13 +118,28 @@ export function PropertyDialog({
                     >
                       <Plus size={15} /> Add building
                     </button>
-                    <button
-                      type="button"
-                      className="agency-button"
-                      onClick={() => setImporting(true)}
-                    >
-                      <Upload size={15} /> Import CSV
-                    </button>
+                    <Menu.Root>
+                      <Menu.Trigger asChild>
+                        <button type="button" className="agency-button">
+                          <Upload size={15} /> Import CSV <ChevronDown size={14} />
+                        </button>
+                      </Menu.Trigger>
+                      <Menu.Portal>
+                        <Menu.Content className="account-add-menu" align="start" sideOffset={6}>
+                          <Menu.Item onSelect={() => setImporting("buildings")}>
+                            Import buildings
+                          </Menu.Item>
+                          <Menu.Item
+                            disabled={!buildings.length}
+                            onSelect={() => setImporting("units")}
+                          >
+                            {buildings.length
+                              ? "Import units"
+                              : "Add a building before importing units"}
+                          </Menu.Item>
+                        </Menu.Content>
+                      </Menu.Portal>
+                    </Menu.Root>
                   </>
                 )}
                 {buildings.length > 0 && (

@@ -42,18 +42,46 @@ under **Locations & exposures**. The schedule uses the active buildings on
 that account. A building listed on several policies appears once. Existing
 exposure permissions apply, including read access to tenant names and rents.
 
-Use **Add building** or choose **Import CSV → Download template**. Save the
-spreadsheet as UTF-8 CSV. Keep the headings for the columns you use, including
-**Building**. Use four-digit years, dollar amounts with up to two decimals and
+Use **Add building** or choose **Import CSV → Import buildings → Download
+template**. Save the spreadsheet as UTF-8 CSV. Keep the headings for the
+columns you use, including **Building**. Use four-digit years, dollar amounts
+with up to two decimals and
 Yes or No for sprinklers. Leave unknown cells blank. Review the rows before
 adding them. Each building saves separately, up to 100 per file and 200 KB.
 An existing building at the same address with the same name stops the import.
 If a save fails, check how many rows were saved before continuing.
 
-Choose **Edit → Add unit** for each unit, including vacancies. Enter monthly
-rent in dollars, the tenant, use, floor area and lease dates. Choose **Save
-changes** to save the whole building. Commercial units have a reminder to
-review the tenant's certificate. The reminder sends no request.
+### Add units
+
+Choose **Edit → Add unit** for one unit. For a whole rent roll, use **Import
+units** in the building editor. Choose **Download template** or paste rows
+from a spreadsheet, including headings. Review the units, add them to the
+draft and save the building. Canceling the editor discards the draft.
+
+For several buildings, choose **Import CSV → Import units** on the account.
+Match by **Building** name and include **Address** (street line 1) to
+distinguish buildings with the same name. You can also select a single
+building and omit both columns. If supplied, both must match the selection.
+
+- Use one row per unit, including vacancies. Include **Unit** and any of
+  **Tenant**, **Use**, **Sq ft**, **Monthly rent**, **Lease start** and
+  **Lease end**. Keep leading zeros in unit numbers by formatting them as
+  text in your spreadsheet. Use UTF-8 CSV or tab-separated text, up to 1 MB
+  and 2,000 rows per import.
+- **Use** accepts residential (the default), commercial, vacant or other.
+  Enter monthly rent in dollars and dates as YYYY-MM-DD or M/D/YYYY. Leave
+  tenant and lease fields empty for vacancies. Commercial units have a
+  reminder to check the tenant's certificate. The reminder sends no request.
+- The preview shows new units and the effect on annual income. A repeated
+  unit in the same building and file, a conflicting existing unit or any
+  invalid row stops the import before saving. Matching units are skipped.
+  Edit existing units separately to change them.
+- On the account, confirm the import to save one building at a time. If
+  interrupted, confirmed buildings stay saved. Use **Retry same save** if a
+  response was lost. If another person edited a building, refresh and review
+  the file again before saving.
+
+### Check the totals and export
 
 - With no roll, the SOV uses the entered annual income. Otherwise, annual
   income equals the recorded monthly rents times twelve. This projection
@@ -61,6 +89,10 @@ review the tenant's certificate. The reminder sends no request.
 - A vacant unit contributes zero. If an occupied unit has no rent or the
   number of units differs from the stated count, annual income stays blank.
   Enter zero for a known rent-free unit. Each building holds up to 250 units.
+- **Total units** takes precedence. A roll without a stated total uses an
+  existing positive whole-number **units** exposure fact when available.
+  Otherwise, the count comes from the rows. Check the total before relying
+  on income from a partial file.
 - **Export SOV** downloads building facts and annual income. **Export rent
   roll** includes tenant names and lease details. Review the destination and
   the carrier's required columns before sharing a file. Both downloads use CSV.

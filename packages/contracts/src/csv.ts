@@ -6,7 +6,12 @@ export function utf8ByteLength(value: string): number {
 
 export function readCsvRows(
   text: string,
-  options?: { maxBytes?: number; separator?: string },
+  options?: {
+    maxBytes?: number;
+    separator?: string;
+    /** Original 1-based spreadsheet row of each nonempty result, including the header. */
+    onRowNumber?: (number: number) => void;
+  },
 ): string[][] {
   const separator = options?.separator ?? ",";
   const maxBytes = options?.maxBytes ?? 200_000;
@@ -23,6 +28,15 @@ export function readCsvRows(
   }
   const rows: string[][] = [];
   let row: string[] = [];
+  let rowNumber = 1;
+  const pushRow = () => {
+    if (row.some(Boolean)) {
+      rows.push(row);
+      options?.onRowNumber?.(rowNumber);
+    }
+    row = [];
+    rowNumber++;
+  };
   let cell = "";
   let quoted = false;
   let closed = false;
@@ -48,10 +62,7 @@ export function readCsvRows(
     }
     if (ch === separator || ch === "\n") {
       pushCell();
-      if (ch === "\n") {
-        if (row.some(Boolean)) rows.push(row);
-        row = [];
-      }
+      if (ch === "\n") pushRow();
       continue;
     }
     if (ch === '"' && !cell && !closed) {
@@ -66,7 +77,7 @@ export function readCsvRows(
   }
   if (quoted) throw new Error("The CSV contains an unclosed quoted field.");
   pushCell();
-  if (row.some(Boolean)) rows.push(row);
+  pushRow();
   return rows;
 }
 

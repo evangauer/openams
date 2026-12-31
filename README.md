@@ -137,8 +137,9 @@ entry carries from the application to the policy and its next term, and fills th
 certificates and applications an agency has mapped.
 
 [Rent rolls and statements of values](docs/policy-contents.md#rent-rolls-and-statements-of-values)
-use the account's buildings. Import building details from CSV, record tenants
-and monthly rents, and download separate building and unit schedules.
+use the account's buildings. Import buildings and units from CSV or paste
+rent roll rows from a spreadsheet. Review rental income before saving and
+download separate building and unit schedules.
 
 [Renewals open by themselves](docs/opportunities.md#renewals-that-open-by-themselves)
 90 days before a policy expires, or on the schedule an agency sets.

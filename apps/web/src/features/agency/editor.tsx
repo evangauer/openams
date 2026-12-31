@@ -787,6 +787,9 @@ export function AgencyEditor({
           />
           {values.kind === "building" ? (
             <RentRollFields
+              name={String(values.name ?? "")}
+              street={String((values.address as Values | undefined)?.line1 ?? "")}
+              facts={values.values}
               schedule={values.buildingSchedule as AmsBuildingSchedule | undefined}
               set={(value) => setField("buildingSchedule", value)}
             />
@@ -909,6 +912,12 @@ export function AgencyEditor({
         className="agency-dialog"
         data-brand="openams"
         showClose={!busy && !uncertain}
+        carried={
+          intent.kind === "exposures" &&
+          !busy &&
+          !uncertain &&
+          values.buildingSchedule !== (current?.data as Values | undefined)?.buildingSchedule
+        }
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
