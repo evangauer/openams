@@ -254,6 +254,7 @@ export function PortalHome({
   const tab = chosen.tab ?? opening;
   const [query, setQuery] = useKept("query", "");
   const [limit, setLimit] = useKept("limit", 8);
+  const [first, setFirst] = useKept<Set<string> | null>("first", null);
   const chat = useTeamChat();
   if (!portal) return null;
   const accountName = (record: AmsRecord) => {
@@ -273,20 +274,23 @@ export function PortalHome({
     finds(item.title, item.detail, item.record, ...related(item.record)),
   );
   const shown = matches.filter((item) => inTab(item, tab));
-  // A search looks in one tab. A client on the phone may be in a colleague's work, so it
-  // also says what the rest of the list holds.
-  const elsewhere = query.trim() ? matches.length - shown.length : 0;
-  // Nobody opens on this work, so everybody hears of it once it is late.
+  // A shortcut into All puts the promised rows first, in due order within each group.
+  if (first)
+    shown.sort((a, b) => Number(first.has(b.key)) - Number(first.has(a.key)));
   const works = new Set(
     session.members.filter((member) => member.active).map((member) => member.id),
   );
-  const nobodys =
-    tab === "mine" && !query.trim()
-      ? items.filter(
-          (item) =>
-            item.due && item.due < date && !works.has(item.ownerId ?? ""),
-        ).length
-      : 0;
+  const extra = query.trim()
+    ? matches.filter((item) => !inTab(item, tab))
+    : tab === "mine"
+      ? items.filter((item) => item.due && item.due < date && !works.has(item.ownerId ?? ""))
+      : [];
+  const elsewhere = query.trim() ? extra.length : 0;
+  function choose(value: WorkTab) {
+    chosen.choose(value);
+    setFirst(null);
+    setLimit(8);
+  }
   // The tile and the "Assigned to you" tab count the same rows.
   const mine = items.filter((item) => inTab(item, "mine"));
   const mineLate = mine.filter((item) => item.due && item.due < date).length;
@@ -362,10 +366,7 @@ export function PortalHome({
         <button
           className="portal-stat"
           data-tone={mine.length ? "you" : undefined}
-          onClick={() => {
-            chosen.choose("mine");
-            setLimit(8);
-          }}
+          onClick={() => choose("mine")}
         >
           <strong>{mine.length}</strong>
           <span>Assigned to you</span>
@@ -468,10 +469,7 @@ export function PortalHome({
                 key={option.id}
                 type="button"
                 aria-pressed={tab === option.id}
-                onClick={() => {
-                  chosen.choose(option.id);
-                  setLimit(8);
-                }}
+                onClick={() => choose(option.id)}
               >
                 {option.label}
                 <span>{items.filter((item) => inTab(item, option.id)).length}</span>
@@ -484,7 +482,10 @@ export function PortalHome({
               aria-label="Search your work"
               placeholder="Search work or accounts"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setFirst(null);
+                setQuery(event.target.value);
+              }}
             />
           </label>
         </div>
@@ -516,7 +517,11 @@ export function PortalHome({
                   return (
                     <tr key={item.key}>
                       <td>
-                        <button className="portal-row-title" onClick={show}>
+                        <button
+                          className="portal-row-title"
+                          onClick={show}
+                          autoFocus={item === shown[0] && first?.has(item.key)}
+                        >
                           {item.title}
                         </button>
                         <small>
@@ -582,24 +587,25 @@ export function PortalHome({
             </div>
           </div>
         )}
-        {(shown.length > limit || elsewhere > 0 || nobodys > 0) && (
+        {(shown.length > limit || extra.length > 0) && (
           <div className="portal-more">
             {shown.length > limit && (
               <button type="button" onClick={() => setLimit((n) => n + 8)}>
                 Show more · {shown.length - limit} left
               </button>
             )}
-            {(elsewhere > 0 || nobodys > 0) && (
+            {extra.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
                   chosen.choose("all");
-                  setLimit(8);
+                  setFirst(new Set(extra.map((item) => item.key)));
+                  setLimit((n) => n + Math.min(8, extra.length));
                 }}
               >
-                {elsewhere > 0
+                {elsewhere
                   ? `Show ${elsewhere} ${shown.length ? "more " : ""}${elsewhere === 1 ? "match" : "matches"} in All`
-                  : `Show ${nobodys} overdue ${nobodys === 1 ? "item" : "items"} nobody is assigned to`}
+                  : `Show ${extra.length} overdue ${extra.length === 1 ? "item" : "items"} nobody is assigned to`}
               </button>
             )}
           </div>

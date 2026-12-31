@@ -579,6 +579,8 @@ await menu("Tasks");
 // The import opens on the clients there are now. A colleague has brought some in since this page
 // was opened, so their system can be chosen for the next list. The page stays up behind it.
 records.push(
+  ...Array.from({ length: 9 }, (_, i) => task(`Inspection ${i}`, day(-18))),
+  task("Inspection for a colleague", day(-1), { ownerId: "other" }),
   record("accounts", AmsAccountSchema.parse({ name: "Zed Fixture", status: "active", source: "Old system", externalId: "7" })),
   record("renewals", AmsRenewalSchema.parse({
     accountId: bakery.id, title: "Next term", policyIds: [policy.id], expirationDate: day(265), ownerId: "other",
@@ -638,6 +640,23 @@ await press("Enter");
 await click(get(container, ".agency-skip"));
 assert.ok(dom.activeElement === main);
 assert.equal(location.hash, "#tasks");
+
+// The shortcuts reveal the requested work even when older tasks fill the first page.
+await menu("My day");
+const mine = () => click(starting("button", "Assigned to you", get(container, ".portal-tabs")));
+await mine();
+assert.equal(work().length, 8);
+await click(starting("button", "Show 1 overdue item nobody is assigned to"));
+assert.equal(work()[0], "Renew the permit");
+assert.equal(dom.activeElement.textContent, "Renew the permit");
+await mine();
+await find("inspection");
+await click(starting("button", "Show more ·"));
+assert.equal(work().length, 9);
+await click(starting("button", "Show 1 more match in All"));
+assert.deepEqual([work()[0], work().length], ["Inspection for a colleague", 10]);
+await find("");
+assert.match(work()[0]!, /^Inspection \d/);
 
 await unmount();
 
