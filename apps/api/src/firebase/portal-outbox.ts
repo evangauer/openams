@@ -12,7 +12,11 @@ import type {
   PortalGrant,
   PortalRequest,
 } from "@openams/contracts";
-import type { PortalPrincipal } from "../portal-persistence.js";
+import {
+  portalServiceMember,
+  type PortalPrincipal,
+} from "../portal-persistence.js";
+import { portalNotifications } from "./firestore-portal.js";
 import { AmsError } from "../repository.js";
 import { canonicalMailbox } from "./identity.js";
 import {
@@ -62,8 +66,6 @@ const parse = <T>(row: { get(key: string): unknown }): T =>
   JSON.parse(String(row.get("value")));
 const valid = (grant: PortalGrant, now: Date) =>
   !grant.revokedAt && grant.expiresAt > now.toISOString();
-const serviceRole = (role: string) =>
-  ["admin", "manager", "member"].includes(role);
 
 /** All work is agency-scoped. The worker receives only a deployment's explicit rollout. */
 export class FirestorePortalOutbox implements PortalOutboxWriter {
@@ -224,26 +226,44 @@ export class FirestorePortalOutbox implements PortalOutboxWriter {
     const brand = row.exists ? parse<PortalBrand>(row) : null;
     return brand?.published ? brand : null;
   }
-  private async recipients(tenant: string, event: Event): Promise<Recipient[]> {
-    if (event.kind === "invitation")
-      return event.grantId ? [{ kind: "grant", id: event.grantId }] : [];
+  private async request(tenant: string, event: Event) {
     const row = event.requestId
       ? await this.collection(tenant, "requests").doc(event.requestId).get()
       : null;
-    if (!row?.exists) return [];
+    if (!row?.exists) return null;
     const request = parse<PortalRequest>(row);
-    if (request.accountId !== event.accountId) return [];
+    return request.accountId === event.accountId ? request : null;
+  }
+  private async teamRecipients(
+    tenant: string,
+    event: Event,
+  ): Promise<Member[]> {
+    const [request, roster] = await Promise.all([
+      this.request(tenant, event),
+      this.options.members(tenant),
+    ]);
+    if (!request) return [];
+    const members = roster.filter(portalServiceMember);
+    const owner = members.find((m) => m.id === request.ownerId);
+    if (owner) return [owner];
+    const { unassignedMemberIds } = await portalNotifications(this.db, tenant);
+    // An empty intersection must never widen a private selection to the team.
+    if (unassignedMemberIds === null) return members;
+    const selected = new Set(unassignedMemberIds);
+    return members.filter((m) => selected.has(m.id));
+  }
+  private async recipients(tenant: string, event: Event): Promise<Recipient[]> {
+    if (event.kind === "invitation")
+      return event.grantId ? [{ kind: "grant", id: event.grantId }] : [];
     if (event.kind === "team_update") {
-      const members = (await this.options.members(tenant)).filter(
-        (m) => m.active && serviceRole(m.role),
-      );
-      const owner = members.find((m) => m.id === request.ownerId);
+      const members = await this.teamRecipients(tenant, event);
       if (members.length > 100) throw new Error("Recipient capacity exceeded.");
-      return (owner ? [owner] : members).map((m) => ({
+      return members.map((m) => ({
         kind: "member",
         id: m.id,
       }));
     }
+    if (!(await this.request(tenant, event))) return [];
     const query = this.collection(tenant, "grants")
       .where("accountId", "==", event.accountId)
       .orderBy(FieldPath.documentId());
@@ -303,8 +323,9 @@ export class FirestorePortalOutbox implements PortalOutboxWriter {
   }
   private async recipient(tenant: string, job: Delivery) {
     if (job.recipient.kind === "member") {
-      const member = (await this.options.members(tenant)).find(
-        (m) => m.id === job.recipient.id && m.active && serviceRole(m.role),
+      // A queued delivery or retry may outlive an assignment or list change.
+      const member = (await this.teamRecipients(tenant, job)).find(
+        (m) => m.id === job.recipient.id,
       );
       return member &&
         (await this.options.memberActive(member.id, member.email))

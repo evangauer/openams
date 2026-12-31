@@ -11,6 +11,7 @@ import type {
   PortalGrant,
   PortalRequest,
 } from "@openams/contracts";
+import { PortalNotificationSettings } from "@openams/contracts";
 import { grantRow } from "../portal-staff.js";
 import { AmsError, digest } from "../repository.js";
 import type { PortalOutboxWriter } from "./portal-outbox.js";
@@ -49,6 +50,21 @@ const conflict = () =>
   );
 const decode = <T>(value: { get(name: string): unknown }): T =>
   JSON.parse(String(value.get("value"))) as T;
+
+// Branding is public and may not have been saved yet. Keep routing independent.
+const notificationRef = (db: Firestore, tenant: string) =>
+  db
+    .collection("portal_agencies")
+    .doc(tenant)
+    .collection("settings")
+    .doc("notifications");
+export async function portalNotifications(db: Firestore, tenant: string) {
+  const row = await notificationRef(db, tenant).get();
+  // Only an absent preference means the original team-wide default.
+  return row.exists
+    ? PortalNotificationSettings.parse(row.data())
+    : { version: 0, unassignedMemberIds: null };
+}
 type Credential = {
   tenant: string;
   grantId: string;
@@ -682,6 +698,31 @@ export class FirestorePortal
   async get(tenant: string): Promise<PortalBrand | null> {
     const doc = await this.agency(tenant).get();
     return doc.exists ? decode<PortalBrand>(doc) : null;
+  }
+  notifications(tenant: string) {
+    return portalNotifications(this.db, tenant);
+  }
+  async saveNotifications(
+    tenant: string,
+    actor: string,
+    settings: PortalNotificationSettings,
+  ) {
+    const ref = notificationRef(this.db, tenant);
+    return this.db.runTransaction(async (tx) => {
+      const current = await tx.get(ref);
+      if ((current.exists ? current.get("version") : 0) !== settings.version)
+        throw conflict();
+      const next = { ...settings, version: settings.version + 1 };
+      tx.set(ref, next);
+      this.audit(
+        tx,
+        tenant,
+        actor,
+        "notifications_updated",
+        String(next.version),
+      );
+      return next;
+    });
   }
   async recordAccess(
     tenant: string,

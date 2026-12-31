@@ -15,6 +15,7 @@ import {
   PortalRequestInput,
   PortalUpdateInput,
   PortalBrandUpdate,
+  PortalNotificationSettings,
   amsCalendarDate,
   amsPolicyStatusAt,
   type AmsActor,
@@ -32,6 +33,7 @@ import { documentCopy } from "./document-copy.js";
 import {
   addClientFile,
   clientUploadFiling,
+  portalServiceMember,
   type PortalPersistence,
   type PortalAccess,
   type PortalClientFile,
@@ -289,9 +291,7 @@ async function snapshot(
       .map((r) => (actor ? r : clientPortalRequest(r)))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     members: members
-      .filter(
-        (m) => m.active && ["admin", "manager", "member"].includes(m.role),
-      )
+      .filter(portalServiceMember)
       .map((m) => ({ id: m.id, name: m.name, role: m.role })),
     grants,
     ...(pendingUploads
@@ -876,6 +876,42 @@ export function mountPortalTeamRoutes(
     }),
   );
   if (deps.hosted) {
+    // An agency can choose recipients before publishing or enabling mail.
+    router.post(
+      "/ams/portal/notifications",
+      handle(async (req, res, a) => {
+        if (a.role !== "admin")
+          throw new AmsError(
+            403,
+            "permission_denied",
+            "An agency administrator chooses notification recipients.",
+          );
+        const tenant = a.tenantId;
+        if ((await deps.hosted!.access(tenant)) !== "active")
+          throw new AmsError(
+            403,
+            "portal_read_only",
+            "This agency is read-only.",
+          );
+        const settings = parseAms(PortalNotificationSettings, req.body);
+        if (settings.unassignedMemberIds) {
+          const eligible = new Set(
+            (await deps.members(tenant))
+              .filter(portalServiceMember)
+              .map((m) => m.id),
+          );
+          if (settings.unassignedMemberIds.some((id) => !eligible.has(id)))
+            throw new AmsError(
+              422,
+              "invalid_recipient",
+              "The team has changed. Refresh and choose active team members.",
+            );
+        }
+        res.json(
+          await deps.hosted!.sites.saveNotifications(tenant, a.userId, settings),
+        );
+      }),
+    );
     router.get(
       "/ams/portal/brand",
       handle(async (_req, res, a) => {
@@ -1106,10 +1142,7 @@ export function mountPortalTeamRoutes(
       if (
         input.ownerId &&
         !(await deps.members(a.tenantId)).some(
-          (m) =>
-            m.id === input.ownerId &&
-            m.active &&
-            ["admin", "manager", "member"].includes(m.role),
+          (m) => m.id === input.ownerId && portalServiceMember(m),
         )
       )
         throw new AmsError(

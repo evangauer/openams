@@ -9,6 +9,7 @@ import {
   type PortalStaffPage,
 } from "@openams/contracts";
 import type { PortalDependencies } from "./portal-routes.js";
+import { portalServiceMember } from "./portal-persistence.js";
 import { AmsError } from "./repository.js";
 import { parseAms } from "./service.js";
 
@@ -93,7 +94,32 @@ export async function staffPage(
     requests: [],
     nextCursor: null,
   };
-  if (section === "settings" || section === "delivery") return page;
+  if (section === "settings") {
+    if (actor.role !== "admin")
+      throw new AmsError(
+        403,
+        "permission_denied",
+        "An agency administrator manages portal settings.",
+      );
+    if (deps.hosted) {
+      const [settings, members, readOnly] = await Promise.all([
+        deps.hosted.sites.notifications(tenant),
+        deps.members(tenant),
+        portal?.readOnly ??
+          deps.hosted.access(tenant).then((s) => s !== "active"),
+      ]);
+      page.notifications = {
+        settings,
+        mailEnabled: Boolean(deps.mail),
+        readOnly,
+        members: members
+          .filter(portalServiceMember)
+          .map(({ id, name, email, role }) => ({ id, name, email, role })),
+      };
+    }
+    return page;
+  }
+  if (section === "delivery") return page;
   if (section === "accounts") {
     const result = await deps.repository.list(tenant, "accounts", {
       limit: 30,
@@ -182,9 +208,7 @@ export async function staffPage(
       page.nextCursor = result.nextCursor;
     }
     page.members = (await deps.members(tenant))
-      .filter(
-        (m) => m.active && ["admin", "manager", "member"].includes(m.role),
-      )
+      .filter(portalServiceMember)
       .map(({ id, name, role }) => ({ id, name, role }));
     ids = page.requests.map((r) => r.accountId);
     const selected = requestId ? page.requests[0] : undefined;

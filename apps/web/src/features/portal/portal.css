@@ -1207,7 +1207,7 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
   background: var(--cp-soft);
   border-color: var(--cp-accent);
 }
-.cp-drawer .cp-choices input {
+.cp-drawer .cp-choices :is(input[type="radio"], input[type="checkbox"]) {
   flex: none;
   width: 18px;
   height: 18px;
@@ -1832,12 +1832,68 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
   max-width: 420px;
   color: #8f5600;
 }
+.cp-notifications,
 .cp-brand-settings {
   max-width: 800px;
   padding: 28px;
   background: #fff;
   border: 1px solid var(--cp-border);
   border-radius: 16px;
+}
+.cp-notifications {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 16px;
+  padding-block: 20px;
+}
+.cp-notifications > svg {
+  color: var(--cp-link);
+}
+.cp-notifications > div {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cp-embedded .cp-notifications h2 {
+  font-size: 16px;
+  letter-spacing: -0.2px;
+}
+.cp-notifications p {
+  margin-top: 2px;
+  font-size: 13px;
+}
+.cp-notifications p:not(.cp-danger) {
+  color: var(--cp-muted);
+}
+.cp-drawer .cp-recipients {
+  gap: 0;
+}
+.cp-drawer .cp-recipients label {
+  align-items: center;
+  border: 0;
+  border-radius: 0;
+  padding-inline: 4px;
+  border-bottom: 1px solid var(--cp-line);
+}
+.cp-drawer .cp-recipients label:has(:checked) {
+  background: transparent;
+  border-color: var(--cp-line);
+}
+.cp-drawer .cp-recipients label:has(:disabled) {
+  cursor: default;
+}
+.cp-recipients label > span {
+  flex: 1;
+  min-width: 0;
+}
+.cp-drawer form > .cp-recipient-actions {
+  flex-wrap: wrap;
+}
+.cp-recipient-actions span {
+  flex: 1 1 130px;
+  font-size: 13px;
 }
 .cp-settings-grid {
   display: grid;
@@ -2161,8 +2217,15 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
   .cp-settings-grid {
     grid-template-columns: 1fr;
   }
+  .cp-notifications,
   .cp-brand-settings {
     padding: 18px;
+  }
+  .cp-notifications > div {
+    flex-basis: calc(100% - 40px);
+  }
+  .cp-notifications .cp-button {
+    width: 100%;
   }
   .cp-topbar,
   .cp-main {

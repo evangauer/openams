@@ -10,6 +10,7 @@ import {
 } from "../src/features/portal/api";
 import { PortalAccent } from "../src/features/portal/portal-theme";
 import { RequestsPage } from "../src/features/portal/service-pages";
+import { NotificationSettings } from "../src/features/portal/notification-settings";
 
 const attach = () =>
   attachFile(
@@ -35,13 +36,16 @@ try {
   setWorkspaceTenant("fictional-agency-a");
   await assert.rejects(api("/api/agency/portal/brand"), /refused/);
   await assert.rejects(api("/api/agency/portal/brand", { name: "Fictional Agency" }), /refused/);
+  await assert.rejects(api("/api/agency/portal/notifications", {
+    version: 0, unassignedMemberIds: ["member"],
+  }), /refused/);
   await assert.rejects(
     api("/api/agency/portal/invitations/fixture-invitation/revoke", {}),
     /refused/,
   );
   await assert.rejects(downloadIdCardPreview("fixture-policy", "cards.pdf"), /refused/);
   await assert.rejects(attach(), /refused/);
-  assert.equal(sent.length, 5);
+  assert.equal(sent.length, 6);
   for (const call of sent)
     assert.equal(call.workspace, "fictional-agency-a", `${call.url} names the displayed agency`);
 
@@ -85,5 +89,26 @@ const list = renderToStaticMarkup(
 );
 assert.match(list, /<label class="agency-search">.*<select aria-label="Request status">.*All on this page \(0\).*Waiting on client \(0\)/s);
 assert.doesNotMatch(list, /cp-tabs|cp-search|aria-pressed/);
+
+// Admins can prepare a private recipient list while mail is off. A removed
+// recipient leaves a visible warning, never an apparent return to the default.
+const notifications = (ids: string[] | null, readOnly = false) => renderToStaticMarkup(
+  createElement(NotificationSettings, {
+    options: {
+      settings: { version: 1, unassignedMemberIds: ids },
+      mailEnabled: false,
+      readOnly,
+      members: [{ id: "team", name: "Avery", role: "member", email: "avery@example.test" }],
+    },
+    changed: async () => {},
+  }),
+);
+assert.match(notifications(null), /All eligible team members \(1\)/);
+assert.match(notifications(["team"]), /Avery/);
+assert.match(notifications(["team"]), /Portal email is off/);
+assert.match(notifications(["missing", "team"]), /no longer eligible/);
+assert.match(notifications(["missing"]), /No eligible recipients/);
+assert.doesNotMatch(notifications(["missing"]), /All eligible team members/);
+assert.match(notifications(null, true), /View recipients/);
 
 console.log("Client portal staff requests name the displayed agency; client requests do not. Failures read plainly.");

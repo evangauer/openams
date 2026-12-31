@@ -87,6 +87,30 @@ carrier/payment integrations are separate work.
 
 ## Agency-branded mail
 
+### Choose who gets new request emails
+
+An agency administrator can open **Client portal → Portal settings → Choose
+recipients**, even before publishing the portal or turning on mail. Saving
+recipients leaves both of those settings alone.
+
+- **All eligible team members** is the default. It includes active administrators,
+  managers and members, including people who join later.
+- **Selected team members** limits unassigned requests, replies and checked files
+  to the people you choose. Select one to 100 people and click **Save recipients**.
+  Review the list when the team changes. If nobody selected is still eligible,
+  check the Service inbox until you choose a replacement. The list never expands
+  to everyone on its own.
+- If the request has an active service owner, only that person gets follow-ups
+  and files on that request. If the owner loses that role, the unassigned list
+  applies again. Assignment and email preferences leave inbox access unchanged.
+
+The worker checks current membership, routing and the verified email address
+before sending, including on retries. Changing the list does not resend past
+alerts. Invitations, client updates and the support address for replies are
+independent of this setting.
+
+### Enable mail
+
 Mail is separately opt-in in the API:
 
 ```dotenv
