@@ -12,6 +12,8 @@ import {
   type Book,
 } from "./model";
 import { PhoneLink } from "./phone";
+import type { AmsBuildingSchedule } from "@openams/contracts";
+import { rentSummary } from "./property-schedule";
 
 /** A saved field's name as people read it. */
 export const detailLabel = (key: string) =>
@@ -34,6 +36,17 @@ export function DetailValue({
   book: Book;
   session: AgencySession;
 }): ReactNode {
+  if (field === "buildingSchedule" && value && typeof value === "object" && "rentRoll" in value && Array.isArray(value.rentRoll)) {
+    const { annualRentCents, rentRoll, ...facts } = value as AmsBuildingSchedule;
+    const rent = rentSummary({ ...facts, annualRentCents, rentRoll });
+    return <DetailValue field="schedule" value={{
+      ...facts,
+      units: rent.units ?? null,
+      annualRentalIncomeCents: rent.annual ?? null,
+      ...(rent.incomplete ? { incomeBasis: "Incomplete rent roll" } : {}),
+      ...(rentRoll.length ? { rentRoll } : {}),
+    }} book={book} session={session}/>;
+  }
   if (field.endsWith("Cents")) return money(Number(value));
   if (field.endsWith("Bps")) return `${Number(value) / 100}%`;
   if (/Date$|At$|^dateOf/.test(field)) return dateLabel(value);

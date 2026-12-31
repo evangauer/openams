@@ -177,6 +177,7 @@ import {
 import { relatedText, searchFor } from "./search-text";
 import "./workspace.css";
 import "./account-workspace.css";
+import "./property-schedule.css";
 // Design takes load last so they override the base styles they are scoped over.
 import "./themes/portal.css";
 import "./themes/brand.css";

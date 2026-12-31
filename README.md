@@ -136,6 +136,10 @@ and deductibles, vehicles, drivers, property, lienholders and form numbers. The 
 entry carries from the application to the policy and its next term, and fills the
 certificates and applications an agency has mapped.
 
+[Rent rolls and statements of values](docs/policy-contents.md#rent-rolls-and-statements-of-values)
+use the account's buildings. Import building details from CSV, record tenants
+and monthly rents, and download separate building and unit schedules.
+
 [Renewals open by themselves](docs/opportunities.md#renewals-that-open-by-themselves)
 90 days before a policy expires, or on the schedule an agency sets.
 [Renewal marketing](docs/opportunities.md#market-a-renewal) starts in **Renewals**

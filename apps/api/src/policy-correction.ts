@@ -254,17 +254,20 @@ export async function correctPolicy(
           : null;
         if (!item) continue;
         if (item.archivedAt) gone.add(id);
-        else
+        else {
+          // Keep the original account's tenant list and rental income on that account.
+          const { buildingSchedule: _privateSchedule, ...shared } = item.data;
           copies.set(
             id,
             (
               await save("exposures", {
-                ...item.data,
+                ...shared,
                 accountId: target.id,
                 importOrigin: null,
               })
             ).id,
           );
+        }
       }
       Object.assign(next, withItems(withoutItems(next, gone), copies));
     }

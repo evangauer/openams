@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,6 +24,7 @@ import {
   AMS_DATA_SCHEMAS,
   AmsId,
   AmsIssuedPolicySchema,
+  type AmsBuildingSchedule,
   commissionRemaining,
   wholeMonths,
 } from "@openams/contracts";
@@ -76,6 +77,7 @@ import {
   withoutExpiring,
 } from "./renewal-model";
 import { ExposureFacts } from "./exposure-facts";
+import { RentRollFields } from "./rent-roll";
 import { ContentsEditor } from "./policy-contents";
 import {
   accountDuplicateCandidates,
@@ -776,12 +778,25 @@ export function AgencyEditor({
   }
   const renderField = (spec: FieldSpec) => {
     if (intent.kind === "exposures" && spec.key === "values")
-      return <ExposureFacts
-        key={spec.key}
-        kind={String(values.kind || "location")}
-        value={values.values}
-        set={(value) => setField("values", value)}
-      />;
+      return (
+        <Fragment key={spec.key}>
+          <ExposureFacts
+            kind={String(values.kind || "location")}
+            value={values.values}
+            set={(value) => setField("values", value)}
+          />
+          {values.kind === "building" ? (
+            <RentRollFields
+              schedule={values.buildingSchedule as AmsBuildingSchedule | undefined}
+              set={(value) => setField("buildingSchedule", value)}
+            />
+          ) : values.buildingSchedule ? (
+            <p className="agency-span" role="alert">
+              Switch back to Building and clear its schedule before changing the exposure type.
+            </p>
+          ) : null}
+        </Fragment>
+      );
     return (
       <Field
         key={spec.key}
