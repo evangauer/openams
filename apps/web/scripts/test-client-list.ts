@@ -297,6 +297,27 @@ const lines = (rows: string[], from = clients) => {
     .map((row) => row.values?.accountExternalId ?? row.problem);
 };
 const unknown = "No client from this source has this ID. Import the client first, or correct the ID.";
+// A join must not change a generated record ID on replay. Retain both source
+// IDs so the file can name the original one, regardless of account order.
+const merged = { ...father, data: { ...father.data, consolidation: { targetId: second.id } } };
+for (const accounts of [[merged, second], [second, merged]]) {
+  const directory = madeUp(accounts);
+  for (const [kind, heading, data] of [
+    ["contacts", "Contact Name", "Rowan Fixture"],
+    ["tasks", "Title,Due Date", "Call back,2026-12-10"],
+    ["notes", "Occurred At,Body", "2026-12-10,Fixture note"],
+    ["exposures", "Kind,Name", "vehicle,Fixture van"],
+  ] as const) {
+    const file = ["Client ID,Client Name," + heading, ",Sam Example," + data];
+    const original = read(kind, file, { clients: madeUp([father]) })[0]!;
+    assert.ok(original.values?.externalId);
+    const replay = read(kind, file, { clients: directory })[0]!;
+    assert.equal(replay.values, null);
+    assert.match(replay.problem!, /original client ID/);
+    file[1] = father.data.externalId + file[1];
+    assert.equal(read(kind, file, { clients: directory })[0]!.values?.externalId, original.values.externalId);
+  }
+}
 // Two shared words are not enough, even when an ID is supplied.
 const east = account({ name: "Fixture Park East", externalId: "11", dba: "Fixture East" });
 const west = account({ name: "Fixture Park West", externalId: "12" });

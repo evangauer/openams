@@ -307,13 +307,12 @@ function findClient(
   const own = clients.named(name);
   const closed = clients.gone(name);
   const anyone = clients.anyone(name);
-  /** Those with the name who came from another source, or were added by hand. */
-  const others = anyone.length - own.length;
-  const othersGone = clients.formerly(name).length - closed.length;
-  if (own.length && (own.length > 1 || others)) return twoNamed;
-  if (own.length && (closed.length || othersGone)) return oneArchived;
+  if (own.length > 1 && anyone.length === 1)
+    return "This joined client has multiple IDs from this source. Supply the original client ID for this row.";
+  if (own.length && anyone.length > 1) return twoNamed;
+  if (own.length && clients.formerly(name).length) return oneArchived;
   if (closed.length) return archived("name");
-  if (others && !own.length) {
+  if (!own.length && anyone.length) {
     const { source } = anyone[0].data;
     return `The client with this name ${source ? `came from “${source}”. If this list did too, change “Where this list is from”. If not, import` : "was added by hand. Import"} them from this source too, then join the two under Details on the client's page.`;
   }

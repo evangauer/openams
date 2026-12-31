@@ -176,7 +176,7 @@ export function sourceClients(book: Book, source: string): SourceClients {
    * Finds clients by name: the account's, its legal name or its DBA. A ZIP tells two with
    * one name apart, and accounts that were joined are one client.
    */
-  const byName = (accounts: Account[]) => {
+  const byName = (accounts: Account[], bySourceId = false) => {
     const named = new Map<string, Account[]>();
     for (const account of accounts)
       for (const name of new Set(names(account).flatMap(readings)))
@@ -191,7 +191,8 @@ export function sourceClients(book: Book, source: string): SourceClients {
       for (const { account } of there.length
         ? there
         : found.filter((each) => !near || !each.zip)) {
-        const { id } = client(account);
+        // A join unifies the client, but never the IDs used to replay source rows.
+        const id = bySourceId ? account.data.externalId : client(account).id;
         if (!clients.has(id) || account.id === id) clients.set(id, account);
       }
       return [...clients.values()];
@@ -205,10 +206,10 @@ export function sourceClients(book: Book, source: string): SourceClients {
     [...index.values()].filter((account) => !!client(account).archivedAt === archived),
   );
   const [ours, gone] = [accounts, closed].map((some) => {
-    const find = byName(some.filter(from));
+    const find = byName(some.filter(from), true);
     return (name: string, zip?: string) => find(name, zip).map(({ data }) => data.externalId);
   });
-  const [anyone, formerly] = [accounts, closed].map(byName);
+  const [anyone, formerly] = [accounts, closed].map((some) => byName(some));
   const ids = new Map(
     [...index.values()].filter(from).map((account) => [account.data.externalId, account]),
   );
