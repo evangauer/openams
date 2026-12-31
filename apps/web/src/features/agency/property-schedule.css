@@ -1,6 +1,12 @@
 .rr-launch {
-  margin: 12px 0 4px;
-  min-height: 36px;
+  margin: 0 24px 4px;
+  min-height: 40px;
+}
+@media (max-width: 640px) {
+  .rr-launch {
+    margin-inline: 16px;
+    min-height: 44px;
+  }
 }
 .rr-body,
 .rr-fields {
