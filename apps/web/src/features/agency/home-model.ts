@@ -1,6 +1,6 @@
 import { planPath, sheetWork } from "./renewal-steps";
 import { isRenewalClosed } from "@openams/contracts";
-import { human, recordTitle, type AmsRecord, type Book } from "./model";
+import { claimLabel, human, recordTitle, type AmsRecord, type Book } from "./model";
 import { dashboardRows, sheetPath } from "./renewal-dashboard-model";
 import { marketingPath, renewalCases } from "./renewal-model";
 
@@ -8,7 +8,7 @@ export type HomeWork = {
   /** One record can hold several rows, such as each market on a renewal sheet. */
   key: string;
   record: AmsRecord;
-  type: "Task" | "Renewal" | "Service";
+  type: "Task" | "Renewal" | "Service" | "Claim";
   title: string;
   /** What is happening now: the waiting reason or the next step. */
   detail: string;
@@ -52,6 +52,11 @@ export function homeWork(
       review?.status === "waiting" || d.stage === "waiting" || !!waitingOn;
     const found = cases.get(record.id);
     const issue = found?.attention ?? found?.download;
+    const planned = d.followUpDate || d.expirationDate || "";
+    // Loss runs due before the next step are the next thing to do.
+    const sooner =
+      found?.request && found.request.due < planned ? found.request : undefined;
+    const step = sooner?.label ?? d.nextAction;
     const sheet =
       issue || (review && review.status !== "reviewed")
         ? undefined
@@ -62,11 +67,11 @@ export function homeWork(
       type: "Renewal",
       title: d.title,
       detail: waiting
-        ? ["Waiting", waitingOn, d.nextAction !== waitingOn && d.nextAction]
+        ? ["Waiting", waitingOn, step !== waitingOn && step]
             .filter(Boolean)
             .join(" · ")
-        : d.nextAction || "Add a next action",
-      due: d.followUpDate || d.expirationDate || "",
+        : step || "Add a next action",
+      due: sooner?.due ?? planned,
       ownerId: d.ownerId ?? null,
       status: waiting
         ? "waiting"
@@ -121,6 +126,21 @@ export function homeWork(
       waiting: d.status === "waiting",
     });
   }
+  for (const record of (book.claims || []) as AmsRecord<"claims">[]) {
+    const d = record.data;
+    if (record.archivedAt || d.status === "closed") continue;
+    items.push({
+      key: "claims/" + record.id,
+      record,
+      type: "Claim",
+      title: recordTitle(record),
+      detail: claimLabel(record),
+      due: d.followUpDate || "",
+      ownerId: d.ownerId ?? null,
+      status: d.status,
+      waiting: false,
+    });
+  }
   return items.sort((a, b) => (a.due || "9999").localeCompare(b.due || "9999"));
 }
 
@@ -130,9 +150,9 @@ export function homeStatus(
   me: string,
   day: string,
   soon: boolean,
-): { label: string; tone?: "off" | "you" } {
+): { label: string; tone?: "off" | "you" | "late" } {
   if (item.waiting) return { label: "Waiting", tone: "off" };
-  if (item.due && item.due < day) return { label: "Overdue", tone: "you" };
+  if (item.due && item.due < day) return { label: "Overdue", tone: "late" };
   if (item.ownerId === me && soon) return { label: "Needs you", tone: "you" };
   return { label: soon ? "Due soon" : human(item.status) };
 }

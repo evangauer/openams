@@ -6,8 +6,9 @@ export function utf8ByteLength(value: string): number {
 
 export function readCsvRows(
   text: string,
-  options?: { maxBytes?: number },
+  options?: { maxBytes?: number; separator?: string },
 ): string[][] {
+  const separator = options?.separator ?? ",";
   const maxBytes = options?.maxBytes ?? 200_000;
   if (utf8ByteLength(text) > maxBytes) {
     const label =
@@ -45,7 +46,7 @@ export function readCsvRows(
       } else cell += ch;
       continue;
     }
-    if (ch === "," || ch === "\n") {
+    if (ch === separator || ch === "\n") {
       pushCell();
       if (ch === "\n") {
         if (row.some(Boolean)) rows.push(row);

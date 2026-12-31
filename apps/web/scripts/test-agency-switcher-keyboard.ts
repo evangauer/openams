@@ -2,7 +2,7 @@
 // arrows, and getting back to the search field from an item. Fictional agencies only.
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { click, dom, get, getAll, mount, press, settle, type, type DomElement } from "./dom";
+import { click, dom, get, getAll, goBack, mount, press, settle, type, type DomElement } from "./dom";
 import { createElement } from "react";
 import type { IdentityMe } from "../src/features/agency/identity-model";
 
@@ -83,6 +83,15 @@ const add = "Add an agency";
   await click(menu.trigger);
   assert.equal(menu.search().value, "");
   assert.deepEqual(menu.items(), [lake, mesa, pine, add]);
+  await menu.unmount();
+}
+
+// Back closes it too, and stays on the page.
+{
+  const menu = await open(identity(offices, "fixture-mesa"));
+  await goBack();
+  assert.ok(!menu.isOpen());
+  assert.ok(menu.onTrigger());
   await menu.unmount();
 }
 
@@ -224,7 +233,7 @@ for (const text of ["", " "]) {
 // One agency has no search: the menu's own type-ahead still works. None: only the actions.
 {
   const menu = await open(identity([office("fixture-first", undefined, "Harbor Agency")], "fixture-first"));
-  assert.deepEqual(getAll(menu.container, "input"), []);
+  assert.equal(getAll(menu.container, "input").length, 0);
   assert.equal(menu.focused(), "Harbor Agency");
   await type("a");
   assert.equal(menu.focused(), add);
@@ -233,7 +242,7 @@ for (const text of ["", " "]) {
   await menu.unmount();
   const empty = await open(identity([]));
   assert.deepEqual(empty.items(), [add]);
-  assert.deepEqual(getAll(empty.container, "[role='status']"), []);
+  assert.equal(getAll(empty.container, "[role='status']").length, 0);
   await empty.unmount();
 }
 

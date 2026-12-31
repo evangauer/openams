@@ -172,7 +172,24 @@ export const dateLabel = (value: unknown) =>
         year: "numeric",
       })
     : "—";
+/** "4 days overdue", "Due today", or the date while it is still to come. */
+export function dueLabel(due: string, day: string) {
+  if (due === day) return "Due today";
+  if (due > day) return dateLabel(due);
+  const days = (Date.parse(day) - Date.parse(due)) / 86400000;
+  return days + " " + (days === 1 ? "day" : "days") + " overdue";
+}
+/** What happened, in one line. People know a claim by that, not by its number. */
+function claimTitle({ description }: AmsRecord<"claims">["data"]) {
+  const [line] = description.trim().split("\n");
+  return line.length > 90 ? line.slice(0, 89).trimEnd() + "…" : line;
+}
+/** The number the carrier gave it, for the line under what happened. */
+export const claimLabel = ({ data }: AmsRecord<"claims">) =>
+  data.claimNumber ? `Claim ${data.claimNumber}` : "Claim, no carrier number yet";
 export function recordTitle(record: AmsRecord) {
+  if (record.kind === "claims")
+    return claimTitle((record as AmsRecord<"claims">).data);
   const d = record.data as Record<string, unknown>;
   return String(
     d.name ||
@@ -180,7 +197,6 @@ export function recordTitle(record: AmsRecord) {
       d.subject ||
       d.holderName ||
       d.number ||
-      d.claimNumber ||
       d.reference ||
       (record.kind === "notes" ? d.body : d.description) ||
       (record.kind === "commissions"

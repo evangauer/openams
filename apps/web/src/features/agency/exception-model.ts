@@ -14,7 +14,7 @@ import {
   type Batch,
 } from "./carrier-change-model";
 import { downloadIndex, downloadPath } from "./download-model";
-import { dateLabel, human, type Book } from "./model";
+import { human, type Book } from "./model";
 
 export type WorkRecord = AmsRecord<"carrierwork">;
 export const exceptionPath = "documents/exceptions";
@@ -34,12 +34,6 @@ export const categories: Record<CarrierWork["category"], string> = {
   renewal: "Renewal",
   reinstatement: "Reinstatement",
 };
-export function dueLabel(due: string, day: string) {
-  if (due === day) return "Due today";
-  if (due > day) return dateLabel(due);
-  const days = (Date.parse(day) - Date.parse(due)) / 86400000;
-  return days + " " + (days === 1 ? "day" : "days") + " overdue";
-}
 type Source = {
   key: string;
   number: string;

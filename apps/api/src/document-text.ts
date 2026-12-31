@@ -1,7 +1,8 @@
 import { Worker } from "node:worker_threads";
 import {
   searchExcerpt,
-  searchWordMatches,
+  searchPattern,
+  searchPhrases,
   searchWords,
   type AmsDocumentTextInfo,
   type AmsDocumentTextState,
@@ -136,21 +137,17 @@ export function documentText(
   };
 }
 
-const LETTER = "[\\p{L}\\p{N}]";
-/** Whether text contains a searched word. Agrees with searchWordMatches, without splitting it. */
-export function textHasWord(text: string, term: string): boolean {
-  const whole = !searchWordMatches(term, `${term}x`);
-  return new RegExp(`(?<!${LETTER})${term}${whole ? `(?!${LETTER})` : ""}`, "u").test(text);
-}
 export const foldedText = (text: string) => text.toLocaleLowerCase("en-US");
+/** Whether folded text contains a phrase of a search. */
+export const textHas = (text: string, phrase: string) => searchPattern(phrase).test(text);
 
 /** The page and sentence that answer a search best. undefined: only the name matched. */
 export function searchPassage(text: string, search: string): AmsSearchPassage | undefined {
-  const terms = searchWords(search);
+  const phrases = searchPhrases(search);
   let best = { page: 0, found: 0, text: "" };
   text.split(PAGE_BREAK).forEach((page, index) => {
     const folded = foldedText(page);
-    const found = terms.filter((term) => textHasWord(folded, term)).length;
+    const found = phrases.filter((phrase) => textHas(folded, phrase)).length;
     if (found > best.found) best = { page: index + 1, found, text: page };
   });
   return best.found

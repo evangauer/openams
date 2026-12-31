@@ -111,3 +111,10 @@ export function carrierIndex(carriers: readonly Carrier[] | undefined): CarrierI
 }
 export const findCarrier = (index: CarrierIndex, name: string | null | undefined) =>
   (name && index.get(carrierKey(name))) || undefined;
+/** True for two names of one carrier: written alike, or both on one entry. */
+export const sameCarrier = (index: CarrierIndex, a: string, b: string) => {
+  const entry = findCarrier(index, a);
+  return entry
+    ? entry === findCarrier(index, b)
+    : carrierKey(a) === carrierKey(b);
+};

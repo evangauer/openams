@@ -19,6 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useUnsaved } from "@/components/ui/question";
 import { useAccountCommand } from "./account-command";
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
 import { accountItems } from "./contents-model";
@@ -34,12 +35,14 @@ import {
 } from "./binding-review";
 import {
   boundFields,
+  copiesExpiring,
   issuedPolicy,
   renewalPlan,
   renews,
+  termMonths,
   type IssuedFields,
 } from "./sale-model";
-import { bindingCommand, blockers } from "./binding-model";
+import { bindingCommand, blockers, currentBinding } from "./binding-model";
 import type { Carrier } from "./carrier-model";
 import "./binding.css";
 
@@ -61,16 +64,21 @@ export function BindingDialog({
   saved,
   filed,
   back,
+  close,
   navigate,
 }: OpportunityProps & {
   record: Opportunity;
+  /** Shows the opportunity itself. */
   back: () => void;
+  close: () => void;
   /** Takes records that are not this opportunity, such as a filed email. */
   filed: OpportunityProps["saved"];
 }) {
   const d = record.data;
   const b = d.binding;
   const account = findAccount(book, canonicalAccountId(book, d.accountId));
+  const expiring = book.policies?.find((p) => p.id === d.renewal?.policyId) as
+    AmsRecord<"policies"> | undefined;
   const editable =
     !d.closedAt &&
     account?.archivedAt === null &&
@@ -149,20 +157,15 @@ export function BindingDialog({
   const adding = mode === "reconcile" && picked === NEW_POLICY && issuedFields;
   const step =
     mode === "select" || !active ? 0 : b?.confirmation ? 3 : b?.request ? 2 : 1;
-  function go(next?: Mode) {
-    if (
-      locked ||
-      (dirty && !window.confirm("Discard unsaved changes to this review?"))
-    )
-      return;
-    if (!next) {
-      back();
-      return;
-    }
-    setDirty(false);
-    setConditions(b?.conditions || []);
-    setMode(next);
-  }
+  const { leave, question } = useUnsaved("Discard unsaved changes to this review?", dirty, locked);
+  const go = (next: Mode) =>
+    leave(() => {
+      setDirty(false);
+      setConditions(b?.conditions || []);
+      setProblem("");
+      mutation.clearConflict();
+      setMode(next);
+    });
   const blocked =
     waiting.length > 0 && (mode === "request" || mode === "reconcile");
   function submit(form: FormData) {
@@ -187,7 +190,7 @@ export function BindingDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) go();
+        if (!open) leave(close);
       }}
     >
       <DialogContent
@@ -380,6 +383,10 @@ export function BindingDialog({
                   day={day}
                   timeZone={session.timeZone || "UTC"}
                   contact={contact}
+                  months={termMonths(
+                    expiring?.data.effectiveDate ?? "",
+                    expiring?.data.expirationDate ?? "",
+                  )}
                 />
               )}
               {mode === "plan" && b && (
@@ -419,6 +426,7 @@ export function BindingDialog({
                           session,
                           accountId: d.accountId,
                           renewed: renews(d),
+                          copied: copiesExpiring(book, d),
                         }
                       : undefined
                   }
@@ -461,7 +469,9 @@ export function BindingDialog({
             {b && mode !== "select" && (
               <BindingHistory
                 binding={b}
+                tracked={!!currentBinding(d)}
                 session={session}
+                day={day}
                 expanded={mode === "history"}
               />
             )}
@@ -495,7 +505,7 @@ export function BindingDialog({
                   aria-label={
                     mode === "stop" ? "Cancel" : "Back to opportunity"
                   }
-                  onClick={() => go(mode === "stop" ? initial : undefined)}
+                  onClick={() => (mode === "stop" ? go(initial) : leave(back))}
                 >
                   {mode === "stop" ? (
                     "Cancel"
@@ -530,6 +540,7 @@ export function BindingDialog({
             )}
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );

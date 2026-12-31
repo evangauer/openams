@@ -72,6 +72,7 @@ test("a client comparison includes only selected current quotes and reviewed wor
     {
       carrier: "Fixture South",
       premiumCents: 322200,
+      covers: "",
       terms: "$1,000 deductible",
     },
   ]);
@@ -87,11 +88,13 @@ test("a client comparison includes only selected current quotes and reviewed wor
     (await PDFDocument.load(await f.download(file))).getTitle(),
     "Quote comparison",
   );
-  assert.equal(
-    (await f.review({ ...comparison, includeCurrentPremium: true })).preview
-      .currentPremiumCents,
-    399999,
-  );
+  const withCurrent = { ...comparison, includeCurrentPremium: true };
+  const current = async (currentMonths) => {
+    const { preview } = await f.review({ ...withCurrent, currentMonths });
+    return [preview.currentPremiumCents, preview.currentCovers];
+  };
+  assert.deepEqual(await current(12), [399999, "12 months"]);
+  assert.deepEqual(await current(undefined), [399999, ""]);
   await f.review({ ...comparison, options: [] }, 400);
   await f.review(
     { ...comparison, options: [...comparison.options, ...comparison.options] },
@@ -102,6 +105,18 @@ test("a client comparison includes only selected current quotes and reviewed wor
       { ...comparison, options: [{ marketId, terms: "Details" }] },
       422,
     );
+  // A client can't stay with a policy that isn't here to renew, and no premium isn't $0.
+  const updated = await f.command(
+    "opportunities",
+    { currentCarrier: "Fixture South", currentPremiumCents: 0 },
+    f.deal,
+  );
+  const { preview: latest } = await f.post(f.path + "review", {
+    expectedVersion: updated.version,
+    selection: withCurrent,
+  });
+  assert.equal(latest.options[0].stay, undefined);
+  assert.equal(latest.currentPremiumCents, null);
 });
 
 test("long terms paginate and unrenderable text cannot produce a misleading PDF", async (t) => {

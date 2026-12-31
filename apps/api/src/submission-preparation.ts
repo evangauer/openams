@@ -1,4 +1,5 @@
 import { checkReviewedSource } from "./renewal-marketing.js";
+import { selectionPrice } from "./binding.js";
 import { HEIC, jpegName } from "./heic.js";
 import {
   activeApplication,
@@ -14,13 +15,18 @@ import {
   interestLine,
   itemDetails,
   itemName,
+  MATCHING_COVERAGE,
+  monthsLong,
   outstandingRequirements,
+  priceBasis,
   requestedContents,
+  termLength,
   withoutItems,
   type AmsItemKind,
   type AmsRecord,
   type AmsSubmissionPreview,
   type AmsSubmissionReview,
+  type RenewalPrice,
 } from "@openams/contracts";
 import {
   AmsError,
@@ -30,6 +36,7 @@ import {
 } from "./repository.js";
 
 type Document = AmsRecord<"documents">;
+export type StaySource = RenewalPrice["source"] & { accountEpoch: number };
 function invalid(message: string): never {
   throw new AmsError(422, "submission_incomplete", message);
 }
@@ -172,12 +179,15 @@ export async function reviewSubmission(
     attachments: [],
     options: [],
     currentPremiumCents: null,
+    currentCovers: "",
     notice:
       selection.type === "application"
         ? "For underwriting review. This summary does not replace a signed carrier application or request binding."
         : "For discussion only. Compare limits, deductibles and exclusions before choosing an option. Coverage requires separate confirmation.",
   };
   const files: Document[] = [];
+  let staySource: StaySource | undefined;
+  let linkedQuote;
   const prep = d.preparation;
   const sources = formSources(deal, account, workspace, preview.agency, {
     contents,
@@ -324,10 +334,13 @@ export async function reviewSubmission(
       );
   } else {
     distinct(selection.options.map((o) => o.marketId));
-    preview.currentPremiumCents = selection.includeCurrentPremium
-      ? d.currentPremiumCents
-      : null;
-    preview.options = selection.options.map((option) => {
+    // A premium nobody filled in is saved as zero.
+    preview.currentPremiumCents =
+      (selection.includeCurrentPremium && d.currentPremiumCents) || null;
+    preview.currentCovers = expiring
+      ? termLength(expiring.data.effectiveDate, expiring.data.expirationDate)
+      : monthsLong(selection.currentMonths);
+    const options = selection.options.map((option) => {
       const market = d.markets.find((m) => m.id === option.marketId);
       if (!market || market.status !== "quoted" || market.premiumCents === null)
         invalid(
@@ -337,9 +350,95 @@ export async function reviewSubmission(
         // The carrier heading is one line of input, even for pasted names.
         carrier: market.carrier.replace(/\s+/g, " "),
         premiumCents: market.premiumCents,
+        covers: monthsLong(option.months),
         terms: option.terms,
       };
     });
+    const current = await selectionPrice(repository, tenant, deal, scope);
+    const price = current?.price;
+    const own = options.filter((o) => current?.incumbent(o.carrier));
+    // A quote copied to a renewal is now reviewed once, with the offer's dates and wording.
+    if (
+      (price?.source.kind === "policies" && own.length) ||
+      (price?.quote && selection.options.some((o) => o.marketId === price.quote?.marketId))
+    )
+      throw new AmsError(
+        409,
+        "review_changed",
+        "Review the current carrier's recorded renewal price instead of the earlier quote.",
+      );
+    if (selection.stay) {
+      if (!current || !price || price.stale)
+        invalid(
+          "Record the current carrier's renewal price again before you include it.",
+        );
+      if (
+        selection.stay.sourceVersion !== price.source.version ||
+        (price.coverage !== "matches" && selection.stay.terms === MATCHING_COVERAGE)
+      )
+        throw new AmsError(
+          409,
+          "review_changed",
+          "Refresh the renewal and review the current coverage and wording again.",
+        );
+      if (price.document) {
+        const file = await get("documents", price.document.id);
+        if (
+          !file ||
+          file.archivedAt ||
+          file.version !== price.document.version ||
+          !scope.includes(file.data.accountId) ||
+          (file.data.policyId && file.data.policyId !== expiring?.id)
+        )
+          throw new AmsError(
+            409,
+            "review_changed",
+            "Record the renewal offer again with a current document.",
+          );
+      }
+      if (price.coverage === "changed" && !selection.stay.terms)
+        invalid("Say what changes if the client stays with the current carrier.");
+      if (price.quote) {
+        if (!selection.stay.terms || (!price.covers && !selection.stay.months))
+          invalid("Enter the terms and length of the quoted renewal.");
+        const { marketId, effectiveDate, expirationDate } = price.quote;
+        linkedQuote = {
+          marketId,
+          terms: selection.stay.terms,
+          offer: { version: price.source.version, effectiveDate, expirationDate },
+          ...(!price.covers && selection.stay.months && { months: selection.stay.months }),
+        };
+      }
+      staySource = { ...price.source, accountEpoch: current.accountEpoch };
+      preview.options = [
+        {
+          carrier: price.carrier.replace(/\s+/g, " "),
+          premiumCents: price.premiumCents,
+          covers: price.covers || monthsLong(selection.stay.months),
+          terms: selection.stay.terms,
+          stay: true,
+        },
+        ...options,
+      ];
+    } else {
+      // Only use a quote as the fallback when no recorded renewal price exists.
+      if (current?.renewal && own.length) {
+        staySource = {
+          kind: "renewals",
+          id: current.renewal.id,
+          version: current.renewal.version,
+          accountEpoch: current.accountEpoch,
+        };
+      }
+      if (!price && own.length === 1 && current?.renewal) {
+        preview.options = [
+          { ...own[0], stay: true },
+          ...options.filter((option) => option !== own[0]),
+        ];
+      } else preview.options = options;
+    }
+    if (!linkedQuote && !options.length) invalid("Choose a quote to compare.");
+    preview.notice = `${priceBasis(preview)} ${preview.notice}`;
   }
   if (Buffer.byteLength(JSON.stringify(preview)) > 90000)
     throw new AmsError(
@@ -361,6 +460,8 @@ export async function reviewSubmission(
   });
   return {
     form,
+    staySource,
+    linkedQuote,
     preview,
     reviewHash,
     files,

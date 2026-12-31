@@ -594,3 +594,18 @@ test("firestore: transaction attempts are isolated when the SDK retries", async 
     await tx.unique("invoice:retry", "attempt-2");
   });
 });
+
+test("older Firestore writes invalidate name matches without invalidating later import batches", async () => {
+  const { repository } = backends.firestore();
+  const counters = firebase.firestore.collection(repository.root).doc(tenant).collection("meta").doc("counters");
+  const epoch = () => repository.transact(tenant, (tx) => tx.directoryEpoch());
+  // The old API writes only the audit sequence, even for a change to an account.
+  await counters.set({ auditSequence: 10 });
+  const reviewed = await epoch();
+  await counters.set({ auditSequence: 11 });
+  const changed = await epoch();
+  assert.notEqual(changed, reviewed);
+  await repository.transact(tenant, async (tx) => tx.audit(audit(await tx.nextSequence())));
+  assert.equal(await epoch(), changed);
+  assert.equal((await counters.get()).get("auditSequence"), 12);
+});

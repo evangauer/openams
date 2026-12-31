@@ -21,23 +21,28 @@ import {
   X,
 } from "lucide-react";
 import { amsChatDirectThread, amsPolicyStatusAt, isRenewalClosed } from "@openams/contracts";
+import { useBackCloses } from "@/components/ui/back";
 import { useAgencyTheme } from "../theme";
+import { NARROW_WORKSPACE_QUERY } from "../workspace-menu";
 import { useTeamChat } from "../team-chat";
 import { canonicalAccountId, sameAccount } from "../account-identity-model";
 import type { EditIntent } from "../editor";
 import { homeStatus, homeWork, type HomeWork } from "../home-model";
 import {
   dateLabel,
+  dueLabel,
   human,
   recordAccount,
   recordTitle,
   titles,
-  today,
   type AgencySession,
   type AmsKind,
   type AmsRecord,
   type Book,
 } from "../model";
+import { relatedText, searchFor } from "../search-text";
+import { useKept } from "../list-filters";
+import { useAgencyDay } from "../exception-day";
 
 // The brand theme reuses the portal layout with the OpenAMS palette.
 const usePortal = () => {
@@ -59,21 +64,17 @@ const wholeDollars = (cents: number) =>
     currency: "USD",
     maximumFractionDigits: 0,
   }).format(cents / 100);
-const daysBetween = (from: string, to: string) =>
-  Math.round(
-    (Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) /
-      86_400_000,
-  );
-/** "Due today", "In 3 days", "2 days overdue", or the date, plus whether it is pressing. */
-function dueLabel(due: string, date: string) {
+/** The shared due wording, with a countdown over the last week: "In 3 days". */
+function dueSoon(due: string, date: string) {
   if (!due) return { text: "No date", soon: false };
-  const days = daysBetween(date, due);
-  if (days < 0)
-    return { text: `${-days} day${days === -1 ? "" : "s"} overdue`, soon: true };
-  if (days === 0) return { text: "Due today", soon: true };
-  if (days <= 7)
-    return { text: `In ${days} day${days === 1 ? "" : "s"}`, soon: days <= 3 };
-  return { text: dateLabel(due), soon: false };
+  const days = Math.round((Date.parse(due) - Date.parse(date)) / 86_400_000);
+  return {
+    text:
+      days > 0 && days <= 7
+        ? `In ${days} day${days === 1 ? "" : "s"}`
+        : dueLabel(due, date),
+    soon: days <= 3,
+  };
 }
 
 /* ----------------------------------------------------------------- shell */
@@ -83,6 +84,7 @@ export function PortalMenuButton() {
   const portal = usePortal();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  useBackCloses(() => setOpen(false), open);
   useEffect(() => {
     const root = document.documentElement;
     if (open) root.dataset.portalNav = "open";
@@ -103,11 +105,15 @@ export function PortalMenuButton() {
       const drawer = button.current?.closest("aside");
       if (drawer && !drawer.contains(event.target as Node)) close();
     };
+    // Only the narrow layout has a menu. Don't leave it open behind the sidebar.
+    const narrow = window.matchMedia(NARROW_WORKSPACE_QUERY);
+    narrow.addEventListener("change", close);
     window.addEventListener("hashchange", close);
     window.addEventListener("openams:close-menu", close);
     window.addEventListener("keydown", key);
     document.addEventListener("pointerdown", outside);
     return () => {
+      narrow.removeEventListener("change", close);
       window.removeEventListener("hashchange", close);
       window.removeEventListener("openams:close-menu", close);
       window.removeEventListener("keydown", key);
@@ -197,14 +203,26 @@ export function PortalTopActions({
 type WorkItem = HomeWork;
 type WorkTab = "all" | "mine" | "tasks" | "renewals" | "services";
 
+/** The tab chosen on My day. The workspace keeps it, so a trip to an account doesn't lose it. */
+export function useWorkTab(session: AgencySession | null) {
+  const [tab, choose] = useState<WorkTab | null>(null);
+  useEffect(
+    () => choose(null),
+    [session?.actor.userId, session?.actor.tenantId],
+  );
+  return { tab, choose };
+}
+
 /** Portal-style home: a greeting, stat tiles beside the team, then every open item. */
 export function PortalHome({
+  chosen,
   book,
   session,
   open,
   navigate,
   create,
 }: {
+  chosen: ReturnType<typeof useWorkTab>;
   book: Book;
   session: AgencySession;
   open: (record: AmsRecord) => void;
@@ -212,7 +230,7 @@ export function PortalHome({
   create: (intent: EditIntent) => void;
 }) {
   const portal = usePortal();
-  const date = today(session.timeZone);
+  const date = useAgencyDay(session.timeZone);
   const me = session.actor.userId;
   const { carrierFilesEnabled, members } = session;
   // A renewal and its review follow-up are one row; see home-model.
@@ -227,12 +245,16 @@ export function PortalHome({
         : [],
     [portal, book, date, carrierFilesEnabled, members],
   );
-  const [tab, setTab] = useState<WorkTab>(() =>
-    typeof window !== "undefined" && window.matchMedia("(max-width: 780px)").matches
-      && items.some(item => item.ownerId === me) ? "mine" : "all",
+  const related = useMemo(() => relatedText(book), [book]);
+  // It opens on a person's own work when they have some. Finishing the last of it
+  // doesn't switch to everyone's.
+  const [opening] = useState<WorkTab>(() =>
+    items.some((item) => item.ownerId === me) ? "mine" : "all",
   );
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(8);
+  const tab = chosen.tab ?? opening;
+  const [query, setQuery] = useKept("query", "");
+  const [limit, setLimit] = useKept("limit", 8);
+  const [first, setFirst] = useKept<Set<string> | null>("first", null);
   const chat = useTeamChat();
   if (!portal) return null;
   const accountName = (record: AmsRecord) => {
@@ -245,16 +267,30 @@ export function PortalHome({
     (value === "mine" && item.ownerId === me) ||
     (value === "tasks" && item.type === "Task") ||
     (value === "renewals" && item.type === "Renewal") ||
-    (value === "services" && item.type === "Service");
-  const needle = query.trim().toLowerCase();
-  const shown = items.filter(
-    (item) =>
-      inTab(item, tab) &&
-      (!needle ||
-        `${item.title} ${item.detail} ${accountName(item.record)}`
-          .toLowerCase()
-          .includes(needle)),
+    (value === "services" &&
+      (item.type === "Service" || item.type === "Claim"));
+  const finds = searchFor(query);
+  const matches = items.filter((item) =>
+    finds(item.title, item.detail, item.record, ...related(item.record)),
   );
+  const shown = matches.filter((item) => inTab(item, tab));
+  // A shortcut into All puts the promised rows first, in due order within each group.
+  if (first)
+    shown.sort((a, b) => Number(first.has(b.key)) - Number(first.has(a.key)));
+  const works = new Set(
+    session.members.filter((member) => member.active).map((member) => member.id),
+  );
+  const extra = query.trim()
+    ? matches.filter((item) => !inTab(item, tab))
+    : tab === "mine"
+      ? items.filter((item) => item.due && item.due < date && !works.has(item.ownerId ?? ""))
+      : [];
+  const elsewhere = query.trim() ? extra.length : 0;
+  function choose(value: WorkTab) {
+    chosen.choose(value);
+    setFirst(null);
+    setLimit(8);
+  }
   // The tile and the "Assigned to you" tab count the same rows.
   const mine = items.filter((item) => inTab(item, "mine"));
   const mineLate = mine.filter((item) => item.due && item.due < date).length;
@@ -307,10 +343,11 @@ export function PortalHome({
         <div>
           <h1>Hi {session.actor.name.split(/\s+/)[0]}</h1>
           <p>
-            {new Date().toLocaleDateString("en-US", {
+            {new Date(date).toLocaleDateString("en-US", {
               weekday: "long",
               month: "long",
               day: "numeric",
+              timeZone: "UTC",
             })}{" "}
             · {session.workspaceName}
           </p>
@@ -329,15 +366,16 @@ export function PortalHome({
         <button
           className="portal-stat"
           data-tone={mine.length ? "you" : undefined}
-          onClick={() => {
-            setTab("mine");
-            setLimit(8);
-          }}
+          onClick={() => choose("mine")}
         >
           <strong>{mine.length}</strong>
           <span>Assigned to you</span>
           <small>
-            {mineLate ? `${mineLate} overdue` : "Open work you own"}
+            {mineLate ? (
+              <b className="agency-overdue">{mineLate} overdue</b>
+            ) : (
+              "Open work you own"
+            )}
           </small>
         </button>
         <button className="portal-stat" onClick={() => navigate("renewals")}>
@@ -431,23 +469,23 @@ export function PortalHome({
                 key={option.id}
                 type="button"
                 aria-pressed={tab === option.id}
-                onClick={() => {
-                  setTab(option.id);
-                  setLimit(8);
-                }}
+                onClick={() => choose(option.id)}
               >
                 {option.label}
                 <span>{items.filter((item) => inTab(item, option.id)).length}</span>
               </button>
             ))}
           </div>
-          <label className="portal-search">
-            <Search size={18} aria-hidden="true" />
+          <label className="agency-search">
+            <Search size={17} aria-hidden="true" />
             <input
               aria-label="Search your work"
               placeholder="Search work or accounts"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setFirst(null);
+                setQuery(event.target.value);
+              }}
             />
           </label>
         </div>
@@ -466,7 +504,7 @@ export function PortalHome({
               </thead>
               <tbody>
                 {shown.slice(0, limit).map((item) => {
-                  const due = dueLabel(item.due, date);
+                  const due = dueSoon(item.due, date);
                   const yours = item.ownerId === me;
                   const status = homeStatus(item, me, date, due.soon);
                   const show = () =>
@@ -479,7 +517,11 @@ export function PortalHome({
                   return (
                     <tr key={item.key}>
                       <td>
-                        <button className="portal-row-title" onClick={show}>
+                        <button
+                          className="portal-row-title"
+                          onClick={show}
+                          autoFocus={item === shown[0] && first?.has(item.key)}
+                        >
                           {item.title}
                         </button>
                         <small>
@@ -489,7 +531,12 @@ export function PortalHome({
                       </td>
                       <td className="portal-row-code">{item.type}</td>
                       <td>
-                        <span className="portal-due" data-soon={due.soon || undefined}>
+                        <span
+                          className="portal-due"
+                          data-soon={due.soon || undefined}
+                          data-late={(item.due && item.due < date) || undefined}
+                          title={item.due ? dateLabel(item.due) : undefined}
+                        >
                           {due.text}
                         </span>
                       </td>
@@ -517,22 +564,50 @@ export function PortalHome({
           </div>
         ) : (
           <div className="portal-rows-empty">
-            <Check size={20} aria-hidden="true" />
+            {query.trim() ? (
+              <Search size={20} aria-hidden="true" />
+            ) : (
+              <Check size={20} aria-hidden="true" />
+            )}
             <div>
-              <strong>{needle ? "No matching work" : "Nothing open here"}</strong>
+              <strong>
+                {elsewhere
+                  ? `No match under “${tabs.find((option) => option.id === tab)!.label}”`
+                  : query.trim()
+                    ? "No matching work"
+                    : "Nothing open here"}
+              </strong>
               <span>
-                {needle
-                  ? "Try another name or clear the search."
-                  : "New tasks, renewals and service requests land in this list."}
+                {elsewhere
+                  ? "Other tabs have a match."
+                  : query.trim()
+                    ? "Try another name or clear the search."
+                    : "New tasks, renewals, service requests and claims land in this list."}
               </span>
             </div>
           </div>
         )}
-        {shown.length > limit && (
+        {(shown.length > limit || extra.length > 0) && (
           <div className="portal-more">
-            <button type="button" onClick={() => setLimit((n) => n + 8)}>
-              Show more · {shown.length - limit} left
-            </button>
+            {shown.length > limit && (
+              <button type="button" onClick={() => setLimit((n) => n + 8)}>
+                Show more · {shown.length - limit} left
+              </button>
+            )}
+            {extra.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  chosen.choose("all");
+                  setFirst(new Set(extra.map((item) => item.key)));
+                  setLimit((n) => n + Math.min(8, extra.length));
+                }}
+              >
+                {elsewhere
+                  ? `Show ${elsewhere} ${shown.length ? "more " : ""}${elsewhere === 1 ? "match" : "matches"} in All`
+                  : `Show ${extra.length} overdue ${extra.length === 1 ? "item" : "items"} nobody is assigned to`}
+              </button>
+            )}
           </div>
         )}
       </section>

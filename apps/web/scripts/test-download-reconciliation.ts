@@ -360,7 +360,7 @@ for (const [carrierFilesEnabled, button] of [
     writableKinds: [],
     carrierFilesEnabled,
   } as unknown as AgencySession;
-  const props = { book: listed(withHold), session, open: nothing, navigate: nothing, create: nothing };
+  const props = { chosen: { tab: null, choose: nothing }, book: listed(withHold), session, open: nothing, navigate: nothing, create: nothing };
   const screen = renderToStaticMarkup(createElement(PortalHome, props));
   assert.deepEqual(screen.match(/(?<=>)Open (review|sheet)(?=<)/g), [button]);
 }

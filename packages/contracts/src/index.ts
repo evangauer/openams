@@ -740,6 +740,8 @@ export function outstandingRequirements(
 }
 
 const submissionVersion = z.string().regex(/^[a-f0-9]{64}$/);
+/** How many months a price covers. null: not said, so it is compared with nothing. */
+const covered = z.number().int().min(1).max(60).nullable().default(null);
 export const AmsSubmissionReviewSchema = z
   .object({
     expectedVersion: submissionVersion,
@@ -762,19 +764,35 @@ export const AmsSubmissionReviewSchema = z
         .object({
           type: z.literal("comparison"),
           includeCurrentPremium: z.boolean(),
+          /** Not used when the policy on file has the dates. */
+          currentMonths: covered,
+          /** Shows what the current carrier charges to renew, with these words beside it. */
+          stay: z
+            .object({
+              /** Version of the offer's renewal or issued policy when these terms were chosen. */
+              sourceVersion: submissionVersion,
+              terms: z.string().trim().max(2000),
+              /** Not used when the price on file has its dates. */
+              months: covered,
+            })
+            .strict()
+            .nullable()
+            .default(null),
           options: z
             .array(
               z
                 .object({
                   marketId: AmsId,
                   terms: z.string().trim().min(1).max(2000),
+                  months: covered,
                 })
                 .strict(),
             )
-            .min(1)
             .max(30),
         })
-        .strict(),
+        .strict()
+        // A stay linked to a market is itself a selectable quote.
+        .refine((choice) => !!choice.stay || choice.options.length > 0),
     ]),
   })
   .strict();
@@ -796,8 +814,17 @@ export interface AmsSubmissionPreview {
   sections: { heading: string; fields: { label: string; value: string }[] }[];
   /** jpegOf: the packet holds a JPEG copy of this HEIC photo. `bytes` is the photo's size. */
   attachments: { name: string; bytes: number; jpegOf?: string }[];
-  options: { carrier: string; premiumCents: number; terms: string }[];
+  /** `stay` marks the price of staying with the current carrier. It comes first. */
+  options: {
+    carrier: string;
+    premiumCents: number;
+    /** How long the price covers, in words. Empty when nobody said. */
+    covers: string;
+    terms: string;
+    stay?: true;
+  }[];
   currentPremiumCents: number | null;
+  currentCovers: string;
   notice: string;
 }
 export interface AmsSubmissionReviewResult {
@@ -1043,6 +1070,7 @@ const binding = z
   .strict();
 export type AmsBinding = z.infer<typeof binding>;
 export * from "./binding.js";
+export * from "./quote-comparison.js";
 export * from "./download-review.js";
 
 // A renewal uses the existing submission, comparison and binding records.
@@ -1053,6 +1081,9 @@ export const AMS_RENEWAL_ITEMS = {
 } as const;
 export const isRenewalItem = (id: string) =>
   Object.hasOwn(AMS_RENEWAL_ITEMS, id);
+/** The next step a renewal review starts with, until someone writes another. */
+export const FIRST_RENEWAL_STEP =
+  "Review exposures, claims and outstanding service items";
 const renewalSource = bindingStamp.extend({
   caseId: AmsId,
   policyId: AmsId,
@@ -1782,7 +1813,22 @@ export const AmsDocumentSchema = z
           .object({
             applicant: AmsText,
             options: z
-              .array(z.object({ marketId: AmsId, terms: bindingText }).strict())
+              .array(
+                z
+                  .object({
+                    marketId: AmsId,
+                    terms: bindingText,
+                    /** A quote used as the renewal offer keeps its reviewed wording and dates. */
+                    offer: z.object({
+                      version: submissionVersion,
+                      effectiveDate: AmsDate.nullable(),
+                      expirationDate: AmsDate.nullable(),
+                    }).strict().optional(),
+                    /** Absent on older comparisons and quotes with no stated length. */
+                    months: z.number().int().min(1).max(60).optional(),
+                  })
+                  .strict(),
+              )
               .max(30),
           })
           .strict()
@@ -2626,7 +2672,10 @@ export const AmsListSchema = z
     limit: z.coerce.number().int().min(1).max(500).default(50),
     /** "only" lists just the archived records. */
     includeArchived: z.enum(["true", "false", "only"]).default("false"),
-    /** Every word must begin a word in the record's text. Served from an index. */
+    /**
+     * Every word must begin a word in the record's text. A phone or policy number is found
+     * with or without its dashes. Served from an index.
+     */
     search: z.string().trim().max(200).optional(),
     /** "recent": newest first, by when a note or email happened. Otherwise by id. */
     order: z.enum(["recent"]).optional(),

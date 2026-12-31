@@ -14,6 +14,7 @@ import {
   type Book,
 } from "./model";
 
+import { searchFor } from "./search-text";
 import { PortalStatusTabs } from "./themes/portal-parts";
 
 const PAGE = 50;
@@ -197,14 +198,14 @@ export function HistoryList({
   const noun = kind === "correspondence" ? "filed emails" : titles[kind].toLowerCase();
   const counted = (total: number) =>
     `${total} ${total === 1 && noun.endsWith("s") ? noun.slice(0, -1) : noun}`;
-  const words = search.toLowerCase();
+  const finds = searchFor(search);
   const named =
-    words.length > 2
+    search.length > 2
       ? (book.accounts || [])
           .filter(
             (account) =>
               !(account as AmsRecord<"accounts">).data.consolidation &&
-              recordTitle(account).toLowerCase().includes(words),
+              finds(recordTitle(account)),
           )
           .slice(0, 3)
       : [];
@@ -330,10 +331,7 @@ export function useMentions(search: string, readable: readonly AmsKind[]) {
         kinds
           .split(",")
           .map((kind) =>
-            request<AmsPage<AmsRecord>>(
-              `records/${kind}?${new URLSearchParams({ ...historyFilters(wanted, "all"), limit: "200" })}`,
-              { signal: abort.signal },
-            ),
+            readSome(kind as AmsKind, historyFilters(wanted, "all"), 200, null, abort.signal),
           ),
       )
         .then((pages) => {
@@ -345,7 +343,7 @@ export function useMentions(search: string, readable: readonly AmsKind[]) {
                 page.items.map((row) => (row.data as { accountId: string }).accountId),
               ),
             ),
-            partial: pages.some((page) => page.nextCursor),
+            partial: pages.some((page) => page.cursor),
           });
         })
         // The directory's own matches still stand without these.

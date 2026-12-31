@@ -79,6 +79,11 @@
 .agency-skip:focus {
   top: 10px;
 }
+/* The skip link puts the keyboard here. A ring around the whole page says nothing. */
+#agency-main:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 .agency-sidebar {
   position: sticky;
   top: 0;
@@ -294,9 +299,12 @@
 .agency-page-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 20px;
   margin-bottom: 29px;
+}
+/* A page's buttons sit together at the other end. */
+.agency-page-header > :first-child {
+  margin-right: auto;
 }
 .agency-page-header:has(.agency-report-actions),
 .agency-report-actions {
@@ -483,7 +491,9 @@
   flex-shrink: 0;
 }
 .agency-overdue {
-  color: #a07d3f;
+  color: var(--color-danger);
+  font-weight: 650;
+  white-space: nowrap;
 }
 .agency-empty {
   padding: 48px 20px;
@@ -504,6 +514,10 @@
   max-width: 300px;
   color: #6e7967;
   line-height: 1.75;
+}
+.agency-empty .agency-report-actions {
+  justify-content: center;
+  margin-top: 20px;
 }
 .agency-get-started {
   display: flex;
@@ -658,6 +672,7 @@
 .agency-text-link {
   background: none;
   border: 0;
+  text-align: inherit;
   font-size: 11px !important;
   color: #596f4f;
   padding: 0;
@@ -919,6 +934,18 @@
   bottom: 0;
   background: #fff;
 }
+/* Windows whose form has padding of its own. The bar still reaches the edges. To stay in
+   view it needs a form that is not a grid, where nothing can leave its own row. */
+.agency-dialog:is(.account-profile-dialog, .fm-dialog) > form {
+  --edge: 20px;
+  padding: 0 var(--edge) var(--edge);
+}
+.agency-dialog:is(.account-profile-dialog, .fm-dialog) > form > .agency-form-footer {
+  margin: 0 calc(-1 * var(--edge)) calc(-1 * var(--edge));
+}
+.agency-dialog:is(.account-profile-dialog, .fm-dialog) > form > .agency-form-error {
+  margin-inline: 0;
+}
 .agency-detail-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1161,8 +1188,7 @@
   background: #eaf2e5;
   color: #698a54;
 }
-.agency-alert button,
-.agency-save-message button {
+.agency-alert button {
   margin-left: auto;
   border: 0;
   background: transparent;

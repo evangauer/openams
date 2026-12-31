@@ -11,16 +11,19 @@ import {
 } from "lucide-react";
 import {
   bindingBlockers,
+  carrierIndex,
   isRenewalItem,
   itemLine,
   outstandingRequirements,
+  sameCarrier,
   type AmsRenewalMarketing,
 } from "@openams/contracts";
-import { dateLabel, human, money, type AmsRecord } from "./model";
-import { bindingTask, currentBinding } from "./binding-model";
+import { dateLabel, dueLabel, human, money, type AmsRecord } from "./model";
+import { bindingDue, bindingTask, currentBinding } from "./binding-model";
 import { coverageText } from "./contents-model";
 import { quotedMarkets } from "./opportunity-model";
 import type { OpportunityProps } from "./opportunities";
+import { DueDate, DueDay, NextStep } from "./page-header";
 import type { EditIntent } from "./editor";
 import { RenewalCheckIn } from "./renewal-check-in";
 import { PremiumHandoff } from "./premium-handoff";
@@ -37,10 +40,11 @@ import {
 import { servicingPath } from "./servicing-model";
 import { useAgencyDay } from "./exception-day";
 import { ExceptionDetail } from "./exception-detail";
-import { dueLabel } from "./exception-model";
 import "./download-reconciliation.css";
 import "./download-exceptions.css";
 import { AccountHistory } from "./history";
+import { searchFor } from "./search-text";
+import { useKept } from "./list-filters";
 import "./renewal-marketing.css";
 
 type Mode = AmsRenewalMarketing["type"];
@@ -67,10 +71,10 @@ function Queue({
   Props,
   "navigate" | "session"
 >) {
-  const [filter, pick] = useState("open");
-  const [query, search] = useState("");
-  const [mine, assign] = useState(false);
-  const q = query.trim().toLowerCase();
+  const [filter, pick] = useKept("filter", "open");
+  const [query, search] = useKept("query", "");
+  const [mine, assign] = useKept("mine", false);
+  const finds = searchFor(query);
   const id = session.actor.userId;
   const names = new Map(
     session.members.filter((m) => m.active).map((m) => [m.id, m.name]),
@@ -83,18 +87,17 @@ function Queue({
           (l) =>
             l.deal?.data.producerId === id || l.downloadIssue?.owner?.id === id,
         )) &&
-      (!q ||
-        [
-          c.record.data.title,
-          c.account.data.name,
-          ...c.lines.flatMap((l) => [
-            l.policy?.data.number,
-            l.policy?.data.line,
-            l.policy?.data.carrier,
-            l.offer?.reference,
-            ...(l.deal?.data.markets.map((m) => m.carrier) || []),
-          ]),
-        ].some((v) => v?.toLowerCase().includes(q))),
+      finds(
+        c.record.data.title,
+        c.account.data.name,
+        ...c.lines.flatMap((l) => [
+          l.policy?.data.number,
+          l.policy?.data.line,
+          l.policy?.data.carrier,
+          l.offer?.reference,
+          ...(l.deal?.data.markets.map((m) => m.carrier) || []),
+        ]),
+      ),
   );
   const open = visible.filter((r) => !r.closed);
   const groups: [string, string, Case[]][] = [
@@ -159,7 +162,7 @@ function Queue({
         </button>
       </header>
       <div className="op-panel">
-        <div className="op-scope">
+        <div className="op-scope portal-tabs" role="group" aria-label="Show renewals">
           {groups.map(([value, label, items]) => (
             <button
               key={value}
@@ -171,9 +174,9 @@ function Queue({
             </button>
           ))}
         </div>
-        <div className="rm-filters">
-          <label>
-            <Search size={16} />
+        <div className="op-filters">
+          <label className="agency-search">
+            <Search size={17} />
             <input
               type="search"
               aria-label="Search renewals"
@@ -258,11 +261,7 @@ function Queue({
             <span data-late={!c.closed && c.due < day}>
               {c.closed
                 ? "Closed"
-                : c.due < day
-                  ? "Overdue · " + dateLabel(c.due)
-                  : c.due === day
-                    ? "Due today"
-                    : dateLabel(c.due)}
+                : dueLabel(c.due, day)}
               <small>
                 {names.get(c.record.data.ownerId || "") || "Unassigned"}
               </small>
@@ -421,12 +420,14 @@ function Placement({
   current,
   line,
   props,
+  day,
   start,
   write,
 }: {
   current: Case;
   line: Line;
   props: Props;
+  day: string;
   start: (mode: Mode) => void;
   write: boolean;
 }) {
@@ -481,6 +482,7 @@ function Placement({
   const openItems = outstandingRequirements(d.preparation, b?.marketId);
   const ready = write && !d.closedAt;
   const proposals = quotedMarkets(d.markets);
+  const carriers = carrierIndex(book.carriers as AmsRecord<"carriers">[]);
   const file = book.documents?.find((f) => f.id === d.renewal?.lossDocumentId);
   const chosen =
     b?.marketId || (d.binding?.reconciliation && d.binding.marketId);
@@ -518,7 +520,16 @@ function Placement({
                 {human(r.status)}
               </span>
               <strong>{r.label}</strong>
-              {r.dueDate && <p>Due {dateLabel(r.dueDate)}</p>}
+              {r.dueDate && (
+                <p>
+                  Due{" "}
+                  <DueDay
+                    date={r.dueDate}
+                    day={day}
+                    done={!!d.closedAt || ["received", "waived"].includes(r.status)}
+                  />
+                </p>
+              )}
               {r.note && <p>{r.note}</p>}
               {r.id === "renewal_losses" && file && (
                 <button className="op-link" onClick={() => open(file)}>
@@ -553,7 +564,7 @@ function Placement({
                 <small>
                   {m.id === chosen
                     ? "Client choice"
-                    : m.carrier.toLowerCase() === d.currentCarrier.toLowerCase()
+                    : sameCarrier(carriers, m.carrier, p.data.carrier)
                       ? "Incumbent"
                       : "Alternative"}
                 </small>
@@ -581,8 +592,16 @@ function Placement({
               {(m.terms || m.tracking?.followUpOn) && (
                 <small className="rm-terms">
                   {m.terms}
-                  {m.tracking?.followUpOn &&
-                    " Follow up " + dateLabel(m.tracking.followUpOn)}
+                  {m.tracking?.followUpOn && (
+                    <>
+                      {" Follow up "}
+                      <DueDay
+                        date={m.tracking.followUpOn}
+                        day={day}
+                        done={!!d.closedAt}
+                      />
+                    </>
+                  )}
                 </small>
               )}
             </div>
@@ -666,8 +685,10 @@ function Placement({
           <>
             <p>
               {b
-                ? bindingTask(b)
-                : proposals.length
+                ? <NextStep step={{ text: bindingTask(b), date: bindingDue(b) }} day={day} />
+                : line.issued.length
+                  ? `The next term is already issued. To finish this renewal as renewed, record the price from ${line.issued[0].data.carrier} as a quote in Manage markets, then choose it in Proposal to bind.`
+                  : proposals.length
                   ? "Prepare the comparison, then record the client’s instructions."
                   : "Record a quote to prepare a client comparison. Record a loss in Manage markets if no option moves forward."}
             </p>
@@ -764,7 +785,10 @@ function CaseView({
             {d.title} · {owner(d.ownerId)} · {status(current)}
           </p>
           {!closed && d.nextAction && (
-            <p>{d.nextAction}{d.followUpDate && " · " + dateLabel(d.followUpDate)}</p>
+            <p>
+              {d.nextAction}
+              {d.followUpDate && <> · <DueDay date={d.followUpDate} day={day} /></>}
+            </p>
           )}
         </div>
         <div className="rm-actions">
@@ -840,8 +864,12 @@ function CaseView({
             <h2>Carrier download · {line.downloadIssue.status}</h2>
             <strong>
               {line.downloadIssue.owner?.name || "Unassigned"}
-              {line.downloadIssue.due &&
-                " · " + dueLabel(line.downloadIssue.due, day)}
+              {line.downloadIssue.due && (
+                <>
+                  {" · "}
+                  <DueDate date={line.downloadIssue.due} day={day} />
+                </>
+              )}
             </strong>
           </div>
           {download && (
@@ -872,9 +900,9 @@ function CaseView({
         <div className="rm-stack">
           <PremiumHandoff
             key={record.version + line.id}
-            {...{ current, line, props, write }}
+            {...{ current, line, props, day, write }}
           />
-          <Placement {...{ current, line, props, start, write }} />
+          <Placement {...{ current, line, props, day, start, write }} />
         </div>
         <aside className="rm-stack">
           {line.policy && (
@@ -883,7 +911,7 @@ function CaseView({
           <section className="rm-panel">
             <h2>Case notes</h2>
             {line.deal && <p>Producer · {owner(line.deal.data.producerId)}</p>}
-            {!closed && <p>Next review · {dateLabel(current.due)}</p>}
+            {!closed && <p>Next review · <DueDay date={current.due} day={day} /></p>}
             {d.notes && <p className="rm-notes">{d.notes}</p>}
             <button className="op-link" onClick={() => open(account)}>
               Open account

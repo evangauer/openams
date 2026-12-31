@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
+import { accountImportNames, importNameReadings } from "@openams/contracts/import-csv";
 import {
   policyNumberKey,
   SEARCH_PREFIX_MIN,
-  searchWordMatches,
+  searchTerms,
   searchWords,
 } from "@openams/contracts";
 import {
   foldedText,
-  textHasWord,
+  textHas,
   type DocumentText,
   type DocumentToRead,
   type ScanToRead,
@@ -42,6 +43,8 @@ export interface AmsTransaction {
   /** Read the same tenant's conversation in the transaction that records a staff handoff. */
   portalRequest?(id: string): Promise<PortalRequest | null>;
   consumeFormPromotion?(attempt: string, submissionId: string): Promise<void>;
+  /** Last change to the tenant's account directory, including new names. */
+  directoryEpoch(): Promise<number>;
   accountEpoch(id: string): Promise<number>;
   advanceAccountEpoch(id: string): Promise<number>;
   get<K extends AmsKind>(kind: K, id: string): Promise<AmsRecord<K> | null>;
@@ -175,16 +178,41 @@ export function accountOf(record: AmsRecord): string | null {
       : null;
 }
 /** Kinds found by what they point to, however large the book is. */
-export type LinkedKind = "policies" | "policychanges";
+export type LinkedKind = "accounts" | "policies" | "policychanges";
 export type RecordLink =
+  | `name:${string}`
   | `number:${string}`
   | `previous:${string}`
   | `expires:${string}`
   | `policy:${string}`;
+/** A normalized name can expand beyond Firestore's indexed value limit. */
+export const nameLink = (reading: string): RecordLink => `name:${digest(reading)}`;
+/** Check names against live agency records for both import and bulk acceptance.
+ * The caller reads the directory epoch before lookup and verifies it at write time. */
+export async function importNameCheck(repository: AmsRepository, tenant: string, names: string[]) {
+  const byName = new Map<string, Set<string>>();
+  if (names.length) {
+    const keys = names.flatMap(importNameReadings).map(nameLink);
+    for (const account of await repository.linked(tenant, "accounts", keys)) {
+      const root = account.data.consolidation?.targetId ?? account.id;
+      for (const key of accountImportNames(account.data).flatMap(importNameReadings))
+        byName.set(key, (byName.get(key) ?? new Set()).add(root));
+    }
+  }
+  return (name: string, account: AmsRecord<"accounts">, suppliedId: boolean) => {
+    const roots = new Set(importNameReadings(name).flatMap((key) => [...(byName.get(key) ?? [])]));
+    return (suppliedId || roots.size === 1) && roots.has(account.data.consolidation?.targetId ?? account.id);
+  };
+}
+
 export const numberLink = (number: string): RecordLink =>
   `number:${policyNumberKey(number)}`;
 /** What a record can be found by with `linked`. */
 export function recordLinks(record: AmsRecord): RecordLink[] {
+  if (record.kind === "accounts") {
+    const names = accountImportNames((record as AmsRecord<"accounts">).data);
+    return [...new Set(names.flatMap(importNameReadings).map(nameLink))];
+  }
   if (record.kind === "policies") {
     const { number, previousPolicyId, expirationDate } = (
       record as AmsRecord<"policies">
@@ -241,29 +269,27 @@ export function encodeCursor(position: CursorPosition, fingerprint: string) {
   );
 }
 /** The text a person would search for, by kind. Other kinds have no word search index. */
-const SEARCH_FIELDS: Partial<Record<AmsKind, readonly string[]>> = {
+export const SEARCH_FIELDS: Partial<Record<AmsKind, readonly string[]>> = {
   notes: ["body", "category"],
   correspondence: ["subject", "from", "to", "cc", "body"],
   documents: ["name", "description", "category"],
   reminders: ["title", "detail"],
   marketactivities: ["carrier"],
 };
-export function recordWords(record: AmsRecord): string[] {
+function recordText(record: AmsRecord): string {
   const data = record.data as Record<string, unknown>;
   const fields = SEARCH_FIELDS[record.kind];
-  return searchWords(
+  return (
     fields
-      ? fields.map((field) => String(data[field] ?? "")).join(" ")
-      : Object.values(data)
-          .filter((value) => typeof value === "string")
-          .join(" "),
-  );
+      ? fields.map((field) => String(data[field] ?? ""))
+      : Object.values(data).filter((value) => typeof value === "string")
+  ).join("\n");
 }
 /** The longest word beginning kept in the index. */
 const PREFIX_MAX = 8;
 /** Index entries for a record's words: each word's beginnings, or the whole short word. */
 export function searchTokens(record: AmsRecord): string[] {
-  return SEARCH_FIELDS[record.kind] ? wordTokens(recordWords(record)) : [];
+  return SEARCH_FIELDS[record.kind] ? wordTokens(searchWords(recordText(record))) : [];
 }
 export function wordTokens(words: string[]): string[] {
   const tokens = new Set<string>();
@@ -275,26 +301,50 @@ export function wordTokens(words: string[]): string[] {
   }
   return [...tokens];
 }
-/** The one index entry to look up for a search: its longest word. null: nothing to search. */
-export function searchToken(search: string): string | null {
-  const [longest] = searchWords(search).sort(
-    (a, b) => [...b].length - [...a].length,
+const longest = (words: string[]) =>
+  words.reduce((most, word) => ([...word].length > [...most].length ? word : most));
+/** Cover every possible start of the word containing one chosen part of the number. */
+function phraseLookup(phrase: string): string[] {
+  const parts = phrase.split("-");
+  // Prefer a long, unbroken part. When every character can be separated, choose
+  // a part far enough from the end to form an indexed prefix even if the last
+  // word continues past the search. Limit the starts, never truncate the results.
+  const main = longest(parts.slice(0, PREFIX_MAX));
+  const pivot = [...main].length >= SEARCH_PREFIX_MIN
+    ? parts.indexOf(main)
+    : Math.max(0, Math.min(PREFIX_MAX - 1, parts.length - SEARCH_PREFIX_MIN));
+  const found: string[] = [];
+  for (let start = 0; start <= pivot; start++) {
+    // Short words are indexed whole. Include each possible ending until we
+    // have enough letters for a prefix, which covers all longer endings too.
+    let word = parts.slice(start, pivot).join("");
+    for (let end = pivot; end < parts.length; end++) {
+      word += parts[end];
+      const prefix = [...word].slice(0, PREFIX_MAX);
+      found.push(prefix.join(""));
+      if (prefix.length >= SEARCH_PREFIX_MIN) break;
+    }
+  }
+  // At most eight starts and three short endings, plus one ordinary word.
+  // A file looks up those keys twice (name and text) within IN_LIMIT.
+  return found;
+}
+/** The index entries to look up for a search, any of which will do: those of the longest thing typed. */
+export function searchLookup(search: string): string[] {
+  const entries = searchTerms(search).map((ways) =>
+    ways.flatMap((way) => phraseLookup(longest(way))),
   );
-  return longest ? [...longest].slice(0, PREFIX_MAX).join("") : null;
+  const shortest = (words: string[]) => Math.min(...words.map((word) => [...word].length));
+  entries.sort((a, b) => shortest(b) - shortest(a));
+  return [...new Set(entries[0])];
 }
 /** `text` is what was read inside the record's file, if it has one. */
 export function matchesSearch(record: AmsRecord, search: string, text = ""): boolean {
-  const wanted = searchWords(search);
-  const words = recordWords(record);
+  const terms = searchTerms(search);
+  const own = foldedText(recordText(record).normalize("NFC"));
   const inside = foldedText(text);
-  return (
-    wanted.length > 0 &&
-    wanted.every(
-      (term) =>
-        words.some((word) => searchWordMatches(term, word)) ||
-        (inside !== "" && textHasWord(inside, term)),
-    )
-  );
+  const has = (phrase: string) => textHas(own, phrase) || textHas(inside, phrase);
+  return terms.length > 0 && terms.every((ways) => ways.some((way) => way.every(has)));
 }
 /**
  * When a record happened, for newest-first lists: a call when it was made and an email

@@ -248,6 +248,25 @@ for (const adapter of ["sqlite"])
       const repeated = await apply(kind, changed);
       assert.equal(repeated.created, 0);
       assert.equal(repeated.existing, 2);
+      if (kind === "exposures") {
+        const replay = await apply(kind, [
+          { ...rows[0], values: { sprinklered: true, squareFeet: 5000 } },
+          { ...rows[1], values: undefined },
+        ]);
+        assert.equal(replay.existing, 2);
+        const conflict = await planImport(
+          actor,
+          {
+            source,
+            kind,
+            rows: [{ ...rows[0], values: { ...fields.values, squareFeet: 7000 } }],
+          },
+          repository,
+        );
+        assert.equal(conflict.errors, 1);
+        assert.equal(conflict.existing, 0);
+        assert.match(conflict.rows[0].message, /different values/);
+      }
       assert.equal(
         (await repository.get(actor.tenantId, kind, record.id)).version,
         record.version,
@@ -754,4 +773,229 @@ test("an import that runs out of time stops between sets and carries on when it 
     [second.created, second.existing, second.stopped, second.complete],
     [100, 100, false, true],
   );
+});
+
+test("a name-derived client link must still be unique when the set is written", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const service = new AmsService({ repository, members: async () => [] });
+  const source = "Fixture ledger";
+  const create = async (externalId, name, extra = {}) => {
+    const input = { kind: "accounts", source, rows: [{ name, externalId, ...extra }] };
+    const plan = await planImport(actor, input, repository);
+    const result = await applyImport(actor, input, repository, service, plan.fingerprint);
+    assert.equal(result.created, 1);
+    return repository.get(actor.tenantId, "accounts", result.outcomes[0].recordId);
+  };
+  const garden = await create("fixture garden", "Fixture Garden", { generatedFromName: "Fixture Garden" });
+  const mill = await create("fixture mill", "Fixture Mill", { generatedFromName: "Fixture Mill" });
+  const contact = (account) => ({
+    externalId: "person-" + account.id,
+    accountExternalId: account.data.externalId,
+    matchedAccountName: account.data.name,
+    name: "Fixture Contact",
+  });
+  const contacts = (...rows) => ({ kind: "contacts", source, rows });
+  const first = contact(garden);
+  const other = contact(mill);
+  // Even on a request by itself, a supplied ID may not be replaced by a name match.
+  for (const row of [first, other]) {
+    const conflict = await planImport(actor, contacts({ ...row, suppliedAccountId: "900" }), repository);
+    assert.equal(conflict.errors, 1);
+  }
+  const input = contacts(first);
+  const plan = await planImport(actor, input, repository);
+  assert.equal(plan.ready, 1);
+  assert.equal("matchedAccountName" in plan.rows[0].data, false);
+  const concurrent = {
+    saveImport: async (...args) => {
+      // Between the API's second lookup and the transaction, someone else
+      // enters a client with this DBA. A stale snapshot must never file a row.
+      await create("1002", "Fixture Greenhouse", { dba: "Gárden, Fixture" });
+      return service.saveImport(...args);
+    },
+  };
+  const result = await applyImport(actor, input, repository, concurrent, plan.fingerprint);
+  assert.deepEqual([result.created, result.errors], [0, 1]);
+  assert.match(result.outcomes[0].message, /client list changed/);
+  assert.equal((await planImport(actor, input, repository)).errors, 1);
+  await assert.rejects(
+    applyImport(actor, input, repository, service, plan.fingerprint),
+    (error) => error.code === "import_invalid",
+  );
+  assert.equal((await repository.list(actor.tenantId, "contacts", AmsListSchema.parse({}))).items.length, 0);
+  // Giving the actual source ID can resolve the ambiguity.
+  const exact = contacts({ ...first, suppliedAccountId: first.accountExternalId });
+  const checked = await planImport(actor, exact, repository);
+  assert.equal(checked.ready, 1);
+  assert.equal("suppliedAccountId" in checked.rows[0].data, false);
+  assert.equal((await applyImport(actor, exact, repository, service, checked.fingerprint)).created, 1);
+  await create("900", "Fixture Orchard");
+  assert.equal((await planImport(actor, contacts({ ...other, suppliedAccountId: "900" }), repository)).errors, 1);
+});
+
+test("bulk acceptance rechecks a name even when the draft itself has not changed", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const service = new AmsService({ repository, members: async () => [] });
+  const client = { source: "Fixture ledger", externalId: "10", name: "Fixture Elm" };
+  const create = async (externalId) => (await service.execute(actor, {
+    id: randomUUID(), kind: "accounts", action: "create", data: { ...client, externalId },
+  })).records[0];
+  const original = await create("10");
+  const input = {
+    kind: "policies", source: client.source,
+    rows: [{
+      accountExternalId: "10", matchedAccountName: client.name, number: "FX-1",
+      line: "Property", carrier: "Fixture Mutual", effectiveDate: "2026-01-01",
+      expirationDate: "2027-01-01", premiumCents: 40000, commissionBps: 1000,
+    }],
+  };
+  const plan = await planImport(actor, input, repository);
+  const saved = await applyImport(actor, input, repository, service, plan.fingerprint);
+  const { id, version } = await repository.get(actor.tenantId, "policies", saved.outcomes[0].recordId);
+  const accept = (byName) => service.execute(actor, {
+    id: randomUUID(), kind: "policies", action: "policy.issueMany",
+    recordId: id, expectedVersion: version, reason: "Reviewed fictional file",
+    data: { policies: [{ id, version, client: {
+      version: original.version, ...(byName && { uniqueName: client.name }),
+    } }] },
+  });
+  // The first review races a change after the name lookup. The second sees it.
+  const linked = repository.linked.bind(repository);
+  repository.linked = async (...args) => {
+    const rows = await linked(...args);
+    if (args[1] === "accounts") {
+      repository.linked = linked;
+      await create("20");
+    }
+    return rows;
+  };
+  for (let attempt = 0; attempt < 2; attempt++)
+    await assert.rejects(accept(true), (error) => error.code === "import_changed");
+  assert.equal((await repository.get(actor.tenantId, "policies", id)).data.status, "draft");
+  assert.equal((await repository.list(actor.tenantId, "commissions", AmsListSchema.parse({}))).items.length, 0);
+  // An explicit source ID still singles out the original client.
+  const issued = (await accept(false)).records.find((row) => row.kind === "policies");
+  assert.equal(issued.data.accountId, original.id);
+  assert.equal(issued.data.status, "active");
+});
+
+test("a policy replay cannot create a second term after clients are joined", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const service = new AmsService({ repository, members: async () => [] });
+  const source = "Fixture ledger";
+  const name = "Fixture Park";
+  const create = async (externalId) => (await service.execute(actor, {
+    id: randomUUID(), kind: "accounts", action: "create", data: { source, name, externalId },
+  })).records[0];
+  const first = await create("1001");
+  const policy = (accountExternalId, number = "FX-1") => ({
+    accountExternalId, matchedAccountName: name, number, carrier: "Fixture Mutual",
+    line: "Property", effectiveDate: "2026-01-01", expirationDate: "2027-01-01",
+    premiumCents: 10000,
+  });
+  const input = (...rows) => ({ kind: "policies", source, rows });
+  const original = input(policy("1001"));
+  const plan = await planImport(actor, original, repository);
+  assert.equal((await applyImport(actor, original, repository, service, plan.fingerprint)).created, 1);
+  const kept = await create("1002");
+  const createDraft = async (accountId, number) => (await service.execute(actor, {
+    id: randomUUID(), kind: "policies", action: "create",
+    data: { accountId, number, line: "Property", carrier: "Fixture Mutual", premiumCents: 10000,
+      effectiveDate: "2026-01-01", expirationDate: "2027-01-01", sourceReference: "Fixture list" },
+  })).records[0];
+  const beforeJoin = [await createDraft(first.id, "FX-3"), await createDraft(kept.id, "FX-3")];
+  await service.execute(actor, {
+    id: randomUUID(), kind: "accounts", action: "account.consolidate",
+    recordId: first.id, expectedVersion: first.version, reason: "Duplicate fictional client",
+    data: { targetId: kept.id, targetVersion: kept.version },
+  });
+  assert.equal((await planImport(actor, original, repository)).existing, 1);
+  const replay = input(policy("1002"));
+  const checked = await planImport(actor, replay, repository);
+  assert.equal(checked.ready, 0);
+  assert.match(checked.rows[0].message, /joined/);
+  await assert.rejects(applyImport(actor, replay, repository, service, checked.fingerprint),
+    (error) => error.code === "import_invalid");
+  const both = input(policy("1002", "FX-2"), policy("1001", "FX-2"));
+  assert.equal((await planImport(actor, both, repository)).errors, 1);
+  // Two drafts prepared before the join require review, even in separate batches.
+  await assert.rejects(service.execute(actor, {
+    id: randomUUID(), kind: "policies", action: "policy.issueMany",
+    recordId: beforeJoin[0].id, expectedVersion: beforeJoin[0].version, reason: "Fixture review",
+    data: { policies: beforeJoin.map(({ id, version }) => ({ id, version })) },
+  }), (error) => error.code === "joined_policy_term");
+  // Another writer can create a draft after lookup but before the import commits.
+  const racing = input(policy("1001", "FX-4"));
+  const concurrent = { saveImport: async (...args) => {
+    await createDraft(kept.id, "FX-4");
+    return service.saveImport(...args);
+  } };
+  const { fingerprint } = await planImport(actor, racing, repository);
+  const result = await applyImport(actor, racing, repository, concurrent, fingerprint);
+  assert.deepEqual([result.created, result.errors], [0, 1]);
+  assert.match(result.outcomes[0].message, /joined/);
+  const saved = await repository.list(actor.tenantId, "policies", AmsListSchema.parse({}));
+  assert.equal(saved.items.length, 4);
+  assert.ok(saved.items.every(({ data }) => data.status === "draft"));
+});
+
+test("a client ID and name must agree through validation and save", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const service = new AmsService({ repository, members: async () => [] });
+  const source = "Fixture records";
+  const account = (await service.execute(actor, {
+    id: randomUUID(), action: "create", kind: "accounts",
+    data: { name: "Fixture Park East", externalId: "11", source },
+  })).records[0];
+  const row = {
+    name: "Fixture Contact", externalId: "C1", accountExternalId: "11",
+    suppliedAccountId: "11", matchedAccountName: "Fixture Park East",
+  };
+  const input = { source, kind: "contacts", rows: [row] };
+  const plan = await planImport(actor, input, repository);
+  assert.equal(plan.ready, 1);
+  const rename = async () => service.execute(actor, {
+    id: randomUUID(), action: "update", kind: "accounts", recordId: account.id,
+    expectedVersion: account.version, data: { ...account.data, name: "Fixture Park West" },
+    reason: "Correct the fictional account",
+  });
+  const concurrent = { saveImport: async (...args) => {
+    await rename();
+    return service.saveImport(...args);
+  } };
+  const result = await applyImport(actor, input, repository, concurrent, plan.fingerprint);
+  assert.deepEqual([result.created, result.errors], [0, 1]);
+  assert.match(result.outcomes[0].message, /client list changed/);
+  await assert.rejects(applyImport(actor, input, repository, service, plan.fingerprint),
+    (error) => error.code === "import_invalid");
+  assert.equal((await repository.list(actor.tenantId, "contacts", AmsListSchema.parse({}))).items.length, 0);
+});
+
+test("generated IDs stay out of saved account data and cannot claim another client", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const service = new AmsService({ repository, members: async () => [] });
+  const source = "Fixture ledger";
+  const input = { kind: "accounts", source, rows: [
+    { name: "Fixture Garden", externalId: "fixture garden", generatedFromName: "Fixture Garden" },
+    { name: "Fixture Garage", externalId: "fixture garage", generatedFromName: "Fixture Garage" },
+  ] };
+  const { fingerprint } = await planImport(actor, input, repository);
+  const other = { kind: "accounts", source, rows: [{ name: "Fixture Mill", externalId: "fixture garden" }] };
+  const competing = await planImport(actor, other, repository);
+  await applyImport(actor, other, repository, service, competing.fingerprint);
+  await assert.rejects(applyImport(actor, input, repository, service, fingerprint),
+    (error) => error.code === "import_invalid");
+  const checked = await planImport(actor, input, repository);
+  assert.deepEqual(checked.rows.map((r) => r.status), ["error", "ready"]);
+  const one = { ...input, rows: [input.rows[1]] };
+  const plan = await planImport(actor, one, repository);
+  const saved = await applyImport(actor, one, repository, service, plan.fingerprint);
+  const account = await repository.get(actor.tenantId, "accounts", saved.outcomes[0].recordId);
+  assert.equal("generatedFromName" in account.data, false);
+  assert.equal((await planImport(actor, one, repository)).existing, 1);
 });

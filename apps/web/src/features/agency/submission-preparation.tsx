@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CheckCircle2, Download } from "lucide-react";
 import {
   outstandingRequirements,
@@ -18,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useUnsaved } from "@/components/ui/question";
 import { useAccountCommand } from "./account-command";
 import { canonicalAccountId } from "./account-identity-model";
 import { accountItems } from "./contents-model";
@@ -33,7 +34,9 @@ import {
   PacketSelection,
   ComparisonSelection,
   SubmissionReview,
+  comparisonReady,
   packetBlockers,
+  startingComparison,
   type ApplicationChoice,
   type ComparisonChoice,
 } from "./submission-review";
@@ -60,7 +63,9 @@ type Review = AmsSubmissionReviewResult & {
 type Props = OpportunityProps & {
   initialComparison?: boolean;
   record: Opportunity;
+  /** Shows the opportunity itself. */
   back: () => void;
+  close: () => void;
 };
 
 export function SubmissionPreparation({
@@ -70,6 +75,7 @@ export function SubmissionPreparation({
   book,
   saved,
   back,
+  close,
 }: Props) {
   const [step, setStep] = useState<Step>(
     initialComparison ? "comparison" : "application",
@@ -81,11 +87,12 @@ export function SubmissionPreparation({
     marketId: null,
     documentIds: [],
   });
-  const [comparison, setComparison] = useState<ComparisonChoice>({
-    type: "comparison",
-    includeCurrentPremium: !!record.data.renewal,
-    options: [],
-  });
+  const starting = useMemo(
+    () => startingComparison(book, record),
+    [book, record],
+  );
+  const [changed, setComparison] = useState<ComparisonChoice>();
+  const comparison = changed ?? starting;
   const [managing, setManaging] = useState(false);
   const [templateId, setTemplateId] = useState("");
   const [changes, setChanges] = useState<ApplicationDraft["overrides"]>();
@@ -98,7 +105,13 @@ export function SubmissionPreparation({
     templateId,
     changes,
   );
-  const [review, setReview] = useState<Review>();
+  const [reviewed, setReview] = useState<Review>();
+  // A refreshed book can invalidate even a preview that arrived after the change.
+  const review =
+    reviewed?.selection.type === "comparison" &&
+    !comparisonReady(book, record, reviewed.selection)
+      ? undefined
+      : reviewed;
   const [approved, setApproved] = useState(false);
   const [output, setOutput] = useState<AmsRecord<"documents">>();
   const [error, setError] = useState("");
@@ -133,8 +146,7 @@ export function SubmissionPreparation({
     ? !!editor.selection && !editor.missing.length && editor.filled > 0
     : isPacket
       ? !packetBlockers(book, record, packet.marketId).length
-      : comparison.options.length > 0 &&
-        comparison.options.every((o) => o.terms.trim());
+      : comparisonReady(book, record, comparison);
   const changeStep = (next: Step) => {
     setStep(next);
     setDownloaded(false);
@@ -144,18 +156,12 @@ export function SubmissionPreparation({
     setError("");
     setNotice("");
   };
-  function leave() {
-    if (locked) return;
-    if (
-      (dirty || review || comparison.options.length > 0) &&
-      !output &&
-      !window.confirm(
-        "Leave submission preparation? Unsaved changes and selections will be discarded.",
-      )
-    )
-      return;
-    back();
-  }
+  const { leave, question } = useUnsaved(
+    "Leave submission preparation? Unsaved changes and selections will be discarded.",
+    Boolean(dirty || review || changed) && !output,
+    locked,
+    { keep: "Keep editing", discard: "Leave" },
+  );
   async function submit() {
     if (locked || inFlight.current || output) return;
     setError("");
@@ -226,11 +232,7 @@ export function SubmissionPreparation({
         saved(result.records);
         setOutput(result.records[0] as AmsRecord<"documents">);
         setPacket({ type: "application", marketId: null, documentIds: [] });
-        setComparison({
-          type: "comparison",
-          includeCurrentPremium: !!record.data.renewal,
-          options: [],
-        });
+        setComparison(undefined);
         setReview(undefined);
         setApproved(false);
       }
@@ -266,7 +268,7 @@ export function SubmissionPreparation({
     <Dialog
       open
       onOpenChange={(value) => {
-        if (!value) leave();
+        if (!value) leave(close);
       }}
     >
       <DialogContent
@@ -406,12 +408,14 @@ export function SubmissionPreparation({
                     record={record}
                     book={book}
                     selection={packet}
+                    day={today(session.timeZone)}
                     update={setPacket}
                     edit={() => changeStep("application")}
                   />
                 ) : (
                   <ComparisonSelection
                     record={record}
+                    book={book}
                     selection={comparison}
                     update={setComparison}
                   />
@@ -457,14 +461,18 @@ export function SubmissionPreparation({
                               : "Choose an edition"
                           : isPacket
                             ? `${packet.documentIds.length} files selected`
-                            : `${comparison.options.length} selected`}
+                            : comparison.options.length && !canReview
+                              ? "Say what each price covers"
+                              : `${comparison.options.length + (comparison.stay ? 1 : 0)} selected`}
                   </small>
                 )}
                 <button
                   type="button"
                   className="agency-button quiet"
                   disabled={busy}
-                  onClick={review ? () => changeStep(step) : leave}
+                  onClick={() =>
+                    review ? changeStep(step) : leave(output ? close : back)
+                  }
                 >
                   {review
                     ? isForm
@@ -522,6 +530,7 @@ export function SubmissionPreparation({
             )}
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );

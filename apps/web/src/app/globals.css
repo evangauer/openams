@@ -89,6 +89,11 @@ button, [type="button"], [type="reset"], [type="submit"] {
   background-image: none;
 }
 button, [role="button"] { cursor: pointer; }
+/* An iPhone draws a date in a box of its own, which runs past the end of its row and is flat when empty. */
+@supports (-webkit-touch-callout: none) {
+  input:is([type="date"], [type="datetime-local"]) { appearance: none; }
+  ::-webkit-date-and-time-value { min-height: 1lh; text-align: inherit; }
+}
 fieldset, legend { padding: 0; }
 ol, ul, menu { list-style: none; margin: 0; padding: 0; }
 textarea { resize: vertical; }
@@ -147,8 +152,10 @@ html[data-keyboard] .ui-dialog-content .agency-form-footer {
     font-size: 16px !important;
   }
 }
-/* A question inside a dialog (ui/question.tsx). */
+/* A question in a dialog or on a page, whose own text styles stay out of it (ui/question.tsx). */
 .ui-question {
+  /* Also over a window it isn't part of, which turns the page behind it off. */
+  pointer-events: auto;
   width: min(340px, calc(100vw - 32px));
   margin: auto;
   padding: 24px 20px 20px;
@@ -161,8 +168,9 @@ html[data-keyboard] .ui-dialog-content .agency-form-footer {
 .ui-question::backdrop {
   background: rgb(23 32 29 / 36%);
 }
-.ui-question p {
+dialog.ui-question > p {
   margin: 0;
+  color: inherit;
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
@@ -187,16 +195,24 @@ html[data-keyboard] .ui-dialog-content .agency-form-footer {
   background: var(--color-danger);
   color: var(--color-ink-inverse);
 }
+/* It keeps its corner while the window scrolls. It is the last thing in the window, so
+   that the keyboard starts on the first field, and it sticks a window's height above the
+   bottom edge. The negative margin keeps it from taking up room there. */
 .ui-dialog-close {
-  position: absolute;
-  right: 12px;
-  top: 12px;
-  display: inline-flex;
+  position: sticky;
+  bottom: calc(100% - 44px);
+  z-index: 5;
+  display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 32px;
   height: 32px;
+  margin: -32px 12px 0 auto;
   border-radius: 8px;
+  background: var(--color-surface);
+  /* Keeps what scrolls under it from touching it. */
+  box-shadow: 0 0 0 6px var(--color-surface);
   color: var(--color-ink-muted);
 }
 .ui-dialog-close:hover { background: var(--color-surface-subtle); color: var(--color-ink); }

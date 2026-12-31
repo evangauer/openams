@@ -33,6 +33,8 @@ import { increaseThreshold } from "./premium-comparison";
 import { useRowWindow } from "./row-window";
 import { ChangeSource, message, Original } from "./change-source";
 import { ChangeDetail, type Run } from "./change-detail";
+import { searchFor } from "./search-text";
+import { useKept } from "./list-filters";
 import "./download-reconciliation.css";
 import "./carrier-changes.css";
 
@@ -58,9 +60,9 @@ function Rows({
   historical?: boolean;
 }) {
   const rows = useMemo(() => [...unsorted].sort(prioritize), [unsorted]);
-  const [filter, changeFilter] = useState(run ? "all" : "attention");
-  const [search, setSearch] = useState("");
-  const [kind, changeKind] = useState("");
+  const [filter, changeFilter] = useKept("filter", run ? "all" : "attention");
+  const [search, setSearch] = useKept("search", "");
+  const [kind, changeKind] = useKept("kind", "");
   const [open, expand] = useState(() =>
     run && props.file
       ? rows.find((r) => r.index + 1 === Number(props.file))?.key
@@ -78,16 +80,17 @@ function Rows({
       ),
     [rows, day, props.book, historical],
   );
+  const finds = searchFor(search);
   const found = rows.filter(
     ({ row, batch, account }) =>
       (!kind || row.fact.kind === kind) &&
-      [
+      finds(
         row.fact.reference,
         row.fact.number,
         row.fact.carrier,
         account?.data.name,
         batch.data.name,
-      ].some((v) => v?.toLowerCase().includes(search.toLowerCase().trim())),
+      ),
   );
   const groups: [string, string, Entry[]][] = [
     [
@@ -106,7 +109,7 @@ function Rows({
   const { shown, more } = useRowWindow(entries);
   return (
     <section className="dr-panel">
-      <div className="dr-actions dr-filters">
+      <div className="portal-tabs" role="group" aria-label="Show changes">
         {groups
           .filter(([key, , items]) => key !== "rule" || items.length || filter === key)
           .map(([key, label, items]) => (
@@ -120,8 +123,8 @@ function Rows({
         ))}
       </div>
       <div className="dr-between">
-        <label className="dr-search">
-          <Search size={16} />
+        <label className="agency-search">
+          <Search size={17} />
           <input
             placeholder="Policy, account, file or reference"
             type="search"

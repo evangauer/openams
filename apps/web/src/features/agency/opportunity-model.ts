@@ -4,8 +4,9 @@ import {
   outstandingRequirements,
   type AmsData,
 } from "@openams/contracts";
-import { bindingTask, currentBinding } from "./binding-model";
-import { dateLabel, money, type AmsRecord } from "./model";
+import { bindingDue, bindingTask, currentBinding } from "./binding-model";
+import { money, type AmsRecord } from "./model";
+import type { Step } from "./page-header";
 
 export type Opportunity = AmsRecord<"opportunities">;
 export type Market = Opportunity["data"]["markets"][number];
@@ -61,30 +62,32 @@ export function quotedMarkets(markets: Market[]) {
     .sort((a, b) => a.premiumCents - b.premiumCents);
 }
 
-export function nextStep(deal: Opportunity["data"], task?: AmsData<"tasks">) {
-  if (deal.stage === "won") return "Issued term linked";
+export function nextStep(
+  deal: Opportunity["data"],
+  task?: AmsData<"tasks">,
+): Step {
+  if (deal.stage === "won") return { text: "Issued term linked" };
   if (deal.stage === "lost") {
-    if (deal.followUp?.mode === "do_not_contact") return "Do not contact";
-    if (!task) return "Check follow-up task";
+    if (deal.followUp?.mode === "do_not_contact")
+      return { text: "Do not contact" };
+    if (!task) return { text: "Check follow-up task" };
     return task.status === "done"
-      ? "Follow-up completed"
-      : `Review ${dateLabel(task.dueDate)}`;
+      ? { text: "Follow-up completed" }
+      : { text: "Review", date: task.dueDate };
   }
   const binding = currentBinding(deal);
-  if (binding) return bindingTask(binding);
-  if (deal.missingInfo) return deal.missingInfo;
+  if (binding) return { text: bindingTask(binding), date: bindingDue(binding) };
+  if (deal.missingInfo) return { text: deal.missingInfo };
   const open = outstandingRequirements(deal.preparation);
   if (open.length) {
     const first = open.sort((a, b) =>
       (a.dueDate || "9999").localeCompare(b.dueDate || "9999"),
     )[0];
-    return [
-      first.label,
-      first.dueDate && `due ${dateLabel(first.dueDate)}`,
-      open.length > 1 && `+${open.length - 1} more`,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    return {
+      text: first.label,
+      date: first.dueDate,
+      more: open.length > 1 ? `+${open.length - 1} more` : "",
+    };
   }
   const firstDue = deal.markets
     .flatMap((m) =>
@@ -94,15 +97,19 @@ export function nextStep(deal: Opportunity["data"], task?: AmsData<"tasks">) {
     )
     .sort((a, b) => a.date.localeCompare(b.date))[0];
   if (firstDue)
-    return `${firstDue.carrier} · follow up ${dateLabel(firstDue.date)}`;
+    return { text: `${firstDue.carrier} follow-up`, date: firstDue.date };
   const waiting = deal.markets.filter((m) => m.status === "submitted").length;
   if (waiting)
-    return `Awaiting ${waiting} ${waiting === 1 ? "response" : "responses"}`;
+    return {
+      text: `Awaiting ${waiting} ${waiting === 1 ? "response" : "responses"}`,
+    };
   const quotes = quotedMarkets(deal.markets);
   if (quotes.length)
-    return `${quotes.length} ${quotes.length === 1 ? "quote" : "quotes"} from ${money(quotes[0].premiumCents)}`;
+    return {
+      text: `${quotes.length} ${quotes.length === 1 ? "quote" : "quotes"} from ${money(quotes[0].premiumCents)}`,
+    };
   if (deal.markets.some((m) => m.status === "planned"))
-    return "Review planned markets";
-  if (deal.markets.length) return "Review market responses";
-  return deal.stage === "ready" ? "Choose markets" : "Review intake";
+    return { text: "Review planned markets" };
+  if (deal.markets.length) return { text: "Review market responses" };
+  return { text: deal.stage === "ready" ? "Choose markets" : "Review intake" };
 }

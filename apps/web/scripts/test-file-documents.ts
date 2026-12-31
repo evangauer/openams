@@ -57,4 +57,21 @@ assert.equal(index.length, 3);
 assert.deepEqual(findPolicies(index, "bakery bop1001").map(({ policy }) => policy.id), ["p26", "p25"]);
 assert.deepEqual(findPolicies(index, "bop-2002").map(({ client }) => client), ["Fictional Workshop"]);
 assert.deepEqual([findPolicies(index, " "), findPolicies(index, "bop", 2).length], [[], 2]);
+// A policy number can look like a date, contain only letters or start with 1.
+// Rank the exact number ahead of newer partial matches, even beyond the page limit.
+const numbered = indexPolicies({
+  policies: [
+    policy("date", "a1", "1234-56-789012", 2025),
+    policy("letters", "a1", "AB-CDE", 2025),
+    policy("leading", "a1", "1-202-555-0100", 2025),
+    policy("shorter", "a1", "202-555-0100", 2026),
+    ...Array.from({ length: 9 }, (_, n) => policy("similar" + n, "a2", "ABC-DE-" + n, 2027)),
+  ],
+  accounts: book.accounts,
+} as unknown as Book);
+assert.deepEqual(findPolicies(numbered, "123456789012").map(({ policy }) => policy.id), ["date"]);
+assert.equal(findPolicies(numbered, "abcde")[0]?.policy.id, "letters");
+assert.deepEqual(findPolicies(numbered, "ABCde bakery").map(({ policy }) => policy.id), ["letters"]);
+assert.deepEqual(findPolicies(numbered, "12025550100").map(({ policy }) => policy.id), ["leading"]);
+assert.equal(findPolicies(numbered, "2025550100", 1)[0]?.policy.id, "shorter");
 console.log("Carrier documents are placed on the policy and term they name, and doubt is left to a person.");

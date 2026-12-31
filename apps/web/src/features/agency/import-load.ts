@@ -124,13 +124,10 @@ export async function runImport(
 ) {
   const status = new Map(check.rows.map((row) => [row.line, row.status]));
   const record = (applied: Applied["outcomes"]) => {
-    for (const { line, status: found, message } of applied) {
-      // Found on a second try: the first one saved it and its answer was lost.
-      const earlier = found === "existing" && status.get(line) === "ready";
-      outcomes.set(line, {
-        status: earlier ? "created" : found,
-        message: earlier ? "Imported." : message,
-      });
+    for (const { line, status, message } of applied) {
+      // A retry may find an earlier write. Only count creation we saw confirmed.
+      if (outcomes.get(line)?.status !== "created")
+        outcomes.set(line, { status, message });
     }
     progress(outcomes.size);
   };

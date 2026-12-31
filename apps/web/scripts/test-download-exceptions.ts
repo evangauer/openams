@@ -7,12 +7,11 @@ import {
   type ChangeResult,
 } from "@openams/contracts";
 import {
-  dueLabel,
   exceptionGroups,
   exceptionRows,
   type WorkRecord,
 } from "../src/features/agency/exception-model";
-import type { Book } from "../src/features/agency/model";
+import { dueLabel, type Book } from "../src/features/agency/model";
 
 const dayAt = (at: string) => amsCalendarDate(new Date(at), "America/New_York");
 // The spring clock change makes this agency day 23 hours long.

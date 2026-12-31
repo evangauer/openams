@@ -1,4 +1,5 @@
 import { completeReviewTask, guardPremiumReview, reviewPremium } from "./premium-review.js";
+import type { StaySource } from "./submission-preparation.js";
 import { checkBrokerPlan, checkLetterSource, guardBrokerWorkflow, type LetterVersions } from "./broker-of-record.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -29,7 +30,7 @@ import {
   type changeReservation,
 } from "./carrier-reconciliation.js";
 import { assignCarrierWork, respondCarrierWork, syncCarrierWork } from "./carrier-work.js";
-import { applyBinding, guardBinding } from "./binding.js";
+import { applyBinding, guardBinding, selectionPrice } from "./binding.js";
 import {
   amsBasisPoints,
   copiesRenewalStep,
@@ -93,6 +94,7 @@ import {
   accountOf,
   digest,
   importKey,
+  importNameCheck,
   versioned,
   type AmsRepository,
   type AmsTransaction,
@@ -273,6 +275,35 @@ const nonterminalRenewals = new Set([
   "waiting",
 ]);
 const text = z.string().trim().min(1).max(2000);
+const reviewedVersion = z.string().regex(/^[a-f0-9]{64}$/);
+const reviewedTerms = z.object({
+  policies: z.array(z.object({
+    id: AmsId,
+    version: reviewedVersion,
+    // A second client can take the same name without changing the first one's version.
+    client: z.object({ version: reviewedVersion, uniqueName: text.optional() }).strict().optional(),
+  }).strict()).min(1).max(50),
+}).strict();
+
+async function reviewTerms(repository: AmsRepository, actor: AmsActor, data: unknown) {
+  if (!["admin", "manager"].includes(actor.role))
+    throw new AmsError(
+      403, "manager_required", "An agency administrator or manager must accept draft terms together.",
+    );
+  const { policies } = parseAms(reviewedTerms, data);
+  const names = policies.flatMap(({ client }) => client?.uniqueName ? [client.uniqueName] : []);
+  const epoch = names.length
+    ? await repository.transact(actor.tenantId, (tx) => tx.directoryEpoch())
+    : undefined;
+  const matchesName = await importNameCheck(repository, actor.tenantId, names);
+  return { policies, epoch, matchesName };
+}
+
+async function checkDirectory(tx: AmsTransaction, epoch?: number) {
+  if (epoch !== undefined && (await tx.directoryEpoch()) !== epoch)
+    throw new AmsError(409, "import_changed", "The client list changed. Refresh and validate the file again.");
+}
+
 export interface AmsServiceDependencies {
   repository: AmsRepository;
   members: (tenantId: string) => Promise<AmsMember[]>;
@@ -318,6 +349,7 @@ export const IMPORT_SET = 50;
 /** What the calling workflow has already checked. Nothing here comes from a request. */
 interface Verified {
   document?: boolean;
+  staySource?: StaySource;
   letterVersions?: LetterVersions;
   import?: boolean;
   worker?: boolean;
@@ -362,7 +394,7 @@ export class AmsService {
     return this.run(actor, input, { document: true, letterVersions });
   }
   /** Only a reviewed, rendered submission can create an opportunity output. */
-  async fileOpportunityOutput(actor: AmsActor, input: AmsCommand) {
+  async fileOpportunityOutput(actor: AmsActor, input: AmsCommand, staySource?: StaySource) {
     if (
       input.action !== "opportunity.prepare" ||
       input.kind !== "opportunities"
@@ -372,7 +404,7 @@ export class AmsService {
         "invalid_output",
         "Invalid submission operation.",
       );
-    return this.run(actor, input, { document: true });
+    return this.run(actor, input, { document: true, staySource });
   }
   /** Only the PDF ingestion/rendering routes may attest to template bytes or a generated draft. */
   async registerPdfTemplate(actor: AmsActor, input: AmsCommand) {
@@ -404,6 +436,7 @@ export class AmsService {
   async saveImport(
     actor: AmsActor,
     rows: AmsCommand[],
+    directoryEpoch?: number,
   ): Promise<AmsCommandResult[]> {
     if (!["admin", "manager"].includes(actor.role))
       throw new AmsError(
@@ -430,6 +463,7 @@ export class AmsService {
       this.deps.timeZone?.(actor.tenantId),
     ]);
     return repository.transact(actor.tenantId, async (tx) => {
+      await checkDirectory(tx, directoryEpoch);
       // Read at once what each row would otherwise wait for in turn. The rest of the
       // agency waits for less time to save its own work.
       const accounts = new Set(
@@ -766,6 +800,13 @@ export class AmsService {
       !amsCanWrite(actor.role, "renewals")
     ))
       throw new AmsError(403, "permission_denied", "A renewal action can only accompany a sheet for that case.");
+    const acceptance = command.action === "policy.issueMany"
+      ? await reviewTerms(this.deps.repository, actor, command.data)
+      : undefined;
+    const selectedPrice =
+      command.action === "opportunity.binding" && command.recordId && command.data.type === "select"
+        ? await selectionPrice(this.deps.repository, actor.tenantId, command.recordId)
+        : undefined;
     const approvedTemplates = command.action.startsWith("certificate.")
       ? ((await this.deps.certificateTemplates?.(actor.tenantId)) ?? [])
       : [];
@@ -940,8 +981,23 @@ export class AmsService {
         // Money still settles for a client the agency no longer works with.
         const settling =
           AMS_FINANCIAL_KINDS.includes(kind) && command.action !== "create";
-        if (kind !== "accounts" && kind !== "reminders" && accountId)
-          await canonicalAccount(accountId, settling);
+        if (kind !== "accounts" && kind !== "reminders" && accountId) {
+          const client = await canonicalAccount(accountId, settling);
+          // Another draft can appear under a retained ID after import review.
+          // Check the same keys inside the write, including at bulk acceptance.
+          if (kind === "policies" && (verified.import || command.action === "policy.issueMany")) {
+            const policy = data as AmsData<"policies">;
+            for (const other of [client.id, ...client.data.consolidatedAccountIds]) {
+              if (other === accountId) continue;
+              const key = termKey({ ...policy, accountId: other });
+              const owner = await tx.keyOwner(key);
+              const prior = owner && await tx.get("policies", owner);
+              if (prior && !prior.archivedAt && termKey(prior.data) === key)
+                throw new AmsError(409, "joined_policy_term",
+                  "A joined account already has this policy term. Review the existing term before continuing.");
+            }
+          }
+        }
         if (
           kind === "accounts" &&
           values.email &&
@@ -2561,38 +2617,15 @@ export class AmsService {
               ),
             ),
           );
-        } else if (command.action === "policy.issueMany") {
-          // Issuance for a reviewed set of drafts, each on the evidence it
-          // already carries. All of them are recorded or none.
-          if (!["admin", "manager"].includes(actor.role))
-            throw new AmsError(
-              403,
-              "manager_required",
-              "An agency administrator or manager must accept draft terms together.",
-            );
+        } else if (acceptance) {
+          // All selected drafts are recorded or none. A matching policy version
+          // alone cannot tell us whether a name still identifies one client.
           reason();
-          const input = parseAms(
-            z
-              .object({
-                policies: z
-                  .array(
-                    z
-                      .object({
-                        id: AmsId,
-                        version: z.string().regex(/^[a-f0-9]{64}$/),
-                      })
-                      .strict(),
-                  )
-                  .min(1)
-                  .max(50),
-              })
-              .strict(),
-            command.data,
-          );
+          await checkDirectory(tx, acceptance.epoch);
           if (
-            new Set(input.policies.map((item) => item.id)).size !==
-              input.policies.length ||
-            !input.policies.some((item) => item.id === policy.id)
+            new Set(acceptance.policies.map((item) => item.id)).size !==
+              acceptance.policies.length ||
+            !acceptance.policies.some((item) => item.id === policy.id)
           )
             throw new AmsError(
               422,
@@ -2600,7 +2633,7 @@ export class AmsService {
               "Review a distinct set of selected draft terms.",
             );
           const terms: AmsRecord<"policies">[] = [];
-          for (const selected of input.policies) {
+          for (const selected of acceptance.policies) {
             const draft = await requireRecord("policies", selected.id);
             if (draft.version !== selected.version)
               throw new AmsError(
@@ -2608,6 +2641,16 @@ export class AmsService {
                 "stale_record",
                 "A term changed. Refresh and review the selected terms before accepting them.",
               );
+            const { client } = selected;
+            if (client) {
+              const account = await requireRecord("accounts", draft.data.accountId);
+              if (
+                account.version !== client.version ||
+                (client.uniqueName && !acceptance.matchesName(client.uniqueName, account, false))
+              )
+                throw new AmsError(409, "import_changed",
+                  "The client match changed. Refresh and review the selected terms again.");
+            }
             if (!draft.data.sourceReference.trim())
               throw new AmsError(
                 422,
@@ -3176,6 +3219,21 @@ export class AmsService {
             "stale_record",
             "Review the current account and opportunity again.",
           );
+        const stay = verified.staySource;
+        if (stay) {
+          const source = await tx.get(stay.kind, stay.id);
+          if (
+            !source ||
+            source.archivedAt ||
+            source.version !== stay.version ||
+            (await tx.accountEpoch(account.id)) !== stay.accountEpoch
+          )
+            throw new AmsError(
+              409,
+              "review_changed",
+              "The renewal changed during preparation. Review the latest comparison.",
+            );
+        }
         if (output.form)
           activeApplication(
             await requireRecord("applicationtemplates", output.form.templateId),
@@ -3251,6 +3309,7 @@ export class AmsService {
         }
         const next = await applyBinding(deal, input, {
           tx,
+          selectedPrice,
           today: businessDate,
           timeZone: workspace?.data.timeZone ?? timeZone,
           canonicalAccount,

@@ -286,30 +286,25 @@ export function EmailFilingDialog({
               connection is removed. Filing records evidence; it does not send
               an email or verify the sender.
             </p>
-            <button
-              className="agency-button primary"
-              type="submit"
-              disabled={!consent || !file}
-            >
-              <Mail size={15} />
-              {busy ? "Filing email…" : "File original email"}
-            </button>
           </fieldset>
           {error && (
             <p role="alert" className="agency-form-error">
               {error}
             </p>
           )}
-          {uncertain && (
+          <footer className="agency-form-footer">
             <button
-              type="button"
-              className="agency-button"
-              disabled={busy}
-              onClick={() => void submit()}
+              className="agency-button primary"
+              disabled={busy || !consent || !file}
             >
-              Retry same filing
+              <Mail size={15} />
+              {busy
+                ? "Filing email…"
+                : uncertain
+                  ? "Retry same filing"
+                  : "File original email"}
             </button>
-          )}
+          </footer>
         </form>
       </DialogContent>
     </Dialog>

@@ -31,6 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useBackCloses } from "@/components/ui/back";
 import type { AmsAudit, AmsPage } from "@openams/contracts";
 import type { EditIntent } from "./editor";
 import { eventLabel } from "./fields";
@@ -53,6 +54,7 @@ import { passagePlace, searchedInside } from "./file-text";
 import { AccountCorrespondence } from "./account-correspondence";
 import { EmailComposer, UnfinishedEmail } from "./email-composer";
 import type { EmailStart } from "./email-model";
+import { PhoneLink, clientNumber } from "./phone";
 import { ShareFile, useSharedFiles } from "./shared-files";
 import { ReminderQueue } from "./task-follow-up";
 import { Opportunities } from "./opportunities";
@@ -60,6 +62,7 @@ import { useAccountCommand } from "./account-command";
 import { useAccountDraft } from "./account-drafts";
 import {
   dateLabel,
+  dueLabel,
   human,
   money,
   recordTitle,
@@ -141,12 +144,18 @@ export function AccountWorkspace({
     () => accountBook(book, account.id, session.readableKinds),
     [book, account.id, session.readableKinds],
   );
+  const call = useMemo(
+    () => clientNumber({ ...book, contacts: scoped.contacts }, account),
+    [book, scoped.contacts, account],
+  );
   const history = useAccountHistory(account.id);
   const date = today(session.timeZone);
   const attention = accountAttention(scoped, date);
   const summary = accountSummary(scoped, date);
   const [query, setQuery] = useState("");
   const [browsing, setBrowsing] = useState(false);
+  const [adding, setAdding] = useState(false);
+  useBackCloses(() => setAdding(false), adding);
   const [kind, setKind] = useState<AmsKind | "all">("all");
   const [completed, setCompleted] = useState<AmsRecord<"tasks"> | null>(null);
   const searching = Boolean(query.trim()) || browsing;
@@ -320,7 +329,7 @@ export function AccountWorkspace({
           <div>
             <dt>Phone</dt>
             <dd>
-              <a href={`tel:${d.phone}`}>{d.phone}</a>
+              <PhoneLink number={d.phone} />
             </dd>
           </div>
         )}
@@ -379,15 +388,25 @@ export function AccountWorkspace({
           </p>
         </div>
         <div className="account-heading-actions">
-          {session.readableKinds.includes("renewalsheets") && (
-            <button className="agency-button quiet" onClick={() => navigate(`renewals/sheet/${account.id}`)}>
-              Renewal sheet
-            </button>
+          {call && (
+            <PhoneLink
+              number={call.number}
+              className="agency-button quiet account-call"
+              aria-label={`Call ${call.name}, ${call.number}`}
+            >
+              <Phone size={15} />
+              {call.name === d.name ? "Call" : `Call ${call.name}`}
+            </PhoneLink>
           )}
           {canEmail && (
             <button className="agency-button quiet" onClick={() => setEmail({})}>
               <Mail size={15} />
               Write email
+            </button>
+          )}
+          {session.readableKinds.includes("renewalsheets") && (
+            <button className="agency-button quiet" onClick={() => navigate(`renewals/sheet/${account.id}`)}>
+              Renewal sheet
             </button>
           )}
           {session.writableKinds.includes("accounts") && (
@@ -400,7 +419,7 @@ export function AccountWorkspace({
             </button>
           )}
           {createKinds.length > 0 && (
-            <Menu.Root>
+            <Menu.Root open={adding} onOpenChange={setAdding}>
               <Menu.Trigger asChild>
                 <button className="agency-button primary">
                   <Plus size={16} />
@@ -472,7 +491,7 @@ export function AccountWorkspace({
       </div>
       <div className="account-tabbar">
         <div
-          className="account-tabs"
+          className="portal-tabs"
           role="tablist"
           aria-label="Account sections"
           onKeyDown={(event) => {
@@ -513,7 +532,7 @@ export function AccountWorkspace({
         </div>
         <div className="account-search-bar">
           <label className="agency-search">
-            <Search size={18} />
+            <Search size={17} />
             <input
               aria-label="Search this account"
               placeholder="Search this account…"
@@ -820,7 +839,7 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
 export function AccountBadge({ value }: { value: string }) {
   return (
     <span
-      className={`account-badge ${["active", "done", "completed", "issued", "renewed", "reconciled"].includes(value) ? "positive" : ["cancelled", "nonrenewed", "notice", "waiting", "lost"].includes(value) ? "attention" : ""}`}
+      className={`account-badge ${["active", "done", "completed", "issued", "renewed", "reconciled", "won"].includes(value) ? "positive" : ["cancelled", "nonrenewed", "notice", "waiting", "lost"].includes(value) ? "attention" : ""}`}
     >
       {human(value)}
     </span>
@@ -895,15 +914,17 @@ function AttentionList({
                   <small>{item.detail}</small>
                 </span>
                 <span
-                  className={`account-due ${item.date && item.date <= date ? "due-now" : ""}`}
+                  className="account-due"
+                  data-due={
+                    !item.date || item.date > date
+                      ? undefined
+                      : item.date < date
+                        ? "late"
+                        : "today"
+                  }
+                  title={item.date ? dateLabel(item.date) : undefined}
                 >
-                  {item.date
-                    ? item.date < date
-                      ? `Overdue · ${dateLabel(item.date)}`
-                      : item.date === date
-                        ? "Due today"
-                        : dateLabel(item.date)
-                    : "No follow-up date"}
+                  {item.date ? dueLabel(item.date, date) : "No date"}
                 </span>
                 <span className="account-row-owner">
                   {memberName(session, item.ownerId)}
@@ -1209,17 +1230,17 @@ function People({
                   </a>
                 )}
                 {record.data.phone && (
-                  <a href={`tel:${record.data.phone}`}>
+                  <PhoneLink number={record.data.phone}>
                     <Phone size={13} />
                     {record.data.phone}
-                  </a>
+                  </PhoneLink>
                 )}
                 {record.data.mobile &&
                   record.data.mobile !== record.data.phone && (
-                    <a href={`tel:${record.data.mobile}`}>
+                    <PhoneLink number={record.data.mobile}>
                       <Phone size={13} />
                       {record.data.mobile} · Mobile
-                    </a>
+                    </PhoneLink>
                   )}
               </div>
             </li>

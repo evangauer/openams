@@ -380,6 +380,9 @@ export const actionFields: Record<string, FieldSpec[]> = {
     f("effectiveDate", "New term effective date", "date", true),
     f("expirationDate", "New term expiration date", "date", true),
     f("premiumCents", "New term premium", "money", true),
+    // Shown when this term has them, because the next one starts with the same.
+    f("taxCents", "Taxes", "money"),
+    f("feeCents", "Fees", "money"),
   ],
   "renewal.close": [
     {

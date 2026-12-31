@@ -35,7 +35,7 @@ import {
   matches,
   recentAt,
   revisionKey,
-  searchToken,
+  searchLookup,
   searchTokens,
   statusKey,
   type AmsQuery,
@@ -67,7 +67,7 @@ import {
  *   {root}/{tenantId}/audit/{sequence:016}          { sequence, value, accounts, records }  (create-only)
  *   {root}/{tenantId}/keys/{sha256(key)}            { key, recordId }    (create-only)
  *   {root}/{tenantId}/epochs/{i_<id> | h_<sha>}     { id, epoch }
- *   {root}/{tenantId}/meta/counters                 { auditSequence }
+ *   {root}/{tenantId}/meta/counters                 { auditSequence, accountSequence }
  *   {root}/{tenantId}/meta/record-index             { version }
  *
  * `value` is the exact JSON the SQLite adapter stores, so records round-trip
@@ -151,7 +151,8 @@ const duplicate = () =>
  */
 const LISTS_INDEXED = 1;
 const LINKS_INDEXED = 2;
-const RECORD_INDEX_VERSION = LINKS_INDEXED;
+const ACCOUNT_NAMES_INDEXED = 3;
+const RECORD_INDEX_VERSION = ACCOUNT_NAMES_INDEXED;
 const REINDEX_BATCH = 100;
 /** Kinds whose text is in the word index. */
 const SEARCHABLE = new Set<AmsKind>(AMS_HISTORY_KINDS);
@@ -339,22 +340,22 @@ export class FirestoreAmsRepository implements AmsRepository {
     const fingerprint = listFingerprint(tenantId, kind, options) + (indexed ? "i" : "");
     const after = decodeCursor(options.cursor, fingerprint);
     if (accounts && !accounts.length) return { items: [], nextCursor: null };
-    const token = options.search ? searchToken(options.search) : null;
-    if (options.search && !token) return { items: [], nextCursor: null };
+    const lookup = options.search ? searchLookup(options.search) : [];
+    if (options.search && !lookup.length) return { items: [], nextCursor: null };
     const inside = kind === "documents" && options.search ? options.search : null;
     let base: Query = collection;
     // One filter per query, the most selective: matches() applies the rest.
     if (indexed) {
       if (accounts) base = base.where("accountId", "in", accounts);
-      else if (token && SEARCHABLE.has(kind))
+      else if (lookup.length && SEARCHABLE.has(kind))
         base = inside
           ? base.where(
               Filter.or(
-                Filter.where("words", "array-contains", token),
-                Filter.where("textWords", "array-contains", token),
+                Filter.where("words", "array-contains-any", lookup),
+                Filter.where("textWords", "array-contains-any", lookup),
               ),
             )
-          : base.where("words", "array-contains", token);
+          : base.where("words", "array-contains-any", lookup);
       else if (options.includeArchived === "only")
         base = base.where("status", "==", "archived");
       else if (options.status && options.includeArchived === "false")
@@ -534,6 +535,7 @@ export class FirestoreAmsRepository implements AmsRepository {
     kind: K,
     links: RecordLink[],
   ) {
+    if (!links.length) return [];
     const wanted = new Set<string>(links);
     return this.withIndex(
       true,
@@ -543,6 +545,7 @@ export class FirestoreAmsRepository implements AmsRepository {
           this.records(tenantId, kind),
           "links",
           indexed ? [...wanted] : null,
+          kind === "accounts",
         );
         return records
           .map((value) => hydrate<K>(value))
@@ -550,7 +553,7 @@ export class FirestoreAmsRepository implements AmsRepository {
             recordLinks(record).some((link) => wanted.has(link)),
           );
       },
-      LINKS_INDEXED,
+      kind === "accounts" ? ACCOUNT_NAMES_INDEXED : LINKS_INDEXED,
     );
   }
   async recordHistory(tenantId: string, kind: AmsKind, id: string) {
@@ -581,6 +584,7 @@ export class FirestoreAmsRepository implements AmsRepository {
     collection: CollectionReference,
     field: string,
     wanted: string[] | null,
+    includeEmpty = false,
   ) {
     const read = async (query: Query) => {
       const found: [id: string, value: string][] = [];
@@ -598,6 +602,10 @@ export class FirestoreAmsRepository implements AmsRepository {
           read(collection.where(field, "array-contains-any", some)),
         )
       : await read(collection);
+    // Older writers leave an empty links array on accounts, even after an
+    // agency was indexed. Check these records against their current names too.
+    if (wanted && includeEmpty)
+      for (const row of await read(collection.where(field, "==", []))) found.push(row);
     // One can match more than one query.
     return [...new Map(found).values()];
   }
@@ -761,7 +769,6 @@ class BufferedAttempt {
   private epochs = new Map<string, number>();
   private storedEpochs = new Map<string, number>();
   private storedKeys = new Map<string, string | null>();
-  private storedSequence: number | null = null;
   constructor(
     private tx: Transaction,
     private refs: Refs,
@@ -773,6 +780,15 @@ class BufferedAttempt {
     let read = this.reads.get(ref.path);
     if (!read) this.reads.set(ref.path, (read = this.tx.get(ref)));
     return read;
+  }
+  private async counters() {
+    const doc = await this.read(this.refs.counters);
+    const auditSequence = Number(doc.get("auditSequence") ?? 0);
+    // Earlier writers replace this document with just the audit sequence.
+    // Any such write could have changed the directory. Carry that sequence
+    // forward until the next account write so other import batches stay valid.
+    const accountSequence = Number(doc.get("accountSequence") ?? auditSequence);
+    return { auditSequence, accountSequence };
   }
   private async epoch(id: string) {
     const buffered = this.epochs.get(id);
@@ -834,6 +850,7 @@ class BufferedAttempt {
         const doc = await this.read(this.refs.revision(key));
         return doc.exists ? hydrate(doc.get("value")) : null;
       },
+      directoryEpoch: async () => (await this.counters()).accountSequence,
       accountEpoch: (id) => this.epoch(id),
       advanceAccountEpoch: async (id) => {
         const next = (await this.epoch(id)) + 1;
@@ -883,15 +900,8 @@ class BufferedAttempt {
           );
         this.receipts.set(id, JSON.stringify(value));
       },
-      nextSequence: async () => {
-        if (this.storedSequence === null) {
-          const doc = await this.read(this.refs.counters);
-          this.storedSequence = Number(
-            doc.exists ? (doc.get("auditSequence") ?? 0) : 0,
-          );
-        }
-        return Math.max(this.storedSequence, ...this.audits.keys()) + 1;
-      },
+      nextSequence: async () =>
+        Math.max((await this.counters()).auditSequence, ...this.audits.keys()) + 1,
       keyOwner: (key) => this.keyOwner(key),
       unique: async (key, recordId) => {
         const existing = await this.keyOwner(key);
@@ -931,12 +941,7 @@ class BufferedAttempt {
    */
   async flush() {
     const { tx, refs } = this;
-    if (this.audits.size && this.storedSequence === null) {
-      const doc = await this.read(refs.counters);
-      this.storedSequence = Number(
-        doc.exists ? (doc.get("auditSequence") ?? 0) : 0,
-      );
-    }
+    const counters = this.audits.size ? await this.counters() : null;
     if (this.consumedPromotion) tx.delete(this.consumedPromotion);
     for (const { record, value } of this.records.values())
       tx.set(
@@ -958,7 +963,7 @@ class BufferedAttempt {
         { merge: record.kind === "documents" },
       );
     // An agency's first change: nothing was stored before it, so nothing lacks the fields.
-    if (this.audits.size && !this.storedSequence)
+    if (counters && !counters.auditSequence)
       tx.set(refs.recordIndex, { version: RECORD_INDEX_VERSION });
     for (const [key, value] of this.revisions)
       tx.create(refs.revision(key), { value });
@@ -969,7 +974,7 @@ class BufferedAttempt {
       tx.create(refs.key(key), { key, recordId });
     for (const [id, epoch] of this.epochs)
       tx.set(refs.epoch(id), { id, epoch });
-    if (this.audits.size) {
+    if (counters) {
       for (const [sequence, value] of this.audits)
         tx.create(refs.audit(sequence), {
           sequence,
@@ -977,8 +982,13 @@ class BufferedAttempt {
           ...auditFields(JSON.parse(value) as AmsAudit),
         });
       const highest = Math.max(...this.audits.keys());
-      if (highest > (this.storedSequence ?? 0))
-        tx.set(refs.counters, { auditSequence: highest });
+      if (highest > counters.auditSequence) {
+        const changed = [...this.records.values()].some(({ record }) => record.kind === "accounts");
+        tx.set(refs.counters, {
+          auditSequence: highest,
+          accountSequence: changed ? highest : counters.accountSequence,
+        }, { merge: true });
+      }
     }
   }
 }

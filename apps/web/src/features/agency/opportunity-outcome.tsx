@@ -10,6 +10,7 @@ import {
   type AmsOpportunityFollowUp,
 } from "@openams/contracts";
 import { dateLabel, type AmsRecord } from "./model";
+import { DueDate } from "./page-header";
 import type { Opportunity } from "./opportunity-model";
 import type { OpportunityProps } from "./opportunities";
 import { sameAccount } from "./account-identity-model";
@@ -231,9 +232,10 @@ export function OutcomeHistory({
   task,
   open,
   session,
+  today,
   navigate,
   close,
-}: Props & { close: () => void }) {
+}: Props & { close: (then?: () => void) => void }) {
   const d = record.data;
   const policy = (book.policies as AmsRecord<"policies">[] | undefined)?.find(
     (p) => p.id === d.policyId,
@@ -253,10 +255,7 @@ export function OutcomeHistory({
         <button
           type="button"
           className="op-link"
-          onClick={() => {
-            close();
-            open(policy);
-          }}
+          onClick={() => close(() => open(policy))}
         >
           Open policy {policy.data.number} · {policy.data.carrier}
         </button>
@@ -285,13 +284,15 @@ export function OutcomeHistory({
               <button
                 type="button"
                 className="op-link"
-                onClick={() => {
-                  close();
-                  open(task);
-                }}
+                onClick={() => close(() => open(task))}
               >
                 {task.data.status === "done" ? "Completed" : "Review"} ·{" "}
-                {dateLabel(task.data.dueDate)} ·{" "}
+                <DueDate
+                  date={task.data.dueDate}
+                  day={today}
+                  done={task.data.status === "done"}
+                />{" "}
+                ·{" "}
                 {session.members.find((m) => m.id === task.data.ownerId)
                   ?.name || "Check owner"}{" "}
                 · Open task

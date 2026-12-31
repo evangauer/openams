@@ -19,6 +19,7 @@ import {
   type AmsChatMessage,
   type AmsChatPulse,
 } from "@openams/contracts";
+import { useBackCloses } from "@/components/ui/back";
 import { human, request, type AgencySession, type AmsMember } from "./model";
 import { initialsOf } from "./picker";
 import { useSessionLive } from "./session-guard";
@@ -350,18 +351,23 @@ function ChatPanel({
     ? session.members.find((m) => amsChatDirectThread(m.id) === thread)
     : undefined;
   const online = chat.teammates.filter((m) => chat.presence(m.id).online);
+  const leave = () => (thread ? setThread(null) : close());
+  // On a phone the panel covers the page (team-chat.css), so Back leaves it too: a
+  // conversation first, then the list of them.
+  const [narrow] = useState(() => window.matchMedia("(max-width: 640px)"));
+  useBackCloses(close, true, narrow);
+  useBackCloses(() => setThread(null), !!thread, narrow);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (!root.current?.contains(document.activeElement)) return;
       event.preventDefault();
-      if (thread) setThread(null);
-      else close();
+      leave();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [thread, setThread, close]);
+  });
   useEffect(() => {
     if (!thread)
       root.current

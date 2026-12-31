@@ -11,7 +11,7 @@ import {
   AmsPolicySchema,
   AmsTaskSchema,
   POLICY_NUMBER_SEPARATORS,
-  searchWords,
+  searchTerms,
   type AmsAudit,
   type AmsDocumentTextInfo,
   type AmsKind,
@@ -27,7 +27,9 @@ import {
   listFingerprint,
   matches,
   recentAt,
+  recordLinks,
   revisionKey,
+  SEARCH_FIELDS,
   type AmsReceipt,
   type AmsRepository,
   type AmsTransaction,
@@ -55,6 +57,11 @@ const RECENT =
   "coalesce(CASE kind WHEN 'notes' THEN json_extract(value,'$.data.occurredAt') WHEN 'correspondence' THEN json_extract(value,'$.data.messageAt') END,json_extract(value,'$.createdAt'))";
 const ARCHIVED = "json_extract(value,'$.archivedAt')";
 const STATUS = `CASE WHEN ${ARCHIVED} IS NOT NULL THEN 'archived' ELSE coalesce(json_extract(value,'$.data.status'),json_extract(value,'$.data.stage'),'') END`;
+/** What a search reads in a record, in SQL. */
+const searchText = (kind: AmsKind) =>
+  SEARCH_FIELDS[kind]
+    ?.map((field) => `coalesce(json_extract(value,'$.data.${field}'),'')`)
+    .join("||' '||") ?? "value";
 const READ = `json_extract(value,'$.data.mediaType') IN (${READABLE.map((type) => `'${type}'`).join(",")})`;
 /** policyNumberKey() in SQL. */
 const NUMBER_KEY = [...POLICY_NUMBER_SEPARATORS].reduce(
@@ -105,6 +112,10 @@ export class SqliteAmsRepository implements AmsRepository {
         `CREATE INDEX IF NOT EXISTS ams_link_${name} ON ams_records(tenant,${value}) WHERE kind='${kind}'`,
       );
     this.indexAuditRecords();
+    this.db.exec(
+      "CREATE INDEX IF NOT EXISTS ams_account_changes ON ams_audit_records(tenant,sequence) WHERE record GLOB 'accounts/*'",
+    );
+    this.indexAccountNames();
     // Read from the files themselves (document-text.ts). A PDF or picture
     // without a row is waiting.
     // `value` is the DocumentText without its text. An earlier layout is read again.
@@ -123,6 +134,42 @@ export class SqliteAmsRepository implements AmsRepository {
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS ams_keys(tenant TEXT NOT NULL,key TEXT NOT NULL,record_id TEXT NOT NULL,PRIMARY KEY(tenant,key))",
     );
+  }
+  /** One account can have several name readings, so they need their own rows. */
+  private indexAccountNames() {
+    if (
+      this.db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='ams_account_names_add'")
+        .get()
+    )
+      return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      // A writer from before name indexing leaves a blank link. Current writers
+      // replace it with the real links in the same transaction.
+      const mark = `WHEN NEW.kind='accounts' BEGIN
+        INSERT INTO ams_account_names VALUES(NEW.tenant,NEW.id,'') ON CONFLICT DO NOTHING;
+      END`;
+      this.db.exec(`CREATE TABLE IF NOT EXISTS ams_account_names(tenant TEXT NOT NULL,id TEXT NOT NULL,link TEXT NOT NULL,PRIMARY KEY(tenant,id,link)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS ams_link_name ON ams_account_names(tenant,link);
+        CREATE TRIGGER IF NOT EXISTS ams_account_names_add AFTER INSERT ON ams_records ${mark};
+        CREATE TRIGGER IF NOT EXISTS ams_account_names_change AFTER UPDATE ON ams_records ${mark};`);
+      for (const row of this.db
+        .prepare("SELECT tenant,value FROM ams_records WHERE kind='accounts'")
+        .iterate())
+        this.saveAccountNames(String(row.tenant), hydrate<"accounts">(String(row.value)));
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  private saveAccountNames(tenant: string, record: AmsRecord) {
+    this.db
+      .prepare("DELETE FROM ams_account_names WHERE tenant=? AND id=?")
+      .run(tenant, record.id);
+    const add = this.db.prepare("INSERT INTO ams_account_names VALUES(?,?,?)");
+    for (const link of recordLinks(record)) add.run(tenant, record.id, link);
   }
   /** Which change-log entries saved a record. The trigger keeps it once it exists. */
   private indexAuditRecords() {
@@ -144,11 +191,21 @@ export class SqliteAmsRepository implements AmsRepository {
   }
   linked<K extends LinkedKind>(tenant: string, kind: K, links: RecordLink[]) {
     return this.serial(() => {
+      if (kind === "accounts") {
+        const wanted = new Set(links);
+        return this.db
+          .prepare(`SELECT value FROM ams_records WHERE tenant=? AND kind='accounts' AND id IN (
+            SELECT id FROM ams_account_names WHERE tenant=? AND link IN (SELECT value FROM json_each(?))
+          )`)
+          .all(tenant, tenant, JSON.stringify([...wanted, ""]))
+          .map((row) => hydrate<K>(String(row.value)))
+          .filter((record) => recordLinks(record).some((link) => wanted.has(link)));
+      }
       const found = new Map<string, AmsRecord<K>>();
       for (const link of new Set(links)) {
         const at = link.indexOf(":");
         const field = LINKS[link.slice(0, at) as keyof typeof LINKS];
-        if (field.kind !== kind) continue;
+        if (field?.kind !== kind) continue;
         for (const row of this.db
           .prepare(
             `SELECT value FROM ams_records WHERE tenant=? AND kind='${field.kind}' AND ${field.value}=?`,
@@ -230,16 +287,17 @@ export class SqliteAmsRepository implements AmsRepository {
         where.push(`${ARCHIVED} IS NULL`);
       const unsearched =
         inside && !after ? this.unsearched(where, values) : undefined;
-      for (const word of searchWords(options.search ?? ""))
+      const has = inside
+        ? `(${searchText(kind)} LIKE ? OR EXISTS(SELECT 1 FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id AND t.text LIKE ?))`
+        : `${searchText(kind)} LIKE ?`;
+      for (const ways of searchTerms(options.search ?? "")) {
         // LIKE ignores case for ASCII only; other words are left to matches().
-        if (/^[a-z0-9]+$/.test(word)) {
-          where.push(
-            inside
-              ? "(value LIKE ? OR EXISTS(SELECT 1 FROM ams_document_text t WHERE t.tenant=ams_records.tenant AND t.id=ams_records.id AND t.text LIKE ?))"
-              : "value LIKE ?",
-          );
-          values.push(...Array(inside ? 2 : 1).fill(`%${word}%`));
-        }
+        const likes = ways.map((way) => way.filter((phrase) => /^[a-z0-9-]+$/.test(phrase)));
+        if (!likes.every((way) => way.length)) continue;
+        where.push(`(${likes.map((way) => way.map(() => has).join(" AND ")).join(" OR ")})`);
+        for (const phrase of likes.flat())
+          values.push(...Array(inside ? 2 : 1).fill(`%${phrase.replaceAll("-", "%")}%`));
+      }
       if (after && recent) {
         where.push(`(${RECENT},id) < (?,?)`);
         values.push(after.at ?? "", after.id);
@@ -444,6 +502,14 @@ export class SqliteAmsRepository implements AmsRepository {
               .get(tenant, id);
             return row ? JSON.parse(String(row.value)) : null;
           },
+          directoryEpoch: async () =>
+            Number(
+              this.db
+                .prepare(
+                  "SELECT MAX(sequence) AS latest FROM ams_audit_records WHERE tenant=? AND record GLOB 'accounts/*'",
+                )
+                .get(tenant)?.latest ?? 0,
+            ),
           accountEpoch: async (id) => epoch(id),
           advanceAccountEpoch: async (id) => {
             const next = epoch(id) + 1;
@@ -471,6 +537,7 @@ export class SqliteAmsRepository implements AmsRepository {
                 "INSERT INTO ams_records VALUES(?,?,?,?) ON CONFLICT(tenant,kind,id) DO UPDATE SET value=excluded.value",
               )
               .run(tenant, record.kind, record.id, encoded);
+            if (record.kind === "accounts") this.saveAccountNames(tenant, record);
             this.db
               .prepare("INSERT INTO ams_revisions VALUES(?,?,?)")
               .run(tenant, revisionKey(record), encoded);

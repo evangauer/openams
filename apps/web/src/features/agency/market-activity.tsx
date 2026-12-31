@@ -21,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useUnsaved } from "@/components/ui/question";
 import { useAccountCommand } from "./account-command";
 import { canonicalAccountId, sameAccount } from "./account-identity-model";
 import {
@@ -44,6 +45,7 @@ import {
 import type { OpportunityProps } from "./opportunities";
 import { daysAfter } from "./sale-model";
 import { EmailDraft, WriteEmail, type EmailHost } from "./write-email";
+import { DueDay } from "./page-header";
 
 type Activity = AmsRecord<"marketactivities">;
 type Action = AmsMarketAction["type"];
@@ -366,14 +368,14 @@ export function MarketActivity({
   session,
   saved,
   filed,
-  back,
+  close,
   openDeal,
 }: OpportunityProps & {
   record: Opportunity;
   /** Takes records that are not this opportunity, such as a filed email. */
   filed: OpportunityProps["saved"];
   market: Market;
-  back: () => void;
+  close: () => void;
   openDeal: () => void;
 }) {
   const mutation = useAccountCommand(saved);
@@ -416,13 +418,11 @@ export function MarketActivity({
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const draft =
     writable && account && followUpDraft(account.data.name, d.line, market);
-  function dismiss() {
-    if (
-      !locked &&
-      (!dirty || window.confirm("Discard unsaved market activity?"))
-    )
-      back();
-  }
+  const { leave, question } = useUnsaved(
+    "Discard the details entered for this activity?",
+    dirty,
+    locked,
+  );
   function submit(form: FormData) {
     if (locked || !writable) return;
     const { premium, packetId, confirmed, ...input } = Object.fromEntries(form);
@@ -452,7 +452,7 @@ export function MarketActivity({
     <Dialog
       open
       onOpenChange={(value) => {
-        if (!value) dismiss();
+        if (!value) leave(close);
       }}
     >
       <DialogContent
@@ -494,7 +494,12 @@ export function MarketActivity({
               {market.submittedOn && (
                 <span>
                   Submitted {dateLabel(market.submittedOn)}
-                  {due && !d.closedAt && ` · Follow up ${dateLabel(due)}`}
+                  {due && !d.closedAt && (
+                    <>
+                      {" · Follow up "}
+                      <DueDay date={due} day={day} />
+                    </>
+                  )}
                 </span>
               )}
               {d.closedAt && <span>Opportunity closed · {human(d.stage)}</span>}
@@ -530,16 +535,13 @@ export function MarketActivity({
                     <select
                       value={type}
                       onChange={(e) => {
-                        if (
-                          dirty &&
-                          !window.confirm(
-                            "Discard the details entered for this activity?",
-                          )
-                        )
-                          return;
-                        setDirty(false);
-                        setSent(undefined);
-                        setType(e.target.value as Action);
+                        const next = e.target.value as Action;
+                        leave(() => {
+                          setDirty(false);
+                          setSent(undefined);
+                          mutation.clearConflict();
+                          setType(next);
+                        });
                       }}
                     >
                       {actions.map((option) => (
@@ -605,7 +607,7 @@ export function MarketActivity({
                   type="button"
                   className="agency-button"
                   disabled={locked}
-                  onClick={dismiss}
+                  onClick={() => leave(close)}
                 >
                   {writable ? "Cancel" : "Done"}
                 </button>
@@ -626,6 +628,7 @@ export function MarketActivity({
             )}
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );

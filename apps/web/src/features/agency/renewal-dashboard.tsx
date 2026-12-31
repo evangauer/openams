@@ -5,10 +5,10 @@ import {
   useEffect,
   useRef,
   useLayoutEffect,
-  type RefObject,
 } from "react";
 import { ArrowLeft, ChevronRight, Search, Plus, Paperclip } from "lucide-react";
 import { AmsRenewalSheetSchema } from "@openams/contracts";
+import { useUnsaved } from "@/components/ui/question";
 import { DOCUMENT_TYPES, useFileTypes } from "../photo-types";
 import {
   request as agencyRequest,
@@ -22,8 +22,9 @@ import {
 import { useAgencyDay } from "./exception-day";
 import { EmailComposer } from "./email-composer";
 import { AccountHistory } from "./history";
-import { dueLabel } from "./exception-model";
+import { DueDate, DueDay } from "./page-header";
 import { useAccountCommand } from "./account-command";
+import { useLeaveSheet, type LeaveSheet } from "./leave-sheet";
 import { marketingPath } from "./renewal-model";
 import {
   dashboardRows,
@@ -39,6 +40,7 @@ import { RenewalConflict } from "./renewal-conflict";
 import { BrokerProgress, BrokerTools } from "./broker-tools";
 import { emptyStep, recoveryTarget, sameStep } from "./renewal-steps";
 import { renewalDay } from "./sale-model";
+import { searchFor } from "./search-text";
 import "./renewal-dashboard.css";
 
 // Kept by the workspace so a trip through an account or marketing case
@@ -48,19 +50,20 @@ export function useRenewalList(session: AgencySession | null) {
   const [query, search] = useState("");
   const [mine, assign] = useState(false);
   const lastRow = useRef<{ path: string; scroll: number } | null>(null);
-  useEffect(() => {
+  function restart() {
     pick("All");
     search("");
     assign(false);
     lastRow.current = null;
-  }, [session?.actor.userId, session?.actor.tenantId]);
-  return { filter, pick, query, search, mine, assign, lastRow };
+  }
+  useEffect(restart, [session?.actor.userId, session?.actor.tenantId]);
+  return { filter, pick, query, search, mine, assign, lastRow, restart };
 }
 
 type Props = {
   listState: ReturnType<typeof useRenewalList>;
   actionId?: string;
-  leaveSheet: RefObject<(() => boolean) | null>;
+  leaveSheet: LeaveSheet;
   book: Book;
   session: AgencySession;
   navigate: (path: string) => void;
@@ -74,29 +77,7 @@ const owner = (session: AgencySession, id: string | null | undefined) =>
 const total = (row: Row) =>
   money(row.policies.reduce((sum, p) => sum + p.data.premiumCents, 0));
 const timing = (r: Row) =>
-  r.days < 0 ? "late" : r.days <= 60 ? "soon" : "later";
-/** The day someone owes work. Once it has passed it turns red and says how late it is,
- * unless the renewal is finished. */
-function DueDate({
-  date,
-  day,
-  done,
-}: {
-  date: string;
-  day: string;
-  done?: boolean;
-}) {
-  const late = !done && date < day;
-  return (
-    <time
-      dateTime={date}
-      title={dateLabel(date)}
-      className={late ? "rd-overdue" : undefined}
-    >
-      {late ? dueLabel(date, day) : dateLabel(date)}
-    </time>
-  );
-}
+  !r.active ? undefined : r.days < 0 ? "late" : r.days <= 60 ? "soon" : "later";
 function marketSummary(row: Row) {
   const markets = [
     ...linkedMarkets(row),
@@ -176,6 +157,7 @@ export function RenewalDashboard(props: Props) {
       </div>
     );
   }
+  const finds = searchFor(query);
   const visible = rows.filter(
     (r) =>
       r.active &&
@@ -183,8 +165,9 @@ export function RenewalDashboard(props: Props) {
         stepOptions(r).some(
           ({ step }) => !step.stepDone && step.ownerId === session.actor.userId,
         )) &&
-      [
+      finds(
         r.account.data.name,
+        r.account.data.phone,
         r.date,
         ...r.policies.flatMap((p) => [
           p.data.carrier,
@@ -192,7 +175,7 @@ export function RenewalDashboard(props: Props) {
           p.data.line,
         ]),
         ...r.sheets.flatMap((s) => s.data.markets.map((m) => m.carrier)),
-      ].some((t) => t.toLowerCase().includes(query.trim().toLowerCase())),
+      ),
   );
   const list = visible.filter(tabs[filter]);
   return (
@@ -223,7 +206,7 @@ export function RenewalDashboard(props: Props) {
         </details>
       </header>
       <section className="rd-card">
-        <div className="portal-tabs rd-tabs">
+        <div className="portal-tabs rd-tabs" role="group" aria-label="Show renewals">
           {Object.entries(tabs).map(([name, inTab]) => (
             <button
               key={name}
@@ -235,8 +218,8 @@ export function RenewalDashboard(props: Props) {
           ))}
         </div>
         <div className="rd-actions">
-          <label className="rd-search">
-            <Search size={16} />
+          <label className="agency-search">
+            <Search size={17} />
             <input
               aria-label="Search expirations"
               type="search"
@@ -418,20 +401,9 @@ function Sheet({
   const late = Boolean(!step.stepDone && step.dueDate && step.dueDate < day);
   const [dirty, change] = useState(false);
   const [noteDirty, noteChange] = useState(false);
-  const { leaveSheet } = props;
-  useLayoutEffect(() => {
-    if (!dirty && !noteDirty) return;
-    leaveSheet.current = () => window.confirm("Discard unsaved changes?");
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = true;
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => {
-      leaveSheet.current = null;
-      window.removeEventListener("beforeunload", warn);
-    };
-  }, [dirty, noteDirty, leaveSheet]);
+  const unsaved = dirty || noteDirty;
+  const { ask, question } = useUnsaved("Discard unsaved changes?", unsaved);
+  useLeaveSheet(props.leaveSheet, unsaved, false, ask);
   const [notice, report] = useState("");
   const [request, showRequest] = useState("");
   const [compose, setCompose] = useState(false);
@@ -641,7 +613,7 @@ function Sheet({
                     </label>
                     <label>
                       Due date
-                      {late && <b className="rd-overdue"> · Overdue</b>}
+                      {late && <b className="agency-overdue"> · Overdue</b>}
                       <input
                         disabled={protectedStep}
                         type="date"
@@ -783,8 +755,17 @@ function Sheet({
               <p key={i}>
                 <b>{m.carrier}</b> · {human(m.status)} ·{" "}
                 {m.premiumCents == null ? "—" : money(m.premiumCents)} · Linked
-                opportunity{" "}
-                {m.tracking?.followUpOn && dateLabel(m.tracking.followUpOn)}
+                opportunity
+                {m.tracking?.followUpOn && (
+                  <>
+                    {" · Follow up "}
+                    <DueDay
+                      date={m.tracking.followUpOn}
+                      day={day}
+                      done={m.closed}
+                    />
+                  </>
+                )}
               </p>
             ))}
             {!markets.length && !linked.length && (
@@ -1204,6 +1185,7 @@ function Sheet({
         )}
         <Notes {...props} navigate={go} row={row} noteChange={noteChange} />
       </div>
+      {question}
     </>
   );
 }

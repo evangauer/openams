@@ -1,9 +1,11 @@
 import {
+  amsCanWrite,
   amsPolicyStatusAt,
   copiesRenewalStep,
   isRenewalClosed,
   isRenewalOf,
   isRenewed,
+  type AmsMember,
 } from "@openams/contracts";
 import type { AmsRecord, Book } from "./model";
 import { canonicalAccountId } from "./account-identity-model";
@@ -172,6 +174,25 @@ export function sheetWork(book: Book, day: string): SheetWork[] {
       });
     return work;
   });
+}
+
+/**
+ * Who chases the carriers: a renewal's owner, or the producer of any other opportunity.
+ * The producer also does when the owner has left or can't record it.
+ */
+export function carrierOwners(book: Book, members: readonly AmsMember[]) {
+  const able = new Set<string | null>(
+    members
+      .filter((m) => m.active && amsCanWrite(m.role, "opportunities"))
+      .map((m) => m.id),
+  );
+  const renewals = new Map(
+    ((book.renewals || []) as Renewal[])
+      .filter((r) => able.has(r.data.ownerId))
+      .map((r) => [r.id, r.data.ownerId]),
+  );
+  return ({ renewal, producerId }: AmsRecord<"opportunities">["data"]) =>
+    (renewal && renewals.get(renewal.caseId)) || producerId;
 }
 
 // Broker letters have stable policy IDs. A missing entry means the status was

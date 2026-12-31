@@ -6,6 +6,7 @@ import {
   type FiledCategory,
 } from "@openams/contracts";
 import type { AmsRecord, Book } from "./model";
+import { searched, searchFields } from "./search-text";
 
 export type Policy = AmsRecord<"policies">;
 export type Document = {
@@ -58,7 +59,12 @@ export function isChosen(placed: Placed, choice?: Choice) {
   return choice?.on ?? (!already && (placed.match.sure || !!choice?.policyId));
 }
 
-export type PolicyIndex = { policy: Policy; client: string; text: string }[];
+export type PolicyIndex = {
+  policy: Policy;
+  client: string;
+  key: string;
+  fields: ReturnType<typeof searched>;
+}[];
 export function indexPolicies(book: Book): PolicyIndex {
   const names = new Map(
     (book.accounts ?? []).map((account) => [
@@ -69,22 +75,22 @@ export function indexPolicies(book: Book): PolicyIndex {
   return ((book.policies ?? []) as Policy[])
     .filter((policy) => !policy.archivedAt)
     .map((policy) => {
-      const client = names.get(policy.data.accountId) ?? "Account not found";
-      const { number, line, carrier } = policy.data;
-      return {
-        policy,
-        client,
-        text: `${client} ${number} ${policyNumberKey(number)} ${line} ${carrier}`.toLowerCase(),
-      };
+      const { accountId, number, line, carrier } = policy.data;
+      const client = names.get(accountId) ?? "Account not found";
+      const key = policyNumberKey(number);
+      return { policy, client, key, fields: searched([client, number, key, line, carrier]) };
     });
 }
-/** Policies whose client, number, line or carrier has every word, the latest terms first. */
+/** The exact policy number comes first, then other matches. Newer terms lead each group. */
 export function findPolicies(index: PolicyIndex, search: string, most = 8) {
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return [];
+  if (!search.trim()) return [];
+  const key = policyNumberKey(search.trim());
+  const exact = (entry: PolicyIndex[number]) => key !== "" && entry.key === key;
+  const finds = searchFields(search);
   return index
-    .filter(({ text }) => words.every((word) => text.includes(word)))
+    .filter((entry) => exact(entry) || finds(entry.fields))
     .sort((a, b) =>
+      Number(exact(b)) - Number(exact(a)) ||
       b.policy.data.effectiveDate.localeCompare(a.policy.data.effectiveDate),
     )
     .slice(0, most);

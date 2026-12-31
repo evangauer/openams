@@ -2,10 +2,21 @@
 // that can't be read says why and keeps its place, so one bad cell never holds up the
 // rest of a book.
 import { AmsDate } from "@openams/contracts";
+import { importNameKey } from "@openams/contracts/import-csv";
+import {
+  checkName,
+  clientWord,
+  resolveClient,
+  earlierRows,
+  isTotal,
+  madeId,
+  underNames,
+  type ClientField,
+  type SourceClients,
+} from "./import-clients";
 import {
   formatCsvRow,
   parseImportRow,
-  requiredImportHeaders,
   REVIEWED_BATCH_MAX_JSON_BYTES,
   REVIEWED_BATCH_MAX_ROWS,
   utf8ByteLength,
@@ -13,11 +24,16 @@ import {
 } from "./import-csv";
 import {
   checkImportMapping,
+  CLIENT_NAME,
+  clientFields,
   describeMappingIssues,
   IGNORE_COLUMN,
   importFieldLabel,
   isTemplateHeaders,
+  nameField,
+  neededFields,
   PROBLEM_COLUMN,
+  suppliedBy,
   type ImportMapping,
   type ImportTable,
 } from "./import-mapping";
@@ -34,8 +50,14 @@ export interface ImportFileRow {
   problem?: string;
   /** Policy terms only: the row's premium, even when something else in it is wrong. */
   premiumCents?: number;
+  /** Accounts only: the client's name, even when something in the row is wrong. */
+  name?: string;
   /** The same record as an earlier row in this file. */
   repeats?: true;
+}
+/** What a person adds to a list that doesn't say it, and the clients it can name. */
+export interface ImportAnswers extends Partial<Record<ClientField, string>> {
+  clients?: SourceClients | null;
 }
 
 export type ImportDateOrder = "month_first" | "day_first";
@@ -45,23 +67,27 @@ const dateFields = [
   "policy_effective_date",
   "due_date",
 ];
+const momentFields = ["occurred_at", "source_created_at"];
 const moneyFields = ["premium", "tax", "fee"];
 const SLASHED = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/;
 /** A date column often carries a midnight nobody entered. */
-const MIDNIGHT =
-  /(?:T|\s+)(?:0?0:00(?::00(?:\.0+)?)?Z?|12:00(?::00)?\s*AM)$/i;
+const MIDNIGHT = /^(?:0?0:00(?::00(?:\.0+)?)?Z?|12:00(?::00)?\s*AM)$/i;
 
 /** The template header each column supplies, or null for a column left behind. */
 function columns(kind: ImportKind, table: ImportTable, mapping: ImportMapping) {
-  if (isTemplateHeaders(kind, table.headers))
-    return table.headers.map((header) => header.toLowerCase());
-  const check = checkImportMapping(kind, table, mapping);
+  const headers = chosen(kind, table, mapping);
+  const check = checkImportMapping(kind, table, headers);
   if (!check.ready) throw new Error(describeMappingIssues(check).join(" "));
-  return mapping.map((choice) => (choice === IGNORE_COLUMN ? null : choice));
+  return headers.map((choice) => (choice === IGNORE_COLUMN ? null : choice));
 }
 
-function calendarDate(cell: string, order: ImportDateOrder) {
-  const text = cell.replace(MIDNIGHT, "");
+/** Use the same day for date-order detection, the preview and the imported value. */
+function dateParts(cell: string) {
+  const [, day = cell, time] = /^(\S+?)(?:T|\s+)(\d.*)$/i.exec(cell) ?? [];
+  return { day, time };
+}
+
+function orderedDay(text: string, order: ImportDateOrder) {
   const parts = SLASHED.exec(text);
   if (!parts) return AmsDate.safeParse(text).success ? text : null;
   const [first, second] = [parts[1], parts[2]].map((n) => n.padStart(2, "0"));
@@ -70,6 +96,28 @@ function calendarDate(cell: string, order: ImportDateOrder) {
       ? `${parts[3]}-${first}-${second}`
       : `${parts[3]}-${second}-${first}`;
   return AmsDate.safeParse(date).success ? date : null;
+}
+function calendarDate(cell: string, order: ImportDateOrder) {
+  const { day, time } = dateParts(cell);
+  return time && !MIDNIGHT.test(time) ? null : orderedDay(day, order);
+}
+
+/** Zone-less times use UTC so the same note gets the same ID on every computer. */
+function moment(cell: string, order: ImportDateOrder) {
+  if (/^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(cell)) return cell;
+  const { day, time } = dateParts(cell);
+  const date = orderedDay(day, order);
+  if (!date) return null;
+  if (!time || MIDNIGHT.test(time)) return `${date}T12:00:00Z`;
+  const clock = /^(\d{1,2}):([0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?\s*([ap]m?)?Z?$/i.exec(time);
+  if (!clock) return null;
+  const [, hour, minute, second = "00", fraction = "", half] = clock;
+  let hours = Number(hour);
+  if (half) {
+    if (hours < 1 || hours > 12) return null;
+    hours = (hours % 12) + (half[0].toLowerCase() === "p" ? 12 : 0);
+  } else if (hours > 23) return null;
+  return `${date}T${String(hours).padStart(2, "0")}:${minute}:${second}.${fraction.padEnd(3, "0")}Z`;
 }
 
 /**
@@ -81,13 +129,13 @@ export function slashedDates(
   table: ImportTable,
   mapping: ImportMapping,
 ): { order: ImportDateOrder; example: string } | null {
-  const dates = supplying(kind, table, mapping, dateFields);
+  const dates = supplying(kind, table, mapping, [...dateFields, ...momentFields]);
   let example = "";
   let dayFirst = false;
   let monthFirst = false;
   for (const row of table.rows)
     for (const index of dates) {
-      const parts = SLASHED.exec((row[index] ?? "").replace(MIDNIGHT, ""));
+      const parts = SLASHED.exec(dateParts(row[index] ?? "").day);
       if (!parts) continue;
       example ||= parts[0];
       if (Number(parts[1]) > 12) dayFirst = true;
@@ -98,19 +146,30 @@ export function slashedDates(
     : null;
 }
 
-/** The columns that supply any of these fields, whether or not the mapping is finished. */
-function supplying(
+/** The field each column is for so far, whether or not the mapping is finished. */
+const chosen = (kind: ImportKind, table: ImportTable, mapping: ImportMapping) =>
+  !mapping.length && isTemplateHeaders(kind, table.headers, table.rows)
+    ? table.headers.map((header) => header.toLowerCase())
+    : mapping;
+/** The columns that supply any of these fields. */
+const supplying = (
   kind: ImportKind,
   table: ImportTable,
   mapping: ImportMapping,
   fields: string[],
-) {
-  const headers = isTemplateHeaders(kind, table.headers)
-    ? table.headers.map((header) => header.toLowerCase())
-    : mapping;
-  return headers.flatMap((header, index) =>
+) =>
+  chosen(kind, table, mapping).flatMap((header, index) =>
     header && fields.includes(header) ? [index] : [],
   );
+/** A row's cells by field. A name can be in two columns. */
+function cellsOf(kind: ImportKind, headers: (string | null)[], row: string[]) {
+  const cells: Record<string, string> = {};
+  headers.forEach((header, i) => {
+    if (header) cells[header] = row[i] ?? "";
+  });
+  // A list of people and businesses can have the name of the business in a third column.
+  cells[nameField(kind)] ||= [cells.first_name, cells.last_name].filter(Boolean).join(" ");
+  return cells;
 }
 
 /**
@@ -132,6 +191,24 @@ export function smallRates(
     example ??= rate;
   }
   return example;
+}
+/**
+ * How many clients in the list have no word on this, and whether that is all of them. A row
+ * without a name is not a client, and neither is the sum under a list.
+ */
+export function unsaid(
+  kind: ImportKind,
+  table: ImportTable | null,
+  mapping: ImportMapping,
+  field: ClientField,
+) {
+  if (!table || kind !== "accounts") return { rows: 0, all: false };
+  const headers = chosen(kind, table, mapping);
+  const clients = table.rows
+    .map((row) => cellsOf(kind, headers, row))
+    .filter((cells) => cells.name && !isTotal(cells));
+  const rows = clients.filter((cells) => !cells[field]).length;
+  return { rows, all: rows === clients.length };
 }
 /** 0.125 as 12.5. */
 const percent = (rate: string) => String(Number((Number(rate) * 100).toFixed(6)));
@@ -158,6 +235,10 @@ function amount(cell: string) {
   return parts ? parts[1].replaceAll(",", "") + (parts[2] ?? "") : cell;
 }
 
+const sayWhich: Record<ClientField, string> = {
+  status: "Client or prospect must say Active, Inactive or Prospect.",
+  type: "Person or business must say Person or Business.",
+};
 function plainCells(
   cells: Record<string, string>,
   order: ImportDateOrder,
@@ -177,11 +258,54 @@ function plainCells(
       if (date) cells[field] = date;
       else problems.push(`${importFieldLabel(field)} is not a real date.`);
     }
-  if (cells.status) cells.status = cells.status.toLowerCase();
+  for (const field of momentFields)
+    if (cells[field]) {
+      const at = moment(cells[field], order);
+      if (at) cells[field] = at;
+      else problems.push(`${importFieldLabel(field)} is not a real date.`);
+    }
+  // A spreadsheet drops the zero in front of 02139.
+  if (/^\d{3,4}(-\d{4})?$/.test(cells.zip ?? ""))
+    cells.zip = cells.zip.padStart(cells.zip.includes("-") ? 10 : 5, "0");
+  for (const field of ["status", "type"] as const)
+    if (cells[field]) {
+      const word = clientWord(field, cells[field]);
+      if (word) cells[field] = word;
+      else problems.push(sayWhich[field]);
+    }
   const billing = /^(direct|agency)(?:[ -]?bill(?:ed)?)?$/i.exec(
     cells.billing ?? "",
   );
   if (billing) cells.billing = billing[1].toLowerCase();
+}
+
+/** Keep the original ID, or derive a repeatable one from name and ZIP. */
+function identify(
+  cells: Record<string, string>,
+  clients: SourceClients | null | undefined,
+  problems: string[],
+) {
+  const { external_id: own, name, zip } = cells;
+  if (isTotal(cells)) problems.push("This looks like a total or a page number, not a client.");
+  if (own && clients?.has(own)) {
+    const other = checkName(clients, own, name);
+    if (other) problems.push(other);
+    return;
+  }
+  const here = clients?.named(name, zip) ?? [];
+  const [same, another] = here.length ? here : clients?.gone(name, zip) ?? [];
+  if (own) {
+    if (same)
+      problems.push("This source already has a client with this name under another ID. Check the external record ID in Edit account. Use it for the same client, or add a different client by hand.");
+    return;
+  }
+  const made = madeId("accounts", cells);
+  const taken = same && !another ? same : "";
+  if (another)
+    problems.push("More than one client already has this name. Add this one by hand if it is new.");
+  if (!taken && clients?.has(made))
+    problems.push("Another client already has the ID made from this name and ZIP. Supply the correct external record ID.");
+  cells.external_id = taken || made;
 }
 
 /** Every data row of the file, in order, each with what it sends or why it can't. */
@@ -192,22 +316,25 @@ export function readImportRows(
   order: ImportDateOrder,
   /** Whether a commission rate of 0.15 means 15%. */
   fractions = false,
+  { clients, ...answers }: ImportAnswers = {},
 ): ImportFileRow[] {
   const headers = columns(kind, table, mapping);
   const seen = new Map<string, number>();
-  return table.rows.map((row, index) => {
+  const earlier = earlierRows();
+  const makesIds = kind !== "policies" && !headers.includes("external_id");
+  const whose = clientFields(kind).filter(suppliedBy(kind, headers));
+  const rows = table.rows.map((row, index): ImportFileRow => {
     const line = index + 2;
+    const cells = cellsOf(kind, headers, row);
     if (row.length !== table.headers.length)
       return {
         line,
-        identity: "",
+        // What comes before a missing or an extra comma is still right.
+        identity: cells.external_id ?? "",
         values: null,
+        ...(kind === "accounts" && { name: cells.name }),
         problem: `This row has ${row.length} columns and the header has ${table.headers.length}.`,
       };
-    const cells: Record<string, string> = {};
-    headers.forEach((header, i) => {
-      if (header) cells[header] = row[i];
-    });
     if (!Object.values(cells).some(Boolean))
       return {
         line,
@@ -215,22 +342,49 @@ export function readImportRows(
         values: null,
         problem: "The matched columns are blank in this row.",
       };
+    const own = cells.external_id;
+    const name = cells[CLIENT_NAME];
+    const suppliedAccountId = cells.account_external_id;
     const problems: string[] = [];
-    // A blank premium has its own rule, because zero is allowed.
-    const blank = requiredImportHeaders[kind].filter(
-      (header) => header !== "premium" && !cells[header],
-    );
+    const blank = [
+      ...(kind !== "policies" && !makesIds && !cells.external_id ? ["external_id"] : []),
+      ...(whose.length && !whose.some((field) => cells[field]) ? [whose[0]] : []),
+      // A blank premium has its own rule, because zero is allowed.
+      ...neededFields(kind).filter((header) => header !== "premium" && !cells[header]),
+    ];
     if (blank.length)
       problems.push(
         `${blank.map(importFieldLabel).join(" and ")} ${blank.length === 1 ? "is" : "are"} blank.`,
       );
     plainCells(cells, order, fractions, problems);
+    if (kind === "accounts") {
+      if (cells.name && (makesIds || own)) identify(cells, clients, problems);
+      for (const field of ["status", "type"] as const)
+        if (!cells[field] && answers[field]) cells[field] = answers[field];
+    } else {
+      delete cells[CLIENT_NAME];
+      if (clients && (suppliedAccountId || name)) {
+        const match = resolveClient(clients, suppliedAccountId, name);
+        if (match.id !== undefined) cells.account_external_id = match.id;
+        else problems.push(match.problem);
+      }
+      if (makesIds) cells.external_id = madeId(kind, cells);
+    }
     const identity = cells.external_id || cells.policy_number || "";
     const read: ImportFileRow = { line, identity, values: null };
+    if (kind === "accounts" && cells.name) read.name = cells.name;
     if (kind === "policies" && /^-?\d+(\.\d{1,2})?$/.test(cells.premium ?? ""))
       read.premiumCents = Math.round(Number(cells.premium) * 100);
     try {
       const values = parseImportRow(kind, cells);
+      if (kind === "accounts" && makesIds && !clients?.has(identity))
+        values.generatedFromName = cells.name;
+      // Retain both fields through validation and save. Only a supplied ID can
+      // distinguish clients who share the same name.
+      if (kind !== "accounts" && name) {
+        values.matchedAccountName = name;
+        if (suppliedAccountId) values.suppliedAccountId = suppliedAccountId;
+      }
       if (utf8ByteLength(JSON.stringify(values)) > REVIEWED_BATCH_MAX_JSON_BYTES)
         problems.push("This row is too long to import.");
       else if (!problems.length) read.values = values;
@@ -240,15 +394,67 @@ export function readImportRows(
     }
     if (read.values) {
       const key = sourceKey(kind, read.values);
-      const earlier = seen.get(key);
-      if (earlier) {
+      const named = kind === "accounts" && !own ? earlier(line, cells) : undefined;
+      const same = seen.get(key) ?? (clients?.has(cells.external_id) ? undefined : named);
+      if (same) {
         read.repeats = true;
-        problems.push(`This is the same record as row ${earlier}.`);
+        problems.push(
+          kind === "accounts" && !own
+            ? `This looks like the same client as row ${same}. If it's someone else, add them by hand before you import policies, or theirs go to that client.`
+            : `This is the same record as row ${same}.`,
+        );
       } else seen.set(key, line);
     }
     if (problems.length) read.problem = problems.join(" ");
     return read;
   });
+  // Before splitting the file into batches, hold every conflicting ID, including
+  // its first occurrence. A blank or rejected row must not choose the winner.
+  if (kind === "accounts" && !makesIds) {
+    const names = new Map<string, string | null>();
+    for (const { identity, name } of rows) {
+      if (!identity || !name) continue;
+      const key = importNameKey(name) || name;
+      const prior = names.get(identity);
+      names.set(identity, prior === undefined || prior === key ? key : null);
+    }
+    for (const row of rows) {
+      if (names.get(row.identity) !== null) continue;
+      row.values = null;
+      row.problem = "This list gives the same ID to different clients. Check every row with this ID.";
+    }
+  }
+  return rows;
+}
+
+/** Which clients of a checked list to point out before it is imported, by name. */
+export function clientNotes(
+  rows: ImportFileRow[],
+  checked: { line: number; status: string }[],
+  clients: SourceClients,
+) {
+  const status = new Map(checked.map((row) => [row.line, row.status]));
+  const added = rows.filter(({ line }) => status.get(line) === "ready");
+  const coming = underNames();
+  for (const { name, identity } of added) if (name) coming.add(name, identity);
+  const names = (some: ImportFileRow[]) => some.flatMap(({ name }) => name ?? []);
+  return {
+    /** New, although the agency has someone who may be the same. */
+    doubles: added.flatMap(({ name }) => (name && clients.double(name)) || []),
+    /** Refused, so that a policy with only their name goes to the one client who has it. */
+    mistakable: names(
+      rows.filter(
+        ({ line, identity, repeats, name = "" }) =>
+          status.get(line) === "error" &&
+          !repeats &&
+          // The client with the row's ID is the same one, unless they are called something else.
+          (!clients.has(identity) || clients.otherwise(identity, name)),
+      ),
+    ).filter(
+      (name) =>
+        clients.anyone(name).length + coming.count(name) === 1 && !clients.formerly(name).length,
+    ),
+  };
 }
 
 /** The rows in parts one request can hold. */

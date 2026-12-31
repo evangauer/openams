@@ -1,7 +1,7 @@
 "use client";
 import type { Term } from "./account-dates";
 import { useLayoutEffect, useMemo, useState, type RefObject } from "react";
-import { ArrowRight, Search } from "lucide-react";
+import { ArrowRight, Plus, Search, Upload, Users } from "lucide-react";
 import {
   accountAttention,
   accountSummary,
@@ -10,6 +10,7 @@ import {
 import { useRowWindow } from "./row-window";
 import { AccountAssignmentDialog } from "./account-assignment";
 import { AccountBadge } from "./account-workspace";
+import { DueDate } from "./page-header";
 import {
   dateLabel,
   money,
@@ -19,10 +20,13 @@ import {
   type Book,
 } from "./model";
 
-export type DirectoryPosition = { id: string; top: number; size: number };
+export type DirectoryPosition = { id: string; top: number };
 
 export function AccountDirectory({
   position,
+  showAll,
+  importClients,
+  addClient,
   terms,
   records,
   book,
@@ -31,6 +35,11 @@ export function AccountDirectory({
   saved,
 }: {
   position: RefObject<DirectoryPosition | null>;
+  /** Takes off the search and filters that are hiding accounts. */
+  showAll?: () => void;
+  /** Ways to bring in the first client, for whoever may. */
+  importClients?: () => void;
+  addClient?: () => void;
   terms: Map<string, Term>;
   records: AmsRecord[];
   book: Book;
@@ -43,7 +52,7 @@ export function AccountDirectory({
     [book, session.readableKinds],
   );
   const date = today(session.timeZone);
-  const rows = useRowWindow(records, position.current?.size);
+  const rows = useRowWindow(records);
   useLayoutEffect(() => {
     const last = position.current;
     if (!last) return;
@@ -55,11 +64,7 @@ export function AccountDirectory({
     }
   }, [position]);
   function showAccount(row: AmsRecord) {
-    position.current = {
-      id: row.id,
-      top: window.scrollY,
-      size: rows.shown.length,
-    };
+    position.current = { id: row.id, top: window.scrollY };
     open(row);
   }
   const [selected, setSelected] = useState<string[]>([]);
@@ -245,9 +250,11 @@ export function AccountDirectory({
                         <>
                           <strong>{next.title}</strong>
                           <small>
-                            {next.date
-                              ? `${next.date < date ? "Overdue · " : next.date === date ? "Today · " : ""}${dateLabel(next.date)}`
-                              : next.detail}
+                            {next.date ? (
+                              <DueDate date={next.date} day={date} />
+                            ) : (
+                              next.detail
+                            )}
                           </small>
                         </>
                       ) : (
@@ -278,15 +285,54 @@ export function AccountDirectory({
           </table>
           {rows.more}
         </div>
+      ) : !book.accounts?.length && !book.archivedAccounts?.length ? (
+        <div className="agency-empty">
+          <Users size={25} />
+          <h2>No accounts yet</h2>
+          <p>
+            {importClients
+              ? "Bring your clients in from a spreadsheet, or add them one at a time."
+              : addClient
+                ? "Add your first client to get started."
+                : "Your clients appear here once someone adds them."}
+          </p>
+          <div className="agency-report-actions">
+            {importClients && (
+              <button
+                type="button"
+                className="agency-button primary"
+                onClick={importClients}
+              >
+                <Upload size={16} />
+                Import a spreadsheet
+              </button>
+            )}
+            {addClient && (
+              <button type="button" className="agency-button" onClick={addClient}>
+                <Plus size={16} />
+                New account
+              </button>
+            )}
+          </div>
+        </div>
       ) : (
         <div className="agency-empty">
           <Search size={25} />
-          <h2>No accounts found</h2>
+          <h2>No matching accounts</h2>
           <p>
-            {session.writableKinds.includes("accounts")
-              ? "Create an account or adjust your search."
-              : "Adjust your search or ask a teammate with editing access to add an account."}
+            Check the number, or try a name.
+            {session.writableKinds.includes("accounts") &&
+              " New client? Add them with New account."}
           </p>
+          {showAll && (
+            <button
+              type="button"
+              className="account-text-button"
+              onClick={showAll}
+            >
+              Show all accounts
+            </button>
+          )}
         </div>
       )}
     </section>

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { choose, click, get, getAll, mount, type DomElement } from "./dom";
+import { act, createElement } from "react";
 import {
   AmsBindingActionSchema,
   AmsOpportunitySchema,
@@ -6,8 +8,10 @@ import {
   issuedComparison,
   type AmsBinding,
   AmsIssuedPolicySchema,
+  type AmsMember,
   type AmsRecord,
 } from "@openams/contracts";
+import { Choice } from "../src/features/agency/binding-choice";
 import {
   bindingCommand,
   bindingDue,
@@ -100,10 +104,10 @@ assert.deepEqual(blockers(record, b, b.applicant), [
   "Private signature",
 ]);
 assert.match(blockers(record, b, "New name")[0], /applicant name changed/);
-assert.equal(nextStep(data), "1 open condition · Jan 7, 2027");
+assert.deepEqual(nextStep(data), { text: "1 open condition", date: "2027-01-07" });
 assert.equal(bindingDue(b), "2027-01-07");
 const ready = { ...b, conditions: b.conditions.slice(0, 1) };
-assert.equal(bindingTask(ready), "Review bind request · Jan 10, 2027");
+assert.equal(bindingTask(ready), "Review bind request");
 const text = bindingDraft(ready);
 assert.match(text, /Example East/);
 assert.match(text, /1,250\.50/);
@@ -119,7 +123,7 @@ const sent = {
     followUpOn: today,
   },
 };
-assert.equal(bindingTask(sent), "Awaiting confirmation · Jan 10, 2027");
+assert.equal(bindingTask(sent), "Awaiting confirmation");
 assert.deepEqual(blockers(record, sent, b.applicant), [
   "Signed application",
   "Photos",
@@ -135,10 +139,7 @@ const flagged: AmsBinding = {
     assessment: { status: "review", details: "Changed wording" },
   },
 };
-assert.equal(
-  bindingTask(flagged),
-  "Review confirmation differences · Jan 10, 2027",
-);
+assert.equal(bindingTask(flagged), "Review confirmation differences");
 const stopped = {
   ...sent,
   stopped: { ...stamp, reason: "Revised instructions", reference: "Released" },
@@ -174,18 +175,34 @@ const book: Book = {
     record,
   ],
 };
+const members = [stamp.by, "manager"].map(
+  (id) => ({ id, name: id, role: "manager", active: true }) as AmsMember,
+);
 assert.deepEqual(
-  dueBindingReviews(book, stamp.by, today).map((r) => [r.id, r.account]),
+  dueBindingReviews(book, members, stamp.by, today).map((r) => [r.id, r.account]),
   [
     ["case", account.data.name],
     ["due", account.data.name],
   ],
 );
-assert.deepEqual(dueBindingReviews(book, "other", today), []);
+assert.deepEqual(dueBindingReviews(book, members, "other", today), []);
 assert.deepEqual(
-  dueBindingReviews({ ...book, accounts: [] }, stamp.by, today),
+  dueBindingReviews({ ...book, accounts: [] }, members, stamp.by, today),
   [],
 );
+// On a renewal they belong to whoever owns it.
+const renewing: Book = {
+  ...book,
+  renewals: [{ id: "case", data: { ownerId: "manager" } } as AmsRecord<"renewals">],
+  opportunities: [
+    { ...record, data: { ...data, renewal: { caseId: "case" } } } as unknown as Opportunity,
+  ],
+};
+assert.equal(dueBindingReviews(renewing, members, "manager", today).length, 1);
+assert.deepEqual(dueBindingReviews(renewing, members, stamp.by, today), []);
+// One who left leaves it to the producer.
+const left = members.map((m) => ({ ...m, active: m.id !== "manager" }));
+assert.equal(dueBindingReviews(renewing, left, stamp.by, today).length, 1);
 const p = {
   ...b,
   carrier: "example   east",
@@ -234,4 +251,72 @@ assert.deepEqual(
   [added.issued?.number, added.policyId, added.policyVersion],
   ["FX-1", undefined, undefined],
 );
-console.log("Binding queue, request privacy and issued review passed.");
+
+// The quoted length follows the chosen market and proposal, even on a six-month renewal.
+const quote = data.markets[0]!;
+const option = (marketId: string, months?: number, offer?: {
+  effectiveDate: string; expirationDate: string; version: string;
+}) => ({
+  marketId, terms: "Equipment only", months, offer,
+});
+const saved = (id: string, ...options: ReturnType<typeof option>[]) =>
+  ({
+    id, createdAt: stamp.at,
+    data: { name: id, submissionOutput: { comparison: { options } } },
+  }) as AmsRecord<"documents">;
+const annual = saved("annual", option("other", 24), option(quote.id, 12));
+const choice = (files: AmsRecord<"documents">[], markets = [quote]) =>
+  mount(createElement(Choice, {
+    record: {
+      ...record,
+      data: {
+        ...data, binding: undefined, markets,
+        preparation: { ...data.preparation!, effectiveDate: "2027-01-01" },
+      },
+    },
+    files, day: today, timeZone: "UTC", contact: "", months: 6,
+  }));
+const single = await choice([annual]);
+const submitted = (container: DomElement) =>
+  new FormData(container as unknown as HTMLFormElement);
+assert.equal(submitted(single.container).get("expirationDate"), "2028-01-01");
+await single.unmount();
+
+// A renewal offer supplies exact dates, including a partial month.
+const dates = { effectiveDate: "2027-02-01", expirationDate: "2027-08-15" };
+const linked = await choice([saved("renewal", option(quote.id, undefined, { ...dates, version: "v1" }))]);
+for (const [field, date] of Object.entries(dates)) {
+  assert.equal(submitted(linked.container).get(field), date);
+  assert.ok(get(linked.container, `[name='${field}']`).hasAttribute("readOnly"));
+}
+await linked.unmount();
+
+const { container, unmount } = await choice(
+  [annual, saved("older", option(quote.id))],
+  [quote, { ...quote, id: "other", carrier: "Example West" }],
+);
+const end = () => submitted(container).get("expirationDate");
+const [east, west] = getAll(container, "input[type='radio']");
+await click(west!);
+assert.equal(end(), "2029-01-01");
+await click(east!);
+await choose(get(container, "select"), "annual");
+assert.equal(end(), "2028-01-01");
+await click(get(container, "[name='confirmed']"));
+const dateInput = (name: string) =>
+  get(container, `[name='${name}']`) as DomElement & { enter(date: string): void };
+assert.equal(dateInput("expirationDate").hasAttribute("readOnly"), true);
+await act(async () => dateInput("effectiveDate").enter("2028-02-29"));
+assert.equal(end(), "2029-02-28");
+assert.equal(submitted(container).has("confirmed"), false);
+await choose(get(container, "select"), "older");
+assert.equal(end(), "2028-08-29");
+assert.equal(dateInput("expirationDate").hasAttribute("readOnly"), false);
+await act(async () => dateInput("expirationDate").enter("2028-10-01"));
+assert.equal(end(), "2028-10-01");
+await choose(get(container, "select"), "annual");
+assert.equal(end(), "2029-02-28");
+await choose(get(container, "select"), "external");
+assert.equal(dateInput("expirationDate").hasAttribute("readOnly"), false);
+await unmount();
+console.log("Binding queue, comparison dates, request privacy and issued review passed.");

@@ -86,7 +86,7 @@ import {
 } from "@/components/ui/dialog";
 import { useKeptFocus } from "@/components/ui/focus";
 import { useKeyboardSpace } from "@/components/ui/keyboard";
-import { leavePage } from "@/components/ui/typed";
+import { pageStays, undoMove, visit } from "@/components/ui/back";
 import {
   amsBasisPoints,
   amsPolicyStatusAt,
@@ -119,7 +119,9 @@ import { matchingAccountIds } from "./account-model";
 import { AccountHistory, HistoryProvider, HistoryStatus, useAccountHistory } from "./history";
 import { HistoryList, useMentions } from "./history-list";
 import { HistoryResults } from "./history-results";
-import { inListOrder, listDate } from "./list-order";
+import { KeptLists, useListFilters } from "./list-filters";
+import { leaveThen, type LeaveSheet } from "./leave-sheet";
+import { inListOrder, listDate, workDue } from "./list-order";
 import { useRowWindow } from "./row-window";
 import { AccountDraftProvider } from "./account-drafts";
 import { AgencyProfileForm, workspaceRecord } from "./agency-profile";
@@ -130,7 +132,8 @@ import { TeamManagement, TeamPage } from "./team";
 import type { IdentityMe, IdentityMembership } from "./identity-model";
 import { freeWorkspaceRoute } from "./free-workspace-model";
 import { useWorkspaceMenu } from "./workspace-menu";
-import { PageHeader } from "./page-header";
+import { DueDate, DueDay, PageHeader } from "./page-header";
+import { ClientLine, PhoneLink } from "./phone";
 import { SuggestionBox } from "./suggestions";
 import { FormsView } from "./forms";
 import { PortalTeam } from "@/features/portal/portal-team";
@@ -141,6 +144,7 @@ import {
   PortalRenewalStepper,
   PortalStatusTabs,
   PortalTopActions,
+  useWorkTab,
 } from "./themes/portal-parts";
 import { appIcon } from "./app-icon";
 import { BrandNav, BrandSchemePicker, BrandSidebarSettings, type NavItem } from "./themes/brand-parts";
@@ -149,6 +153,7 @@ import type { PaymentStart } from "./payment-dialog";
 import { FinancialTabs } from "./financial-tabs";
 import {
   AgencyRequestError,
+  claimLabel,
   dateLabel,
   findAccount,
   human,
@@ -169,6 +174,7 @@ import {
   type AmsRecord,
   type Book,
 } from "./model";
+import { relatedText, searchFor } from "./search-text";
 import "./workspace.css";
 import "./account-workspace.css";
 // Design takes load last so they override the base styles they are scoped over.
@@ -478,17 +484,23 @@ const accountKinds: AmsKind[] = [
   "payments",
   "journals",
 ];
-const subscribeHash = (callback: (event: HashChangeEvent) => void) => {
-  window.addEventListener("hashchange", callback);
-  return () => window.removeEventListener("hashchange", callback);
+// On Back the browser scrolls to where a page was as soon as popstate is over, and
+// hashchange comes later. The page has to be there by then, or a long list starts too high.
+const subscribeHash = (callback: () => void) => {
+  const events = ["popstate", "hashchange"];
+  for (const event of events) window.addEventListener(event, callback);
+  return () => {
+    for (const event of events) window.removeEventListener(event, callback);
+  };
 };
 const getHash = () => window.location.hash;
 /** A link to one page of the workspace (`#accounts`), not to a record in it. */
 export const isPageLink = (hash: string) => /^#[a-z]+$/.test(hash);
+// Use Next's integrated native-history path. Direct hash assignment can leave
+// its canonical URL behind and restore an older view on refresh.
 const go = (view: string) => {
-  // Use Next's integrated native-history path. Direct hash assignment can leave
-  // its canonical URL behind and restore an older view on refresh.
-  window.history.pushState(null, "", `#${view}`);
+  if (window.location.hash !== `#${view}`) return visit(`#${view}`);
+  // Already there: nothing more to go back through, but a phone's menu still closes.
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 };
 // pushState keeps the old scroll position. Start explicit page visits at the heading
@@ -570,30 +582,19 @@ export function AgencyWorkspace({
   // Read the active route from state so a browser history change can be
   // declined before React unmounts an editor. No client drafts in web storage.
   const [hash, setHash] = useState("#home");
-  const leaveSheet = useRef<(() => boolean) | null>(null);
-  function confirmExit() {
-    if (leaveSheet.current && !leaveSheet.current()) return false;
-    leaveSheet.current = null;
-    return true;
-  }
+  const leaveSheet: LeaveSheet = useRef(null);
   useEffect(() => {
     let current = getHash();
     setHash(current);
-    return subscribeHash(({ isTrusted }) => {
+    return subscribeHash(() => {
       const next = getHash();
-      if (next === current) return;
-      const stay = () => window.history.pushState(null, "", current || "#home");
-      if (leaveSheet.current && !leaveSheet.current()) return stay();
-      const leave = () => {
-        current = next;
-        setHash(next);
-        // The page it was opened from is gone. Its own guard has asked about unsaved work.
-        setCertificate(null);
-      };
-      // The workspace opens a page itself after a window has saved, with the window and
-      // what was typed in it still there. Only the browser's own changes ask.
-      if (isTrusted) leavePage(leave, stay);
-      else leave();
+      if (next === current || pageStays()) return;
+      if (leaveSheet.current) return leaveSheet.current(undoMove());
+      current = next;
+      setHash(next);
+      // What was open belongs to the page before.
+      setSelected(null);
+      setCertificate(null);
     });
   }, []);
   const [routePath] = hash.replace(/^#\/?/, "").split("?");
@@ -690,9 +691,9 @@ export function AgencyWorkspace({
   const [login, setLogin] = useState(false);
   const [statementImport, setStatementImport] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [listQuery, setListQuery] = useState("");
+  // A carrier opens in a window over the directory, which stays the way it is.
+  const filters = useListFilters(view === "carriers" ? view : routePath);
   const [said, setSaid] = useState("");
-  const [listStatus, setListStatus] = useState("all");
   const theme = useAgencyTheme();
   const [intent, openEditor] = useState<EditIntent | null>(null);
   const [payment, setPayment] = useState<PaymentStart | null>(null);
@@ -711,7 +712,20 @@ export function AgencyWorkspace({
   const sourceTask = selected?.kind === "documents" && sourceTaskId
     ? book.tasks?.find((r) => r.id === sourceTaskId)
     : undefined;
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ text: string } | null>(null);
+  const say = (text: string) => setMessage({ text });
+  // It goes away by itself, or with the next press. Another one starts the time over.
+  useEffect(() => {
+    if (!message) return;
+    const hide = () => setMessage(null);
+    const timer = setTimeout(hide, 5000);
+    const presses = ["pointerdown", "keydown"];
+    for (const press of presses) window.addEventListener(press, hide, true);
+    return () => {
+      clearTimeout(timer);
+      for (const press of presses) window.removeEventListener(press, hide, true);
+    };
+  }, [message]);
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoError, setDemoError] = useState("");
   const [resetDemo, setResetDemo] = useState(false);
@@ -723,17 +737,20 @@ export function AgencyWorkspace({
   const demoFlight = useRef(false);
   const controller = useRef<AbortController | null>(null);
   const portalView = view === "portal";
-  const refresh = useCallback((onLoaded?: (book: Book) => void, inPlace = false) => {
-    if (!inPlace && leaveSheet.current && !leaveSheet.current()) return Promise.resolve();
+  /** Reads the agency again. In place, the page stays up meanwhile, behind a window. */
+  const refresh = useCallback(function read(onLoaded?: (book: Book) => void, inPlace = false) {
+    if (!inPlace && leaveSheet.current) {
+      leaveSheet.current(() => void read(onLoaded));
+      return Promise.resolve();
+    }
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
+    setLoading(true);
     return request<AgencySession>("session", { signal: abort.signal })
       .then(async (nextSession) => {
         if (abort.signal.aborted) return;
         setSession(nextSession);
-        setLoading(true);
-        // In place, what is open stays open while its records are read again.
         if (!inPlace) setBookReady(false);
         const nextBook = portalView ? {} : await readBook(nextSession, abort.signal);
         if (abort.signal.aborted) return;
@@ -762,6 +779,10 @@ export function AgencyWorkspace({
     void refresh();
     return () => controller.current?.abort();
   }, [refresh]);
+  /** Opens the import on the clients there are now. A colleague may have brought some in. */
+  const openImport = () => {
+    void refresh(() => setImporting(true), true);
+  };
   const account = book.accounts?.find(
     (record) => record.id === canonicalAccountId(book, accountId),
   );
@@ -790,12 +811,19 @@ export function AgencyWorkspace({
   // The working directory view survives opening accounts and their tabs.
   const directory = activeKind === "accounts" && !accountId;
   const renewalList = useRenewalList(session);
+  const workTab = useWorkTab(session);
   const directoryPosition = useRef<DirectoryPosition | null>(null);
   const dates = useAccountDates(session, book, directory);
-  const {query, status, setQuery, setStatus} = directory ? dates : {
-    query: listQuery, status: listStatus, setQuery: setListQuery, setStatus: setListStatus,
-  };
+  const {query, status, setQuery, setStatus} = directory ? dates : filters;
   const paged = Boolean(activeKind && isHistoryKind(activeKind) && !accountId);
+  /** Takes off the search and status, when there are any to take off. */
+  const showAll =
+    (paged ? said : query).trim() || status !== "all"
+      ? () => {
+          setSaid("");
+          filters.clear(routePath);
+        }
+      : undefined;
   useEffect(() => {
     if (status !== "archived" || !activeKind || paged) return;
     const abort = new AbortController();
@@ -828,6 +856,8 @@ export function AgencyWorkspace({
         : [],
     [activeKind, status, archived, book, session?.timeZone],
   );
+  const related = useMemo(() => relatedText(book), [book]);
+  const finds = searchFor(query);
   const filtered = listed.filter(
     (record) =>
       (!accountId || sameAccount(book, recordAccount(record), accountId)) &&
@@ -836,36 +866,32 @@ export function AgencyWorkspace({
         (record as AmsRecord<"accounts">).data.consolidation
       ) &&
       (status === "all" || statusOf(record, session?.timeZone) === status) &&
-      (!query || dates.prefix ||
-        (activeKind === "accounts" && matchingAccounts?.has(record.id)) ||
-        JSON.stringify(record.data)
-          .toLowerCase()
-          .includes(query.toLowerCase()) ||
-        (
-          findAccount(book, recordAccount(record))?.data as
-            { name?: string } | undefined
-        )?.name
-          ?.toLowerCase()
-          .includes(query.toLowerCase())),
+      (dates.prefix ||
+        matchingAccounts?.has(record.id) ||
+        finds(record, ...related(record))),
   );
   const records = orderAccounts(filtered, dates.terms, dates.view, dates.prefix);
-  const newRecord = activeKind && writable && (
-    <button
-      className="agency-button primary"
-      onClick={() =>
-        activeKind === "statements"
-          ? setStatementImport(true)
-          : setIntent({ kind: activeKind, accountId })
-      }
-    >
-      <Plus size={16} />
-      {activeKind === "statements"
+  const add =
+    activeKind && writable
+      ? activeKind === "statements"
         ? "Import statement"
         : activeKind === "documents"
           ? "Upload document"
           : activeKind === "certificates"
             ? "New certificate"
-            : `New ${singular[activeKind]}`}
+            : `New ${singular[activeKind]}`
+      : undefined;
+  const newRecord = add && (
+    <button
+      className="agency-button primary"
+      onClick={() =>
+        activeKind === "statements"
+          ? setStatementImport(true)
+          : setIntent({ kind: activeKind!, accountId })
+      }
+    >
+      <Plus size={16} />
+      {add}
     </button>
   );
   /** Brings the counts of waiting carrier files up to date without loading the book. */
@@ -885,9 +911,23 @@ export function AgencyWorkspace({
       .catch(() => {});
   }, []);
   function navigate(next: string) {
-    if ("#" + next !== hash && !confirmExit()) return;
-    setListQuery("");
-    setListStatus("all");
+    if ("#" + next === hash) showPage(next);
+    else leaveThen(leaveSheet, () => showPage(next));
+  }
+  function showPage(next: string) {
+    // Opening a page starts its list over. Going back to it, from the browser or from
+    // something opened out of it, finds it as it was left.
+    const [page] = next.split("?");
+    if (view !== page || !accountId) {
+      filters.clear(page);
+      if (page === "accounts") {
+        dates.restart();
+        directoryPosition.current = null;
+      }
+      if (page === "renewals") renewalList.restart();
+    }
+    if ((searchTabs as string[]).includes(page) && !(searchTabs as string[]).includes(view))
+      setSaid("");
     setSelected(null);
     openWorkspacePage(next);
   }
@@ -940,7 +980,7 @@ export function AgencyWorkspace({
             record.id === previous?.id && record.kind === previous.kind,
         ) || previous,
     );
-    if (announce) setMessage("Saved to your agency. Change history updated.");
+    if (announce && records.length) say("Saved");
     if (
       account &&
       records.some(
@@ -952,7 +992,7 @@ export function AgencyWorkspace({
     ) {
       navigate("accounts");
       dates.showArchived();
-      setMessage("Account archived. Its records and history are retained.");
+      say("Account archived. Its records and history are retained.");
     }
   }
   function openRecord(record: AmsRecord) {
@@ -969,7 +1009,6 @@ export function AgencyWorkspace({
     role: string,
     mode = session?.demo ? "demo" : "agency",
   ) {
-    if (!confirmExit()) return;
     setError("");
     try {
       await request("local-session", {
@@ -980,6 +1019,7 @@ export function AgencyWorkspace({
       setSession(null);
       setBook({});
       setSaid("");
+      filters.clear();
       setSelected(null);
       setIntent(null);
       setLoading(true);
@@ -1008,6 +1048,7 @@ export function AgencyWorkspace({
       setSession(null);
       setBook({});
       setSaid("");
+      filters.clear();
       setSelected(null);
       setIntent(null);
       setResetDemo(false);
@@ -1190,10 +1231,11 @@ export function AgencyWorkspace({
     ...(publicDemo
       ? { link: publicDemo.link }
       : {
-          exit: () => {
-            void localSignIn("admin", "agency");
-            go("home");
-          },
+          exit: () =>
+            leaveThen(leaveSheet, () => {
+              void localSignIn("admin", "agency");
+              go("home");
+            }),
         }),
   };
   return (
@@ -1211,13 +1253,22 @@ export function AgencyWorkspace({
     >
       <TaskUploadProvider>
       <HistoryProvider book={book} setBook={setBook} session={session}>
+      <KeptLists value={filters.kept}>
       <div
         className="agency-app"
         data-brand="openams"
         data-connected-app={activeApp ? "" : undefined}
         data-navigation-collapsed={activeApp && navigationCollapsed ? "" : undefined}
       >
-        <a href="#agency-main" className="agency-skip">
+        <a
+          href="#agency-main"
+          className="agency-skip"
+          onClick={(event) => {
+            // The address names the page, so only the keyboard moves.
+            event.preventDefault();
+            document.getElementById("agency-main")?.focus();
+          }}
+        >
           Skip to workspace
         </a>
         <aside id="agency-sidebar" className="agency-sidebar">
@@ -1345,7 +1396,7 @@ export function AgencyWorkspace({
               <button
                 className="agency-signout"
                 title="Sign out"
-                onClick={() => { if (confirmExit()) void hosted.signOut(); }}
+                onClick={() => leaveThen(leaveSheet, () => void hosted.signOut())}
               >
                 <LogOut size={15} />
                 <span>Sign out</span>
@@ -1415,25 +1466,22 @@ export function AgencyWorkspace({
               </div>
             </header>
           )}
-          <main id="agency-main" className={activeApp ? "agency-connected-app-main" : "agency-main"}>
+          <main id="agency-main" tabIndex={-1} className={activeApp ? "agency-connected-app-main" : "agency-main"}>
             {error && (
               <div className="agency-alert" role="alert">
                 {error}
                 <button onClick={() => void refresh()}>Retry</button>
               </div>
             )}
-            {message && (
-              <div className="agency-save-message" role="status">
-                <Check size={15} />
-                {message}
-                <button
-                  aria-label="Dismiss saved notification"
-                  onClick={() => setMessage("")}
-                >
-                  <X size={15} />
-                </button>
-              </div>
-            )}
+            {/* Always here, so a screen reader hears what is put in it. */}
+            <div role="status" aria-live="polite">
+              {message && (
+                <div className="agency-save-message">
+                  <Check size={15} />
+                  {message.text}
+                </div>
+              )}
+            </div>
             {demoError && (
               <div className="agency-alert" role="alert">
                 {demoError}
@@ -1453,7 +1501,7 @@ export function AgencyWorkspace({
                 onOpenAccount={id => {
                   if (findAccount(book, id)) navigate(`accounts/${id}`);
                 }}
-                onToast={setMessage}
+                onToast={say}
               />
             ) : portalView && !session.portalEnabled ? (
               <section>
@@ -1477,6 +1525,7 @@ export function AgencyWorkspace({
               </section>
             ) : view === "home" ? (
               <HomeView
+                chosen={workTab}
                 assignedOffice={Boolean(hosted?.officeLabel)}
                 book={book}
                 session={session}
@@ -1582,7 +1631,7 @@ export function AgencyWorkspace({
                     .then(({ record }) => {
                       if (getHash().startsWith("#inbox")) openRecord(record);
                     })
-                    .catch(() => setMessage("Email filed. Open its account to read it."));
+                    .catch(() => say("Email filed. Open its account to read it."));
                 })}
                 routeRenewal={session.writableKinds.includes("renewals")
                   ? id => navigate("renewals/intake/mail/" + id) : undefined}
@@ -1700,7 +1749,7 @@ export function AgencyWorkspace({
                 setup={workspaceRecord(book)}
                 saved={saved}
                 navigate={navigate}
-                openImport={() => setImporting(true)}
+                openImport={openImport}
                 sidebarChoices={sidebarChoices}
               />
             ) : view === "accounts" &&
@@ -1710,7 +1759,7 @@ export function AgencyWorkspace({
                 activeTab={new URLSearchParams(hash.split("?")[1]).get("tab")}
                 archive={(kind) => {
                   navigate(`accounts/${account.id}/${kind}`);
-                  setListStatus("archived");
+                  filters.setStatus("archived", `accounts/${account.id}/${kind}`);
                 }}
                 key={`${account.id}:${session.actor.userId}:${session.actor.role}`}
                 account={account as AmsRecord<"accounts">}
@@ -1922,6 +1971,8 @@ export function AgencyWorkspace({
                       <RecordsTable
                         navigate={navigate}
                         kind={activeKind}
+                        showAll={showAll}
+                        add={add}
                         records={rows}
                         count={count}
                         book={book}
@@ -2012,6 +2063,15 @@ export function AgencyWorkspace({
                     {directory && dates.hint && !records.length ? null : directory ? (
                       <AccountDirectory
                         position={directoryPosition}
+                        showAll={dates.showAll}
+                        importClients={
+                          ["admin", "manager"].includes(session.actor.role)
+                            ? openImport
+                            : undefined
+                        }
+                        addClient={
+                          add ? () => setIntent({ kind: "accounts" }) : undefined
+                        }
                         terms={dates.terms}
                         saved={saved}
                         records={records}
@@ -2023,6 +2083,8 @@ export function AgencyWorkspace({
                       <RecordsTable
                         navigate={navigate}
                         kind={activeKind}
+                        showAll={showAll}
+                        add={add}
                         records={records}
                         book={book}
                         session={session}
@@ -2069,10 +2131,12 @@ export function AgencyWorkspace({
         {importing && (
           <ImportDialog
             key={session.actor.tenantId}
-            book={bookReady && !loading ? book : null}
+            book={bookReady ? book : null}
+            loading={loading}
+            refreshError={error}
             session={session}
             close={() => setImporting(false)}
-            done={() => void refresh()}
+            done={() => void refresh(undefined, true)}
             saved={saved}
           />
         )}
@@ -2164,9 +2228,9 @@ export function AgencyWorkspace({
               <button
                 className="agency-button primary"
                 disabled={demoBusy}
-                onClick={() => {
-                  if (confirmExit()) void (publicDemo ? openSandbox() : startDemo(true));
-                }}
+                onClick={() =>
+                  leaveThen(leaveSheet, () => void (publicDemo ? openSandbox() : startDemo(true)))
+                }
               >
                 {demoBusy ? "Preparing…" : "Start fresh demo"}
               </button>
@@ -2182,6 +2246,7 @@ export function AgencyWorkspace({
           </DialogContent>
         </Dialog>
       )}
+      </KeptLists>
       </HistoryProvider>
       </TaskUploadProvider>
     </WorkspaceProviders>
@@ -2240,7 +2305,7 @@ function DemoBanner({
 function Badge({ value }: { value: string }) {
   return (
     <span
-      className={`agency-badge ${["active", "done", "completed", "issued", "reconciled", "renewed"].includes(value) ? "green" : ["waiting", "review", "notice", "overdue", "exception", "cancelled", "lost"].includes(value) ? "amber" : ""}`}
+      className={`agency-badge ${["active", "done", "completed", "issued", "reconciled", "renewed", "won"].includes(value) ? "green" : ["waiting", "review", "notice", "overdue", "exception", "cancelled", "lost"].includes(value) ? "amber" : ""}`}
     >
       {human(value || "Recorded")}
     </span>
@@ -2291,7 +2356,7 @@ function AccountHeader({
           </p>
           <div className="agency-account-meta">
             {data.email && <a href={`mailto:${data.email}`}>{data.email}</a>}
-            {data.phone && <span>{data.phone}</span>}
+            {data.phone && <PhoneLink number={data.phone} />}
             <span>{manager?.name || "Account manager unassigned"}</span>
           </div>
         </div>
@@ -2330,6 +2395,7 @@ function AccountHeader({
   );
 }
 function HomeView({
+  chosen,
   assignedOffice,
   book,
   session,
@@ -2338,6 +2404,7 @@ function HomeView({
   create,
   saved,
 }: {
+  chosen: ReturnType<typeof useWorkTab>;
   assignedOffice: boolean;
   book: Book;
   session: AgencySession;
@@ -2372,6 +2439,7 @@ function HomeView({
   return (
     <>
       <PortalHome
+        chosen={chosen}
         book={book}
         session={session}
         open={open}
@@ -2645,6 +2713,8 @@ function RecordsTable({
   kind,
   records,
   count,
+  showAll,
+  add,
   book,
   session,
   open,
@@ -2654,12 +2724,17 @@ function RecordsTable({
   records: AmsRecord[];
   /** Says what the rows are when they are not every match. */
   count?: string;
+  /** Takes off the search and status that are hiding records. */
+  showAll?: () => void;
+  /** The button that adds one, by name. */
+  add?: string;
   book: Book;
   session: AgencySession;
   open: (record: AmsRecord) => void;
 }) {
   const finance = financeKinds.includes(kind);
   const rows = useRowWindow(records);
+  const day = today(session.timeZone);
   return (
     <section className="agency-records">
       <div className="agency-table-count">
@@ -2693,7 +2768,11 @@ function RecordsTable({
                     ? "Term"
                     : kind === "renewals"
                       ? "Expiration"
-                      : "Date"}
+                      : kind === "tasks" || kind === "services"
+                        ? "Due"
+                        : kind === "claims"
+                          ? "Follow up"
+                          : "Date"}
                 </th>
                 <th>Status</th>
                 <th>
@@ -2704,6 +2783,7 @@ function RecordsTable({
             <tbody>
               {rows.shown.map((record) => {
                 const d = dataOf(record);
+                const due = workDue(record);
                 const account = findAccount(book, recordAccount(record));
                 const owner = session.members.find(
                   (member) =>
@@ -2748,7 +2828,8 @@ function RecordsTable({
                           <strong>{recordTitle(record)}</strong>
                           <small>
                             {String(
-                              d.line ||
+                              (kind === "claims" && claimLabel(record as AmsRecord<"claims">)) ||
+                                d.line ||
                                 d.industry ||
                                 d.nextAction ||
                                 (kind === "invoices"
@@ -2801,8 +2882,15 @@ function RecordsTable({
                           <span>{dateLabel(d.effectiveDate)}</span>
                           <small>to {dateLabel(d.expirationDate)}</small>
                         </>
+                      ) : due ? (
+                        <DueDate date={due} day={day} />
+                      ) : kind === "claims" ? (
+                        "No date"
                       ) : (
                         dateLabel(listDate(record))
+                      )}
+                      {kind === "claims" && (
+                        <small>Loss {dateLabel(d.dateOfLoss)}</small>
                       )}
                     </td>
                     <td>
@@ -2824,9 +2912,22 @@ function RecordsTable({
           </table>
           {rows.more}
         </div>
+      ) : showAll ? (
+        <Empty
+          title={`No matching ${kind === "journals" ? "ledger entries" : titles[kind].toLowerCase()}`}
+          detail={
+            <button
+              type="button"
+              className="account-text-button"
+              onClick={showAll}
+            >
+              Show all
+            </button>
+          }
+        />
       ) : (
         <Empty
-          title={`No ${titles[kind].toLowerCase()} here yet`}
+          title={`No ${kind === "journals" ? "ledger entries" : titles[kind].toLowerCase()} here yet`}
           detail={kind === "policychanges"
             ? session.writableKinds.includes("policies")
               ? <>To schedule an endorsement, open an active or scheduled policy in{" "}
@@ -2834,9 +2935,13 @@ function RecordsTable({
                     Policy terms
                   </button>{" "}and choose Record endorsement.</>
               : "Ask a teammate with policy editing access to schedule an endorsement on the issued term."
-            : session?.writableKinds.includes(kind)
-              ? "Try another search or use the available actions above."
-              : "Try a different search or ask a teammate with editing access to add a record."}
+            : add
+              ? `Add the first one with ${add}.`
+              : kind === "payments"
+                ? "Record a payment on a posted invoice and it shows here."
+                : kind === "journals"
+                  ? "Posting an invoice or recording a payment adds its entries here."
+                  : "Nothing has been added yet."}
         />
       )}
     </section>
@@ -2994,11 +3099,6 @@ function RecordDetail({
   // Names the files and messages this record links to.
   const history = useAccountHistory(recordAccount(record));
   const [email, setEmail] = useState<EmailStart | null>(null);
-  const returnFocus = useRef<HTMLElement | null>(
-    typeof document === "undefined"
-      ? null
-      : (document.activeElement as HTMLElement),
-  );
   const relatedAccount = findAccount(
     book,
     canonicalAccountId(book, recordAccount(record)),
@@ -3041,6 +3141,14 @@ function RecordDetail({
   const writable =
     session.writableKinds.includes(record.kind) && !archivedAccount && !tracked && !reviewTask;
   const d = dataOf(record);
+  const day = today(session.timeZone);
+  // What is still owed on it, so its date can say how late it is.
+  const due =
+    record.kind === "renewals"
+      ? !record.archivedAt && !isRenewalClosed(String(d.stage))
+        ? d.followUpDate
+        : null
+      : workDue(record);
   const following =
     record.kind === "policies" && !record.archivedAt
       ? followingTerms(book, record as AmsRecord<"policies">)
@@ -3177,10 +3285,6 @@ function RecordDetail({
       <DialogContent
         data-brand="openams"
         className={`agency-dialog agency-detail${drawer ? " account-record-drawer" : ""}`}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          if (returnFocus.current?.isConnected) returnFocus.current.focus();
-        }}
       >
         <DialogHeader>
           {backToTask && <button className="account-text-button" onClick={backToTask}>← Back to task</button>}
@@ -3333,8 +3437,17 @@ function RecordDetail({
         )}
         {task && (
           <dl className="task-summary">
-            <div><dt>Account</dt><dd>{relatedAccount?.data.name || "Agency task"}</dd></div>
-            <div><dt>Due date</dt><dd>{task.dueDate ? dateLabel(task.dueDate) : "No due date"}</dd></div>
+            <div>
+              <dt>Account</dt>
+              <dd>
+                {relatedAccount ? (
+                  <ClientLine account={relatedAccount} book={book} open={open} />
+                ) : (
+                  "Agency task"
+                )}
+              </dd>
+            </div>
+            <div><dt>Due date</dt><dd>{due ? <DueDay date={String(due)} day={day} /> : dateLabel(task.dueDate)}</dd></div>
             <div><dt>Owner</dt><dd>{session.members.find(m => m.id === task.ownerId)?.name || "Unassigned"}</dd></div>
             <div><dt>Status</dt><dd>{human(task.status)}</dd></div>
           </dl>
@@ -3566,17 +3679,23 @@ function RecordDetail({
               <div key={key}>
                 <dt>{detailLabel(key)}</dt>
                 <dd>
-                  <DetailValue
-                    field={key}
-                    value={
-                      // A policy's saved status says how it was issued; its dates say where it stands today.
-                      record.kind === "policies" && key === "status"
-                        ? statusOf(record, session.timeZone)
-                        : value
-                    }
-                    book={book}
-                    session={session}
-                  />
+                  {due === value && ["dueDate", "followUpDate"].includes(key) ? (
+                    <DueDay date={String(due)} day={day} />
+                  ) : key === "accountId" && relatedAccount ? (
+                    <ClientLine account={relatedAccount} book={book} open={open} />
+                  ) : (
+                    <DetailValue
+                      field={key}
+                      value={
+                        // A policy's saved status says how it was issued; its dates say where it stands today.
+                        record.kind === "policies" && key === "status"
+                          ? statusOf(record, session.timeZone)
+                          : value
+                      }
+                      book={book}
+                      session={session}
+                    />
+                  )}
                 </dd>
               </div>
             ))}
@@ -3946,10 +4065,10 @@ function Settings({
         </button>
         <h2>Bring your existing book</h2>
         <p>
-          Bring over accounts, policy terms, contacts, exposure schedules,
-          historical notes and open tasks. Review the mapped rows and totals,
-          import, then download the reconciliation. Stable source IDs make
-          interrupted batches safe to retry.
+          Import clients, policy terms, contacts, exposure schedules, notes and
+          open tasks from a spreadsheet or your old system. You see every row
+          that needs attention before anything is saved, and importing a list
+          again adds nothing twice.
         </p>
         {["admin", "manager"].includes(session.actor.role) && (
           <div className="agency-report-actions">

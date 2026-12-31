@@ -10,9 +10,6 @@
   gap: 16px;
   flex-wrap: wrap;
 }
-.cc .agency-page-header .dr-actions {
-  flex-shrink: 0;
-}
 .cc .dr-between select {
   max-width: 100%;
 }
@@ -98,9 +95,6 @@
   .cc-evidence > div {
     font-size: 12px;
     gap: 6px;
-  }
-  .cc .dr-search {
-    width: 100%;
   }
   .cc .agency-page-header .dr-actions {
     width: 100%;
@@ -285,7 +279,6 @@
 .fd-choice {
   width: 100%;
 }
-.fd-choice .dr-search,
 .fd-choice ul {
   width: 100%;
 }

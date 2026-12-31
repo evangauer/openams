@@ -25,6 +25,13 @@ Agency-wide search matches the beginnings of words: `roof` finds "Roofing", and 
 word typed must match. Words of one or two letters match whole words only. It covers a
 note's text, an email's subject, people and body, a document's name and description, and
 the text inside files and, where recognition is on, scans and photos.
+
+A phone or policy number is found with or without its dashes: `6145550164` finds
+"(614) 555-0164", `77001234` finds "7700-1234", and `DEMO-GL-1042` finds "DEMOGL1042". Ten
+digits typed together are taken as a phone number, so type a policy number of ten digits
+with its dashes. Short groups work too. For example, `12345678` finds `12-34-56-78`.
+Including the dashes can narrow the search faster in a large book.
+
 The account directory uses it too, so searching for something said in a note finds the
 account. When there are more than 200 matches of a type it uses the newest and says so.
 
@@ -143,8 +150,10 @@ still what is returned and checked. Deploy
 An agency created on this release is indexed from its first change. An agency from an
 earlier release keeps working by scanning: complete, but slow for a large history, and
 lists are not in date order. An agency indexed before `links` and `records` were added keeps
-its indexed lists, but reads every policy and change-log entry to check a carrier file. To
-index either one:
+its indexed lists, but reads every policy and change-log entry to check a carrier file.
+An agency indexed before account names were added to `links` keeps its policy and history
+indexes, but checks all accounts when matching an import by name. The steps below update
+the indexes.
 
 1. Deploy the indexes and wait until they are built.
 2. Release the API everywhere. An older process still running would save records without
@@ -169,10 +178,9 @@ that looks complete. The web server allows ten minutes for it.
 
 ## Current limits
 
-- An import finds earlier records by their import key and policy number, so it takes as long
-  in a large book as in a small one. On Firestore, policy numbers are looked up through the
-  `links` index, or by reading every policy until it is built. One file can hold 50,000
-  rows and 50 MB.
+- Imports look up earlier records by import key, policy number and account name. The
+  account name index includes current names, legal names and trade names.
+  One file can hold 50,000 rows and 50 MB.
 - Working records are held in the browser. Opening time grows with them, not with history.
 - Notes, filed email and documents are searched separately, one tab each.
 - A text of more than about 500,000 bytes or 15,000 different words is searched only up to

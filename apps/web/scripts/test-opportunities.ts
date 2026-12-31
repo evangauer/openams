@@ -118,11 +118,10 @@ assert.deepEqual(
   ["three", "one"],
 );
 assert.equal(opportunity.markets[0].id, "one");
-assert.equal(nextStep(opportunity), "2 quotes from $850.00");
-assert.equal(
-  nextStep({ ...opportunity, missingInfo: "Driver list" }),
-  "Driver list",
-);
+assert.deepEqual(nextStep(opportunity), { text: "2 quotes from $850.00" });
+assert.deepEqual(nextStep({ ...opportunity, missingInfo: "Driver list" }), {
+  text: "Driver list",
+});
 const checklist = AmsOpportunitySchema.parse({
   ...opportunity,
   preparation: {
@@ -139,7 +138,11 @@ const checklist = AmsOpportunitySchema.parse({
     ],
   },
 });
-assert.equal(nextStep(checklist), "Loss runs · due Jan 8, 2027 · +1 more");
+assert.deepEqual(nextStep(checklist), {
+  text: "Loss runs",
+  date: "2027-01-08",
+  more: "+1 more",
+});
 assert.deepEqual(
   outstandingRequirements(checklist.preparation, "three").map((r) => r.id),
   ["driver"],
@@ -169,16 +172,16 @@ assert.equal(
   null,
 );
 const review = AmsTaskSchema.parse({ title: "Review", dueDate: "2027-12-01" });
-assert.equal(
+assert.deepEqual(
   nextStep({ ...opportunity, stage: "lost", followUp: plan }, review),
-  "Review Dec 1, 2027",
+  { text: "Review", date: "2027-12-01" },
 );
-assert.equal(
+assert.deepEqual(
   nextStep(
     { ...opportunity, stage: "lost", followUp: { mode: "do_not_contact" } },
     review,
   ),
-  "Do not contact",
+  { text: "Do not contact" },
 );
 console.log(
   "Opportunity intake, quote comparison and follow-up checks passed.",

@@ -1,7 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { amsCalendarDate, type AmsBinding } from "@openams/contracts";
+import {
+  amsCalendarDate,
+  monthsLong,
+  type AmsBinding,
+} from "@openams/contracts";
 import { dateLabel, money, type AmsRecord } from "./model";
 import { quotedMarkets, type Opportunity } from "./opportunity-model";
 import { addMonths, onlyQuote, termMonths } from "./sale-model";
@@ -21,10 +25,13 @@ export function Choice({
   day,
   timeZone,
   contact,
+  months,
 }: {
   record: Opportunity;
   /** The person this account's instructions usually come from. */
   contact: string;
+  /** Default length when the reviewed proposal has none on file. */
+  months: number;
   files: AmsRecord<"documents">[];
   day: string;
   timeZone: string;
@@ -51,12 +58,15 @@ export function Choice({
     record.data.preparation?.effectiveDate || record.data.expirationDate || "";
   const [term, setTerm] = useState({
     from: start,
-    to: start && addMonths(start, 12),
+    to: start && addMonths(start, months),
   });
   const file = comparisons.find((f) => f.id === proposal);
   const wording = file?.data.submissionOutput?.comparison?.options.find(
     (o) => o.marketId === marketId,
   );
+  const effective = wording?.offer?.effectiveDate ?? term.from;
+  const expiration = wording?.offer?.expirationDate ??
+    (wording?.months ? effective && addMonths(effective, wording.months) : term.to);
   const earliest = market?.tracking?.lastContactOn || market?.submittedOn || "";
   const prepared = file
     ? amsCalendarDate(new Date(file.createdAt), timeZone)
@@ -127,6 +137,12 @@ export function Choice({
                 Review saved comparison
               </a>
               <p>{wording.terms}</p>
+              {wording.months && (
+                <p>
+                  This quote covers {monthsLong(wording.months)} from the
+                  requested effective date.
+                </p>
+              )}
             </div>
           )}
           {proposal === "external" && (
@@ -193,14 +209,17 @@ export function Choice({
                   ? record.data.expirationDate || undefined
                   : undefined
               }
-              value={term.from}
+              readOnly={!!wording?.offer?.effectiveDate}
+              value={effective}
               onChange={(e) =>
                 setTerm({
                   from: e.target.value,
                   to: e.target.value
                     ? addMonths(
                         e.target.value,
-                        termMonths(term.from, term.to),
+                        term.from && term.to
+                          ? termMonths(term.from, term.to)
+                          : months,
                       )
                     : term.to,
                 })
@@ -214,12 +233,13 @@ export function Choice({
               type="date"
               name="expirationDate"
               required
-              value={term.to}
+              readOnly={!!wording?.months || !!wording?.offer?.expirationDate}
+              value={expiration}
               onChange={(e) => setTerm({ ...term, to: e.target.value })}
             />
           </label>
           <div className="agency-span">
-            <Check key={proposal}>
+            <Check key={`${proposal}:${effective}:${expiration}`}>
               I verified the client’s authorization, selected quote, dates and
               agreed terms.
             </Check>

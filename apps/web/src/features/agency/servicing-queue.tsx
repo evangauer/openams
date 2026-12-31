@@ -1,15 +1,17 @@
 "use client";
-import { DueSummary } from "./page-header";
-import { useMemo, useState } from "react";
+import { DueDate, DueSummary } from "./page-header";
+import { useMemo } from "react";
 import { CalendarClock, ChevronRight, Search } from "lucide-react";
 import { marketingPath } from "./renewal-model";
-import { dateLabel, today, type Book, type AgencySession } from "./model";
+import { dateLabel, dueLabel, today, type Book, type AgencySession } from "./model";
 import {
   serviceBook,
   servicingPath,
   type ServiceRow,
   type ServiceTerm,
 } from "./servicing-model";
+import { searchFor } from "./search-text";
+import { useKept } from "./list-filters";
 
 type Common = { session: AgencySession; navigate: (path: string) => void };
 export function MyServiceReviews({
@@ -61,9 +63,7 @@ export function MyServiceReviews({
                 {term.policy.data.number} · {dateLabel(due)}
               </small>
             </div>
-            <span className={due < day ? "agency-overdue" : ""}>
-              {due < day ? "Overdue" : "Today"}
-            </span>
+            <DueDate date={due} day={day} />
             <ChevronRight size={15} />
           </button>
         ))}
@@ -72,11 +72,9 @@ export function MyServiceReviews({
   );
 }
 
-function match(term: ServiceTerm, q: string) {
-  const d = term.policy.data;
-  return [d.number, d.carrier, d.line, term.account.data.name].some((s) =>
-    s.toLowerCase().includes(q),
-  );
+/** What a policy's servicing is found by. */
+function named({ policy: { data: d }, account }: ServiceTerm) {
+  return [d.number, d.carrier, d.line, account.data.name, account.data.phone];
 }
 export function ServiceQueue({
   rows,
@@ -89,15 +87,15 @@ export function ServiceQueue({
   rows: ServiceRow[];
   day: string;
 }) {
-  const [q, search] = useState("");
-  const [filter, pick] = useState(rows.length ? "open" : "all");
-  const [mine, onlyMine] = useState(false);
-  const query = q.trim().toLowerCase();
+  const [q, search] = useKept("query", "");
+  const [filter, pick] = useKept("filter", rows.length ? "open" : "all");
+  const [mine, onlyMine] = useKept("mine", false);
+  const finds = searchFor(q);
   const me = session.actor.userId;
   const visible = rows.filter(
     (r) =>
       (!mine || r.ownerId === me) &&
-      (match(r.term, query) || r.title.toLowerCase().includes(query)),
+      finds(r.title, ...named(r.term)),
   );
   const all = [...terms.values()].filter(
     (t) =>
@@ -105,7 +103,7 @@ export function ServiceQueue({
         t.ownerId === me ||
         t.requests.some((r) => r.data.ownerId === me) ||
         t.renewals.some((r) => r.data.ownerId === me)) &&
-      match(t, query),
+      finds(...named(t)),
   );
   const due = visible.filter((r) => r.due <= day);
   const handoffs = visible.filter((r) => r.kind === "handoff");
@@ -135,7 +133,7 @@ export function ServiceQueue({
         </button>
       </header>
       <div className="op-panel">
-        <div className="op-scope">
+        <div className="op-scope portal-tabs" role="group" aria-label="Show work">
           {(
             [
               ["open", "Open work", visible.length],
@@ -156,8 +154,8 @@ export function ServiceQueue({
           ))}
         </div>
         <div className="op-filters">
-          <label>
-            <Search size={16} />
+          <label className="agency-search">
+            <Search size={17} />
             <input
               type="search"
               aria-label="Find servicing work"
@@ -218,7 +216,7 @@ export function ServiceQueue({
                 </span>
                 <span>{owners.get(ownerId || "") || "Unassigned"}</span>
                 <span data-late={due < day}>
-                  {due < day ? "Overdue" : due === day ? "Today" : "Upcoming"}
+                  {due > day ? "Upcoming" : dueLabel(due, day)}
                   <small>{dateLabel(due)}</small>
                 </span>
                 <ChevronRight size={16} />

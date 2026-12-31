@@ -5,7 +5,12 @@ import {
   type PDFFont,
   type PDFPage,
 } from "pdf-lib";
-import type { AmsSubmissionPreview } from "@openams/contracts";
+import {
+  currentPrice,
+  optionName,
+  priceNotes,
+  type AmsSubmissionPreview,
+} from "@openams/contracts";
 import { AmsError } from "./repository.js";
 
 const ink = rgb(0.09, 0.15, 0.19),
@@ -188,15 +193,14 @@ export async function renderSubmission(
   if (view.options.length) {
     room(116);
     if (view.currentPremiumCents !== null)
-      field("Current premium", money(view.currentPremiumCents));
+      field("Current premium", currentPrice(view));
     view.options.forEach((option, index) => {
-      const carrier = wrap(option.carrier, bold, 12, 298);
-      const terms = wrap(option.terms, regular, 10.5, 496);
-      const delta =
-        view.currentPremiumCents === null
-          ? null
-          : option.premiumCents - view.currentPremiumCents;
-      const height = 23 + Math.max(carrier.length, delta === null ? 1 : 2) * 16;
+      const carrier = wrap(optionName(option), bold, 12, 298);
+      const terms = option.terms
+        ? wrap(option.terms, regular, 10.5, 496)
+        : [];
+      const notes = priceNotes(view, option);
+      const height = 23 + Math.max(carrier.length, 1 + notes.length) * 16;
       room(height + Math.min(terms.length, 6) * 15 + 20);
       page.drawRectangle({
         x: left,
@@ -207,17 +211,9 @@ export async function renderSubmission(
       });
       y -= 19;
       alignRight(money(option.premiumCents) + "   ", y, 12, bold, ink);
-      if (delta !== null)
-        alignRight(
-          (delta === 0
-            ? "Same as current"
-            : money(Math.abs(delta)) +
-              (delta > 0 ? " above current" : " below current")) + "    ",
-          y - 16,
-          9,
-          regular,
-          muted,
-        );
+      notes.forEach((note, i) =>
+        alignRight(note + "    ", y - 16 * (i + 1), 9, regular, muted),
+      );
       write(String(index + 1).padStart(2, "0"), left + 12, y, 10, bold, accent);
       carrier.forEach((text, i) =>
         write(text, left + 39, y - i * 16, 12, bold),

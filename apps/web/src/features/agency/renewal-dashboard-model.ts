@@ -194,9 +194,12 @@ export function nextStep(row: Row) {
 }
 export function linkedMarkets(row: Row) {
   return row.cases.flatMap((c) =>
-    c.lines.flatMap((l) =>
-      l.policy?.data.expirationDate === row.date
-        ? l.deal?.data.markets || []
+    c.lines.flatMap(({ policy, deal }) =>
+      deal && policy?.data.expirationDate === row.date
+        ? deal.data.markets.map((market) => ({
+            ...market,
+            closed: !!deal.data.closedAt,
+          }))
         : [],
     ),
   );

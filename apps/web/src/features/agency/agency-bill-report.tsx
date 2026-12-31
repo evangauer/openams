@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { ArrowLeft, ArrowDownToLine } from "lucide-react";
 import {
   dateLabel,
@@ -12,6 +12,7 @@ import { PageHeader } from "./page-header";
 import { exportRows } from "./csv-export";
 import { useAgencyDay } from "./exception-day";
 import { agencyBill, billCsv, type BillRow } from "./agency-bill-model";
+import { useKept } from "./list-filters";
 import "./renewal-report.css";
 
 /** The table's headings. On a phone each row stacks and its cells carry these as labels. */
@@ -41,8 +42,8 @@ export function AgencyBillReport({
     () => agencyBill(book, session.actor.role, day),
     [book, session.actor.role, day],
   );
-  const [view, change] = useState("all");
-  const [limit, show] = useState(25);
+  const [view, change] = useKept("view", "all");
+  const [limit, show] = useKept("limit", 25);
   if (!report) return null;
   const { rows, unmatched } = report;
   const clients = rows.filter((r) => r.client);
@@ -192,7 +193,7 @@ export function AgencyBillReport({
                   </td>
                   <td data-label={columns[2]}>
                     {money(r.client)}
-                    {r.overdue && <small>Overdue</small>}
+                    {r.overdue && <small className="agency-overdue">Overdue</small>}
                   </td>
                   <td data-label={columns[3]}>{money(r.carrier)}</td>
                   <td data-label={columns[4]}>

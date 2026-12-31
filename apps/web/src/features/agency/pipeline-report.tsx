@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { ArrowDownToLine, ArrowLeft, ChevronRight, X } from "lucide-react";
 import {
   CARRIER_TYPES,
@@ -26,6 +26,7 @@ import {
   reasonLabel,
   type Focus,
 } from "./pipeline-report-model";
+import { useKept } from "./list-filters";
 import "./renewal-report.css";
 import "./pipeline-report.css";
 
@@ -43,16 +44,14 @@ export function PipelineReport({
   navigate: (path: string) => void;
 }) {
   const day = useAgencyDay(session.timeZone);
-  const [period, setPeriod] = useState<PipelinePeriod | "custom">(
-    "last_12_months",
-  );
-  const [custom, setCustom] = useState({ from: "", to: "" });
-  const [producer, setProducer] = useState("");
-  const [show, setShow] = useState<"all" | "won" | "lost">("all");
-  const [focus, setFocus] = useState<Focus | null>(null);
-  const [size, setSize] = useState(limit);
-  const [month, setMonth] = useState("");
-  const [comingSize, setComingSize] = useState(limit);
+  const [period, setPeriod] = useKept<PipelinePeriod | "custom">("period", "last_12_months");
+  const [custom, setCustom] = useKept("custom", { from: "", to: "" });
+  const [producer, setProducer] = useKept("producer", "");
+  const [show, setShow] = useKept<"all" | "won" | "lost">("show", "all");
+  const [focus, setFocus] = useKept<Focus | null>("focus", null);
+  const [size, setSize] = useKept("size", limit);
+  const [month, setMonth] = useKept("month", "");
+  const [comingSize, setComingSize] = useKept("comingSize", limit);
   const range = period === "custom" ? custom : pipelinePeriod(period, day);
   const { from, to } = range;
   const invalid = !from || !to || from > to;

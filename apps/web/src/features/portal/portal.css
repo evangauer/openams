@@ -1134,7 +1134,7 @@ html[data-keyboard] .cp-drawer {
   box-shadow: 0 var(--visible-height) #fff;
 }
 html[data-keyboard] .cp-drawer > *,
-html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form) {
+html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fields) {
   flex: none;
   max-height: none;
   overflow: visible;
@@ -1426,18 +1426,22 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form) {
   display: block;
 }
 .cp-reply-form {
-  display: grid;
-  flex-shrink: 0;
-  gap: 14px;
-  max-height: 55vh;
-  margin-top: auto;
-  padding: 18px 28px;
-  overflow: auto;
-  background: #fff;
   border-top: 1px solid var(--cp-border);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  margin-top: auto;
+  flex-shrink: 0;
+  max-height: 55vh;
 }
-.cp-reply-form > .cp-button {
-  justify-self: end;
+.cp-reply-fields {
+  padding: 18px 28px;
+  display: grid;
+  gap: 14px;
+  overflow: auto;
+}
+.cp-reply-form > .cp-error {
+  margin: 0 28px 14px;
 }
 .cp-attachment {
   display: flex;
@@ -2323,8 +2327,11 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form) {
   .cp-drawer-body {
     padding: 20px;
   }
-  .cp-reply-form {
+  .cp-reply-fields {
     padding: 16px 20px;
+  }
+  .cp-reply-form > .cp-error {
+    margin-inline: 20px;
   }
   .cp-drawer form > footer {
     padding: 14px 20px;

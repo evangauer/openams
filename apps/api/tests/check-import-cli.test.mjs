@@ -8,9 +8,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { importHeaders, parseImportCsv, REVIEWED_BATCH_MAX_BYTES } from "@openams/contracts/import-csv";
 
-// A book exported without the optional team columns, as most are.
-const plain = (kind) =>
-  importHeaders[kind].filter((h) => h !== "service_owner_email" && h !== "producer_email").join(",");
+// A book exported without the optional columns, as most are.
+const optional = ["type", "service_owner_email", "producer_email"];
+const plain = (kind) => importHeaders[kind].filter((h) => !optional.includes(h)).join(",");
 
 const script = fileURLToPath(new URL("../../../scripts/check-import.mjs", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));
@@ -236,8 +236,8 @@ test("a book that names its team by email passes the offline check without print
   writeFileSync(
     join(dir, "accounts.csv"),
     `${importHeaders.accounts.join(",")}\n` +
-      `acc-1,Harbor Bakery,Harbor Bakery LLC,,active,Bakery,311811,info@harbor.example.test,555-0100,,10 Dock St,Portland,ME,04101,service@agency.example.test,producer@agency.example.test\n` +
-      `acc-2,Dockside Cafe,Dockside Cafe LLC,,active,Cafe,722515,info@dockside.example.test,555-0101,,12 Dock St,Portland,ME,04101,,not an email\n`,
+      `acc-1,Harbor Bakery,Harbor Bakery LLC,,business,active,Bakery,311811,info@harbor.example.test,555-0100,,10 Dock St,Portland,ME,04101,service@agency.example.test,producer@agency.example.test\n` +
+      `acc-2,Dockside Cafe,Dockside Cafe LLC,,,active,Cafe,722515,info@dockside.example.test,555-0101,,12 Dock St,Portland,ME,04101,,not an email\n`,
   );
   writeFileSync(
     join(dir, "policies.csv"),
@@ -254,4 +254,14 @@ test("a book that names its team by email passes the offline check without print
   assert.match(text.stdout, /NOTE {2}2 team emails are named as owners/);
   for (const out of [json.stdout, text.stdout])
     assert.equal(/agency\.example\.test|not an email/.test(out), false, "never echo an owner cell");
+});
+
+test("a client list can say who is a person, and an unknown type is pointed out", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "openams-import-type-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "accounts.csv");
+  writeFileSync(file, "external_id,name,type\nacc-1,Dana Fixture,person\nacc-2,Harbor Bakery,\nacc-3,Dockside Cafe,company\n");
+  const report = JSON.parse(run("--kind", "accounts", file, "--json").stdout).files[0];
+  assert.equal(report.ready, 2);
+  assert.deepEqual(report.issues.map(({ row, message }) => [row, message.split(":")[0]]), [[4, "type"]]);
 });

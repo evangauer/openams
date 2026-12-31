@@ -1,5 +1,5 @@
 "use client";
-import { DueSummary } from "./page-header";
+import { DueDate, DueSummary, NextStep } from "./page-header";
 
 import { useState } from "react";
 import dynamic from "next/dynamic";
@@ -31,6 +31,7 @@ import {
   dueBindingReviews,
   currentBinding,
 } from "./binding-model";
+import { backOr } from "@/components/ui/back";
 import { MarketActivity } from "./market-activity";
 import { AccountHistory } from "./history";
 import { MarketQueue } from "./market-queue";
@@ -38,6 +39,9 @@ import { marketQueue } from "./market-model";
 import { SubmissionPreparation } from "./submission-preparation";
 import { marketingPath } from "./renewal-model";
 import { OpportunityEditor } from "./opportunity-editor";
+import { searchFor } from "./search-text";
+import { useKept } from "./list-filters";
+import { carrierOwners } from "./renewal-steps";
 import "./opportunities.css";
 import "./submission-preparation.css";
 
@@ -57,10 +61,9 @@ type Editor = {
   bindingReview?: boolean;
   preparing?: boolean;
   comparison?: boolean;
-  activity?: {
-    market: Opportunity["data"]["markets"][number];
-    returnToEditor: boolean;
-  };
+  activity?: { market: Opportunity["data"]["markets"][number] };
+  /** Opened from the opportunity's own window, which is shown again after it. */
+  inside?: boolean;
   record?: Opportunity;
   previous?: Opportunity;
   intake?: Intake;
@@ -86,9 +89,10 @@ export function Opportunities(
   const rows = ((book.opportunities || []) as Opportunity[]).filter(
     (row) => !accountId || primary(accountId) === primary(row.data.accountId),
   );
-  const [queue, setQueue] = useState(route === "markets");
+  const [queue, setQueue] = useKept("queue", route === "markets");
   const pageTitle = queue ? "Market follow-ups" : "Opportunities";
-  const markets = marketQueue(book, today(session.timeZone), rows);
+  const day = today(session.timeZone);
+  const markets = marketQueue(book, day, session.members, rows);
   const count = markets.filter((m) => m.group === "due").length;
   const [editor, setEditor] = useState<Editor | null>(() => {
     if (!route) return null;
@@ -118,9 +122,7 @@ export function Opportunities(
     const record = rows.find((r) => r.id === route);
     if (record && sourceId) {
       const market = record.data.markets.find((m) => m.id === sourceId);
-      return market
-        ? { record, activity: { market, returnToEditor: false } }
-        : null;
+      return market ? { record, activity: { market } } : null;
     }
     if (record) return { record };
     if (!writable || !sourceId) return null;
@@ -138,74 +140,81 @@ export function Opportunities(
       return { intake, accountId: intake.data.accountId };
     return null;
   });
-  const [query, setQuery] = useState("");
-  const [producer, setProducer] = useState("");
-  const [stage, setStage] = useState("");
-  const [year, setYear] = useState("");
-  const [filter, setFilter] = useState(route === "bind" ? "binding" : "all");
+  const [query, setQuery] = useKept("query", "");
+  const [producer, setProducer] = useKept("producer", "");
+  const [stage, setStage] = useKept("stage", "");
+  const [year, setYear] = useKept("year", "");
+  const [filter, setFilter] = useKept("filter", route === "bind" ? "binding" : "all");
   const tasks = new Map(
     ((book.tasks || []) as AmsRecord<"tasks">[]).map((r) => [r.id, r.data]),
   );
   const names = new Map(session.members.map((m) => [m.id, m.name]));
+  const ownerOf = carrierOwners(book, session.members);
+  const binds = filter === "binding";
+  /** Bind work belongs to whoever chases the carrier, as on My day. */
+  const personOf = (d: Opportunity["data"]) =>
+    binds ? ownerOf(d) : d.producerId;
+  const finds = searchFor(query);
   const matching = rows.filter(
     ({ data: d }) =>
-      (!producer || d.producerId === producer) &&
       (!year || String(d.targetYear) === year) &&
-      [
+      finds(
         d.title,
         d.line,
         d.source,
         d.currentCarrier,
         accountFor(d.accountId)?.data.name,
         ...d.markets.map((m) => m.carrier),
-      ]
-        .join(" ")
-        .toLocaleLowerCase()
-        .includes(query.toLocaleLowerCase().trim()),
+      ),
   );
   // Market and bind queues span both workflows. Only new business contributes to win rate.
-  const business = matching.filter((r) => !r.data.renewal);
-  const filtered = filter === "binding" ? matching : business;
+  const business = matching.filter(
+    ({ data }) => !data.renewal && (!producer || data.producerId === producer),
+  );
+  const bindingRows = matching.filter(
+    ({ data }) =>
+      !!currentBinding(data) &&
+      accountFor(data.accountId)?.archivedAt === null &&
+      (!producer || ownerOf(data) === producer),
+  );
   const won = business.filter((r) => r.data.stage === "won").length;
   const lost = business.filter((r) => r.data.stage === "lost").length;
-  const inBinding = ({ data }: Opportunity) =>
-    !!currentBinding(data) && accountFor(data.accountId)?.archivedAt === null;
   const bindingDate = ({ data }: Opportunity) =>
     (data.binding && bindingDue(data.binding)) || "9999";
-  const visible = filtered
-    .filter((record) => {
-      if (filter === "binding") return inBinding(record);
-      const d = record.data;
-      return (
-        filter === "all" ||
-        (filter === "open"
-          ? !d.closedAt && (!stage || d.stage === stage)
-          : d.stage === filter)
+  const visible = binds
+    ? bindingRows
+    : business.filter(
+        ({ data: d }) =>
+          filter === "all" ||
+          (filter === "open"
+            ? !d.closedAt && (!stage || d.stage === stage)
+            : d.stage === filter),
       );
-    })
-    .sort(
-      (a, b) =>
-        (filter === "binding"
-          ? bindingDate(a).localeCompare(bindingDate(b))
-          : 0) ||
-        Number(!!a.data.closedAt) - Number(!!b.data.closedAt) ||
-        b.updatedAt.localeCompare(a.updatedAt),
-    );
-  function close() {
-    setEditor(null);
-    const origin = editor?.record?.data.renewal;
-    if (
-      origin &&
-      route &&
-      route !== "markets" &&
-      !(route === "bind" && !sourceId)
-    ) {
-      navigate(marketingPath(origin.caseId, origin.policyId));
+  visible.sort(
+    (a, b) =>
+      (binds ? bindingDate(a).localeCompare(bindingDate(b)) : 0) ||
+      Number(!!a.data.closedAt) - Number(!!b.data.closedAt) ||
+      b.updatedAt.localeCompare(a.updatedAt),
+  );
+  /** The address is that of a window here, which can have been opened from any page. */
+  const addressed =
+    !!route && route !== "markets" && !(route === "bind" && !sourceId);
+  function close(then?: () => void) {
+    if (!addressed) {
+      setEditor(null);
+      then?.();
       return;
     }
-    if (route && route !== "markets" && !(route === "bind" && !sourceId))
-      navigate(route === "bind" ? "opportunities/bind" : "opportunities");
+    const origin = editor?.record?.data.renewal;
+    const list = origin
+      ? marketingPath(origin.caseId, origin.policyId)
+      : route === "bind"
+        ? "opportunities/bind"
+        : "opportunities";
+    backOr("#" + list, then);
   }
+  const showDeal = () => setEditor({ record: editor?.record });
+  const leave = () => (editor?.inside ? showDeal() : close());
   return (
     <section className="op-pipeline" aria-label="Opportunity pipeline">
       <header className="agency-page-header">
@@ -249,10 +258,7 @@ export function Opportunities(
           )}
         </div>
       </header>
-      {route &&
-        route !== "markets" &&
-        !(route === "bind" && !sourceId) &&
-        !editor && (
+      {addressed && !editor && (
           <p role="alert">
             That opportunity or intake is unavailable.{" "}
             <button type="button" onClick={() => navigate("opportunities")}>
@@ -265,34 +271,40 @@ export function Opportunities(
           rows={markets}
           session={session}
           open={({ record, market }) =>
-            setEditor({ record, activity: { market, returnToEditor: false } })
+            setEditor({ record, activity: { market } })
           }
         />
       ) : (
         <div className="op-panel">
-          <div className="op-scope portal-tabs">
-            {(
-              [
-                ["all", "All", business.length],
-                ["open", "Open", business.length - won - lost],
-                ["binding", "Bind work", matching.filter(inBinding).length],
-                ["won", "Won", won],
-                ["lost", "Lost", lost],
-              ] as const
-            ).map(([key, name, count]) => (
-              <button
-                type="button"
-                key={key}
-                aria-pressed={filter === key}
-                onClick={() => {
-                  setFilter(key);
-                  setStage("");
-                }}
-              >
-                {name}
-                <span>{count}</span>
-              </button>
-            ))}
+          <div className="op-scope">
+            <div
+              className="portal-tabs"
+              role="group"
+              aria-label="Show opportunities"
+            >
+              {(
+                [
+                  ["all", "All", business.length],
+                  ["open", "Open", business.length - won - lost],
+                  ["binding", "Bind work", bindingRows.length],
+                  ["won", "Won", won],
+                  ["lost", "Lost", lost],
+                ] as const
+              ).map(([key, name, count]) => (
+                <button
+                  type="button"
+                  key={key}
+                  aria-pressed={filter === key}
+                  onClick={() => {
+                    setFilter(key);
+                    setStage("");
+                  }}
+                >
+                  {name}
+                  <span>{count}</span>
+                </button>
+              ))}
+            </div>
             <span title="New-business wins divided by closed new-business opportunities">
               Win rate{" "}
               <strong>
@@ -304,7 +316,7 @@ export function Opportunities(
             {!accountId && (
               <button
                 type="button"
-                className="op-report"
+                className="op-link op-report"
                 onClick={() => navigate("reports/pipeline")}
               >
                 Report by period
@@ -312,8 +324,8 @@ export function Opportunities(
             )}
           </div>
           <div className="op-filters">
-            <label>
-              <Search size={15} />
+            <label className="agency-search">
+              <Search size={17} />
               <input
                 type="search"
                 aria-label="Search opportunities"
@@ -323,17 +335,20 @@ export function Opportunities(
               />
             </label>
             <select
-              aria-label="Filter by producer"
+              aria-label={binds ? "Filter by owner" : "Filter by producer"}
               value={producer}
               onChange={(e) => setProducer(e.target.value)}
             >
-              <option value="">All producers</option>
-              {Array.from(new Set(rows.map((r) => r.data.producerId))).map(
-                (id) => (
-                  <option value={id} key={id}>
-                    {names.get(id) || "Former producer"}
-                  </option>
-                ),
+              <option value="">{binds ? "All owners" : "All producers"}</option>
+              {Array.from(
+                new Set([producer, ...rows.map((r) => personOf(r.data))]),
+              ).map(
+                (id) =>
+                  id && (
+                    <option value={id} key={id}>
+                      {names.get(id) || "Former producer"}
+                    </option>
+                  ),
               )}
             </select>
             <select
@@ -342,11 +357,10 @@ export function Opportunities(
               onChange={(e) => setYear(e.target.value)}
             >
               <option value="">All years</option>
-              {Array.from(new Set(rows.map((r) => r.data.targetYear)))
-                .sort((a, b) => b - a)
-                .map((y) => (
-                  <option key={y}>{y}</option>
-                ))}
+              {Array.from(new Set([year, ...rows.map((r) => String(r.data.targetYear))]))
+                .sort()
+                .reverse()
+                .map((y) => y && <option key={y}>{y}</option>)}
             </select>
             <select
               aria-label="Filter by stage"
@@ -375,7 +389,7 @@ export function Opportunities(
               <div className="op-columns op-labels" aria-hidden="true">
                 <span>Opportunity</span>
                 <span>Stage</span>
-                <span>Producer</span>
+                <span>{binds ? "Owner" : "Producer"}</span>
                 <span>Expiration</span>
                 <span>Market &amp; follow-up</span>
                 <span />
@@ -384,14 +398,13 @@ export function Opportunities(
                 const d = record.data;
                 const account = accountFor(d.accountId);
                 const task = tasks.get(d.followUpTaskId || "");
-                const detail = nextStep(d, task);
                 return (
                   <button
                     type="button"
                     className="op-columns op-row"
                     key={record.id}
                     onClick={() =>
-                      setEditor({ record, bindingReview: filter === "binding" })
+                      setEditor({ record, bindingReview: binds })
                     }
                   >
                     <span>
@@ -407,13 +420,13 @@ export function Opportunities(
                         {stageLabels[d.stage]}
                       </span>
                     </span>
-                    <span>{names.get(d.producerId) || "Former producer"}</span>
+                    <span>{names.get(personOf(d)) || "Former producer"}</span>
                     <span>
                       <span className="op-mobile">Expires </span>
                       {dateLabel(d.expirationDate)}
                     </span>
-                    <span title={detail}>
-                      {detail}
+                    <span>
+                      <NextStep step={nextStep(d, task)} day={day} />
                       {d.closedAt && <small>{d.outcomeReason}</small>}
                     </span>
                     <ChevronRight size={15} />
@@ -453,13 +466,14 @@ export function Opportunities(
           key={editor.record.version}
           record={editor.record}
           filed={props.saved}
-          back={() => setEditor({ record: editor.record })}
+          back={showDeal}
+          close={leave}
           saved={(records) => {
             props.saved(records);
             const record = records.find(
               (r) => r.kind === "opportunities",
             ) as Opportunity;
-            setEditor({ record, bindingReview: true });
+            setEditor({ ...editor, record });
           }}
         />
       ) : editor?.activity && editor.record ? (
@@ -468,18 +482,14 @@ export function Opportunities(
           record={editor.record}
           market={editor.activity.market}
           filed={props.saved}
-          openDeal={() => setEditor({ record: editor.record })}
-          back={() =>
-            editor.activity?.returnToEditor
-              ? setEditor({ record: editor.record })
-              : close()
-          }
+          openDeal={showDeal}
+          close={leave}
           saved={(records) => {
             const updated = records.find(
               (r) => r.kind === "opportunities",
             ) as Opportunity;
             props.saved([updated]);
-            if (editor.activity?.returnToEditor) setEditor({ record: updated });
+            if (editor.inside) setEditor({ record: updated });
             else close();
           }}
         />
@@ -488,9 +498,8 @@ export function Opportunities(
           initialComparison={editor.comparison}
           {...props}
           record={editor.record}
-          back={() =>
-            setEditor({ ...editor, preparing: false, comparison: false })
-          }
+          back={showDeal}
+          close={leave}
           saved={(records) => {
             props.saved(records);
             const next = records.find((r) => r.kind === "opportunities") as
@@ -502,13 +511,14 @@ export function Opportunities(
         editor && (
           <OpportunityEditor
             showActivity={(market) =>
-              setEditor({
-                ...editor,
-                activity: { market, returnToEditor: true },
-              })
+              setEditor({ ...editor, activity: { market }, inside: true })
             }
-            showBinding={() => setEditor({ ...editor, bindingReview: true })}
-            prepare={() => setEditor({ ...editor, preparing: true })}
+            showBinding={() =>
+              setEditor({ ...editor, bindingReview: true, inside: true })
+            }
+            prepare={() =>
+              setEditor({ ...editor, preparing: true, inside: true })
+            }
             {...props}
             {...editor}
             key={editor.record?.id || `new-${editor.previous?.id || ""}`}
@@ -518,15 +528,17 @@ export function Opportunities(
             }
             saved={(records) => {
               props.saved(records);
-              setStage("");
-              setFilter("all");
-              setProducer("");
-              setYear("");
-              setQuery("");
-              close();
+              // A new one is in sight whatever the list was showing.
+              if (!editor.record) {
+                setStage("");
+                setFilter("all");
+                setProducer("");
+                setYear("");
+                setQuery("");
+              }
               // A recorded sale ends on the policy it became.
               const policy = records.find((r) => r.kind === "policies");
-              if (policy) props.open(policy);
+              close(policy && (() => props.open(policy)));
             }}
           />
         )
@@ -542,7 +554,12 @@ export function MyBindingReviews({
   navigate,
 }: Pick<OpportunityProps, "book" | "session" | "navigate">) {
   const day = today(session.timeZone);
-  const rows = dueBindingReviews(book, session.actor.userId, day);
+  const rows = dueBindingReviews(
+    book,
+    session.members,
+    session.actor.userId,
+    day,
+  );
   if (!rows.length) return null;
   return (
     <section
@@ -570,9 +587,7 @@ export function MyBindingReviews({
                 {b.line} · {bindingTask(b)}
               </small>
             </div>
-            <span className={due < day ? "agency-overdue" : ""}>
-              {due < day ? "Overdue" : "Today"}
-            </span>
+            <DueDate date={due} day={day} />
             <ChevronRight size={15} />
           </button>
         ))}

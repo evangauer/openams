@@ -32,6 +32,7 @@ import {
   type Action,
 } from "./servicing-model";
 import { marketingPath } from "./renewal-model";
+import { DueDay } from "./page-header";
 import { ServiceQueue } from "./servicing-queue";
 import { ServicingDialog } from "./servicing-dialog";
 import { AccountHistory } from "./history";
@@ -438,9 +439,10 @@ function TermView({
                     {isOpenRenewal(r) ? (
                       <p>
                         {r.data.nextAction || "No next action"} ·{" "}
-                        {dateLabel(
-                          r.data.followUpDate || r.data.expirationDate,
-                        )}
+                        <DueDay
+                          date={r.data.followUpDate || r.data.expirationDate}
+                          day={day}
+                        />
                       </p>
                     ) : (
                       <p>{r.data.outcomeReason}</p>

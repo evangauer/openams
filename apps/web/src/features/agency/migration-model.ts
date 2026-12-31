@@ -1,5 +1,8 @@
 import { amsCanWrite, type AmsRole } from "@openams/contracts";
+import { resolveClient, sourceClients } from "./import-clients";
+import { canonicalIds } from "./account-identity-model";
 import {
+  dateLabel,
   human,
   type AgencySession,
   type AmsCommand,
@@ -28,11 +31,14 @@ export interface MigrationRow {
   file: string;
   line?: number;
   identity: string;
+  /** What a person knows it by. */
+  title: string;
   record?: AmsRecord;
   outcome: Outcome;
   checks: string[];
   sourcePremium?: number;
   savedPremium?: number;
+  client?: { version: string; uniqueName?: string };
 }
 function group<T>(items: T[], key: (item: T) => string) {
   const groups = new Map<string, T[]>();
@@ -53,6 +59,14 @@ const term = (
 ) => JSON.stringify([account, lower(carrier), lower(number), date]);
 const docKey = (account: unknown, name: unknown, policy: string) =>
   JSON.stringify([account, name, policy]);
+/** A row's or record's own name, number or day, and the client it belongs to. */
+const titled = (d: Fields, client?: string) =>
+  [
+    d.name ?? d.title ?? d.number ?? (d.occurredAt && dateLabel(String(d.occurredAt).slice(0, 10))),
+    client,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 /** What makes two source rows the same record. */
 export function sourceKey(kind: MigrationKind, d: Fields) {
   if (kind === "policies")
@@ -92,6 +106,9 @@ function differences(
   const data = record.data as Fields;
   const {
     accountExternalId,
+    matchedAccountName,
+    suppliedAccountId,
+    generatedFromName,
     policyNumber,
     policyCarrier,
     policyEffectiveDate,
@@ -151,7 +168,9 @@ export function reconcileMigration(
     [...(book.accounts ?? []), ...(book.archivedAccounts ?? [])] as Account[]
   ).filter((a) => lower(a.data.source) === name && a.data.externalId);
   const byAccount = group(accounts, (a) => a.data.externalId);
+  let clients: ReturnType<typeof sourceClients> | undefined;
   const external = new Map(accounts.map((a) => [a.id, a.data.externalId]));
+  const clientNames = new Map(accounts.map((a) => [a.id, a.data.name]));
   const policies = ((book.policies ?? []) as Policy[]).filter((p) =>
     external.has(p.data.accountId),
   );
@@ -164,6 +183,13 @@ export function reconcileMigration(
     );
   const policyKeys = new Map(policies.map((p) => [p.id, keyOfPolicy(p)]));
   const byPolicy = group(policies, keyOfPolicy);
+  // A draft on another retained ID may be outside this source or batch.
+  const canonical = canonicalIds(book);
+  const clientTerm = ({ data: p }: Policy) =>
+    term(canonical(p.accountId), p.carrier, p.number, p.effectiveDate);
+  const byClientTerm = group(
+    ((book.policies ?? []) as Policy[]).filter((p) => !p.archivedAt), clientTerm,
+  );
   const members = new Map(session.members.map((m) => [m.id, m]));
   const rows: MigrationRow[] = [];
   const totals = [];
@@ -171,17 +197,17 @@ export function reconcileMigration(
   for (const kind of migrationKinds) {
     const batches = files.filter((f) => f.kind === kind);
     if (!batches.length) continue;
-    const saved: { key: string; record: AmsRecord; title: string }[] = [];
+    const saved: { key: string; record: AmsRecord; identity: string }[] = [];
     if (kind === "accounts" || kind === "owners") {
       for (const a of accounts)
         saved.push({
           key: a.data.externalId,
           record: a,
-          title: a.data.externalId,
+          identity: a.data.externalId,
         });
     } else if (kind === "policies") {
       for (const p of policies)
-        saved.push({ key: keyOfPolicy(p), record: p, title: p.data.number });
+        saved.push({ key: keyOfPolicy(p), record: p, identity: p.data.number });
     } else if (kind === "documents") {
       for (const r of (book.documents ?? []) as AmsRecord<"documents">[]) {
         const d = r.data;
@@ -192,7 +218,7 @@ export function reconcileMigration(
         saved.push({
           key: docKey(external.get(d.accountId), d.name, policy),
           record: r,
-          title: d.name,
+          identity: d.name,
         });
       }
     } else {
@@ -204,7 +230,7 @@ export function reconcileMigration(
           saved.push({
             key: origin.externalId,
             record,
-            title: origin.externalId,
+            identity: origin.externalId,
           });
       }
     }
@@ -247,6 +273,12 @@ export function reconcileMigration(
       if (account.length > 1) checks.push("Multiple accounts for this ID");
       if (!account.length) checks.push("Missing account");
       else if (account[0].archivedAt) checks.push("Archived account");
+      else if (typeof raw.matchedAccountName === "string") {
+        clients ??= sourceClients(book, source);
+        const supplied = typeof raw.suppliedAccountId === "string" ? raw.suppliedAccountId : undefined;
+        if (resolveClient(clients, supplied, raw.matchedAccountName).id !== id)
+          checks.push("Client name");
+      }
       if (linked && linked.length !== 1)
         checks.push(
           linked.length ? "Ambiguous policy link" : "Missing policy link",
@@ -260,6 +292,8 @@ export function reconcileMigration(
       )
         checks.push("Incomplete policy link");
       if (record) {
+        if (record.kind === "policies" && (byClientTerm.get(clientTerm(record as Policy))?.length ?? 0) > 1)
+          checks.push("Duplicate term on joined accounts");
         if (
           "accountId" in record.data &&
           record.data.accountId !== account[0]?.id
@@ -279,16 +313,26 @@ export function reconcileMigration(
               ? "Different"
               : "Matched";
 
+      const identity = String(raw.externalId ?? raw.number ?? raw.name ?? id);
       const row: MigrationRow = {
         kind,
         file,
         line,
-        identity: String(raw.externalId ?? raw.number ?? raw.name ?? id),
+        identity,
+        title:
+          titled(raw, kind === "accounts" ? undefined : account[0]?.data.name) ||
+          identity,
         record,
         outcome,
         checks,
       };
       if (kind === "policies") {
+        // Keep the original match with the reviewed set, including on retry.
+        if (account.length === 1) row.client = {
+          version: account[0].version,
+          ...(!raw.suppliedAccountId && typeof raw.matchedAccountName === "string" &&
+            { uniqueName: raw.matchedAccountName }),
+        };
         row.sourcePremium = Number(raw.premiumCents);
         if (record) row.savedPremium = (record as Policy).data.premiumCents;
       }
@@ -351,10 +395,15 @@ export function reconcileMigration(
       );
     const outside =
       scope === "batch" ? [] : saved.filter((s) => !expected.has(s.key));
-    for (const { record, title } of outside)
+    for (const { record, identity } of outside)
       rows.push({
         kind,
-        identity: title,
+        identity,
+        title:
+          titled(
+            record.data as Fields,
+            clientNames.get((record.data as { accountId?: string }).accountId ?? ""),
+          ) || identity,
         record,
         file: "",
         outcome: "Outside files",
@@ -408,7 +457,7 @@ export function acceptableDrafts(rows: MigrationRow[]) {
     )
       return [];
     seen.add(term.id);
-    return [term];
+    return [{ ...term, client: row.client }];
   });
 }
 /** Draft terms in the comparison that cannot be accepted together. */
@@ -422,7 +471,7 @@ export const heldDrafts = (rows: MigrationRow[]) =>
     ),
   ).size - acceptableDrafts(rows).length;
 export function acceptCommand(
-  terms: Policy[],
+  terms: (Policy & Pick<MigrationRow, "client">)[],
   note: string,
   id: string,
 ): AmsCommand {
@@ -432,7 +481,7 @@ export function acceptCommand(
     action: "policy.issueMany",
     recordId: terms[0].id,
     expectedVersion: terms[0].version,
-    data: { policies: terms.map(({ id, version }) => ({ id, version })) },
+    data: { policies: terms.map(({ id, version, client }) => ({ id, version, ...(client && { client }) })) },
     reason: note,
   };
 }

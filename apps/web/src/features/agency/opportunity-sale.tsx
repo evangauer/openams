@@ -20,10 +20,14 @@ const ELSEWHERE = "elsewhere";
 
 export function useSale(book: Book, record: Opportunity | undefined, day: string) {
   const markets = record?.data.markets || [];
-  const [quote, setQuote] = useState(
-    () => onlyQuote(markets)?.id || (quotedMarkets(markets).length ? "" : ELSEWHERE),
-  );
+  const first = () =>
+    onlyQuote(markets)?.id || (quotedMarkets(markets).length ? "" : ELSEWHERE);
+  const [quote, setQuote] = useState(first);
   const [fields, setFields] = useState<IssuedFields | null>(null);
+  const choose = (id: string) => {
+    setQuote(id);
+    setFields(null);
+  };
   const start = (id: string) =>
     record
       ? saleFields(
@@ -37,10 +41,9 @@ export function useSale(book: Book, record: Opportunity | undefined, day: string
     quote,
     fields: fields || (quote ? start(quote) : null),
     setFields,
-    choose(id: string) {
-      setQuote(id);
-      setFields(null);
-    },
+    choose,
+    /** Forgets what was chosen and typed. */
+    reset: () => choose(first()),
     /** What to save, or the first thing to fix. */
     result(
       confirmed: boolean,
@@ -69,12 +72,14 @@ export function useSale(book: Book, record: Opportunity | undefined, day: string
 /** The quote the client took and the policy it became, on one screen. */
 export function SaleFields({
   sale,
+  set,
   record,
   book,
   session,
   day,
 }: {
   sale: ReturnType<typeof useSale>;
+  set: (fields: IssuedFields) => void;
   record: Opportunity;
   book: Book;
   session: AgencySession;
@@ -128,7 +133,7 @@ export function SaleFields({
         <>
           <IssuedPolicyFields
             fields={sale.fields}
-            set={sale.setFields}
+            set={set}
             book={book}
             session={session}
             accountId={record.data.accountId}

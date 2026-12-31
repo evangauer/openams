@@ -2,21 +2,35 @@ import {
   amsCalendarDate,
   bindingBlockers,
   bindingDraft,
+  carrierIndex,
+  monthsLong,
   relatedTerm,
+  renewalPrice,
+  sameCarrier,
   needsBindingResolution,
   outstandingRequirements,
+  wholeMonths,
   type AmsBinding,
   type AmsBindingAction,
   type AmsData,
   type AmsRecord,
 } from "@openams/contracts";
 import { requireDownloadClearance } from "./download-reconciliation.js";
-import { AmsError, digest, type AmsTransaction } from "./repository.js";
+import { carriersOf } from "./change-matching.js";
+import {
+  accountScope,
+  AmsError,
+  digest,
+  onAccounts,
+  type AmsRepository,
+  type AmsTransaction,
+} from "./repository.js";
 
 type Deal = AmsRecord<"opportunities">;
 type Data = Deal["data"];
 type Context = {
   tx: AmsTransaction;
+  selectedPrice?: Awaited<ReturnType<typeof selectionPrice>>;
   today: string;
   timeZone: string;
   applicant: string;
@@ -63,6 +77,35 @@ export function guardBinding(
     blocked(
       "A client choice is on file. End tracking with a reason before changing the chosen quote, line, year or outcome.",
     );
+}
+
+/** Read the same renewal evidence for a comparison and the client's later choice.
+ * An issued term can supersede an offer without changing the opportunity or renewal. */
+export async function selectionPrice(
+  repository: AmsRepository,
+  tenant: string,
+  opportunity: Deal | string,
+  scope?: string[],
+) {
+  const deal = typeof opportunity === "string"
+    ? await repository.get(tenant, "opportunities", opportunity)
+    : opportunity;
+  if (!deal?.data.renewal) return;
+  const accounts = scope ?? await accountScope(repository, tenant, deal.data.accountId);
+  const accountId = accounts[0];
+  const accountEpoch = await repository.transact(tenant, (tx) => tx.accountEpoch(accountId));
+  const [renewal, policies, carriers] = await Promise.all([
+    repository.get(tenant, "renewals", deal.data.renewal.caseId),
+    onAccounts(repository, tenant, "policies", accounts),
+    carriersOf(repository, tenant),
+  ]);
+  const policy = policies.find((p) => p.id === deal.data.renewal?.policyId);
+  const index = carrierIndex(carriers);
+  return {
+    accountId, accountEpoch, renewal,
+    price: renewalPrice(deal, renewal ? [renewal] : [], policies, carriers),
+    incumbent: (name: string) => !!policy && sameCarrier(index, name, policy.data.carrier),
+  };
 }
 
 async function select(
@@ -128,6 +171,31 @@ async function select(
     )
       blocked(
         "The quote has changed since this comparison. Review a current proposal with the client.",
+      );
+    const current = ctx.selectedPrice;
+    if (option.offer || current?.incumbent(market.carrier)) {
+      const price = current?.price;
+      const linked = price?.quote?.marketId === market.id ? price : undefined;
+      if (
+        !current ||
+        (await ctx.tx.accountEpoch(current.accountId)) !== current.accountEpoch ||
+        price?.source.kind === "policies" ||
+        linked?.stale ||
+        linked?.source.version !== option.offer?.version
+      )
+        blocked("The renewal changed. Review a current comparison with the client.");
+      if (
+        (option.offer?.effectiveDate && option.offer.effectiveDate !== input.effectiveDate) ||
+        (option.offer?.expirationDate && option.offer.expirationDate !== input.expirationDate)
+      )
+        invalid("Check the requested dates against the renewal offer in the comparison.");
+    }
+    if (
+      option.months !== undefined &&
+      wholeMonths(input.effectiveDate, input.expirationDate) !== option.months
+    )
+      invalid(
+        `The selected quote covers ${monthsLong(option.months)}. Check the requested dates and the proposal the client reviewed.`,
       );
     comparison = {
       documentId: file.id,

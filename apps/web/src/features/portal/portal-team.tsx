@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, X } from "lucide-react";
 import type { PortalStaffPage } from "@openams/contracts";
 import type { CertificateStart } from "@/features/agency/certificate-model";
+import { backOr } from "@/components/ui/back";
 import { PageHeader } from "@/features/agency/page-header";
 import { api, PortalApiError, type PortalRequest } from "./api";
 import { requestedHolder } from "./certificate-request";
@@ -295,9 +296,9 @@ export function PortalTeam({
                 }
               : undefined
           }
-          onClose={() => requestId ? navigate("portal") : setSelected(null)}
+          onClose={() => requestId ? backOr("#portal") : setSelected(null)}
           onSaved={async () => {
-            if (requestId) return navigate("portal");
+            if (requestId) return backOr("#portal");
             setSelected(null);
             setNotice("Your update has been saved.");
           }}

@@ -324,9 +324,6 @@ html[data-theme="brand"] .agency-sidebar nav button[aria-current] {
 html[data-theme="brand"] .agency-sidebar nav button[aria-current] svg {
   color: var(--s-ink);
 }
-html[data-theme="brand"] .agency-tabs button[aria-current]::after {
-  background: var(--s-accent);
-}
 html[data-theme="brand"] .portal-avatar[data-tone="mint"],
 html[data-theme="brand"] .account-people li > svg {
   background: var(--s-soft-hover);
@@ -461,26 +458,12 @@ html[data-theme="brand"] .account-heading-actions .agency-button.quiet:hover {
   background: var(--s-band);
   color: var(--s-ink);
 }
-
-/* ================================================================ account tabs */
-
-html[data-theme="brand"] .account-tabs button {
-  color: var(--portal-muted);
-  font-size: 15px;
-}
-html[data-theme="brand"] .account-tabs button:hover,
-html[data-theme="brand"] .account-tabs button[aria-selected="true"] {
-  color: var(--portal-navy);
-}
-html[data-theme="brand"] .account-tabs button[aria-selected="true"]::after {
-  background: var(--s-accent);
-}
-html[data-theme="brand"] .account-tabs button span {
-  background: var(--portal-tint-2);
-  color: var(--portal-muted);
-}
-html[data-theme="brand"] .account-tabbar .account-search-bar .agency-search {
-  min-height: 42px;
+/* On a phone they are a grid of things to tap, and say so. */
+@media (max-width: 640px) {
+  html[data-theme="brand"] .account-heading-actions .agency-button.quiet {
+    background: var(--s-band);
+    color: var(--s-ink);
+  }
 }
 
 /* ================================================================ person */

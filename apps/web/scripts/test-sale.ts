@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { AmsOpportunitySchema, type AmsBinding } from "@openams/contracts";
-import type { Book } from "../src/features/agency/model";
+import type { AgencySession, Book } from "../src/features/agency/model";
 import { startContents } from "../src/features/agency/contents-model";
 import {
   addMonths,
   boundFields,
   changeIssued,
+  copiesExpiring,
   daysAfter,
   issuedPolicy,
   listedRate,
@@ -109,22 +113,24 @@ assert.equal(listedRate(book, "Northern", "Example North"), "12.5", "Staying wit
 assert.equal(listedRate(book, "Northern", "Example South"), "15");
 
 // From a choice tracked in Proposal to bind.
-const bound = boundFields(
-  book,
-  deal({ renewal: { caseId: "r", policyId: "p", policyVersion: "a".repeat(64), policyRevision: 1, by: "producer-1", at: "2026-12-01T00:00:00.000Z" }, currentCarrier: "Example North" }),
-  {
-    line: "Homeowners",
-    carrier: "Example North",
-    effectiveDate: "2027-02-01",
-    expirationDate: "2027-08-01",
-    premiumCents: 91000,
-    terms: "Agreed by phone",
-  } as AmsBinding,
-);
+const renewal = { caseId: "r", policyId: "p", policyVersion: "a".repeat(64), policyRevision: 1, by: "producer-1", at: "2026-12-01T00:00:00.000Z" };
+const choice = {
+  line: "Homeowners",
+  carrier: "Example North",
+  effectiveDate: "2027-02-01",
+  expirationDate: "2027-08-01",
+  premiumCents: 91000,
+  terms: "Agreed by phone",
+} as AmsBinding;
+const bound = boundFields(book, deal({ renewal, currentCarrier: "Example North" }), choice);
 assert.deepEqual(
   [bound.carrier, bound.effectiveDate, bound.expirationDate, bound.premium, bound.rate, bound.notes],
   ["Example North", "2027-02-01", "2027-08-01", "910", "12.5", "Agreed terms: Agreed by phone"],
 );
+// The carrier's confirmation is where the policy comes from, so nobody types it twice.
+assert.equal(bound.sourceReference, "");
+const confirmation = { reference: "Binder 4471" } as AmsBinding["confirmation"];
+assert.equal(boundFields(book, deal(), { ...choice, confirmation }).sourceReference, "Binder 4471");
 
 // What gets saved, and what is still missing.
 const done = { ...fields, number: "HO-1", sourceReference: "Declarations page" };
@@ -163,14 +169,34 @@ const expiring = {
   policies: [{ id: "p", data: { ...asked, coverages: [{ ...asked.coverages[0], premiumCents: 90000 }] } }],
 } as unknown as Book;
 assert.deepEqual(
-  saleFields(
-    expiring,
-    deal({ renewal: { caseId: "r", policyId: "p", policyVersion: "a".repeat(64), policyRevision: 1, by: "producer-1", at: "2026-12-01T00:00:00.000Z" } }),
-    undefined,
-    day,
-  ).contents.coverages,
+  saleFields(expiring, deal({ renewal }), undefined, day).contents.coverages,
   asked.coverages,
 );
+// The form says so then, but not once someone listed what to ask for.
+assert.equal(copiesExpiring(expiring, deal({ renewal })), true);
+assert.equal(copiesExpiring(expiring, deal({ renewal, preparation: { contents: asked } })), false);
+assert.equal(copiesExpiring(expiring, deal()), false);
+assert.equal(copiesExpiring(book, deal({ renewal })), false);
+registerHooks({
+  load: (url, context, next) =>
+    url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : next(url, context),
+});
+const { IssuedPolicyFields } = await import("../src/features/agency/issued-policy");
+const form = (copied: boolean) =>
+  renderToStaticMarkup(
+    createElement(IssuedPolicyFields, {
+      fields: saleFields(expiring, deal({ renewal }), undefined, day),
+      set: () => {},
+      book: expiring,
+      session: { actor: { role: "admin" }, members: [] } as unknown as AgencySession,
+      accountId: "a1",
+      copied,
+    }),
+  );
+assert.match(form(true), /<details class="agency-span issued-more" open="">/);
+assert.match(form(true), /These limits and deductibles are from the expiring policy\. Change them to what the carrier issued\./);
+assert.match(form(false), /<details class="agency-span issued-more">/);
+assert.doesNotMatch(form(false), /from the expiring policy/);
 
 // When its renewal opens.
 const lead = (renewalLeadDays: number) => ({ workspace: [{ data: { renewalLeadDays } }] }) as unknown as Book;

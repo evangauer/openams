@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useUnsaved } from "@/components/ui/question";
 import { useAccountCommand } from "./account-command";
 import { sameAccount } from "./account-identity-model";
 import {
@@ -326,13 +327,7 @@ export function RenewalDialog(props: Props) {
     close();
   });
   const locked = mutation.busy || mutation.uncertain;
-  function dismiss() {
-    if (
-      !locked &&
-      (!dirty || window.confirm("Discard unsaved renewal changes?"))
-    )
-      close();
-  }
+  const { leave, question } = useUnsaved("Discard unsaved renewal changes?", dirty, locked);
   function submit(data: FormData) {
     if (locked) return;
     void mutation.run(() => ({
@@ -349,7 +344,7 @@ export function RenewalDialog(props: Props) {
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) dismiss();
+        if (!open) leave(close);
       }}
     >
       <DialogContent
@@ -441,7 +436,7 @@ export function RenewalDialog(props: Props) {
                   className="agency-button"
                   type="button"
                   disabled={locked}
-                  onClick={dismiss}
+                  onClick={() => leave(close)}
                 >
                   Cancel
                 </button>
@@ -456,6 +451,7 @@ export function RenewalDialog(props: Props) {
             )}
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );

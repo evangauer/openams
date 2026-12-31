@@ -16,6 +16,7 @@ import {
   termsWithoutCase,
   type Segment,
 } from "./renewal-report-model";
+import { useKept } from "./list-filters";
 import "./renewal-report.css";
 
 const limit = 25;
@@ -93,11 +94,11 @@ export function RenewalReport({
     () => termsWithoutCase(book, session, day),
     [book, session, day],
   );
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [owner, setOwner] = useState("*");
-  const [segment, setSegment] = useState<Segment>("open");
-  const [size, setSize] = useState(limit);
+  const [from, setFrom] = useKept("from", "");
+  const [to, setTo] = useKept("to", "");
+  const [owner, setOwner] = useKept("owner", "*");
+  const [segment, setSegment] = useKept<Segment>("segment", "open");
+  const [size, setSize] = useKept("size", limit);
   const all = useMemo(
     () => reportRows(book, session, day),
     [book, session, day],
@@ -410,7 +411,13 @@ export function RenewalReport({
                   )}
                 </span>
                 <span>
-                  {r.closed ? "Closed" : r.overdue ? "Overdue" : "Due"}
+                  {r.closed ? (
+                    "Closed"
+                  ) : r.overdue ? (
+                    <b className="agency-overdue">Overdue</b>
+                  ) : (
+                    "Due"
+                  )}
                   <small>
                     {r.closed
                       ? r.closedAt

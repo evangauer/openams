@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { FormError } from "@/components/ui/form-error";
+import { chooseAgain } from "./file-box";
 import { dateLabel, human, money, today, type AmsRecord } from "./model";
 import { rowsTotal } from "./statement-model";
 import { useRowWindow } from "./row-window";
@@ -50,7 +51,7 @@ export function StatementImport({
   const [dateFormat, setDateFormat] = useState<StatementDateFormat>("iso");
   const fileRead = useRef(0);
   const rows = preview?.flatMap((part) => part.rows) ?? [];
-  const shown = useRowWindow(rows);
+  const shown = useRowWindow(rows, "statement");
   async function selectFile(selected: File | null) {
     const version = ++fileRead.current;
     setFile(selected);
@@ -194,6 +195,7 @@ export function StatementImport({
               type="file"
               accept=".csv"
               aria-label="Statement CSV"
+              onClick={chooseAgain}
               onChange={(e) => void selectFile(e.target.files?.[0] || null)}
             />
           </label>
@@ -256,14 +258,6 @@ export function StatementImport({
           <button type="button" className="agency-button" onClick={download}>
             Download statement template
           </button>
-          <button
-            type="button"
-            className="agency-button primary"
-            onClick={() => void review()}
-            disabled={!mapping}
-          >
-            Review rows
-          </button>
         </fieldset>
         {preview && (
           <div className="agency-import-review">
@@ -314,7 +308,15 @@ export function StatementImport({
           >
             {preview ? "Back to file" : "Cancel"}
           </button>
-          {preview && (
+          {!preview ? (
+            <button
+              className="agency-button primary"
+              onClick={() => void review()}
+              disabled={!mapping || busy}
+            >
+              Review rows
+            </button>
+          ) : (
             <button
               className="agency-button primary"
               onClick={() => void save()}

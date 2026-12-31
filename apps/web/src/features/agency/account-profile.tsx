@@ -18,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FormError } from "@/components/ui/form-error";
 import type { AmsData } from "@openams/contracts";
 import type { EditIntent } from "./editor";
 import { AccountHistory } from "./history";
@@ -36,6 +37,7 @@ import {
   type Book,
 } from "./model";
 import { portalRenewals } from "./renewal-model";
+import { searchFor } from "./search-text";
 
 type Account = AmsRecord<"accounts">;
 type Entity = AmsData<"accounts">["insuredEntities"][number];
@@ -738,12 +740,8 @@ function ProfileEditor({
               </label>
             )}
           </fieldset>
-          {mutation.error && (
-            <p className="agency-error" role="alert">
-              {mutation.error}
-            </p>
-          )}
-          <div className="account-profile-footer">
+          <FormError message={mutation.error} />
+          <footer className="agency-form-footer">
             {initial && intent.kind !== "entity" && !mutation.uncertain && (
               <button
                 type="button"
@@ -769,7 +767,7 @@ function ProfileEditor({
                   ? "Retry same save"
                   : "Save changes"}
             </button>
-          </div>
+          </footer>
         </form>
       </DialogContent>
     </Dialog>
@@ -795,6 +793,7 @@ function ConsolidationReview({
   const [reviewed, setReviewed] = useState(false);
   const mutation = useAccountCommand(saved);
   const candidates = accountDuplicateCandidates(account, book);
+  const finds = searchFor(query);
   const options = ((book.accounts || []) as Account[]).filter(
     (row) =>
       !row.archivedAt &&
@@ -802,7 +801,7 @@ function ConsolidationReview({
       !row.data.consolidatedAccountIds?.length &&
       row.id !== account.id &&
       (query
-        ? JSON.stringify(row.data).toLowerCase().includes(query.toLowerCase())
+        ? finds(row)
         : candidates.some((item) => item.account.id === row.id)),
   );
   const source = book.accounts?.find((row) => row.id === sourceId) as
@@ -955,12 +954,8 @@ function ConsolidationReview({
               </>
             )}
           </fieldset>
-          {mutation.error && (
-            <p className="agency-error" role="alert">
-              {mutation.error}
-            </p>
-          )}
-          <div className="account-profile-footer">
+          <FormError message={mutation.error} />
+          <footer className="agency-form-footer">
             <button
               type="button"
               className="agency-button"
@@ -981,7 +976,7 @@ function ConsolidationReview({
                   ? "Retry same consolidation"
                   : "Consolidate accounts"}
             </button>
-          </div>
+          </footer>
         </form>
       </DialogContent>
     </Dialog>
@@ -1049,12 +1044,8 @@ function UndoConsolidation({
               />
             </label>
           </fieldset>
-          {mutation.error && (
-            <p className="agency-error" role="alert">
-              {mutation.error}
-            </p>
-          )}
-          <div className="account-profile-footer">
+          <FormError message={mutation.error} />
+          <footer className="agency-form-footer">
             <button
               type="button"
               className="agency-button"
@@ -1070,7 +1061,7 @@ function UndoConsolidation({
                   ? "Retry same undo"
                   : "Undo consolidation"}
             </button>
-          </div>
+          </footer>
         </form>
       </DialogContent>
     </Dialog>

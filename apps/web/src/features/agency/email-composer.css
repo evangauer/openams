@@ -1,6 +1,30 @@
 .email-composer form {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 14px;
+}
+.email-result {
+  flex: 1 1 200px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.email-result.failed {
+  color: var(--portal-danger, #b42318);
+}
+/* A long address goes over two lines. */
+.email-composer .agency-form-footer .agency-button {
+  max-width: 100%;
+  height: auto;
+  padding-block: 9px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .email-result {
+    flex-basis: 100%;
+  }
 }
 .email-composer .account-profile-form {
   margin: 0;
@@ -145,10 +169,4 @@
   margin: 0;
   font-size: 13px;
   line-height: 1.55;
-}
-/* Three account actions do not fit one line on a phone. */
-@media (max-width: 640px) {
-  .account-heading .account-heading-actions {
-    flex-wrap: wrap;
-  }
 }

@@ -46,7 +46,7 @@ export function MigrationAccept({
   // The sets are fixed when the manager confirms. Keep an unconfirmed command
   // whole so a retry replays it instead of saving a second time.
   const queue = useRef<{
-    sets: AmsRecord<"policies">[][];
+    sets: (typeof drafts)[];
     note: string;
     done: number;
     pending: AmsCommand | null;

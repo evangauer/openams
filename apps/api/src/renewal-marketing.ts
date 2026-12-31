@@ -3,6 +3,7 @@ import {
   amsCanWrite,
   AmsOpportunitySchema,
   bindingBlockers,
+  FIRST_RENEWAL_STEP,
   isRenewalClosed,
   isRenewalItem,
   outstandingRequirements,
@@ -11,6 +12,7 @@ import {
   type AmsRecord,
   type AmsRenewalMarketing,
 } from "@openams/contracts";
+import { automaticStep } from "./renewal-opening.js";
 import { AmsError, digest, type AmsTransaction } from "./repository.js";
 
 type Renewal = AmsRecord<"renewals">;
@@ -30,6 +32,23 @@ type Result = {
   deal?: { id: string; data: Data; previous?: Deal };
   draft?: { id: string; data: Partial<Policy["data"]> };
 };
+
+/** The steps marketing sets by itself as a placement moves. */
+const STEPS = {
+  collect: "Review exposures and collect loss runs",
+  chase: "Follow up on renewal requirements",
+  market: "Review markets and prepare the renewal submission",
+  issue: "Review replacement details and record issuance",
+};
+/** The next step someone wrote for this renewal. Marketing leaves it and its date alone. */
+const plannedStep = (d: Renewal["data"]) =>
+  [automaticStep(d), FIRST_RENEWAL_STEP, ...Object.values(STEPS)].includes(
+    d.nextAction,
+  )
+    ? ""
+    : d.nextAction;
+const earliest = (...dates: (string | null | undefined)[]) =>
+  dates.filter((date) => !!date).sort()[0];
 
 function conflict(message: string): never {
   throw new AmsError(409, "renewal_state", message);
@@ -315,6 +334,7 @@ export async function marketRenewal(
     )
       invalid("List each planned market once.");
     const id = createId();
+    const planned = plannedStep(d);
     const data = AmsOpportunitySchema.parse({
       ...baselineFields,
       accountId: d.accountId,
@@ -347,11 +367,10 @@ export async function marketRenewal(
         ],
         stage: "collecting",
         ownerId: d.ownerId || input.producerId,
-        nextAction: "Review exposures and collect loss runs",
+        nextAction: planned || STEPS.collect,
         followUpDate:
-          links.length && d.followUpDate && d.followUpDate < input.dueDate
-            ? d.followUpDate
-            : input.dueDate,
+          (planned && d.followUpDate) ||
+          earliest(links.length ? d.followUpDate : null, input.dueDate)!,
       },
     };
   }
@@ -391,6 +410,7 @@ export async function marketRenewal(
       renewal: { ...source, lossDocumentId: input.lossDocumentId },
       preparation: { ...prep, requirements },
     };
+    const planned = plannedStep(d);
     // A review on one policy must not hide work due on another.
     const others = await Promise.all(
       links
@@ -417,11 +437,11 @@ export async function marketRenewal(
       renewal: {
         ...d,
         stage: outstanding.length ? "collecting" : "marketing",
-        nextAction: outstanding.length
-          ? "Follow up on renewal requirements"
-          : "Review markets and prepare the renewal submission",
+        nextAction:
+          planned || (outstanding.length ? STEPS.chase : STEPS.market),
         followUpDate:
-          outstanding.map((item) => item.dueDate!).sort()[0] || ctx.today,
+          (planned && d.followUpDate) ||
+          (earliest(...outstanding.map((item) => item.dueDate)) ?? ctx.today),
       },
     };
   }
@@ -463,7 +483,7 @@ export async function marketRenewal(
       ...d,
       stage: "waiting",
       marketing: links.map((m) => (m === link ? { ...m, draftId: id } : m)),
-      nextAction: "Review replacement details and record issuance",
+      nextAction: STEPS.issue,
       followUpDate: ctx.today,
     },
   };

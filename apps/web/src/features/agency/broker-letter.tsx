@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { useUnsaved } from "@/components/ui/question";
 import { workspaceRecord } from "./agency-profile";
 import {
   AgencyRequestError,
@@ -236,19 +237,14 @@ export function BrokerLetterDialog({
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, busy]);
 
-  function dismiss() {
-    if (busy) return;
-    if (
-      retry &&
-      !window.confirm(
-        "Filing is unconfirmed. Check account Files before saving another copy. Close anyway?",
-      )
-    )
-      return;
-    if (!retry && dirty && !window.confirm("Discard unsaved letter changes?"))
-      return;
-    close();
-  }
+  const { leave, question } = useUnsaved(
+    retry
+      ? "Filing is unconfirmed. Check account Files before saving another copy."
+      : "Discard unsaved letter changes?",
+    dirty || retry,
+    Boolean(busy),
+    retry ? { keep: "Stay here", discard: "Close anyway" } : undefined,
+  );
 
   function field(key: keyof LetterFields) {
     return {
@@ -378,7 +374,7 @@ export function BrokerLetterDialog({
     <Dialog
       open
       onOpenChange={(next) => {
-        if (!next) dismiss();
+        if (!next) leave(close);
       }}
     >
       <DialogContent
@@ -551,6 +547,7 @@ export function BrokerLetterDialog({
             </button>
           </DialogFooter>
         </form>
+        {question}
       </DialogContent>
     </Dialog>
   );

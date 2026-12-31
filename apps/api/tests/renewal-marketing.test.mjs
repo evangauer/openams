@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { FIRST_RENEWAL_STEP, priceNotes } from "@openams/contracts";
+import { readPdfText } from "../dist/document-text.js";
 import { setup, source } from "./support/submission-fixture.mjs";
 
 const day = new Date().toISOString().slice(0, 10);
@@ -122,8 +124,8 @@ async function fixture(t, count = 1) {
     const result = await market(r, data);
     return [saved(result, "renewals"), saved(result, "opportunities")];
   }
-  async function ready() {
-    const [record, d] = await pair(r, start(p));
+  async function ready(from = r) {
+    const [record, d] = await pair(from, start(p));
     return pair(record, review(p, d));
   }
   const quote = (d) => ({
@@ -138,8 +140,8 @@ async function fixture(t, count = 1) {
     })),
   });
   const bind = (d, data) => write(d, "opportunity.binding", data);
-  async function win() {
-    let [record, d] = await ready();
+  async function win(from) {
+    let [record, d] = await ready(from);
     d = await write(d, "update", quote(d));
     await send(
       d,
@@ -385,6 +387,51 @@ test("a review respects outstanding evidence and the next due date on the other 
   assert.equal(ready.data.followUpDate, day);
 });
 
+test("marketing moves its own next step along and leaves a person's plan alone", async (t) => {
+  const f = await fixture(t);
+  const after = (days) => new Date(Date.parse(day) + days * 86400000).toISOString().slice(0, 10);
+  const plan = ({ data }) => [data.nextAction, data.followUpDate];
+  const asked = (d) => ({
+    ...review(f.p, d),
+    losses: { status: "requested", note: "Asked the carrier", dueDate: after(5) },
+  });
+  let [r, d] = await f.pair(f.r, start(f.p));
+  assert.deepEqual(plan(r), ["Review exposures and collect loss runs", day]);
+  [r, d] = await f.pair(r, asked(d));
+  assert.deepEqual(plan(r), ["Follow up on renewal requirements", after(5)]);
+  [r, d] = await f.pair(r, review(f.p, d));
+  assert.deepEqual(plan(r), ["Review markets and prepare the renewal submission", day]);
+
+  // A person's step stays on its own date, whatever is asked for before or after it.
+  const mine = "Ask the owner about the new roof";
+  for (const theirs of [after(9), after(2)]) {
+    r = await f.write(r, "update", { nextAction: mine, followUpDate: theirs });
+    [r, d] = await f.pair(r, asked(d));
+    assert.deepEqual(plan(r), [mine, theirs]);
+    [r, d] = await f.pair(r, review(f.p, d));
+    assert.deepEqual(plan(r), [mine, theirs]);
+    const g = await fixture(t);
+    const planned = await g.write(g.r, "update", { nextAction: mine, followUpDate: theirs });
+    const [started] = await g.pair(planned, { ...start(g.p), dueDate: after(3) });
+    assert.deepEqual(plan(started), [mine, theirs]);
+  }
+
+  // The step a renewal review starts with is nobody's plan, so marketing takes over.
+  const h = await fixture(t);
+  const opened = await h.write(h.r, "update", { nextAction: FIRST_RENEWAL_STEP, followUpDate: after(9) });
+  const [begun, deal] = await h.pair(opened, start(h.p));
+  assert.deepEqual(plan(begun), ["Review exposures and collect loss runs", day]);
+  const [done] = await h.pair(begun, review(h.p, deal));
+  assert.deepEqual(plan(done), ["Review markets and prepare the renewal submission", day]);
+});
+
+test("a replacement draft makes recording it the next step", async (t) => {
+  const f = await fixture(t);
+  const planned = await f.write(f.r, "update", { nextAction: "Ask the owner about the new roof" });
+  const [r] = await f.win(planned);
+  assert.equal(r.data.nextAction, "Review replacement details and record issuance");
+});
+
 test("multi-term renewal separates partial retention from a full win or full loss", async (t) => {
   const f = await fixture(t, 2);
   const [r, d, p] = await f.win();
@@ -474,4 +521,422 @@ test("finishing a marketed renewal closes the review task and keeps its history"
   assert.equal(saved(closed, "tasks").id, saved(result, "tasks").id);
   assert.equal(saved(closed, "tasks").data.status, "done");
   assert.equal(saved(closed, "renewals").data.premiumReview.history.length, 1);
+});
+
+/** The current carrier's renewal price, read from a document rather than from a quote. */
+const offered = (p, over) => ({
+  type: "receive",
+  ownerId: actor,
+  dueDate: day,
+  nextAction: "Compare the offer with the other markets",
+  offer: {
+    ...term(p),
+    premiumCents: 210000,
+    // As long as the expiring term.
+    effectiveDate: next,
+    expirationDate: january(4),
+    coverage: "matches",
+    reference: "Renewal offer 12",
+    document: null,
+    ...over,
+  },
+});
+const compared = (d, stay, ...marketIds) => ({
+  type: "comparison",
+  includeCurrentPremium: true,
+  ...(stay && { stay }),
+  options: marketIds.map((marketId) => ({
+    marketId,
+    terms: "$1,000 deductible",
+    months: 24,
+  })),
+});
+
+test("the client's comparison starts with what it costs to stay", async (t) => {
+  const f = await fixture(t);
+  let [r, d] = await f.ready();
+  d = await f.write(d, "update", f.quote(d));
+  const [own, other] = d.data.markets.map((m) => m.id);
+  const compare = (selection, status = 200, deal = d) =>
+    f.post(
+      `opportunities/${deal.id}/review`,
+      { expectedVersion: deal.version, selection },
+      status,
+    );
+  const terms = "Same limits, higher wind deductible";
+
+  // Nothing says what the current carrier would charge.
+  await compare(compared(d, { terms, sourceVersion: r.version }, other), 422);
+  const plain = (await compare(compared(d, null, other))).preview;
+  assert.equal(plain.options.some((o) => o.stay), false);
+  assert.deepEqual(priceNotes(plain, plain.options[0]), ["$38.38 below current"]);
+
+  // The current carrier's own quote is the price of staying, wherever it was picked.
+  const quoted = (await compare(compared(d, null, other, own))).preview;
+  assert.deepEqual(
+    quoted.options.map((o) => [o.carrier, o.premiumCents, o.stay]),
+    [
+      ["Fixture East", 200250, true],
+      ["Fixture Alternative", 181212, undefined],
+    ],
+  );
+  assert.deepEqual(
+    quoted.options.map((o) => priceNotes(quoted, o)),
+    [
+      ["$152.00 above current"],
+      ["$190.38 less than staying", "$38.38 below current"],
+    ],
+  );
+
+  r = saved(await f.send(r, "renewal.review", offered(f.p)), "renewals");
+  const stay = { terms, sourceVersion: r.version };
+  const selection = compared(d, stay, other);
+  const { preview, reviewHash } = await compare(selection);
+  assert.deepEqual(preview.options[0], {
+    carrier: "Fixture East",
+    premiumCents: 210000,
+    covers: "24 months",
+    terms: stay.terms,
+    stay: true,
+  });
+  assert.deepEqual(priceNotes(preview, preview.options[1]), [
+    "$287.88 less than staying",
+    "$38.38 below current",
+  ]);
+  assert.doesNotMatch(JSON.stringify(preview), /Renewal offer 12/, "the reference stays internal");
+  // A yearly quote says so, and is not measured against prices for twice as long.
+  const yearly = compared(d, stay, other);
+  yearly.options[0].months = 12;
+  const mixed = (await compare(yearly)).preview;
+  assert.deepEqual(
+    mixed.options.map((o) => priceNotes(mixed, o)),
+    [["Covers 24 months", "$249.50 above current"], ["Covers 12 months"]],
+  );
+  assert.match(mixed.notice, /^Taxes and fees may be extra\./);
+
+  // Leaving it out is a choice, and the client's page then says nothing about it.
+  const without = (await compare(compared(d, null, other))).preview;
+  assert.equal(without.options.length, 1);
+
+  const filed = await f.post(
+    `opportunities/${d.id}/prepare`,
+    {
+      expectedVersion: d.version,
+      selection,
+      reviewHash,
+      commandId: randomUUID(),
+      reviewed: true,
+    },
+    201,
+  );
+  const text = (await readPdfText(await f.download(filed.records[0]))).text.replace(/\s+/g, " ");
+  for (const words of [
+    "Stay with Fixture East",
+    "$2,100.00",
+    "$249.50 above current",
+    stay.terms,
+    "$287.88 less than staying",
+    "Each price is for 24 months. Taxes and fees may be extra.",
+  ])
+    assert.ok(text.includes(words), words);
+  // Choosing a quote later still finds it in this comparison.
+  assert.deepEqual(filed.records[0].data.submissionOutput.comparison.options, [
+    { marketId: other, terms: "$1,000 deductible", months: 24 },
+  ]);
+});
+
+test("a linked quote keeps the recorded offer's dates and coverage through the client's choice", async (t) => {
+  const f = await fixture(t);
+  let [r, d] = await f.ready();
+  d = await f.write(d, "update", f.quote(d));
+  const [own, other] = d.data.markets;
+  const path = `opportunities/${d.id}/`;
+  const input = (selection) => ({ expectedVersion: d.version, selection });
+  const approve = async (selection) => ({
+    ...input(selection), reviewed: true, commandId: randomUUID(),
+    reviewHash: (await f.post(path + "review", input(selection))).reviewHash,
+  });
+  const old = await approve(compared(d, null, own.id, other.id));
+  const expirationDate = next.slice(0, 4) + "-07-01";
+  const change = offered(f.p, {
+    premiumCents: own.premiumCents, coverage: "changed", expirationDate,
+    quote: { marketId: own.id, version: d.version },
+  });
+  r = saved(await f.send(r, "renewal.review", change), "renewals");
+  await f.post(path + "prepare", old, 409);
+  await f.post(path + "review", input(old.selection), 409);
+  const stay = { terms: "Higher deductible", sourceVersion: r.version };
+  await f.post(path + "review", input(compared(d, {
+    ...stay, terms: "Same coverage as your current policy.",
+  }, other.id)), 409);
+  // This is still a selectable quote, even as the only market on the proposal.
+  await f.post(path + "review", input(compared(d, stay)));
+  const approval = await approve(compared(d, stay, other.id));
+  const [file] = (await f.post(path + "prepare", approval, 201)).records;
+  const pdf = (await readPdfText(await f.download(file))).text.replace(/\s+/g, " ");
+  assert.match(pdf, /Covers 6 months/);
+  assert.match(pdf, /Higher deductible/);
+  assert.doesNotMatch(pdf, /less than staying|Each price is for|Same coverage/);
+  assert.deepEqual(file.data.submissionOutput.marketIds, [own.id, other.id]);
+  const choice = {
+    ...select(d), marketId: own.id, expirationDate,
+    proposal: { source: "comparison", documentId: file.id },
+  };
+  await f.send(d, "opportunity.binding", { ...choice, expirationDate: january(4) }, 422);
+  await f.send(d, "opportunity.binding", { ...choice, effectiveDate: next.slice(0, 4) + "-01-02" }, 422);
+  const selected = await f.write(d, "opportunity.binding", choice);
+  assert.equal(selected.data.binding.terms, stay.terms);
+  assert.equal(selected.data.binding.expirationDate, expirationDate);
+});
+
+test("newer issuance invalidates an incumbent quote at filing and at selection", async (t) => {
+  const f = await fixture(t);
+  let [, d] = await f.ready();
+  d = await f.write(d, "update", f.quote(d));
+  const path = `opportunities/${d.id}/`;
+  const marketId = d.data.markets[0].id;
+  const input = { expectedVersion: d.version, selection: compared(d, null, marketId) };
+  const { reviewHash } = await f.post(path + "review", input);
+  const file = (status) => f.post(path + "prepare", {
+    ...input, reviewHash, commandId: randomUUID(), reviewed: true,
+  }, status);
+  const [proposal] = (await file(201)).records;
+  const draft = await f.command("policies", {
+    number: randomUUID(), accountId: f.account.id, previousPolicyId: f.p.id,
+    line: f.p.data.line, carrier: f.p.data.carrier, effectiveDate: next,
+    expirationDate: january(3), premiumCents: 130000,
+  });
+  await f.write(draft, "policy.issue", issue);
+  await file(409);
+  await f.post(path + "review", input, 409);
+  await f.send(d, "opportunity.binding", {
+    ...select(d), marketId, expirationDate: january(4),
+    proposal: { source: "comparison", documentId: proposal.id },
+  }, 409);
+});
+
+async function stayComparison(t, evidence = false) {
+  const f = await fixture(t);
+  let [r, d] = await f.ready();
+  d = await f.write(d, "update", f.quote(d));
+  const path = `opportunities/${d.id}/`;
+  const receive = async (over) => {
+    r = saved(await f.send(r, "renewal.review", offered(f.p, over)), "renewals");
+    return r.version;
+  };
+  const sourceVersion = await receive(
+    evidence ? { document: { id: f.doc.id, version: f.doc.version } } : {},
+  );
+  const input = (stay) => ({
+    expectedVersion: d.version,
+    selection: compared(d, stay, d.data.markets[1].id),
+  });
+  const review = (stay, status) => f.post(path + "review", input(stay), status);
+  const approve = async (stay) => ({
+    ...input(stay),
+    reviewHash: (await review(stay)).reviewHash,
+    commandId: randomUUID(),
+    reviewed: true,
+  });
+  const file = (body, status) => f.post(path + "prepare", body, status);
+  return { ...f, receive, review, approve, file, sourceVersion };
+}
+
+test("an offer revision invalidates suggested wording before review and after approval", async (t) => {
+  const f = await stayComparison(t);
+  const terms = "Same coverage as your current policy.";
+  const stay = { terms, sourceVersion: f.sourceVersion };
+  const approval = await f.approve(stay);
+  // A comparison can omit the offer, but including it requires its version.
+  await f.review({ terms: "See the equipment schedule." }, 400);
+  const sourceVersion = await f.receive({ coverage: "changed", reference: "Revised" });
+  await f.review(stay, 409);
+  await f.review({ terms, sourceVersion }, 409);
+  await f.review({ ...stay, terms: "Review limits" }, 409);
+  assert.equal((await f.file(approval, 409)).error, "review_changed");
+  const approved = await f.approve({ terms: "Higher deductible", sourceVersion });
+  const filed = await f.file(approved, 201);
+  const pdf = (await readPdfText(await f.download(filed.records[0]))).text;
+  assert.match(pdf, /Higher deductible/);
+  assert.doesNotMatch(pdf, /Same coverage/);
+  await f.receive({ reference: "Another offer" });
+  assert.equal((await f.file(approved, 200)).replayed, true);
+});
+
+test("an unavailable supporting file invalidates the offer even if the renewal is unchanged", async (t) => {
+  const f = await stayComparison(t, true);
+  const stay = { terms: "See the attached schedule", sourceVersion: f.sourceVersion };
+  const approved = await f.approve(stay);
+  // Uploaded documents are immutable. Simulate an unavailable record at the repository boundary.
+  const get = f.repository.get.bind(f.repository);
+  t.mock.method(f.repository, "get", async (tenant, kind, id) =>
+    kind === "documents" && id === f.doc.id ? null : get(tenant, kind, id),
+  );
+  assert.equal((await f.file(approved, 409)).error, "review_changed");
+  await f.review(stay, 409);
+});
+
+test("replacing the offer evidence requires a review even when the client wording is identical", async (t) => {
+  const f = await stayComparison(t, true);
+  const terms = "See the equipment schedule.";
+  const approved = await f.approve({ terms, sourceVersion: f.sourceVersion });
+  const { id, version } = await f.upload("Revised schedule.pdf");
+  const sourceVersion = await f.receive({ document: { id, version } });
+  assert.equal((await f.file(approved, 409)).error, "review_changed");
+  const current = await f.approve({ terms, sourceVersion });
+  // Updating just the version cannot carry forward the earlier approval.
+  const oldApproval = { ...current, reviewHash: approved.reviewHash };
+  assert.equal((await f.file(oldApproval, 409)).error, "review_changed");
+  // A separate account upload between review and preparation does not change this comparison.
+  await f.upload("Unrelated account document.pdf");
+  await f.file(current, 201);
+});
+
+test("filing rejects both a revised offer and a new issued term during rendering", async (t) => {
+  for (const issueTerm of [false, true]) {
+    const f = await stayComparison(t);
+    const approved = await f.approve({ terms: "Check the schedule", sourceVersion: f.sourceVersion });
+    const put = f.files.put.bind(f.files);
+    let issued;
+    t.mock.method(f.files, "put", async (...args) => {
+      await put(...args);
+      if (!issueTerm) {
+        await f.receive({ reference: "Replacement evidence" });
+        return;
+      }
+      const draft = await f.command("policies", {
+        number: randomUUID(),
+        accountId: f.account.id,
+        previousPolicyId: f.p.id,
+        line: f.p.data.line,
+        carrier: f.p.data.carrier,
+        effectiveDate: next,
+        expirationDate: january(4),
+        premiumCents: 210000,
+      });
+      issued = await f.write(draft, "policy.issue", issue);
+    }, { times: 1 });
+    assert.equal((await f.file(approved, 409)).error, "review_changed");
+    const receipt = await f.repository.transact("fixture", (tx) => tx.receipt(approved.commandId));
+    assert.equal(receipt, null);
+    const documents = await f.repository.list("fixture", "documents", { limit: 10 });
+    assert.deepEqual(documents.items.map((doc) => doc.id), [f.doc.id]);
+    if (issueTerm) {
+      assert.ok(issued);
+      const terms = "Check the schedule";
+      await f.review({ terms, sourceVersion: f.sourceVersion }, 409);
+      await f.review({ terms, sourceVersion: issued.version });
+    }
+  }
+});
+
+test("a price to stay needs its wording when coverage changed, and a fresh offer when the policy did", async (t) => {
+  const f = await fixture(t);
+  let [r, d] = await f.ready();
+  d = await f.write(d, "update", f.quote(d));
+  const other = d.data.markets[1].id;
+  const compare = (stay, status = 200) =>
+    f.post(
+      `opportunities/${d.id}/review`,
+      {
+        expectedVersion: d.version,
+        selection: compared(d, { ...stay, sourceVersion: r.version }, other),
+      },
+      status,
+    );
+  const receive = async (over) => {
+    r = saved(await f.send(r, "renewal.review", offered(f.p, over)), "renewals");
+  };
+  await receive({ coverage: "changed" });
+  await compare({ terms: " " }, 422);
+  await compare({ terms: "Wind deductible goes to 2%" });
+  await receive({ coverage: "unknown", reference: "Renewal offer 13" });
+  assert.equal((await compare({ terms: "" })).preview.options[0].terms, "");
+  // A price that nobody has named yet can't be shown.
+  await receive({ premiumCents: null, reference: "Renewal offer 14" });
+  await compare({ terms: "" }, 422);
+  // An offer taken from another market's quote is not what the current carrier asks.
+  await receive({
+    premiumCents: d.data.markets[1].premiumCents,
+    reference: "Quote",
+    quote: { marketId: other, version: d.version },
+  });
+  await compare({ terms: "" }, 422);
+
+  await receive({ reference: "Renewal offer 15" });
+  await compare({ terms: "" });
+  const changed = await f.write(f.p, "policy.endorse", {
+    effectiveDate: day,
+    premiumDeltaCents: 500,
+    sourceReference: "Revised schedule",
+  });
+  [r, d] = await f.pair(r, review(changed, d));
+  await compare({ terms: "" }, 422);
+});
+
+test("a renewal the current carrier has already issued is the price of staying", async (t) => {
+  for (const [carrier, offer, premiumCents] of [
+    ["fixture  EAST", null, 230000],
+    // What it issued counts over what it offered before.
+    ["fixture  EAST", offered, 230000],
+    ["Fixture West", offered, 210000],
+    ["Fixture West", null, null],
+  ]) {
+    const f = await fixture(t);
+    let [r, d] = await f.ready();
+    d = await f.write(d, "update", f.quote(d));
+    if (offer) r = saved(await f.send(r, "renewal.review", offer(f.p)), "renewals");
+    const draft = await f.command("policies", {
+      number: randomUUID(),
+      accountId: f.account.id,
+      previousPolicyId: f.p.id,
+      line: "Equipment",
+      carrier,
+      effectiveDate: next,
+      expirationDate: january(3),
+      premiumCents: 230000,
+    });
+    const issued = await f.write(draft, "policy.issue", issue);
+    const sourceVersion = premiumCents === issued.data.premiumCents ? issued.version : r.version;
+    const result = await f.post(
+      `opportunities/${d.id}/review`,
+      {
+        expectedVersion: d.version,
+        selection: compared(d, { terms: "", sourceVersion }, d.data.markets[1].id),
+      },
+      premiumCents ? 200 : 422,
+    );
+    if (premiumCents)
+      assert.deepEqual(result.preview.options[0], {
+        carrier: "Fixture East",
+        premiumCents,
+        covers: premiumCents === 230000 ? "12 months" : "24 months",
+        terms: "",
+        stay: true,
+      });
+  }
+});
+
+test("a quote under another of the current carrier's names is the price of staying", async (t) => {
+  const f = await fixture(t);
+  let [, d] = await f.ready();
+  const { markets, ...rest } = f.quote(d);
+  markets[0].carrier = "East Mutual";
+  d = await f.write(d, "update", { ...rest, markets });
+  const stays = async () => {
+    const { preview } = await f.post(`opportunities/${d.id}/review`, {
+      expectedVersion: d.version,
+      selection: compared(d, null, markets[1].id, markets[0].id),
+    });
+    return preview.options.map((o) => [o.carrier, !!o.stay]);
+  };
+  assert.deepEqual(await stays(), [
+    ["Fixture Alternative", false],
+    ["East Mutual", false],
+  ]);
+  await f.command("carriers", { name: "Fixture East", aliases: ["East Mutual"] });
+  assert.deepEqual(await stays(), [
+    ["East Mutual", true],
+    ["Fixture Alternative", false],
+  ]);
 });

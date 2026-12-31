@@ -199,6 +199,14 @@ export function useAccountDates(
     </div>
     </>
   );
+  /** As the page first opens: the saved view, or everything. */
+  function restart() {
+    change(initialDates);
+    setQuery("");
+    setStatus("all");
+    notify("");
+    if (opening) apply(opening);
+  }
   function showArchived() {
     change(initialDates);
     setQuery("");
@@ -213,6 +221,10 @@ export function useAccountDates(
     controls,
     query,
     status,
+    restart,
+    /** Takes off every filter, when there are any to take off. */
+    showAll:
+      query.trim() || status !== "all" || dateFilter ? clear : undefined,
     showArchived,
     setQuery: (value: string) => {
       setQuery(value);

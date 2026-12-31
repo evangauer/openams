@@ -25,6 +25,7 @@ import { accountItems, coverageText } from "./contents-model";
 import { IssuedPolicyFields } from "./issued-policy";
 import { EmailDraft, type EmailHost } from "./write-email";
 import { daysAfter, issuedPolicy, type IssuedFields } from "./sale-model";
+import { DueDay } from "./page-header";
 
 type Policy = AmsRecord<"policies">;
 function Comparison({
@@ -363,11 +364,16 @@ export function RecordEvent({
 
 export function BindingHistory({
   binding: b,
+  tracked,
   session,
+  day,
   expanded,
 }: {
   binding: AmsBinding;
+  /** Whether anyone still has work on it. */
+  tracked: boolean;
   session: AgencySession;
+  day: string;
   expanded: boolean;
 }) {
   const person = (id: string) =>
@@ -399,8 +405,13 @@ export function BindingHistory({
       <p>{b.terms}</p>
       {b.conditions.map((c) => (
         <p key={c.id}>
-          {c.label} · {human(c.status)} · Due {dateLabel(c.dueDate)} before{" "}
-          {c.dueBefore === "request" ? "request" : "term review"}
+          {c.label} · {human(c.status)} · Due{" "}
+          <DueDay
+            date={c.dueDate}
+            day={day}
+            done={!tracked || c.status !== "open"}
+          />{" "}
+          before {c.dueBefore === "request" ? "request" : "term review"}
           {c.evidence && ` · ${c.evidence}`}
         </p>
       ))}

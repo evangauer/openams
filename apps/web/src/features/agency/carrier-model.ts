@@ -65,7 +65,7 @@ export interface UnlistedName {
 
 /**
  * The directory with what the book places under each entry, and the names on
- * active terms and open submissions that no entry answers to yet.
+ * active terms, open submissions and planned markets that no entry answers to yet.
  */
 export function directory(book: Book, day: string) {
   const carriers = ((book.carriers ?? []) as Carrier[]).filter((c) => !c.archivedAt);
@@ -101,7 +101,8 @@ export function directory(book: Book, day: string) {
     for (const market of deal.data.markets) {
       if (market.status === "declined" || market.status === "withdrawn") continue;
       const row = tally(market.carrier);
-      if (row) row.openMarkets++;
+      // A planned market names a carrier, but nothing has gone to it yet.
+      if (row && market.status !== "planned") row.openMarkets++;
     }
   }
   return {

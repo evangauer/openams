@@ -27,6 +27,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { changeAddress } from "@/components/ui/back";
+import { FormError } from "@/components/ui/form-error";
 import { useAccountCommand } from "./account-command";
 import { workspaceRecord } from "./agency-profile";
 import { FormBuilder, type BuilderStep } from "./form-builder";
@@ -41,6 +43,8 @@ import {
 } from "./forms-model";
 import { dateLabel, findAccount, type AgencySession, type AmsRecord, type Book } from "./model";
 import { PageHeader } from "./page-header";
+import { PhoneLink } from "./phone";
+import { searchFor } from "./search-text";
 import "./forms.css";
 
 const STARTERS = [
@@ -133,8 +137,7 @@ export function FormsView({
         }}
         opened={(id) => {
           // The address follows the new form without leaving the builder.
-          window.history.replaceState(null, "", `#forms/${id}`);
-          window.dispatchEvent(new HashChangeEvent("hashchange"));
+          changeAddress(`#forms/${id}`);
         }}
       />
     );
@@ -315,13 +318,17 @@ function Submissions({
     submissions.some((item) => item.data.status === "new") ? "new" : "all",
   );
   const [query, setQuery] = useState("");
+  const finds = searchFor(query);
   const shown = submissions.filter(
-    (item) =>
-      (filter === "all" || item.data.status === filter) &&
-      (!query.trim() ||
-        JSON.stringify([item.data.contact, item.data.formName, item.data.lines])
-          .toLowerCase()
-          .includes(query.trim().toLowerCase())),
+    ({ data: { contact, formName, lines, status } }) =>
+      (filter === "all" || status === filter) &&
+      finds(
+        contact.name,
+        contact.email,
+        contact.phone,
+        formName,
+        ...lines.map((line) => line.label),
+      ),
   );
   const selected =
     submissions.find((item) => item.id === selectedId) ?? (selectedId ? undefined : shown[0]);
@@ -349,16 +356,16 @@ function Submissions({
     <div className="fm-inbox" data-open={selectedId ? true : undefined}>
       <div className="fm-list">
         <div className="fm-filters">
-          <div role="tablist" aria-label="Filter submissions">
+          <div className="portal-tabs" role="group" aria-label="Filter submissions">
             {(Object.keys(FILTERS) as Filter[]).map((key) => (
-              <button key={key} role="tab" aria-selected={filter === key} onClick={() => setFilter(key)}>
+              <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
                 {FILTERS[key]}
-                <em>{submissions.filter((item) => key === "all" || item.data.status === key).length}</em>
+                <span>{submissions.filter((item) => key === "all" || item.data.status === key).length}</span>
               </button>
             ))}
           </div>
-          <label className="fm-search">
-            <Search size={14} />
+          <label className="agency-search">
+            <Search size={17} />
             <input
               aria-label="Search submissions"
               placeholder="Search by name or email"
@@ -466,10 +473,10 @@ function SubmissionDetail({
             {data.contact.email}
           </a>
           {data.contact.phone && (
-            <a href={`tel:${data.contact.phone.replace(/[^0-9+]/g, "")}`}>
+            <PhoneLink number={data.contact.phone}>
               <Phone size={14} />
               {data.contact.phone}
-            </a>
+            </PhoneLink>
           )}
         </div>
         {data.lines.length > 0 && (
@@ -646,13 +653,14 @@ function FileDialog({
   });
   const exposureText = exposureSummary(submission);
   const createContact = contactChoice ?? (target === "new" || !knownContact(target));
+  const finds = searchFor(query);
   const found = query.trim()
     ? ((book.accounts || []) as AmsRecord<"accounts">[])
         .filter(
           (account) =>
             !account.data.consolidation &&
             !matches.some((match) => match.account.id === account.id) &&
-            account.data.name.toLowerCase().includes(query.trim().toLowerCase()),
+            finds(account),
         )
         .slice(0, 5)
     : [];
@@ -728,8 +736,8 @@ function FileDialog({
                 </label>
               </div>
             )}
-            <label className="fm-search">
-              <Search size={14} />
+            <label className="agency-search">
+              <Search size={17} />
               <input
                 aria-label="Find another account"
                 placeholder="Find another account by name"
@@ -766,12 +774,11 @@ function FileDialog({
               The follow-up task moves onto the account
             </p>
           </div>
-          {mutation.error && (
-            <p className="agency-form-error" role="alert">
-              {mutation.error}
-            </p>
-          )}
-          <div className="fm-dialog-actions">
+          <FormError message={mutation.error} />
+          <footer className="agency-form-footer">
+            <button type="button" className="agency-button" disabled={mutation.busy} onClick={close}>
+              Cancel
+            </button>
             {mutation.uncertain ? (
               <button type="button" className="agency-button primary" disabled={mutation.busy} onClick={() => void mutation.retry()}>
                 Retry the same filing
@@ -781,10 +788,7 @@ function FileDialog({
                 {mutation.busy ? "Filing…" : target === "new" ? "Create prospect and file" : "File to this account"}
               </button>
             )}
-            <button type="button" className="agency-button" disabled={mutation.busy} onClick={close}>
-              Cancel
-            </button>
-          </div>
+          </footer>
         </form>
       </DialogContent>
     </Dialog>
@@ -839,19 +843,15 @@ function DismissDialog({
             <span>Reason</span>
             <input required maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
           </label>
-          {mutation.error && (
-            <p className="agency-form-error" role="alert">
-              {mutation.error}
-            </p>
-          )}
-          <div className="fm-dialog-actions">
-            <button type="submit" className="agency-button primary" disabled={mutation.busy || !reason.trim()}>
-              {mutation.busy ? "Dismissing…" : "Dismiss submission"}
-            </button>
+          <FormError message={mutation.error} />
+          <footer className="agency-form-footer">
             <button type="button" className="agency-button" disabled={mutation.busy} onClick={close}>
               Keep it
             </button>
-          </div>
+            <button type="submit" className="agency-button primary" disabled={mutation.busy || !reason.trim()}>
+              {mutation.busy ? "Dismissing…" : "Dismiss submission"}
+            </button>
+          </footer>
         </form>
       </DialogContent>
     </Dialog>

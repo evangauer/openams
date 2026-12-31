@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, Plus, Search } from "lucide-react";
 import { CARRIER_TYPES, type CarrierType } from "@openams/contracts";
+import { backOr } from "@/components/ui/back";
 import {
   money,
   readArchived,
@@ -21,6 +22,7 @@ import {
   typeLabel,
   type Carrier,
 } from "./carrier-model";
+import { useKept } from "./list-filters";
 import "./renewal-report.css";
 import "./carriers.css";
 
@@ -54,9 +56,9 @@ export function Carriers({
   const { rows, unlisted } = useMemo(() => directory(book, day), [book, day]);
   const writable = session.writableKinds.includes("carriers");
   const manager = ["admin", "manager"].includes(session.actor.role);
-  const [type, setType] = useState<CarrierType | "">("");
-  const [query, setQuery] = useState("");
-  const [size, setSize] = useState(limit);
+  const [type, setType] = useKept<CarrierType | "">("type", "");
+  const [query, setQuery] = useKept("query", "");
+  const [size, setSize] = useKept("size", limit);
   const [adding, setAdding] = useState<string | null>(null);
   const [archived, setArchived] = useState<Carrier[] | null>(null);
   const [archiveState, setArchiveState] = useState("");
@@ -107,7 +109,7 @@ export function Carriers({
       </header>
       <section className="rr-box rr-cases">
         <div className="rr-tools cd-tools">
-          <div className="cd-types" role="group" aria-label="Type">
+          <div className="portal-tabs" role="group" aria-label="Type">
             {(["", ...Object.keys(CARRIER_TYPES)] as (CarrierType | "")[]).map(
               (key) => (
                 <button
@@ -129,8 +131,8 @@ export function Carriers({
               ),
             )}
           </div>
-          <label className="cd-search">
-            <Search size={15} />
+          <label className="agency-search">
+            <Search size={17} />
             <input
               type="search"
               aria-label="Search carriers and markets"
@@ -222,8 +224,8 @@ export function Carriers({
             <h2>On your records, not in the directory ({unlisted.length})</h2>
           </div>
           <p>
-            Carrier names on active terms and open submissions that no entry
-            answers to. Add an entry, or open an existing one and list the
+            Carrier names on active terms, submissions and planned markets that no
+            entry answers to. Add an entry, or open an existing one and list the
             name under its other names. No policy is changed either way.
           </p>
           {unlisted.slice(0, 25).map((u) => (
@@ -235,7 +237,9 @@ export function Carriers({
                 {count(u.activeTerms, "active term")}
                 <small>
                   {u.activeTerms ? `${money(u.premiumCents)} · ` : ""}
-                  {count(u.openMarkets, "open submission")}
+                  {u.activeTerms || u.openMarkets
+                    ? count(u.openMarkets, "open submission")
+                    : "Planned market"}
                 </small>
               </span>
               {writable && (
@@ -304,7 +308,7 @@ export function Carriers({
           row={opened}
           session={session}
           saved={saved}
-          close={() => navigate("carriers")}
+          close={() => backOr("#carriers")}
         />
       )}
       {adding !== null && (

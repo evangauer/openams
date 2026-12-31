@@ -25,6 +25,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useKept } from "./list-filters";
 import { PageHeader } from "./page-header";
 import { Picker } from "./picker";
 import { sameAccount } from "./account-identity-model";
@@ -40,6 +41,7 @@ import {
 import { MailboxSchedule } from "./mailbox-schedule";
 import "./mailbox-inbox.css";
 
+type MailboxOption = Pick<AmsMailbox, "id" | "address" | "provider">;
 const providerName = (provider: AmsMailboxProvider) =>
   provider === "gmail" ? "Gmail" : "Microsoft 365";
 const post = <T,>(path: string, body: unknown = {}) =>
@@ -79,8 +81,18 @@ export function MailboxInbox({
     items: [],
     nextCursor: null,
   });
-  const [status, setStatus] = useState<AmsMailboxMessageStatus>("review");
-  const [connectionId, setConnectionId] = useState("");
+  const [status, setStatus] = useKept<AmsMailboxMessageStatus>("status", "review");
+  // Back and refresh fetch only the first page. Keep the selected address available
+  // for the filter and review until its own page is loaded again.
+  const [filter, setFilter] = useKept<MailboxOption | null>(
+    `mailbox:${session.actor.tenantId}:${session.actor.userId}`,
+    null,
+  );
+  const connectionId = filter?.id ?? "";
+  const listed = connections?.items ?? [];
+  const options = filter && !listed.some((c) => c.id === filter.id)
+    ? [...listed, filter]
+    : listed;
   const [selected, setSelected] = useState<AmsIncomingMessage | null>(null);
   const [folder, setFolder] = useState<AmsMailbox | null>(null);
   const [history, setHistory] = useState<AmsMailbox | null>(null);
@@ -245,8 +257,7 @@ export function MailboxInbox({
         </div>
       )}
       {notice && (
-        <div className="agency-save-message" role="status">
-          <Check size={15} />
+        <div className="agency-alert" role="status">
           {notice}
         </div>
       )}
@@ -516,10 +527,15 @@ export function MailboxInbox({
               Mailbox
               <select
                 value={connectionId}
-                onChange={(e) => setConnectionId(e.target.value)}
+                onChange={(e) => {
+                  const item = options.find((c) => c.id === e.target.value);
+                  setFilter(item
+                    ? { id: item.id, address: item.address, provider: item.provider }
+                    : null);
+                }}
               >
                 <option value="">All mailboxes</option>
-                {connections?.items.map((c) => (
+                {options.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.address} · {providerName(c.provider)}
                   </option>
@@ -536,7 +552,7 @@ export function MailboxInbox({
                 key={value}
                 className="agency-button"
                 onClick={() => {
-                  setConnectionId("");
+                  setFilter(null);
                   setStatus(value);
                 }}
               >
@@ -618,7 +634,7 @@ export function MailboxInbox({
         <MessageReview
           key={selected.id}
           message={selected}
-          mailbox={connections?.items.find(
+          mailbox={options.find(
             (c) => c.id === selected.connectionId,
           )}
           book={book}
@@ -780,135 +796,137 @@ function FolderSelection({
             Choose a folder or label used for agency work.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="mailbox-form">
-          {error && (
-            <div className="agency-alert" role="alert">
-              {error}
-            </div>
-          )}
-          {parents.length > 0 && (
-            <button
-              type="button"
-              className="agency-button"
-              disabled={loading || saving}
-              onClick={() => setParents((p) => p.slice(0, -1))}
-            >
-              Back from {parents.at(-1)!.name}
-            </button>
-          )}
-          {loading ? (
-            <p role="status">Loading folders…</p>
-          ) : (
-            <fieldset className="mailbox-folders">
-              <legend>
-                {parentId
-                  ? parents.at(-1)!.name
-                  : providerName(mailbox.provider) === "Gmail"
-                    ? "Labels"
-                    : "Folders"}
-              </legend>
-              {page.folders.length ? (
-                page.folders.map((f) => (
-                  <div key={f.id}>
-                    <label>
-                      <input
-                        type="radio"
-                        name="mailbox-folder"
-                        checked={selected?.id === f.id}
-                        onChange={() => {
-                          setSelected(f);
-                          setShare(false);
-                        }}
-                        disabled={saving}
-                      />
-                      {f.name}
-                    </label>
-                    {f.hasChildren && (
-                      <button
-                        type="button"
-                        className="agency-button"
-                        disabled={saving}
-                        aria-label={`Open subfolders of ${f.name}`}
-                        onClick={() => setParents((p) => [...p, f])}
-                      >
-                        <ArrowRight size={14} />
-                      </button>
-                    )}
-                  </div>
-                ))
-              ) : (
-                <p>No folders found here.</p>
-              )}
-            </fieldset>
-          )}
-          {page.next && !loading && (
-            <button
-              type="button"
-              className="agency-button"
-              disabled={saving}
-              onClick={async () => {
-                setSaving(true);
-                try {
-                  const next = await post<AmsMailboxFolderPage>(
-                    `${mailbox.id}/folders`,
-                    { ...(parentId ? { parentId } : {}), next: page.next },
-                  );
-                  setPage({
-                    ...next,
-                    folders: [...page.folders, ...next.folders],
-                  });
-                } catch (e) {
-                  setError(errorText(e));
-                } finally {
-                  setSaving(false);
-                }
-              }}
-            >
-              More folders
-            </button>
-          )}
-          {selected && (
-            <p>
-              Selected: <strong>{selected.name}</strong>
-            </p>
-          )}
-          <label className="mailbox-field">
-            Messages received on or after (UTC)
-            <input
-              type="date"
-              value={since}
-              max={new Date().toISOString().slice(0, 10)}
-              required
-              disabled={saving}
-              onChange={(e) => {
-                setSince(e.target.value);
-                setShare(false);
-              }}
-            />
-          </label>
-          <label className="mailbox-checkbox">
-            <input
-              type="checkbox"
-              checked={share}
-              onChange={(e) => setShare(e.target.checked)}
-              disabled={saving}
-            />
-            Share messages and attachments from this folder with agency staff
-            for review.
-          </label>
-          {mailbox.folder && (
+        <form onSubmit={submit}>
+          <div className="mailbox-form">
+            {error && (
+              <div className="agency-alert" role="alert">
+                {error}
+              </div>
+            )}
+            {parents.length > 0 && (
+              <button
+                type="button"
+                className="agency-button"
+                disabled={loading || saving}
+                onClick={() => setParents((p) => p.slice(0, -1))}
+              >
+                Back from {parents.at(-1)!.name}
+              </button>
+            )}
+            {loading ? (
+              <p role="status">Loading folders…</p>
+            ) : (
+              <fieldset className="mailbox-folders">
+                <legend>
+                  {parentId
+                    ? parents.at(-1)!.name
+                    : providerName(mailbox.provider) === "Gmail"
+                      ? "Labels"
+                      : "Folders"}
+                </legend>
+                {page.folders.length ? (
+                  page.folders.map((f) => (
+                    <div key={f.id}>
+                      <label>
+                        <input
+                          type="radio"
+                          name="mailbox-folder"
+                          checked={selected?.id === f.id}
+                          onChange={() => {
+                            setSelected(f);
+                            setShare(false);
+                          }}
+                          disabled={saving}
+                        />
+                        {f.name}
+                      </label>
+                      {f.hasChildren && (
+                        <button
+                          type="button"
+                          className="agency-button"
+                          disabled={saving}
+                          aria-label={`Open subfolders of ${f.name}`}
+                          onClick={() => setParents((p) => [...p, f])}
+                        >
+                          <ArrowRight size={14} />
+                        </button>
+                      )}
+                    </div>
+                  ))
+                ) : (
+                  <p>No folders found here.</p>
+                )}
+              </fieldset>
+            )}
+            {page.next && !loading && (
+              <button
+                type="button"
+                className="agency-button"
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  try {
+                    const next = await post<AmsMailboxFolderPage>(
+                      `${mailbox.id}/folders`,
+                      { ...(parentId ? { parentId } : {}), next: page.next },
+                    );
+                    setPage({
+                      ...next,
+                      folders: [...page.folders, ...next.folders],
+                    });
+                  } catch (e) {
+                    setError(errorText(e));
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              >
+                More folders
+              </button>
+            )}
+            {selected && (
+              <p>
+                Selected: <strong>{selected.name}</strong>
+              </p>
+            )}
+            <label className="mailbox-field">
+              Messages received on or after (UTC)
+              <input
+                type="date"
+                value={since}
+                max={new Date().toISOString().slice(0, 10)}
+                required
+                disabled={saving}
+                onChange={(e) => {
+                  setSince(e.target.value);
+                  setShare(false);
+                }}
+              />
+            </label>
             <label className="mailbox-checkbox">
               <input
                 type="checkbox"
-                checked={replace}
-                onChange={(e) => setReplace(e.target.checked)}
+                checked={share}
+                onChange={(e) => setShare(e.target.checked)}
                 disabled={saving}
               />
-              Replace the current folder or start date and retain messages
-              already imported. This turns off automatic sync.
+              Share messages and attachments from this folder with agency staff
+              for review.
             </label>
-          )}
-          <div className="mailbox-actions">
+            {mailbox.folder && (
+              <label className="mailbox-checkbox">
+                <input
+                  type="checkbox"
+                  checked={replace}
+                  onChange={(e) => setReplace(e.target.checked)}
+                  disabled={saving}
+                />
+                Replace the current folder or start date and retain messages
+                already imported. This turns off automatic sync.
+              </label>
+            )}
+          </div>
+          <footer className="agency-form-footer">
             <button type="button" className="agency-button" onClick={close}>
               Cancel
             </button>
@@ -924,7 +942,7 @@ function FolderSelection({
             >
               {saving ? "Saving…" : "Use this folder"}
             </button>
-          </div>
+          </footer>
         </form>
       </DialogContent>
     </Dialog>
@@ -942,7 +960,7 @@ function MessageReview({
 }: {
   routeRenewal?: (id: string) => void;
   message: AmsIncomingMessage;
-  mailbox?: AmsMailbox;
+  mailbox?: MailboxOption;
   book: Book;
   close: () => void;
   changed: (message: AmsIncomingMessage) => void;
@@ -969,7 +987,8 @@ function MessageReview({
       sameAccount(book, (p as AmsRecord<"policies">).data.accountId, accountId),
   );
   const pending = message.status === "filing",
-    review = message.status === "review" || pending;
+    review = message.status === "review" || pending,
+    returnable = ["error", "unavailable", "dismissed"].includes(message.status);
   async function action(path: string, body: unknown) {
     if (busy) return;
     setBusy(true);
@@ -995,8 +1014,11 @@ function MessageReview({
     }
   }
   return (
-    <Dialog open onOpenChange={close}>
-      <DialogContent className="agency-dialog mailbox-dialog mailbox-review">
+    <Dialog open onOpenChange={(open) => !open && !busy && close()}>
+      <DialogContent
+        className="agency-dialog mailbox-dialog mailbox-review"
+        showClose={!busy}
+      >
         <DialogHeader>
           <DialogTitle>{message.subject}</DialogTitle>
           <DialogDescription>
@@ -1064,7 +1086,7 @@ function MessageReview({
         </p>
         {review && (
           <form
-            className="mailbox-form"
+            id="incoming-file"
             onSubmit={(e) => {
               e.preventDefault();
               if (account && share)
@@ -1078,127 +1100,85 @@ function MessageReview({
                 });
             }}
           >
-            {pending && (
-              <p className="mailbox-issue">
-                A filing is pending. Retry the same account and policy to
-                recover its result.
-              </p>
-            )}
-            <div className="mailbox-form-grid">
-              <div>
-                <label htmlFor="incoming-account">Account *</label>
-                <Picker
-                  id="incoming-account"
-                  label="Account"
-                  value={accountId}
-                  options={accounts.map((a) => ({
-                    id: a.id,
-                    label: recordTitle(a),
-                  }))}
-                  placeholder="Choose an account"
-                  required
-                  disabled={busy || pending}
-                  onChange={(id) => {
-                    setAccountId(id);
-                    setPolicyId(null);
-                    setShare(false);
-                  }}
-                />
-              </div>
-              <div>
-                <label htmlFor="incoming-policy">Policy (optional)</label>
-                <Picker
-                  id="incoming-policy"
-                  label="Policy"
-                  value={policyId}
-                  options={policies.map((p) => ({
-                    id: p.id,
-                    label: recordTitle(p),
-                    detail: (p as AmsRecord<"policies">).data.carrier,
-                  }))}
-                  placeholder="Account correspondence"
-                  none="Account correspondence"
-                  disabled={busy || pending || !accountId}
-                  onChange={(id) => {
-                    setPolicyId(id);
-                    setShare(false);
-                  }}
-                />
-              </div>
-            </div>
-            <label className="mailbox-field">
-              Direction
-              <select
-                value={direction}
-                disabled={busy || pending}
-                onChange={(e) =>
-                  setDirection(e.target.value as typeof direction)
-                }
-              >
-                <option value="inbound">Incoming</option>
-                <option value="outbound">Outgoing</option>
-                <option value="unknown">Unknown</option>
-              </select>
-            </label>
-            <label className="mailbox-checkbox">
-              <input
-                type="checkbox"
-                checked={share}
-                disabled={busy}
-                onChange={(e) => setShare(e.target.checked)}
-              />
-              I reviewed this message and want to file its original and
-              attachments to this shared agency account.
-            </label>
-            <div className="mailbox-actions">
-              <button
-                className="agency-button primary"
-                disabled={busy || !account || !share}
-              >
-                {busy
-                  ? "Saving…"
-                  : pending
-                    ? "Resume filing"
-                    : "File to account"}
-              </button>
-              {!pending && (
-                <button
-                  type="button"
-                  className="agency-button"
-                  disabled={busy}
-                  onClick={() => setDismissing((v) => !v)}
-                >
-                  Dismiss message
-                </button>
+            <div className="mailbox-form">
+              {pending && (
+                <p className="mailbox-issue">
+                  A filing is pending. Retry the same account and policy to
+                  recover its result.
+                </p>
               )}
+              <div className="mailbox-form-grid">
+                <div>
+                  <label htmlFor="incoming-account">Account *</label>
+                  <Picker
+                    id="incoming-account"
+                    label="Account"
+                    value={accountId}
+                    options={accounts.map((a) => ({
+                      id: a.id,
+                      label: recordTitle(a),
+                    }))}
+                    placeholder="Choose an account"
+                    required
+                    disabled={busy || pending}
+                    onChange={(id) => {
+                      setAccountId(id);
+                      setPolicyId(null);
+                      setShare(false);
+                    }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="incoming-policy">Policy (optional)</label>
+                  <Picker
+                    id="incoming-policy"
+                    label="Policy"
+                    value={policyId}
+                    options={policies.map((p) => ({
+                      id: p.id,
+                      label: recordTitle(p),
+                      detail: (p as AmsRecord<"policies">).data.carrier,
+                    }))}
+                    placeholder="Account correspondence"
+                    none="Account correspondence"
+                    disabled={busy || pending || !accountId}
+                    onChange={(id) => {
+                      setPolicyId(id);
+                      setShare(false);
+                    }}
+                  />
+                </div>
+              </div>
+              <label className="mailbox-field">
+                Direction
+                <select
+                  value={direction}
+                  disabled={busy || pending}
+                  onChange={(e) =>
+                    setDirection(e.target.value as typeof direction)
+                  }
+                >
+                  <option value="inbound">Incoming</option>
+                  <option value="outbound">Outgoing</option>
+                  <option value="unknown">Unknown</option>
+                </select>
+              </label>
+              <label className="mailbox-checkbox">
+                <input
+                  type="checkbox"
+                  checked={share}
+                  disabled={busy}
+                  onChange={(e) => setShare(e.target.checked)}
+                />
+                I reviewed this message and want to file its original and
+                attachments to this shared agency account.
+              </label>
             </div>
           </form>
         )}
-        {["error", "unavailable", "dismissed"].includes(message.status) && (
-          <div className="mailbox-actions">
-            <button
-              className="agency-button"
-              disabled={busy}
-              onClick={() =>
-                void action("retry", { expectedRevision: message.revision })
-              }
-            >
-              {message.originalAvailable ? "Return to review" : "Retry import"}
-            </button>
-            {message.status !== "dismissed" && (
-              <button
-                className="agency-button"
-                disabled={busy}
-                onClick={() => setDismissing((v) => !v)}
-              >
-                Dismiss message
-              </button>
-            )}
-          </div>
-        )}
         {dismissing && (
           <form
-            className="mailbox-form"
+            id="incoming-dismiss"
             onSubmit={(e) => {
               e.preventDefault();
               void action("dismiss", {
@@ -1210,6 +1190,7 @@ function MessageReview({
             <label className="mailbox-field">
               Reason for dismissing
               <textarea
+                autoFocus
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 required
@@ -1218,9 +1199,6 @@ function MessageReview({
                 disabled={busy}
               />
             </label>
-            <button className="agency-button" disabled={busy || !reason.trim()}>
-              Confirm dismissal
-            </button>
           </form>
         )}
         {message.status === "filed" && (
@@ -1250,6 +1228,68 @@ function MessageReview({
         )}
         {message.reviewReason && (
           <p className="mailbox-muted">{message.reviewReason}</p>
+        )}
+        {/* Outside the forms, so it stays in view however long the message is. */}
+        {(review || returnable) && (
+          <footer className="agency-form-footer">
+            {dismissing ? (
+              <>
+                <button
+                  className="agency-button"
+                  disabled={busy}
+                  onClick={() => setDismissing(false)}
+                >
+                  Keep message
+                </button>
+                <button
+                  form="incoming-dismiss"
+                  className="agency-button primary"
+                  disabled={busy || !reason.trim()}
+                >
+                  {busy ? "Saving…" : "Dismiss message"}
+                </button>
+              </>
+            ) : (
+              <>
+                {!pending && message.status !== "dismissed" && (
+                  <button
+                    className="agency-button"
+                    disabled={busy}
+                    onClick={() => setDismissing(true)}
+                  >
+                    Dismiss message
+                  </button>
+                )}
+                {review ? (
+                  <button
+                    form="incoming-file"
+                    className="agency-button primary"
+                    disabled={busy || !account || !share}
+                  >
+                    {busy
+                      ? "Saving…"
+                      : pending
+                        ? "Resume filing"
+                        : "File to account"}
+                  </button>
+                ) : (
+                  <button
+                    className="agency-button"
+                    disabled={busy}
+                    onClick={() =>
+                      void action("retry", {
+                        expectedRevision: message.revision,
+                      })
+                    }
+                  >
+                    {message.originalAvailable
+                      ? "Return to review"
+                      : "Retry import"}
+                  </button>
+                )}
+              </>
+            )}
+          </footer>
         )}
       </DialogContent>
     </Dialog>

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
+import { searchFor } from "./search-text";
 
 export interface PickerOption {
   id: string;
@@ -21,16 +22,6 @@ export const initialsOf = (name: string) =>
     .join("")
     .slice(0, 2)
     .toUpperCase();
-
-const matches = (option: PickerOption, query: string) => {
-  const text =
-    `${option.label} ${option.detail || ""} ${option.keywords || ""}`.toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((word) => text.includes(word));
-};
 
 /** The nearest scrolling ancestor, so the list can open upward near its bottom edge. */
 function scroller(node: HTMLElement | null) {
@@ -92,8 +83,11 @@ export function Picker({
   const choices: PickerOption[] = none
     ? [{ id: "", label: none }, ...options]
     : options;
+  const finds = searchFor(query);
   const shown = query.trim()
-    ? choices.filter((option) => option.id && matches(option, query))
+    ? choices.filter(
+        ({ id, label, detail, keywords }) => id && finds(label, detail, keywords),
+      )
     : choices;
   const selected = options.find((option) => option.id === value);
   const optionId = (index: number) => `${listId}-${index}`;

@@ -14,6 +14,7 @@ import {
   AmsError,
   digest,
   importKey,
+  importNameCheck,
   numberLink,
   repeatableId,
   type AmsRepository,
@@ -83,10 +84,17 @@ async function saved(
   { source, kind, rows }: AmsImport,
 ) {
   const accounts = new Map<string, AmsRecord<"accounts">>();
+  const joined = new Map<string, string>();
   const attributed = new Map<string, AmsRecord>();
+  const names = kind === "accounts" ? [] : wanted(rows, "matchedAccountName");
+  let directoryEpoch: number | undefined;
   await repository.transact(tenant, async (tx) => {
     accounts.clear();
+    joined.clear();
     attributed.clear();
+    // Read before the indexed lookup. A new matching account, a rename or a
+    // consolidation after this point invalidates the write transaction.
+    if (kind !== "accounts") directoryEpoch = await tx.directoryEpoch();
     await Promise.all([
       ...wanted(
         rows,
@@ -96,10 +104,19 @@ async function saved(
         const account = id ? await tx.get("accounts", id) : null;
         // An account keeps the key of an id it was corrected from.
         if (
-          account?.data.externalId === externalId &&
-          account.data.source.toLowerCase() === source.toLowerCase()
-        )
-          accounts.set(externalId, account);
+          account?.data.externalId !== externalId ||
+          account.data.source.toLowerCase() !== source.toLowerCase()
+        ) return;
+        // Joining accounts keeps existing terms on their original records.
+        // Include every retained ID when looking for a policy replay.
+        if (kind === "policies") {
+          const primary = account.data.consolidation
+            ? await tx.get("accounts", account.data.consolidation.targetId)
+            : account;
+          if (!primary || primary.archivedAt) return;
+          for (const id of primary.data.consolidatedAccountIds) joined.set(id, primary.id);
+        }
+        accounts.set(externalId, account);
       }),
       ...(["accounts", "policies"].includes(kind)
         ? []
@@ -111,6 +128,7 @@ async function saved(
       }),
     ]);
   });
+  const matchesName = await importNameCheck(repository, tenant, names);
   const numbers =
     kind === "policies"
       ? wanted(rows, "number")
@@ -125,11 +143,11 @@ async function saved(
       numbers.map(numberLink),
     )) {
       const { accountId, carrier, number, effectiveDate } = policy.data;
-      const key = termOf(accountId, carrier, number, effectiveDate);
+      const key = termOf(joined.get(accountId) ?? accountId, carrier, number, effectiveDate);
       // A voided term stays on record beside the one that replaced it.
       if (!terms.has(key) || terms.get(key)!.archivedAt) terms.set(key, policy);
     }
-  return { accounts, attributed, terms };
+  return { accounts, attributed, terms, directoryEpoch, matchesName };
 }
 const termOf = (
   accountId: string,
@@ -151,6 +169,14 @@ export async function planImport(
   repository: AmsRepository,
   team?: ImportTeam,
 ): Promise<AmsImportPlan> {
+  return (await prepareImport(actor, input, repository, team)).plan;
+}
+async function prepareImport(
+  actor: AmsActor,
+  input: unknown,
+  repository: AmsRepository,
+  team?: ImportTeam,
+) {
   if (!["admin", "manager"].includes(actor.role))
     throw new AmsError(
       403,
@@ -158,7 +184,7 @@ export async function planImport(
       "An agency administrator or manager must review imports.",
     );
   const request = parseAms(AmsImportSchema, input);
-  const { accounts, attributed, terms } = await saved(
+  const { accounts, attributed, terms, directoryEpoch, matchesName } = await saved(
     repository,
     actor.tenantId,
     request,
@@ -194,11 +220,14 @@ export async function planImport(
     const line = request.lines?.[index] ?? index + 2;
     try {
       if (request.kind === "accounts") {
-        const { serviceOwnerEmail, producerEmail, ...fields } = raw;
+        // Use the original name to check for key collisions without storing it twice.
+        const { serviceOwnerEmail, producerEmail, generatedFromName, ...fields } = raw;
         const data = parseAms(AmsAccountSchema, {
           ...fields,
           source: request.source,
         });
+        if (generatedFromName !== undefined && generatedFromName !== data.name)
+          throw new Error("Use the original client name for an ID made by the importer.");
         if (!data.externalId)
           throw new Error(
             "Each account needs its stable external ID from the source system.",
@@ -222,6 +251,11 @@ export async function planImport(
           throw new Error("Duplicate external ID inside this file.");
         seen.add(identity);
         const found = accounts.get(identity);
+        if (generatedFromName && found && (
+          found.data.name !== data.name ||
+          found.data.address.postalCode !== data.address.postalCode
+        ))
+          throw new Error("Another client has this generated ID. Refresh and supply the correct client ID.");
         return {
           line,
           identity,
@@ -233,7 +267,7 @@ export async function planImport(
           data,
         };
       }
-      const { accountExternalId, ...values } = raw;
+      const { accountExternalId, matchedAccountName, suppliedAccountId, ...values } = raw;
       if (typeof accountExternalId !== "string" || !accountExternalId)
         throw new Error(
           "Supply accountExternalId to match an imported account.",
@@ -243,6 +277,14 @@ export async function planImport(
         throw new Error(
           "Import the active account from this source before its related records.",
         );
+      if (suppliedAccountId !== undefined && suppliedAccountId !== accountExternalId)
+        throw new Error("Check the source ID and supply the correct client ID.");
+      if (
+        matchedAccountName !== undefined &&
+        (typeof matchedAccountName !== "string" ||
+          !matchesName(matchedAccountName, account, suppliedAccountId !== undefined))
+      )
+        throw new Error("The client name is ambiguous or does not match the ID. Refresh and check the name and ID.");
       if (request.kind !== "policies") {
         const {
           externalId,
@@ -318,6 +360,15 @@ export async function planImport(
           throw new Error(
             "This source identity already belongs to another account. Resolve the source mapping before importing.",
           );
+        if (
+          found?.kind === "exposures" &&
+          fields.values !== undefined &&
+          digest((found as AmsRecord<"exposures">).data.values) !==
+            digest(data.values)
+        )
+          throw new Error(
+            "The matching exposure has different values. Compare the two records or supply a distinct exposure ID.",
+          );
         return {
           line,
           identity: origin.externalId,
@@ -350,12 +401,16 @@ export async function planImport(
         );
       data.producerId = owner(producerEmail, "producer");
       const identity = `${accountExternalId}:${data.carrier.toLowerCase()}:${data.number.toLowerCase()}:${data.effectiveDate}`;
-      if (seen.has(identity))
-        throw new Error("Duplicate policy term inside this file.");
-      seen.add(identity);
-      const found = terms.get(
-        termOf(account.id, data.carrier, data.number, data.effectiveDate),
+      const key = termOf(
+        account.data.consolidation?.targetId ?? account.id,
+        data.carrier, data.number, data.effectiveDate,
       );
+      if (seen.has(key))
+        throw new Error("Duplicate policy term inside this file.");
+      seen.add(key);
+      const found = terms.get(key);
+      if (found && found.data.accountId !== account.id)
+        throw new Error("A joined account already has this policy term. Check its original client ID before retrying.");
       if (found && found.data.premiumCents !== data.premiumCents)
         throw new Error(
           "The matching policy term has a different premium. Compare the source and stored term before retrying. The stored term will be preserved.",
@@ -389,7 +444,7 @@ export async function planImport(
       };
     }
   });
-  return {
+  const plan: AmsImportPlan = {
     kind: request.kind,
     source: request.source,
     fingerprint: digest(request),
@@ -401,6 +456,7 @@ export async function planImport(
       .filter((r) => r.status === "ready")
       .reduce((sum, r) => sum + Number(r.data?.premiumCents || 0), 0),
   };
+  return { plan, directoryEpoch };
 }
 export async function applyImport(
   actor: AmsActor,
@@ -410,7 +466,7 @@ export async function applyImport(
   expectedFingerprint: unknown,
   team?: ImportTeam,
 ) {
-  const plan = await planImport(actor, input, repository, team);
+  const { plan, directoryEpoch } = await prepareImport(actor, input, repository, team);
   if (plan.fingerprint !== expectedFingerprint)
     throw new AmsError(
       409,
@@ -449,6 +505,7 @@ export async function applyImport(
         data: row.data!,
         reason: `Reviewed ${plan.source} import; CSV row ${row.line}; batch ${plan.fingerprint.slice(0, 12)}`,
       })),
+      directoryEpoch,
     );
     results.forEach((result, index) =>
       outcomes.push({
@@ -485,6 +542,11 @@ export async function applyImport(
     try {
       await save(rows);
     } catch (error) {
+      if (refused(error) && error.code === "import_changed") {
+        // The whole snapshot expired. Individual retries cannot repair it.
+        failed([...rows, ...waiting], error);
+        break;
+      }
       if (!refused(error)) {
         failed(rows, error);
         stopped = true;
