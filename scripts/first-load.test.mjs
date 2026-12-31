@@ -398,6 +398,19 @@ test("an ordinary client list and its policies come in without IDs, once", async
     [["FX-1", "Fixture Bakery", 125000], ["FX-2", "Zoë Example", 90000]],
   );
   assert.equal((await load("policies", policies)).created, 0);
+
+  // The original name-only match has to survive the round trip to acceptance.
+  const { rows } = read("policies", policies.slice(0, 3).join("\n"), { clients: sourceClients(await book(), from) });
+  const report = reconcileMigration(await book(), { actor: manager, members: [manager] }, from,
+    [{ kind: "policies", name: "policies.csv", rows: rows.map((row) => row.values) }], "batch");
+  const drafts = acceptableDrafts(report.rows);
+  assert.equal(drafts.length, 2);
+  const selection = acceptCommand(drafts, "Checked the original file", randomUUID());
+  await sender.post("commands", {
+    id: randomUUID(), kind: "accounts", action: "create", data: { name: "Zoë Example" },
+  });
+  await assert.rejects(sender.post("commands", selection), (error) => error.code === "import_changed");
+  assert.deepEqual((await all("policies")).map((p) => p.data.status), ["draft", "draft"]);
 });
 
 test("an account created by another import after preview is already present", async (t) => {

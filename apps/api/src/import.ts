@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { accountImportNames, importNameReadings } from "@openams/contracts/import-csv";
 import {
   AmsAccountSchema,
   AmsPolicySchema,
@@ -15,7 +14,7 @@ import {
   AmsError,
   digest,
   importKey,
-  nameLink,
+  importNameCheck,
   numberLink,
   repeatableId,
   type AmsRepository,
@@ -129,19 +128,7 @@ async function saved(
       }),
     ]);
   });
-  const byName = new Map<string, Set<string>>();
-  if (names.length) {
-    const keys = names.flatMap(importNameReadings).map(nameLink);
-    for (const account of await repository.linked(tenant, "accounts", keys)) {
-      const root = account.data.consolidation?.targetId ?? account.id;
-      for (const key of accountImportNames(account.data).flatMap(importNameReadings))
-        byName.set(key, (byName.get(key) ?? new Set()).add(root));
-    }
-  }
-  const matchesName = (name: string, account: AmsRecord<"accounts">, suppliedId: boolean) => {
-    const roots = new Set(importNameReadings(name).flatMap((key) => [...(byName.get(key) ?? [])]));
-    return (suppliedId || roots.size === 1) && roots.has(account.data.consolidation?.targetId ?? account.id);
-  };
+  const matchesName = await importNameCheck(repository, tenant, names);
   const numbers =
     kind === "policies"
       ? wanted(rows, "number")

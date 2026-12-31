@@ -834,6 +834,51 @@ test("a name-derived client link must still be unique when the set is written", 
   assert.equal((await planImport(actor, contacts({ ...other, suppliedAccountId: "900" }), repository)).errors, 1);
 });
 
+test("bulk acceptance rechecks a name even when the draft itself has not changed", async (t) => {
+  const repository = openRepository(":memory:");
+  t.after(() => repository.close());
+  const service = new AmsService({ repository, members: async () => [] });
+  const client = { source: "Fixture ledger", externalId: "10", name: "Fixture Elm" };
+  const create = async (externalId) => (await service.execute(actor, {
+    id: randomUUID(), kind: "accounts", action: "create", data: { ...client, externalId },
+  })).records[0];
+  const original = await create("10");
+  const input = {
+    kind: "policies", source: client.source,
+    rows: [{
+      accountExternalId: "10", matchedAccountName: client.name, number: "FX-1",
+      line: "Property", carrier: "Fixture Mutual", effectiveDate: "2026-01-01",
+      expirationDate: "2027-01-01", premiumCents: 40000, commissionBps: 1000,
+    }],
+  };
+  const plan = await planImport(actor, input, repository);
+  const saved = await applyImport(actor, input, repository, service, plan.fingerprint);
+  const { id, version } = await repository.get(actor.tenantId, "policies", saved.outcomes[0].recordId);
+  const accept = (byName) => service.execute(actor, {
+    id: randomUUID(), kind: "policies", action: "policy.issueMany",
+    recordId: id, expectedVersion: version, reason: "Reviewed fictional file",
+    data: { policies: [{ id, version, client: { ...client, byName } }] },
+  });
+  // The first review races a change after the name lookup. The second sees it.
+  const linked = repository.linked.bind(repository);
+  repository.linked = async (...args) => {
+    const rows = await linked(...args);
+    if (args[1] === "accounts") {
+      repository.linked = linked;
+      await create("20");
+    }
+    return rows;
+  };
+  for (let attempt = 0; attempt < 2; attempt++)
+    await assert.rejects(accept(true), (error) => error.code === "import_changed");
+  assert.equal((await repository.get(actor.tenantId, "policies", id)).data.status, "draft");
+  assert.equal((await repository.list(actor.tenantId, "commissions", AmsListSchema.parse({}))).items.length, 0);
+  // An explicit source ID still singles out the original client.
+  const issued = (await accept(false)).records.find((row) => row.kind === "policies");
+  assert.equal(issued.data.accountId, original.id);
+  assert.equal(issued.data.status, "active");
+});
+
 test("a policy replay cannot create a second term after clients are joined", async (t) => {
   const repository = openRepository(":memory:");
   t.after(() => repository.close());

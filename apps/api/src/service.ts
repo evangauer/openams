@@ -94,6 +94,7 @@ import {
   accountOf,
   digest,
   importKey,
+  importNameCheck,
   versioned,
   type AmsRepository,
   type AmsTransaction,
@@ -274,6 +275,39 @@ const nonterminalRenewals = new Set([
   "waiting",
 ]);
 const text = z.string().trim().min(1).max(2000);
+const reviewedTerms = z.object({
+  policies: z.array(z.object({
+    id: AmsId,
+    version: z.string().regex(/^[a-f0-9]{64}$/),
+    // Older callers only send the version of the policy.
+    client: z.object({
+      source: z.string().trim().min(1).max(80),
+      externalId: text,
+      name: text.optional(),
+      byName: z.boolean(),
+    }).strict().optional(),
+  }).strict()).min(1).max(50),
+}).strict();
+
+async function reviewTerms(repository: AmsRepository, actor: AmsActor, data: unknown) {
+  if (!["admin", "manager"].includes(actor.role))
+    throw new AmsError(
+      403, "manager_required", "An agency administrator or manager must accept draft terms together.",
+    );
+  const { policies } = parseAms(reviewedTerms, data);
+  const names = policies.flatMap(({ client }) => client?.name ? [client.name] : []);
+  const epoch = names.length
+    ? await repository.transact(actor.tenantId, (tx) => tx.directoryEpoch())
+    : undefined;
+  const matchesName = await importNameCheck(repository, actor.tenantId, names);
+  return { policies, epoch, matchesName };
+}
+
+async function checkDirectory(tx: AmsTransaction, epoch?: number) {
+  if (epoch !== undefined && (await tx.directoryEpoch()) !== epoch)
+    throw new AmsError(409, "import_changed", "The client list changed. Refresh and validate the file again.");
+}
+
 export interface AmsServiceDependencies {
   repository: AmsRepository;
   members: (tenantId: string) => Promise<AmsMember[]>;
@@ -433,15 +467,7 @@ export class AmsService {
       this.deps.timeZone?.(actor.tenantId),
     ]);
     return repository.transact(actor.tenantId, async (tx) => {
-      if (
-        directoryEpoch !== undefined &&
-        (await tx.directoryEpoch()) !== directoryEpoch
-      )
-        throw new AmsError(
-          409,
-          "import_changed",
-          "The client list changed. Refresh and validate the file again.",
-        );
+      await checkDirectory(tx, directoryEpoch);
       // Read at once what each row would otherwise wait for in turn. The rest of the
       // agency waits for less time to save its own work.
       const accounts = new Set(
@@ -778,6 +804,9 @@ export class AmsService {
       !amsCanWrite(actor.role, "renewals")
     ))
       throw new AmsError(403, "permission_denied", "A renewal action can only accompany a sheet for that case.");
+    const acceptance = command.action === "policy.issueMany"
+      ? await reviewTerms(this.deps.repository, actor, command.data)
+      : undefined;
     const selectedPrice =
       command.action === "opportunity.binding" && command.recordId && command.data.type === "select"
         ? await selectionPrice(this.deps.repository, actor.tenantId, command.recordId)
@@ -2592,38 +2621,15 @@ export class AmsService {
               ),
             ),
           );
-        } else if (command.action === "policy.issueMany") {
-          // Issuance for a reviewed set of drafts, each on the evidence it
-          // already carries. All of them are recorded or none.
-          if (!["admin", "manager"].includes(actor.role))
-            throw new AmsError(
-              403,
-              "manager_required",
-              "An agency administrator or manager must accept draft terms together.",
-            );
+        } else if (acceptance) {
+          // All selected drafts are recorded or none. A matching policy version
+          // alone cannot tell us whether a name still identifies one client.
           reason();
-          const input = parseAms(
-            z
-              .object({
-                policies: z
-                  .array(
-                    z
-                      .object({
-                        id: AmsId,
-                        version: z.string().regex(/^[a-f0-9]{64}$/),
-                      })
-                      .strict(),
-                  )
-                  .min(1)
-                  .max(50),
-              })
-              .strict(),
-            command.data,
-          );
+          await checkDirectory(tx, acceptance.epoch);
           if (
-            new Set(input.policies.map((item) => item.id)).size !==
-              input.policies.length ||
-            !input.policies.some((item) => item.id === policy.id)
+            new Set(acceptance.policies.map((item) => item.id)).size !==
+              acceptance.policies.length ||
+            !acceptance.policies.some((item) => item.id === policy.id)
           )
             throw new AmsError(
               422,
@@ -2631,7 +2637,7 @@ export class AmsService {
               "Review a distinct set of selected draft terms.",
             );
           const terms: AmsRecord<"policies">[] = [];
-          for (const selected of input.policies) {
+          for (const selected of acceptance.policies) {
             const draft = await requireRecord("policies", selected.id);
             if (draft.version !== selected.version)
               throw new AmsError(
@@ -2639,6 +2645,17 @@ export class AmsService {
                 "stale_record",
                 "A term changed. Refresh and review the selected terms before accepting them.",
               );
+            const { client } = selected;
+            if (client) {
+              const account = await requireRecord("accounts", draft.data.accountId);
+              if (
+                account.data.externalId !== client.externalId ||
+                account.data.source.toLowerCase() !== client.source.toLowerCase() ||
+                (client.name && !acceptance.matchesName(client.name, account, !client.byName))
+              )
+                throw new AmsError(409, "import_changed",
+                  "The client match changed. Refresh and review the selected terms again.");
+            }
             if (!draft.data.sourceReference.trim())
               throw new AmsError(
                 422,

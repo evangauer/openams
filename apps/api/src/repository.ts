@@ -187,6 +187,24 @@ export type RecordLink =
   | `policy:${string}`;
 /** A normalized name can expand beyond Firestore's indexed value limit. */
 export const nameLink = (reading: string): RecordLink => `name:${digest(reading)}`;
+/** Check names against live agency records for both import and bulk acceptance.
+ * The caller reads the directory epoch before lookup and verifies it at write time. */
+export async function importNameCheck(repository: AmsRepository, tenant: string, names: string[]) {
+  const byName = new Map<string, Set<string>>();
+  if (names.length) {
+    const keys = names.flatMap(importNameReadings).map(nameLink);
+    for (const account of await repository.linked(tenant, "accounts", keys)) {
+      const root = account.data.consolidation?.targetId ?? account.id;
+      for (const key of accountImportNames(account.data).flatMap(importNameReadings))
+        byName.set(key, (byName.get(key) ?? new Set()).add(root));
+    }
+  }
+  return (name: string, account: AmsRecord<"accounts">, suppliedId: boolean) => {
+    const roots = new Set(importNameReadings(name).flatMap((key) => [...(byName.get(key) ?? [])]));
+    return (suppliedId || roots.size === 1) && roots.has(account.data.consolidation?.targetId ?? account.id);
+  };
+}
+
 export const numberLink = (number: string): RecordLink =>
   `number:${policyNumberKey(number)}`;
 /** What a record can be found by with `linked`. */

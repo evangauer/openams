@@ -38,6 +38,7 @@ export interface MigrationRow {
   checks: string[];
   sourcePremium?: number;
   savedPremium?: number;
+  client?: { source: string; externalId: string; name?: string; byName: boolean };
 }
 function group<T>(items: T[], key: (item: T) => string) {
   const groups = new Map<string, T[]>();
@@ -330,6 +331,12 @@ export function reconcileMigration(
         checks,
       };
       if (kind === "policies") {
+        // Keep the original match with the reviewed set, including on retry.
+        row.client = {
+          source, externalId: id,
+          name: typeof raw.matchedAccountName === "string" ? raw.matchedAccountName : undefined,
+          byName: !!raw.matchedAccountName && !raw.suppliedAccountId,
+        };
         row.sourcePremium = Number(raw.premiumCents);
         if (record) row.savedPremium = (record as Policy).data.premiumCents;
       }
@@ -454,7 +461,7 @@ export function acceptableDrafts(rows: MigrationRow[]) {
     )
       return [];
     seen.add(term.id);
-    return [term];
+    return [{ ...term, client: row.client }];
   });
 }
 /** Draft terms in the comparison that cannot be accepted together. */
@@ -468,7 +475,7 @@ export const heldDrafts = (rows: MigrationRow[]) =>
     ),
   ).size - acceptableDrafts(rows).length;
 export function acceptCommand(
-  terms: Policy[],
+  terms: (Policy & Pick<MigrationRow, "client">)[],
   note: string,
   id: string,
 ): AmsCommand {
@@ -478,7 +485,7 @@ export function acceptCommand(
     action: "policy.issueMany",
     recordId: terms[0].id,
     expectedVersion: terms[0].version,
-    data: { policies: terms.map(({ id, version }) => ({ id, version })) },
+    data: { policies: terms.map(({ id, version, client }) => ({ id, version, ...(client && { client }) })) },
     reason: note,
   };
 }
