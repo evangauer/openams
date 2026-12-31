@@ -38,7 +38,7 @@ export interface MigrationRow {
   checks: string[];
   sourcePremium?: number;
   savedPremium?: number;
-  client?: { source: string; externalId: string; name?: string; byName: boolean };
+  client?: { version: string; uniqueName?: string };
 }
 function group<T>(items: T[], key: (item: T) => string) {
   const groups = new Map<string, T[]>();
@@ -328,10 +328,10 @@ export function reconcileMigration(
       };
       if (kind === "policies") {
         // Keep the original match with the reviewed set, including on retry.
-        row.client = {
-          source, externalId: id,
-          name: typeof raw.matchedAccountName === "string" ? raw.matchedAccountName : undefined,
-          byName: !!raw.matchedAccountName && !raw.suppliedAccountId,
+        if (account.length === 1) row.client = {
+          version: account[0].version,
+          ...(!raw.suppliedAccountId && typeof raw.matchedAccountName === "string" &&
+            { uniqueName: raw.matchedAccountName }),
         };
         row.sourcePremium = Number(raw.premiumCents);
         if (record) row.savedPremium = (record as Policy).data.premiumCents;

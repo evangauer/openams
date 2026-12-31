@@ -275,17 +275,13 @@ const nonterminalRenewals = new Set([
   "waiting",
 ]);
 const text = z.string().trim().min(1).max(2000);
+const reviewedVersion = z.string().regex(/^[a-f0-9]{64}$/);
 const reviewedTerms = z.object({
   policies: z.array(z.object({
     id: AmsId,
-    version: z.string().regex(/^[a-f0-9]{64}$/),
-    // Older callers only send the version of the policy.
-    client: z.object({
-      source: z.string().trim().min(1).max(80),
-      externalId: text,
-      name: text.optional(),
-      byName: z.boolean(),
-    }).strict().optional(),
+    version: reviewedVersion,
+    // A second client can take the same name without changing the first one's version.
+    client: z.object({ version: reviewedVersion, uniqueName: text.optional() }).strict().optional(),
   }).strict()).min(1).max(50),
 }).strict();
 
@@ -295,7 +291,7 @@ async function reviewTerms(repository: AmsRepository, actor: AmsActor, data: unk
       403, "manager_required", "An agency administrator or manager must accept draft terms together.",
     );
   const { policies } = parseAms(reviewedTerms, data);
-  const names = policies.flatMap(({ client }) => client?.name ? [client.name] : []);
+  const names = policies.flatMap(({ client }) => client?.uniqueName ? [client.uniqueName] : []);
   const epoch = names.length
     ? await repository.transact(actor.tenantId, (tx) => tx.directoryEpoch())
     : undefined;
@@ -2649,9 +2645,8 @@ export class AmsService {
             if (client) {
               const account = await requireRecord("accounts", draft.data.accountId);
               if (
-                account.data.externalId !== client.externalId ||
-                account.data.source.toLowerCase() !== client.source.toLowerCase() ||
-                (client.name && !acceptance.matchesName(client.name, account, !client.byName))
+                account.version !== client.version ||
+                (client.uniqueName && !acceptance.matchesName(client.uniqueName, account, false))
               )
                 throw new AmsError(409, "import_changed",
                   "The client match changed. Refresh and review the selected terms again.");

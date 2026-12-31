@@ -406,11 +406,23 @@ test("an ordinary client list and its policies come in without IDs, once", async
   const drafts = acceptableDrafts(report.rows);
   assert.equal(drafts.length, 2);
   const selection = acceptCommand(drafts, "Checked the original file", randomUUID());
+  const other = (await sender.post("commands", {
+    id: randomUUID(), kind: "accounts", action: "create",
+    data: { name: "Zoë Example", source: from, externalId: "20" },
+  })).records[0];
+  const held = async () => {
+    await assert.rejects(sender.post("commands", selection), (error) => error.code === "import_changed");
+    assert.deepEqual((await all("policies")).map((p) => p.data.status), ["draft", "draft"]);
+  };
+  await held();
+  // A join restores a single name, but the reviewed account has changed.
+  const target = accounts.find((account) => account.data.name === other.data.name);
   await sender.post("commands", {
-    id: randomUUID(), kind: "accounts", action: "create", data: { name: "Zoë Example" },
+    id: randomUUID(), kind: "accounts", action: "account.consolidate",
+    recordId: other.id, expectedVersion: other.version, reason: "Duplicate fictional client",
+    data: { targetId: target.id, targetVersion: target.version },
   });
-  await assert.rejects(sender.post("commands", selection), (error) => error.code === "import_changed");
-  assert.deepEqual((await all("policies")).map((p) => p.data.status), ["draft", "draft"]);
+  await held();
 });
 
 test("an account created by another import after preview is already present", async (t) => {

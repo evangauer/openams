@@ -857,7 +857,9 @@ test("bulk acceptance rechecks a name even when the draft itself has not changed
   const accept = (byName) => service.execute(actor, {
     id: randomUUID(), kind: "policies", action: "policy.issueMany",
     recordId: id, expectedVersion: version, reason: "Reviewed fictional file",
-    data: { policies: [{ id, version, client: { ...client, byName } }] },
+    data: { policies: [{ id, version, client: {
+      version: original.version, ...(byName && { uniqueName: client.name }),
+    } }] },
   });
   // The first review races a change after the name lookup. The second sees it.
   const linked = repository.linked.bind(repository);
