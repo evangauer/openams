@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   ArrowRight,
+  CalendarDays,
   FileBadge,
   FileText,
   Home,
@@ -21,6 +22,8 @@ import { leavePage, typing } from "@/components/ui/typed";
 import {
   agencyOf,
   api,
+  date,
+  day,
   initials,
   PortalApiError,
   type NewRequest,
@@ -34,6 +37,7 @@ import {
   ClientRequests,
   PoliciesPage,
 } from "./client-pages";
+import { nextTermEnd } from "./client-policies";
 import { CertificatesPage } from "./certificates-page";
 import { DocumentsPage } from "./documents-page";
 import {
@@ -64,8 +68,9 @@ const titles: Record<View, string> = {
 };
 const subtitles: Record<View, string> = {
   overview: "Your insurance, all in one place.",
-  policies: "What you have, what it covers, and when it renews.",
-  certificates: "Proof of insurance you can send again or make out to someone new.",
+  policies: "See what each policy covers and when its term ends.",
+  certificates:
+    "Proof of insurance you can send again or make out to someone new.",
   documents: "Policy documents and files shared with your agency.",
   requests: "Everything you have asked your agency for, and where it stands.",
   account: "Your information and who can see it.",
@@ -96,6 +101,7 @@ export function PortalApp({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [view, setView] = useState<View>("overview");
+  const [policyEnd, setPolicyEnd] = useState("");
   const [menu, setMenu] = useState(false);
   const [composer, setComposer] = useState<NewRequest | null>(null);
   const [selected, setSelected] = useState<
@@ -106,6 +112,18 @@ export function PortalApp({
   >([]);
   const [switching, setSwitching] = useState(false);
   const [app, setApp] = useState<HTMLDivElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lastPageControl = useRef<HTMLElement | null>(null);
+  const requestOpen = Boolean(composer || selected);
+  useEffect(() => {
+    if (policyEnd) heading.current?.focus({ preventScroll: true });
+  }, [policyEnd]);
+  // A policy panel can be replaced by a request. Its button is then gone
+  // when the request closes, so return to the row that opened the policy.
+  useEffect(() => {
+    if (!requestOpen && document.activeElement === document.body)
+      lastPageControl.current?.focus();
+  }, [requestOpen]);
   const entry = useRef<Promise<void> | null>(null);
   const loadSequence = useRef(0);
   const signedIn = useRef(false);
@@ -129,6 +147,7 @@ export function PortalApp({
         setData(null);
         setSelected(null);
         setComposer(null);
+        setPolicyEnd("");
         setAvailableAccounts([]);
         setNotice("");
         setError(
@@ -199,6 +218,7 @@ export function PortalApp({
       leavePage(
         () => {
           setView(page);
+          setPolicyEnd("");
           setMenu(false);
           setSelected(null);
           setComposer(null);
@@ -270,6 +290,7 @@ export function PortalApp({
     setMenu(false);
     window.history.replaceState(null, "", window.location.pathname);
     setView("overview");
+    setPolicyEnd("");
     setSelected(null);
     setComposer(null);
     setAvailableAccounts([]);
@@ -292,7 +313,8 @@ export function PortalApp({
     setView(next);
     window.scrollTo({ top: 0 });
   };
-  const navigate = (next: View) => {
+  const navigate = (next: View, end = "") => {
+    setPolicyEnd(end);
     open(next);
     setMenu(false);
     setNotice("");
@@ -389,6 +411,7 @@ export function PortalApp({
       </main>
     );
   const person = data.client?.name || "Your account";
+  const nextEnd = view === "overview" && nextTermEnd(data.policies);
   const pending = data.requests.filter((r) => r.status === "waiting").length;
   const home = identity && hosted ? `/portal/${identity.site}` : "/portal";
   const navigation = (
@@ -406,6 +429,7 @@ export function PortalApp({
             onChange={(e) => {
               const grantId = e.target.value;
               setSwitching(true);
+              setPolicyEnd("");
               setSelected(null);
               setComposer(null);
               void api("/api/portal/account", { grantId })
@@ -519,16 +543,39 @@ export function PortalApp({
           </a>
           {navigation}
         </aside>
-        <main id="portal-main" className="cp-main">
+        <main
+          id="portal-main"
+          className="cp-main"
+          onFocus={(event) => {
+            if (event.currentTarget.contains(event.target))
+              lastPageControl.current = event.target;
+          }}
+        >
           <div className="cp-content">
             <header className="cp-page-header">
               <div>
-                <h1>
+                <h1 ref={heading} tabIndex={-1}>
                   {view === "overview"
                     ? `Hi ${person.split(" ")[0]}`
                     : titles[view]}
                 </h1>
-                <p>{subtitles[view]}</p>
+                {nextEnd ? (
+                  <button
+                    className="cp-text-button cp-next-end"
+                    onClick={() => navigate("policies", date(nextEnd.end))}
+                  >
+                    <CalendarDays size={17} />
+                    <span>
+                      {nextEnd.count === 1
+                        ? "1 policy term ends"
+                        : `${nextEnd.count} policy terms end`}{" "}
+                      {day(nextEnd.end)}
+                    </span>
+                    <ArrowRight size={16} />
+                  </button>
+                ) : (
+                  <p>{subtitles[view]}</p>
+                )}
               </div>
               <button
                 className="cp-button cp-primary"
@@ -547,8 +594,8 @@ export function PortalApp({
             )}
             {data.portal?.readOnly && (
               <div className="cp-callout cp-callout-page" role="status">
-                Your agency is temporarily unable to accept changes. You can still
-                view and export your records. Contact your team for help.
+                Your agency is temporarily unable to accept changes. You can
+                still view and export your records. Contact your team for help.
               </div>
             )}
             {notice && (
@@ -564,10 +611,20 @@ export function PortalApp({
               </div>
             )}
             {view === "overview" && (
-              <ClientOverview data={data} brand={identity} actions={actions} />
+              <ClientOverview
+                key={data.accounts[0]?.id}
+                data={data}
+                brand={identity}
+                actions={actions}
+              />
             )}
             {view === "policies" && (
-              <PoliciesPage data={data} actions={actions} />
+              <PoliciesPage
+                key={`${data.accounts[0]?.id}:${policyEnd}`}
+                data={data}
+                actions={actions}
+                initialEnd={policyEnd}
+              />
             )}
             {view === "certificates" && (
               <CertificatesPage data={data} actions={actions} />
@@ -576,7 +633,11 @@ export function PortalApp({
               <DocumentsPage data={data} changed={changed} />
             )}
             {view === "requests" && (
-              <ClientRequests data={data} actions={actions} />
+              <ClientRequests
+                key={data.accounts[0]?.id}
+                data={data}
+                actions={actions}
+              />
             )}
             {view === "account" && <AccountPage data={data} create={create} />}
             <footer className="cp-footer">

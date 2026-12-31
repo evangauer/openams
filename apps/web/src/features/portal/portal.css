@@ -242,6 +242,7 @@ body:has(> .cp-app, > .cp-login) {
 }
 .cp-page-header h1 {
   color: var(--cp-ink);
+  overflow-wrap: anywhere;
   font-family: inherit;
   font-size: 32px;
   font-weight: 600;
@@ -252,6 +253,16 @@ body:has(> .cp-app, > .cp-login) {
   margin-top: 6px;
   color: var(--cp-muted);
   font-size: 15px;
+}
+.cp-page-header .cp-next-end {
+  margin: 0 0 -6px;
+  min-height: 36px;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.cp-next-end > svg {
+  flex-shrink: 0;
 }
 .cp-footer {
   display: flex;
@@ -619,6 +630,18 @@ body:has(> .cp-app, > .cp-login) {
 .cp-search > svg {
   flex-shrink: 0;
 }
+.cp-client-search {
+  position: relative;
+  flex: 0 1 300px;
+}
+.cp-client-search .cp-search:has(+ button) {
+  padding-right: 42px;
+}
+.cp-client-search button {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+}
 .cp-search input {
   width: 100%;
   min-width: 0;
@@ -665,7 +688,8 @@ body:has(> .cp-app, > .cp-login) {
   font-size: 13px;
 }
 /* The workspace restyles the lists it holds; in ours the arrow has to survive that. */
-:is(.cp-app, .cp-drawer, .agency-app .cp-embedded[data-accent]) select {
+:is(.cp-app, .cp-drawer, .agency-app .cp-embedded[data-accent]) select,
+.cp-drawer .cp-policy-value {
   padding-right: 34px;
   appearance: none;
   background-image: var(--cp-chevron);
@@ -712,6 +736,7 @@ body:has(> .cp-app, > .cp-login) {
 }
 .cp-attention strong {
   display: block;
+  overflow-wrap: anywhere;
   color: var(--cp-ink);
   font-size: 15px;
   font-weight: 600;
@@ -722,6 +747,12 @@ body:has(> .cp-app, > .cp-login) {
   font-size: 14px;
   overflow-wrap: anywhere;
 }
+.cp-reply-prompt small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .cp-attention b {
   display: flex;
   flex-shrink: 0;
@@ -730,13 +761,27 @@ body:has(> .cp-app, > .cp-login) {
   font-size: 14px;
   font-weight: 600;
 }
+.cp-policy-notices {
+  margin-bottom: 14px;
+}
+.cp-policy-notices .cp-attention {
+  background: #fdf1ef;
+  border-color: #f3d0c9;
+  color: #8f3228;
+}
+.cp-policy-notices .cp-attention:hover {
+  border-color: currentColor;
+}
+.cp-policy-notices [aria-expanded="true"] b svg {
+  transform: rotate(180deg);
+}
 .cp-quick-actions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 36px;
 }
-.cp-attention + .cp-quick-actions {
+:is(.cp-attention, .cp-policy-notices) + .cp-quick-actions {
   margin-top: 22px;
 }
 .cp-quick-actions > button {
@@ -797,6 +842,11 @@ body:has(> .cp-app, > .cp-login) {
 }
 .cp-policy-icon {
   display: flex;
+}
+@media (min-width: 641px) {
+  .cp-policy-row:has(.cp-policy-notice) {
+    grid-template-columns: 24px minmax(0, 1fr) auto 17px;
+  }
 }
 .cp-policy-name strong,
 .cp-policy-name > span,
@@ -1155,7 +1205,8 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
   font-size: 13px;
   font-weight: 600;
 }
-.cp-drawer :is(input, select, textarea) {
+.cp-drawer :is(input, select, textarea),
+.cp-policy-value {
   width: 100%;
   min-width: 0;
   padding: 10px 12px;
@@ -1170,6 +1221,20 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
 .cp-drawer select {
   padding-right: 34px;
   text-overflow: ellipsis;
+}
+/* A native select truncates the last digits on a phone. Let the selected
+   text wrap over it, leaving the native control and focus ring in place. */
+.cp-policy-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.cp-policy-choice > * {
+  grid-area: 1 / 1;
+  align-self: stretch;
+}
+.cp-policy-value {
+  pointer-events: none;
+  overflow-wrap: anywhere;
 }
 .cp-drawer textarea {
   min-height: 75px;
@@ -1261,9 +1326,19 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
   color: var(--cp-muted);
   font-size: 13px;
 }
-.cp-policy-source .cp-text-button {
-  display: inline;
-  font-size: inherit;
+.cp-policy-questions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  margin: 4px 0 -8px;
+}
+.cp-policy-questions .cp-text-button,
+.cp-policy-requests > .cp-text-button {
+  min-height: 36px;
+}
+.cp-policy-requests .cp-request-row {
+  gap: 6px 12px;
+  padding: 12px 16px;
 }
 .cp-policy-alert {
   display: flex;
@@ -2250,6 +2325,14 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
     font-size: 27px;
     letter-spacing: -0.7px;
   }
+  .cp-page-header .cp-next-end,
+  .cp-policy-questions .cp-text-button,
+  .cp-policy-requests > .cp-text-button {
+    min-height: 44px;
+  }
+  .cp-policy-questions {
+    column-gap: 16px;
+  }
   .cp-quick-actions {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
@@ -2263,9 +2346,17 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
     flex-direction: row;
     align-items: center;
     gap: 14px;
-    padding: 14px 16px;
+    padding: 12px 16px;
     border: 0;
     border-radius: 0;
+  }
+  .cp-quick-actions small {
+    display: none;
+  }
+  .cp-quick-actions > button > svg:first-child {
+    width: 21px;
+    height: 21px;
+    padding: 8px;
   }
   .cp-quick-actions > button + button {
     border-top: 1px solid var(--cp-line);
@@ -2352,7 +2443,7 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
   .cp-certificate-actions > .cp-button {
     flex: 1 1 auto;
   }
-  .cp-app .cp-toolbar > .cp-search {
+  .cp-app .cp-toolbar > :is(.cp-search, .cp-client-search) {
     flex: 1 1 100%;
   }
   .cp-app .cp-filters {
@@ -2423,11 +2514,12 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
 }
 /* Phones, held either way, zoom the page when a smaller field takes focus. */
 @media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
-  :is(.cp-app, .cp-drawer) :is(input, select, textarea) {
+  :is(.cp-app, .cp-drawer) :is(input, select, textarea),
+  .cp-drawer .cp-policy-value {
     font-size: 16px;
   }
 }
-@media (max-width: 420px) {
+@media (max-width: 480px) {
   /* The status moves under the title instead of squeezing it. */
   .cp-request-row {
     grid-template-columns: minmax(0, 1fr) 17px;
@@ -2436,6 +2528,9 @@ html[data-keyboard] .cp-drawer :is(.cp-drawer-body, .cp-reply-form, .cp-reply-fi
   .cp-request-row > .cp-status {
     grid-row: 2;
     justify-self: start;
+  }
+  .cp-request-row > svg {
+    grid-area: 1 / 2 / 3;
   }
 }
 @media (max-width: 359px) {

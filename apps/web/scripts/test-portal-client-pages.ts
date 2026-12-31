@@ -6,10 +6,12 @@ import {
   type PortalActions,
   type PortalIssuedCertificate,
   type PortalPolicy,
+  type PortalRequest,
   type PortalSnapshot,
 } from "../src/features/portal/api";
 import { CertificatesPage } from "../src/features/portal/certificates-page";
-import { PoliciesPage } from "../src/features/portal/client-pages";
+import { ClientOverview, ClientRequests, PoliciesPage } from "../src/features/portal/client-pages";
+import { byTermEnd, nextTermEnd, policyMatches } from "../src/features/portal/client-policies";
 import { firstOffer, offerNote, requestFor } from "../src/features/portal/self-service-client";
 
 const actions: PortalActions = {
@@ -42,6 +44,78 @@ assert.match(
   /Cancellation set for Jan 15, 2027/,
 );
 assert.match(policies(), /No policies to show yet/);
+
+// Limit the overview after ordering. Count every term sharing the next date.
+const term = (id: string, end: string, status = "active") =>
+  policy(status, {
+    id, number: `SAMPLE-${id}`, expirationDate: end,
+    renewalPrompt: status === "active" ? true : undefined,
+  });
+const rows = [
+  term("old", "2025-01-01", "expired"),
+  term("future", "2028-09-01", "scheduled"),
+  term("late", "2027-11-18"),
+  term("one", "2027-02-13"),
+  term("two", "2027-02-13"),
+  term("past", "2026-09-01", "nonrenewed"),
+];
+assert.deepEqual(nextTermEnd(rows), { end: "2027-02-13", count: 2 });
+assert.deepEqual(nextTermEnd(Array.from({ length: 6 }, (_, i) => term(String(i), "2027-03-01"))),
+  { end: "2027-03-01", count: 6 });
+assert.equal(nextTermEnd([]), null);
+assert.equal(nextTermEnd([policy("active"), rows[1]]), null);
+// A term with a visible successor still appears in the same date search.
+assert.deepEqual(nextTermEnd([rows[3], { ...rows[4], renewalPrompt: undefined }]),
+  { end: "2027-02-13", count: 2 });
+assert.equal(nextTermEnd([rows[0], rows[5], policy("cancelled")]), null);
+assert.deepEqual([...rows].sort(byTermEnd).map((p) => p.id),
+  ["one", "two", "late", "future", "past", "old"]);
+for (const query of ["February 2027", "2/13/27", "2027-02-13", "Feb 13, 2027"])
+  assert.deepEqual(rows.filter(policyMatches(query)).map((p) => p.id), ["one", "two"]);
+for (const query of ["sample-one", "SampleOne", "SAMPLE one"])
+  assert.deepEqual(rows.filter(policyMatches(query)).map((p) => p.id), ["one"]);
+const overview = (extra: Partial<PortalSnapshot>) =>
+  text(renderToStaticMarkup(createElement(ClientOverview, { data: { ...data, ...extra }, actions })));
+const home = overview({ policies: rows });
+assert.match(home, /SAMPLE-one .*SAMPLE-two .*SAMPLE-late .*SAMPLE-future/);
+assert.doesNotMatch(home, /SAMPLE-past|SAMPLE-old/);
+const group = text(renderToStaticMarkup(createElement(PoliciesPage, {
+  data: { ...data, policies: rows }, actions, initialEnd: "Feb 13, 2027",
+})));
+assert.match(group, /Matches 2 of 6 Current 2 Past 0/);
+assert.match(group, /SAMPLE-one .*SAMPLE-two/);
+assert.doesNotMatch(group, /SAMPLE-late|SAMPLE-future/);
+assert.match(overview({ policies: [policy("active", { line: "Auto" })] }), /Request an ID card/);
+
+// A shared cancellation comes before the original term end. Multiple notices
+// occupy one prompt and still tell the client what is happening and when.
+const cancelling = policy("active", { notice: { kind: "cancellation", date: "2027-01-10" } });
+const nonrenewing = policy("active", { id: "nr", notice: { kind: "nonrenewal", date: "2027-09-01" } });
+assert.equal(nextTermEnd([...rows, cancelling]), null);
+assert.equal([rows[3], cancelling].sort(byTermEnd)[0], cancelling);
+assert.equal(policyMatches("Jan 10, 2027")(cancelling), true);
+assert.equal(policyMatches("Sep 1, 2027")(cancelling), false);
+assert.match(overview({ policies: [cancelling] }), /Cancellation set for Jan 10, 2027/);
+assert.match(overview({ policies: [nonrenewing, cancelling] }),
+  /1 cancellation and 1 non-renewal First takes effect Jan 10, 2027/);
+
+// A request can outlive the policy's visibility. Never infer a link from its title.
+const request = (id: string, policyId: string | null, status: PortalRequest["status"]): PortalRequest => ({
+  id, policyId, status, accountId: "account", clientName: "Alex Sample", kind: "message",
+  title: `Request ${id}`, body: "Help with my policy", ownerId: null, version: 1,
+  createdAt: "2026-12-01", updatedAt: "2026-12-01", messages: [],
+});
+const requests = [
+  request("first", "one", "open"), request("second", "hidden", "waiting"),
+  request("third", null, "waiting"),
+];
+const inbox = text(renderToStaticMarkup(createElement(ClientRequests, {
+  data: { ...data, policies: rows, requests }, actions,
+})));
+assert.match(inbox, /Request second .*Request third .*Request first .*SAMPLE-one/);
+assert.doesNotMatch(inbox, /hidden|SAMPLE-two/);
+assert.match(overview({ requests }), /2 requests need your reply/);
+assert.match(overview({ requests: [requests[1]] }), /Your reply is needed Request second/);
 
 // Making one again starts from the one that says the same, or the only one with its coverage.
 const offer = (id: string, coverage: string, holderName = "Original Holder LLC", unavailable = "") => ({

@@ -54,6 +54,7 @@ import {
   clientNotice,
   clientSeesPolicy,
   hiddenPolicies,
+  renewalPrompts,
 } from "./portal-visibility.js";
 
 export type PortalDependencies = {
@@ -221,6 +222,7 @@ async function snapshot(
     (x) => ids.has(x.data.accountId) && clientSeesPolicy(x, hidden),
   );
   const policyIds = new Set(visiblePolicies.map((x) => x.id));
+  const prompts = access && renewalPrompts(visiblePolicies, today);
   return {
     ...(deps.hosted ? { portal: await portalInfo(deps, tenant) } : {}),
     ...(access
@@ -271,6 +273,7 @@ async function snapshot(
           deductible: c.deductible,
         })),
         ...(notice ? { notice } : {}),
+        ...(!notice && prompts?.has(id) ? { renewalPrompt: true as const } : {}),
       };
     }),
     documents: documents

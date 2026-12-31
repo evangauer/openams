@@ -1,9 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowRight,
   Building2,
   Car,
+  ChevronDown,
   ChevronRight,
   Download,
   FileBadge,
@@ -18,6 +19,7 @@ import {
   TriangleAlert,
   Umbrella,
   UserRound,
+  X,
 } from "lucide-react";
 import {
   agencyOf,
@@ -30,13 +32,18 @@ import {
   downloadIdCards,
   type NewRequest,
   type PortalActions,
-  type PortalDocument,
   type PortalPolicy,
   type PortalRequest,
   type PortalSnapshot,
 } from "./api";
 import { Drawer, Empty, SearchBox, Status } from "./primitives";
-import type { PortalBrand, PortalIdCardOffer } from "@openams/contracts";
+import type { PortalBrand } from "@openams/contracts";
+import {
+  byTermEnd,
+  isCurrent,
+  policyMatches,
+  waitingFirst,
+} from "./client-policies";
 import { DocumentList } from "./documents-page";
 import {
   CertificateIssuer,
@@ -56,8 +63,6 @@ function PolicyIcon({ line }: { line: string }) {
         : Shield;
   return <Icon size={24} strokeWidth={1.6} />;
 }
-const isCurrent = (policy: PortalPolicy) =>
-  ["active", "scheduled"].includes(policy.status);
 /** What the end of the term means. A cancelled policy stopped before it. */
 const termLabel = (policy: PortalPolicy) =>
   isCurrent(policy)
@@ -93,18 +98,21 @@ function PolicyRows({
             <span>
               {p.carrier}&nbsp;· <span className="cp-number">{p.number}</span>
             </span>
-            <span className="cp-policy-term">
-              {termLabel(p)} {day(p.expirationDate)}
-            </span>
-            {p.notice && (
+            {p.notice ? (
               <span className="cp-policy-notice">{noticeText(p)}</span>
+            ) : (
+              <span className="cp-policy-term">
+                {termLabel(p)} {day(p.expirationDate)}
+              </span>
             )}
           </div>
           <Status status={p.status} />
-          <div className="cp-policy-date">
-            <small>{termLabel(p)}</small>
-            <span>{date(p.expirationDate)}</span>
-          </div>
+          {!p.notice && (
+            <div className="cp-policy-date">
+              <small>{termLabel(p)}</small>
+              <span>{date(p.expirationDate)}</span>
+            </div>
+          )}
           <ChevronRight size={17} />
         </button>
       ))}
@@ -118,29 +126,37 @@ function PolicyRows({
 }
 function PolicyDetail({
   policy,
-  documents,
-  idCard,
+  data,
   onClose,
-  create,
+  actions,
 }: {
   policy: PortalPolicy;
-  /** Files the agency shared that are filed to this policy. */
-  documents: PortalDocument[];
-  /** Present when the agency offers ID cards for this policy. */
-  idCard?: PortalIdCardOffer;
+  data: PortalSnapshot;
   onClose: () => void;
-  create: (input: NewRequest) => void;
+  actions: PortalActions;
 }) {
   const [cardBusy, setCardBusy] = useState(false);
   const [cardError, setCardError] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const documents = data.documents.filter((d) => d.policyId === policy.id);
+  const idCard = readyIdCards(data).find(
+    (offer) => offer.policyId === policy.id,
+  );
+  const requests = data.requests
+    .filter((r) => r.policyId === policy.id && r.status !== "completed")
+    .sort(waitingFirst);
   const ask = (input: NewRequest) => {
     onClose();
-    create({ policyId: policy.id, ...input });
+    actions.create({ policyId: policy.id, ...input });
   };
   return (
     <Drawer
       title={policy.line}
-      description={`${policy.carrier}\u00a0· ${policy.number}`}
+      description={
+        <>
+          {policy.carrier}&nbsp;· <span className="cp-number">{policy.number}</span>
+        </>
+      }
       onClose={onClose}
     >
       <div className="cp-drawer-body">
@@ -198,23 +214,43 @@ function PolicyDetail({
             </dd>
           </div>
         </dl>
-        <p className="cp-policy-source">
+        <div className="cp-policy-source">
           From your agency's records
           {policy.recordUpdatedAt &&
             `, updated ${date(policy.recordUpdatedAt)}`}
-          . Your carrier may have more recent information.{" "}
-          <button
-            className="cp-text-button"
-            onClick={() =>
-              ask({
-                kind: "message",
-                subject: "Please confirm my policy status",
-              })
-            }
-          >
-            Ask about status
-          </button>
-        </p>
+          . Your carrier may have more recent information.
+          {!data.portal?.readOnly && !policy.notice && (
+            <div className="cp-policy-questions">
+              {policy.renewalPrompt && (
+                <button
+                  className="cp-text-button"
+                  onClick={() =>
+                    ask({
+                      kind: "message",
+                      subject: "Renewal question",
+                      details:
+                        "What are my renewal options, and do you need anything from me before this term ends?",
+                    })
+                  }
+                >
+                  Ask about renewal
+                  <ArrowRight size={16} />
+                </button>
+              )}
+              <button
+                className="cp-text-button"
+                onClick={() =>
+                  ask({
+                    kind: "message",
+                    subject: "Please confirm my policy status",
+                  })
+                }
+              >
+                Ask about status
+              </button>
+            </div>
+          )}
+        </div>
         <section>
           <h3>Coverage</h3>
           {policy.coverages.length ? (
@@ -233,6 +269,35 @@ function PolicyDetail({
             </p>
           )}
         </section>
+        {requests.length > 0 && (
+          <section className="cp-policy-requests">
+            <h3>Open requests</h3>
+            <div className="cp-list">
+              {requests.slice(0, showAll ? undefined : 2).map((request) => (
+                <RequestRow
+                  key={request.id}
+                  request={request}
+                  compact
+                  select={(r) => {
+                    onClose();
+                    actions.select(r);
+                  }}
+                />
+              ))}
+            </div>
+            {requests.length > 2 && (
+              <button
+                className="cp-text-button"
+                aria-expanded={showAll}
+                onClick={() => setShowAll(!showAll)}
+              >
+                {showAll
+                  ? "Show fewer requests"
+                  : `Show all ${requests.length} open requests`}
+              </button>
+            )}
+          </section>
+        )}
         {documents.length > 0 && (
           <section>
             <h3>Documents</h3>
@@ -288,21 +353,94 @@ function PolicyDetail({
 function RequestRow({
   request,
   select,
+  policy,
+  compact,
 }: {
   request: PortalRequest;
   select: (request: PortalRequest) => void;
+  policy?: PortalPolicy;
+  compact?: boolean;
 }) {
   return (
     <button className="cp-request-row" onClick={() => select(request)}>
       <div>
         <strong>{request.title}</strong>
-        <span>
-          {kindLabels[request.kind]}&nbsp;· Updated {day(request.updatedAt)}
-        </span>
+        {!compact && (
+          <span>
+            {kindLabels[request.kind]}
+            {policy?.number && (
+              <>
+                {" "}
+                · <span className="cp-number">{policy.number}</span>
+              </>
+            )}
+            {" · "}
+            <span className="cp-number">Updated {day(request.updatedAt)}</span>
+          </span>
+        )}
       </div>
       <Status status={request.status} />
       <ChevronRight size={17} />
     </button>
+  );
+}
+/** A single notice goes straight to the policy. A batch stays together, nearest first. */
+function PolicyNotices({
+  policies,
+  select,
+}: {
+  policies: PortalPolicy[];
+  select: (p: PortalPolicy) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const first = policies[0];
+  if (!first) return null;
+  const multiple = policies.length > 1;
+  const cancellations = policies.filter(
+    (p) => p.notice?.kind === "cancellation",
+  ).length;
+  const nonrenewals = policies.length - cancellations;
+  const label = [
+    cancellations &&
+      `${cancellations} cancellation${cancellations === 1 ? "" : "s"}`,
+    nonrenewals && `${nonrenewals} non-renewal${nonrenewals === 1 ? "" : "s"}`,
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  return (
+    <section className="cp-policy-notices">
+      <button
+        className="cp-attention"
+        aria-expanded={multiple ? expanded : undefined}
+        onClick={() => (multiple ? setExpanded(!expanded) : select(first))}
+      >
+        <TriangleAlert size={24} />
+        <span>
+          <strong>{multiple ? label : noticeText(first)}</strong>
+          <small>
+            {multiple
+              ? `First takes effect ${day(first.notice!.date)}`
+              : `${first.line} · ${first.number}`}
+          </small>
+        </span>
+        <b>
+          {multiple ? (
+            <>
+              <span>{expanded ? "Hide notices" : "Review notices"}</span>
+              <ChevronDown size={18} />
+            </>
+          ) : (
+            <>
+              <span>View policy</span>
+              <ArrowRight size={18} />
+            </>
+          )}
+        </b>
+      </button>
+      {multiple && expanded && (
+        <PolicyRows policies={policies} select={select} />
+      )}
+    </section>
   );
 }
 function QuickAction({
@@ -337,52 +475,47 @@ export function ClientOverview({
   brand?: PortalBrand;
   actions: PortalActions;
 }) {
-  const [policy, setPolicy] = useState<PortalPolicy | null>(null);
+  const [policyId, setPolicyId] = useState("");
+  const policy = data.policies.find((p) => p.id === policyId);
   const [issuing, setIssuing] = useState(false);
   const [picking, setPicking] = useState(false);
   const certificates = readyCertificates(data);
   const cards = readyIdCards(data);
-  const needsReply = data.requests.find((r) => r.status === "waiting");
-  const ending = data.policies.filter((p) => p.notice);
-  // Current coverage first; an ended term only fills the space that is left.
-  const policies = [...data.policies]
-    .sort((a, b) => Number(isCurrent(b)) - Number(isCurrent(a)))
-    .slice(0, 4);
+  const waiting = data.requests.filter((r) => r.status === "waiting");
+  const ordered = [...data.policies].sort(byTermEnd);
+  const ending = ordered.filter((p) => p.notice);
+  const policies = ordered.slice(0, 4);
   const hasAuto = data.policies.some((p) => /auto/i.test(p.line));
   const agency = brand?.name || agencyOf(data.agencyName);
   return (
     <>
-      {needsReply && (
+      <PolicyNotices policies={ending} select={(p) => setPolicyId(p.id)} />
+      {waiting.length > 0 && (
         <button
-          className="cp-attention"
-          onClick={() => actions.select(needsReply)}
+          className="cp-attention cp-reply-prompt"
+          onClick={() =>
+            waiting.length === 1
+              ? actions.select(waiting[0])
+              : actions.navigate("requests")
+          }
         >
           <MessageCircle size={24} />
           <span>
-            <strong>Your team needs a little more information</strong>
-            <small>{needsReply.title}</small>
+            <strong>
+              {waiting.length === 1
+                ? "Your reply is needed"
+                : `${waiting.length} requests need your reply`}
+            </strong>
+            {waiting.length === 1 && <small>{waiting[0].title}</small>}
           </span>
           <b>
-            <span>View request</span> <ArrowRight size={18} />
+            <span>
+              {waiting.length === 1 ? "View request" : "View requests"}
+            </span>
+            <ArrowRight size={18} />
           </b>
         </button>
       )}
-      {ending.map((p) => (
-        <button
-          className="cp-attention"
-          key={p.id}
-          onClick={() => setPolicy(p)}
-        >
-          <TriangleAlert size={24} />
-          <span>
-            <strong>{p.line}</strong>
-            <small>{noticeText(p)}</small>
-          </span>
-          <b>
-            <span>View policy</span> <ArrowRight size={18} />
-          </b>
-        </button>
-      ))}
       <div className="cp-quick-actions">
         <QuickAction
           icon={<FileBadge size={24} />}
@@ -391,8 +524,8 @@ export function ClientOverview({
           }
           text={
             certificates.length
-              ? "Proof of insurance for someone new, ready to send."
-              : "Proof of insurance for a project, vendor or lease."
+              ? "Proof of insurance for someone new."
+              : "Get proof of insurance for a lease or project."
           }
           onClick={() =>
             certificates.length
@@ -403,17 +536,17 @@ export function ClientOverview({
         <QuickAction
           icon={<Pencil size={24} />}
           title="Request a change"
-          text="Update a vehicle, an address or your coverage."
+          text="Update your address, vehicle or coverage."
           onClick={() => actions.create({ kind: "change" })}
         />
         {hasAuto ? (
           <QuickAction
             icon={<IdCard size={24} />}
-            title="Get an ID card"
+            title={cards.length ? "Get an ID card" : "Request an ID card"}
             text={
               cards.length
-                ? "Download current cards for your vehicles."
-                : "Ask your team for a current insurance ID card."
+                ? "Download cards for your vehicles."
+                : "Ask your team for a current card."
             }
             onClick={() =>
               cards.length
@@ -443,7 +576,7 @@ export function ClientOverview({
                 <ArrowRight size={16} />
               </button>
             </div>
-            <PolicyRows policies={policies} select={setPolicy} />
+            <PolicyRows policies={policies} select={(p) => setPolicyId(p.id)} />
           </section>
           <section>
             <div className="cp-section-heading">
@@ -458,7 +591,12 @@ export function ClientOverview({
             </div>
             <div className="cp-list">
               {data.requests.slice(0, 3).map((r) => (
-                <RequestRow key={r.id} request={r} select={actions.select} />
+                <RequestRow
+                  key={r.id}
+                  request={r}
+                  policy={data.policies.find((p) => p.id === r.policyId)}
+                  select={actions.select}
+                />
               ))}
               {!data.requests.length && (
                 <Empty title="Nothing open right now">
@@ -531,10 +669,9 @@ export function ClientOverview({
       {policy && (
         <PolicyDetail
           policy={policy}
-          documents={data.documents.filter((d) => d.policyId === policy.id)}
-          idCard={cards.find((offer) => offer.policyId === policy.id)}
-          onClose={() => setPolicy(null)}
-          create={actions.create}
+          data={data}
+          onClose={() => setPolicyId("")}
+          actions={actions}
         />
       )}
       {issuing && (
@@ -555,28 +692,57 @@ export function ClientOverview({
     </>
   );
 }
+/** A date can be filled in before the client gets here. Keep the reset in sight. */
+function ClientSearch(props: React.ComponentProps<typeof SearchBox>) {
+  const field = useRef<HTMLDivElement>(null);
+  return (
+    <div className="cp-client-search" ref={field}>
+      <SearchBox {...props} />
+      {props.value && (
+        <button
+          type="button"
+          className="cp-icon-button"
+          aria-label="Clear search"
+          onClick={() => {
+            props.onChange("");
+            field.current?.querySelector("input")?.focus();
+          }}
+        >
+          <X size={16} />
+        </button>
+      )}
+    </div>
+  );
+}
 export function PoliciesPage({
   data,
   actions,
+  initialEnd = "",
 }: {
   data: PortalSnapshot;
   actions: PortalActions;
+  initialEnd?: string;
 }) {
   const { create } = actions;
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "current" | "past">("all");
-  const [policy, setPolicy] = useState<PortalPolicy | null>(null);
-  const groups = {
-    all: data.policies,
-    current: data.policies.filter(isCurrent),
-    past: data.policies.filter((p) => !isCurrent(p)),
-  };
-  const labels = { all: "All", current: "Current", past: "Past" };
-  const policies = groups[filter].filter((p) =>
-    `${p.line} ${p.carrier} ${p.number}`
-      .toLowerCase()
-      .includes(query.trim().toLowerCase()),
+  const [query, setQuery] = useState(initialEnd);
+  const [filter, setFilter] = useState<"all" | "current" | "past">(
+    initialEnd ? "current" : "all",
   );
+  const [policyId, setPolicyId] = useState("");
+  const policy = data.policies.find((p) => p.id === policyId);
+  const matching = data.policies.filter(policyMatches(query));
+  const groups = {
+    all: matching,
+    current: matching.filter(isCurrent),
+    past: matching.filter((p) => !isCurrent(p)),
+  };
+  const searching = Boolean(query.trim());
+  const labels = {
+    all: searching ? "Matches" : "All",
+    current: "Current",
+    past: "Past",
+  };
+  const policies = groups[filter].sort(byTermEnd);
   return (
     <>
       <div className="cp-toolbar">
@@ -588,19 +754,22 @@ export function PoliciesPage({
               onClick={() => setFilter(key)}
             >
               {labels[key]}
-              <span>{groups[key].length}</span>
+              <span>
+                {groups[key].length}
+                {key === "all" && searching && ` of ${data.policies.length}`}
+              </span>
             </button>
           ))}
         </div>
-        <SearchBox
+        <ClientSearch
           value={query}
           onChange={setQuery}
-          placeholder="Find a policy"
+          placeholder="Find a policy or end date"
         />
       </div>
       <PolicyRows
         policies={policies}
-        select={setPolicy}
+        select={(p) => setPolicyId(p.id)}
         empty={
           data.policies.length
             ? {
@@ -623,12 +792,9 @@ export function PoliciesPage({
       {policy && (
         <PolicyDetail
           policy={policy}
-          documents={data.documents.filter((d) => d.policyId === policy.id)}
-          idCard={readyIdCards(data).find(
-            (offer) => offer.policyId === policy.id,
-          )}
-          onClose={() => setPolicy(null)}
-          create={create}
+          data={data}
+          onClose={() => setPolicyId("")}
+          actions={actions}
         />
       )}
     </>
@@ -644,23 +810,23 @@ export function ClientRequests({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "open" | "completed">("all");
   const [limit, setLimit] = useState(20);
+  const policyById = new Map(data.policies.map((p) => [p.id, p]));
+  const search = query.trim().toLowerCase();
+  const matches = policyMatches(query);
+  const matching = data.requests.filter((r) => {
+    const policy = policyById.get(r.policyId ?? "");
+    return (
+      `${r.title} ${kindLabels[r.kind]}`.toLowerCase().includes(search) ||
+      (policy && matches(policy))
+    );
+  });
   const groups = {
-    all: data.requests,
-    open: data.requests.filter((r) => r.status !== "completed"),
-    completed: data.requests.filter((r) => r.status === "completed"),
+    all: matching,
+    open: matching.filter((r) => r.status !== "completed"),
+    completed: matching.filter((r) => r.status === "completed"),
   };
   const labels = { all: "All", open: "Open", completed: "Completed" };
-  // Anything waiting on the client comes first; the rest keep their order.
-  const requests = groups[filter]
-    .filter((r) =>
-      `${r.title} ${kindLabels[r.kind]}`
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()),
-    )
-    .sort(
-      (a, b) =>
-        Number(b.status === "waiting") - Number(a.status === "waiting"),
-    );
+  const requests = groups[filter].sort(waitingFirst);
   return (
     <>
       <div className="cp-toolbar">
@@ -679,15 +845,23 @@ export function ClientRequests({
             </button>
           ))}
         </div>
-        <SearchBox
+        <ClientSearch
           value={query}
-          onChange={setQuery}
-          placeholder="Search requests"
+          onChange={(value) => {
+            setQuery(value);
+            setLimit(20);
+          }}
+          placeholder="Find a request or policy"
         />
       </div>
       <div className="cp-list">
         {requests.slice(0, limit).map((r) => (
-          <RequestRow key={r.id} request={r} select={actions.select} />
+          <RequestRow
+            key={r.id}
+            request={r}
+            policy={policyById.get(r.policyId ?? "")}
+            select={actions.select}
+          />
         ))}
         {!requests.length &&
           (data.requests.length ? (
