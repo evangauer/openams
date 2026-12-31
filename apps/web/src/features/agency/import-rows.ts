@@ -4,7 +4,9 @@
 import { AmsDate } from "@openams/contracts";
 import { importNameKey } from "@openams/contracts/import-csv";
 import {
+  checkName,
   clientWord,
+  resolveClient,
   earlierRows,
   isTotal,
   madeId,
@@ -277,49 +279,6 @@ function plainCells(
   if (billing) cells.billing = billing[1].toLowerCase();
 }
 
-/** Says who has this ID when it isn't who the row names. Two systems can both have a 1001. */
-function checkName(clients: SourceClients, id: string, name: string) {
-  const other = name && clients.otherwise(id, name);
-  return other
-    ? `The client with this ID is called ${other} here. If this list is from another system, change “Where this list is from”. If the ID is right, correct the name.`
-    : undefined;
-}
-const byHand =
-  "give the row the right one's external record ID (see Edit account), or add this one by hand.";
-const twoNamed = `More than one client has this name. If they're the same, join them under Details on the client's page. If not, ${byHand} Don't rename one of them instead: the other would get every policy with this name.`;
-const oneArchived = `Two clients have this name, and one of them is archived. If they're the same, restore that one from Accounts and join the two under Details on the client's page. If not, ${byHand}`;
-const archived = (what: string) =>
-  `The client with this ${what} is archived here. Restore them from Accounts first, or leave the row out.`;
-/** Gives a row the ID of the client it names, or says why it can't. */
-function findClient(
-  cells: Record<string, string>,
-  clients: SourceClients | null | undefined,
-) {
-  const { [CLIENT_NAME]: name = "", account_external_id: id } = cells;
-  delete cells[CLIENT_NAME];
-  if (!clients || !(id || name)) return;
-  // An explicit ID is authoritative. Never silently substitute a name match.
-  if (id) {
-    if (!clients.has(id))
-      return "No client from this source has this ID. Import the client first, or correct the ID.";
-    return clients.archived(id) ? archived("ID") : checkName(clients, id, name);
-  }
-  const own = clients.named(name);
-  const closed = clients.gone(name);
-  const anyone = clients.anyone(name);
-  if (own.length > 1 && anyone.length === 1)
-    return "This joined client has multiple IDs from this source. Supply the original client ID for this row.";
-  if (own.length && anyone.length > 1) return twoNamed;
-  if (own.length && clients.formerly(name).length) return oneArchived;
-  if (closed.length) return archived("name");
-  if (!own.length && anyone.length) {
-    const { source } = anyone[0].data;
-    return `The client with this name ${source ? `came from “${source}”. If this list did too, change “Where this list is from”. If not, import` : "was added by hand. Import"} them from this source too, then join the two under Details on the client's page.`;
-  }
-  if (!own.length)
-    return "No client from this source has this name. Import the client first, or use the name they have here.";
-  cells.account_external_id = own[0];
-}
 /** Keep the original ID, or derive a repeatable one from name and ZIP. */
 function identify(
   cells: Record<string, string>,
@@ -403,8 +362,12 @@ export function readImportRows(
       for (const field of ["status", "type"] as const)
         if (!cells[field] && answers[field]) cells[field] = answers[field];
     } else {
-      const lost = findClient(cells, clients);
-      if (lost) problems.push(lost);
+      delete cells[CLIENT_NAME];
+      if (clients && (suppliedAccountId || name)) {
+        const match = resolveClient(clients, suppliedAccountId, name);
+        if (match.id !== undefined) cells.account_external_id = match.id;
+        else problems.push(match.problem);
+      }
       if (makesIds) cells.external_id = madeId(kind, cells);
     }
     const identity = cells.external_id || cells.policy_number || "";

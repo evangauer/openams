@@ -479,6 +479,15 @@ for (const name of ["Fixture Park East", "Fixture River"]) {
   }, session, "Old list", [{ kind: "policies", name: "terms.csv", rows: [eastRow] }], "batch")!;
   assert.equal(acceptableDrafts(report.rows).length, Number(name === east.data.name));
 }
+// A name-only preview taken before a join must not become acceptable when
+// the same name now covers two different source IDs.
+const namedRow = read("policies", policies("Sam Example"), { clients: madeUp([father]) })[0]!.values!;
+const previouslyMatched = { ...draft, data: { ...draft.data, ...namedRow, accountId: father.id } };
+for (const accounts of [[father], [merged, second]]) {
+  const report = reconcileMigration({ accounts, policies: [previouslyMatched] } as Book,
+    session, "Old list", [{ kind: "policies", name: "terms.csv", rows: [namedRow] }], "batch")!;
+  assert.equal(acceptableDrafts(report.rows).length, accounts.length === 1 ? 1 : 0);
+}
 // The other draft may be outside the batch being compared.
 const joinedEast = { ...east, data: { ...east.data, consolidation: { targetId: west.id } } };
 const anotherDraft = { ...draft, id: "other", data: { ...draft.data, accountId: west.id } };

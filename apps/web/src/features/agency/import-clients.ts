@@ -240,3 +240,42 @@ export function sourceClients(book: Book, source: string): SourceClients {
     },
   };
 }
+
+/** Says who has this ID when it isn't who the row names. Two systems can both have a 1001. */
+export function checkName(clients: SourceClients, id: string, name: string) {
+  const other = name && clients.otherwise(id, name);
+  return other
+    ? `The client with this ID is called ${other} here. If this list is from another system, change “Where this list is from”. If the ID is right, correct the name.`
+    : undefined;
+}
+const byHand =
+  "give the row the right one's external record ID (see Edit account), or add this one by hand.";
+const twoNamed = `More than one client has this name. If they're the same, join them under Details on the client's page. If not, ${byHand} Don't rename one of them instead: the other would get every policy with this name.`;
+const oneArchived = `Two clients have this name, and one of them is archived. If they're the same, restore that one from Accounts and join the two under Details on the client's page. If not, ${byHand}`;
+const archived = (what: string) =>
+  `The client with this ${what} is archived here. Restore them from Accounts first, or leave the row out.`;
+/** Use the same identity rule for the file preview and the saved-record comparison. */
+export function resolveClient(clients: SourceClients, id: string | undefined, name = ""):
+  { id: string; problem?: never } | { id?: never; problem: string } {
+  if (id) {
+    if (!clients.has(id))
+      return { problem: "No client from this source has this ID. Import the client first, or correct the ID." };
+    const problem = clients.archived(id) ? archived("ID") : checkName(clients, id, name);
+    return problem ? { problem } : { id };
+  }
+  const own = clients.named(name);
+  const anyone = clients.anyone(name);
+  if (own.length) {
+    if (anyone.length > 1) return { problem: twoNamed };
+    if (clients.formerly(name).length) return { problem: oneArchived };
+    if (own.length > 1)
+      return { problem: "This joined client has multiple IDs from this source. Supply the original client ID for this row." };
+    return { id: own[0] };
+  }
+  if (clients.gone(name).length) return { problem: archived("name") };
+  if (anyone.length) {
+    const { source } = anyone[0].data;
+    return { problem: `The client with this name ${source ? `came from “${source}”. If this list did too, change “Where this list is from”. If not, import` : "was added by hand. Import"} them from this source too, then join the two under Details on the client's page.` };
+  }
+  return { problem: "No client from this source has this name. Import the client first, or use the name they have here." };
+}

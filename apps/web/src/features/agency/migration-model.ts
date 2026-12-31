@@ -1,5 +1,5 @@
 import { amsCanWrite, type AmsRole } from "@openams/contracts";
-import { sourceClients } from "./import-clients";
+import { resolveClient, sourceClients } from "./import-clients";
 import { canonicalIds } from "./account-identity-model";
 import {
   dateLabel,
@@ -275,12 +275,8 @@ export function reconcileMigration(
       else if (account[0].archivedAt) checks.push("Archived account");
       else if (typeof raw.matchedAccountName === "string") {
         clients ??= sourceClients(book, source);
-        const name = raw.matchedAccountName;
-        if (clients.archived(id)) checks.push("Archived account");
-        if (
-          clients.otherwise(id, name) ||
-          (!raw.suppliedAccountId && (clients.anyone(name).length !== 1 || clients.formerly(name).length))
-        )
+        const supplied = typeof raw.suppliedAccountId === "string" ? raw.suppliedAccountId : undefined;
+        if (resolveClient(clients, supplied, raw.matchedAccountName).id !== id)
           checks.push("Client name");
       }
       if (linked && linked.length !== 1)
