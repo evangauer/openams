@@ -683,6 +683,27 @@ test("first agency creation shares the sign-in products on desktop and mobile", 
   assert.deepEqual(lists(render(newcomer, null)), []);
 });
 
+test("another address of an inbox that has an agency gets a way on, not a form", () => {
+  capture(origin);
+  const taken: IdentityMe = { ...newcomer, setupAvailable: false, mailboxInUse: true };
+  const card = render(taken, null);
+  assert.match(card, /<h1>This inbox already has an agency<\/h1>/);
+  assert.match(card, /administrator to invite owner@example\.test\./);
+  assert.match(card, /Using a different email signs you out of OpenAMS on all devices\./);
+  assert.match(card, /<button class="agency-button primary">Use a different email<svg/);
+  assert.doesNotMatch(card, /<form|Sign out|Waiting for an invitation/);
+  assert.doesNotMatch(card, /Open the app link/);
+  capture(fragment);
+  assert.match(render(taken, null), /Open the app link again after signing in\./);
+  // An invitation to this address comes first.
+  const invitation = {
+    id: "fixture", agencyName, agencyCreatedAt: null, invitedByEmail: null, role: "member" as const,
+    expiresAt: "2026-12-08T15:00:00.000Z", linkRequired: true,
+  };
+  assert.match(render({ ...taken, pendingInvitations: [invitation] }, null), /<h1>You have an invitation<\/h1>.*Sign out/);
+  assert.match(render({ ...taken, mailboxInUse: undefined }, null), /<h1>Waiting for an invitation<\/h1>.*Sign out/);
+});
+
 test("only the matching app can supply the agency name hint during setup", () => {
   const copy = { id: sampleApp.id, summary: "Profiles", agencyNameHint: "Use the name on your directory listing." };
   const welcomeApps = signInApps([sampleApp], JSON.stringify([copy]));

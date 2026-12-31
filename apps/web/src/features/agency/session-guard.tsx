@@ -88,6 +88,8 @@ export function SessionGuard({
 
   // When this session ends, where that is known (hosted sign-in). Measured from when the
   // answer arrived, on this browser's clock only, so a wrong clock can't skew it.
+  // Each fresh session includes a new actor. Updating the roster locally
+  // preserves that actor and must not restart the sign-in timer.
   const [deadline, setDeadline] = useState<number | null>(null);
   const [ending, setEnding] = useState(false);
   const [warned, setWarned] = useState(false);
@@ -99,7 +101,7 @@ export function SessionGuard({
     );
     setEnding(false);
     setWarned(false);
-  }, [session]);
+  }, [session.actor, session.sessionSecondsLeft]);
 
   /** Returns true when the person is (still, or again) signed in as themselves. */
   // One check at a time: a timer, a focus and a tab switch often land together.

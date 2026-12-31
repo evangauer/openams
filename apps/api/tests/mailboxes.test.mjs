@@ -980,9 +980,11 @@ test(`${backend}: automation requires deployment opt-in, active manager consent 
   });
   assert.equal(f.calls.pages.length, 0);
   f.advance(300_000);
-  await workerFor(f, {
-    members: async () => { throw new AmsError(503, "offices_unavailable", "Try again"); },
-  }).runDue(admit);
+  const unavailable = t.mock.fn(async () => {
+    throw new AmsError(503, "offices_unavailable", "Try again");
+  });
+  await workerFor(f, { members: unavailable }).runDue(admit);
+  assert.equal(unavailable.mock.callCount(), 1);
   assert.ok((await worker.list(member)).items[0].automation.dueAt);
   assert.equal(f.calls.pages.length, 0);
   // The hosted store tries a skipped mailbox again after five minutes.

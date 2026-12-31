@@ -220,7 +220,8 @@ const messages: Record<string, string> = {
   "auth/missing-code": "Enter the 6-digit code.",
   "auth/unsupported-tenant-operation":
     "Text sign-in is not available for this deployment. Use an email link.",
-  "auth/invalid-phone-number": "Enter a mobile number with its country code.",
+  "auth/invalid-phone-number":
+    "That isn't a working mobile number. Outside the U.S. and Canada, start with + and the country code.",
   "auth/credential-already-in-use":
     "That mobile number is linked to another account. Sign in with your email or use a different number.",
   "auth/provider-already-linked":
@@ -283,6 +284,7 @@ export type SignInStep =
     };
 
 export interface PhoneChallenge {
+  destination: string;
   submit: (code: string) => Promise<SignInStep>;
 }
 
@@ -313,6 +315,7 @@ async function requestPhoneCode(
       verifier,
     );
     return {
+      destination: phone,
       submit: (code) =>
         confirm(PhoneAuthProvider.credential(verificationId, sixDigits(code))),
     };
@@ -336,7 +339,7 @@ export async function startTextSignIn(
         if (getAdditionalUserInfo(signedIn)?.isNewUser)
           await deleteUser(signedIn.user);
         throw new SignInRefused(
-          "Use an email link first, then choose Add text sign-in to link this number to your account.",
+          "This number isn't linked to an account. Sign in with an email link, or choose “Add or change text sign-in” to link it.",
         );
       }
       if ((await exchange(signedIn.user, appCheck)) !== "ok")

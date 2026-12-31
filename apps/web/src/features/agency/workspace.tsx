@@ -165,6 +165,7 @@ import {
   type AgencySession,
   type AmsCommand,
   type AmsKind,
+  type AmsMember,
   type AmsRecord,
   type Book,
 } from "./model";
@@ -609,6 +610,14 @@ export function AgencyWorkspace({
     ? (path as View)
     : "home";
   const [session, setSession] = useState<AgencySession | null>(null);
+  // A Team response belongs to the session that requested it. A fresh session
+  // supplies its own roster, even for the same agency.
+  const teamActor = session?.actor;
+  const updateMembers = useCallback((update: (rows: AmsMember[]) => AmsMember[]) => {
+    setSession((current) => current && current.actor === teamActor
+      ? { ...current, members: update(current.members) }
+      : current);
+  }, [teamActor]);
   useEffect(() => {
     const title = nav.find(item => item.view === view)?.label || human(view);
     const detail = view === "renewals" && accountId === "sheet" ? "Renewal sheet" : title;
@@ -1682,7 +1691,7 @@ export function AgencyWorkspace({
                 session={session}
                 local={local}
                 hosted={Boolean(hosted)}
-                refresh={() => void refresh()}
+                updateMembers={updateMembers}
                 signIn={localSignIn}
               />
             ) : view === "settings" ? (

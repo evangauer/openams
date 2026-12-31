@@ -38,6 +38,7 @@ import type { BaseAuth, DecodedIdToken } from "firebase-admin/auth";
 import type { AppCheck } from "firebase-admin/app-check";
 import {
   Timestamp,
+  type DocumentReference,
   type DocumentSnapshot,
   type Firestore,
   type Transaction,
@@ -1226,6 +1227,22 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
     return open;
   }
 
+  /** Open sign-up: where an inbox is reserved for the first account that creates an agency from it. */
+  const mailboxClaim = (email: string) => r.limit(`agency_mailbox_${sha(canonicalMailbox(email).mailbox)}`);
+  /** Whether that is another account, such as the same inbox under an alias. */
+  async function claimedByAnother(
+    claim: DocumentSnapshot,
+    uid: string,
+    read: (ref: DocumentReference) => Promise<DocumentSnapshot>,
+  ) {
+    if (!claim.exists) return false;
+    // Older claims name only the agency.
+    const first = claim.get("tenantId");
+    const owner = claim.get("uid") ??
+      (MemberId.safeParse(first).success ? (await read(r.agency(first))).get("createdBy") : undefined);
+    return owner !== uid;
+  }
+
   // Loopback counterpart to the connected-app endpoint in the web process.
   // A signed grant is bound to a single app, user, agency and role.
   router.post(
@@ -1409,14 +1426,19 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       // Otherwise first-run setup: only an install-time administrator, only while this
       // instance has no agency. Someone with an open invitation accepts or declines it
       // first (POST /identity/agencies refuses too).
-      const setupAvailable =
+      const mayCreate =
         invitations.length === 0 &&
         (signup === "open" ? selection.tenantIds.length < MAX_AGENCIES :
           !membership && adminEmails.has(email) && (await r.anyAgency.get()).empty);
+      // Creating would be refused for this inbox. Say so before a form is filled in,
+      // without naming the other address or its agency.
+      const mailboxInUse = mayCreate && signup === "open" &&
+        await claimedByAnother(await mailboxClaim(email).get(), uid, (ref) => ref.get());
       response.json({
         uid,
         email,
-        setupAvailable,
+        setupAvailable: mayCreate && !mailboxInUse,
+        ...(mailboxInUse ? { mailboxInUse } : {}),
         ...(unavailable ? { officesUnavailable: true } : {}),
         ...(offer && offered ? { officeOffer: offer } : {}),
         signup,
@@ -1515,8 +1537,8 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
       // "admin" mode: created with the agency, so a second setup fails even under a race.
       const instanceRef = r.limit("instance_agency");
       // "open" mode: cap memberships, reserve the canonical mailbox to one UID, and limit daily sign-ups.
-      const { mailbox, domain } = canonicalMailbox(email);
-      const mailboxRef = r.limit(`agency_mailbox_${sha(mailbox)}`);
+      const { domain } = canonicalMailbox(email);
+      const mailboxRef = mailboxClaim(email);
       const domainRef = PUBLIC_MAIL_DOMAINS.has(domain)
         ? null
         : r.limit(`agencies_domain_${sha(domain).slice(0, 32)}_${utcDay(current)}`);
@@ -1549,11 +1571,12 @@ export function createIdentityRouter(deps: IdentityRouterDependencies): Router {
             ...(domainRef ? [domainRef] : []),
           );
           const domainDay = rest[0];
-          const originalAgency = mailboxUsed.get("tenantId");
-          const mailboxOwner = mailboxUsed.get("uid") ??
-            (MemberId.safeParse(originalAgency).success ? (await tx.get(r.agency(originalAgency))).get("createdBy") : undefined);
-          if (mailboxUsed.exists && mailboxOwner !== uid)
-            throw new IdentityError(429, "agency_limit_reached", "This mailbox is already associated with another account.");
+          if (await claimedByAnother(mailboxUsed, uid, (ref) => tx.get(ref)))
+            throw new IdentityError(
+              429,
+              "agency_limit_reached",
+              "Another address for this inbox already created an agency. Sign in with that address, or ask the agency's administrator to invite this one.",
+            );
           const domainCount = Number(domainDay?.get("count") ?? 0);
           if (domainRef && domainCount >= limits.agenciesPerDomainPerDay)
             throw new IdentityError(
