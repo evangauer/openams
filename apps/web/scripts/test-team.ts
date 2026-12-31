@@ -27,15 +27,18 @@ let mail = false;
 let actionError: string | undefined;
 let actionReply: Promise<void> | undefined;
 let membersUnavailable = false;
+let waitForMembers: Promise<void> | undefined;
 const initialList = Promise.withResolvers<void>();
 let nextList: Promise<void> | undefined = initialList.promise;
 function answer(path: string, body?: { email?: string; role?: string }): unknown {
   if (path === "/api/agency/session") return {
     workspaceName: "Fixture Agency", timeZone: "America/New_York", calendarConfigured: true,
     actor: { userId: "riley", tenantId: "agency", role: "admin", name: "Riley Fixture" },
-    members, readableKinds: ["accounts", "tasks"], writableKinds: ["accounts", "tasks"],
+    members, readableKinds: ["accounts", "tasks", "workspace"], writableKinds: ["accounts", "tasks", "workspace"],
   };
-  if (path === "/api/identity/members") return { members };
+  if (path === "/api/identity/members") return {
+    members: members.map((row) => ({ ...row, secondFactor: row.id === "jordan" })),
+  };
   const change = path.match(/^\/api\/identity\/members\/(\w+)\/(role|deactivate|reactivate)$/);
   if (change) {
     const [, id, action] = change;
@@ -67,6 +70,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   // Each answer takes a moment, so the page is drawn as it is in between.
   await new Promise((done) => setTimeout(done));
   if (init?.method === "POST") await held;
+  if (path === "/api/identity/members") await waitForMembers;
   if (membersUnavailable && path === "/api/identity/members") throw new Error("Members unavailable.");
   if (actionError && /\/(resend|revoke)$/.test(path)) {
     return Response.json({ error: actionError, message: "Invitation changed." }, { status: 409 });
@@ -127,8 +131,7 @@ assert.ok(get(container, "button", "Resend"));
 assert.ok(get(container, "button", "Revoke"));
 assert.match(container.textContent, /Alex Fixture/);
 
-// Changing a colleague's role reads the agency again in place: the link stays, and the
-// message names the new role.
+// Changing a colleague's role updates the shared roster and keeps the link.
 const menu = get(container, "[aria-label='Role for Jordan Example']");
 // The browser puts a menu back to what the page last said once the change is handled.
 let shown = "manager";
@@ -141,8 +144,9 @@ await settled();
 assert.equal(members[1]!.role, "manager");
 assert.deepEqual(stats(), [3, 2, 0]);
 assert.deepEqual(notice(), ["Jordan Example is now manager."]);
+assert.ok(get(container, "button", "Reset authenticator"));
 assert.deepEqual(link(), ["https://workspace.example/join#i=invite-0&t=secret-invite-0"]);
-assert.ok(records() > before, "the rest of the app reads who is on the team");
+assert.equal(records(), before, "a role change needs no book reload");
 
 // The next address can be typed while an invitation is on its way.
 let release = () => {};
@@ -347,5 +351,62 @@ for (const fail of ["read", "save"]) {
   }
   await unmount();
 }
+// The roster in Settings and the owner picker must follow Team without a book reload.
+const move = async (page: string) => {
+  await act(async () => {
+    history.replaceState(null, "", "#" + page);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await settled();
+};
+members = members.slice(0, 2).map((row) => ({ ...row, active: true }));
+invitations = [];
+held = undefined;
+({ container, unmount } = await mountTeam());
+await settled();
+const original = records();
+await address("ash@fixture-agency.example");
+await send();
+await settled();
+invitations[0]!.status = "accepted";
+members = [...members, member("ash", "Ash Fixture", "member")];
+await address("kira@fixture-agency.example");
+await send();
+await settled();
+assert.equal(stats()[0], 3);
+assert.equal(records(), original);
+await move("settings");
+assert.match(container.textContent, /Agency team3 active members/);
+assert.match(get(container, "[aria-label='Default servicing owner']").textContent, /Ash Fixture/);
+await move("team");
+
+// Another manager reactivates Jordan while the invitation response is outstanding.
+const overlap = Promise.withResolvers<void>();
+nextList = overlap.promise;
+await click(getAll(container, "button").find((button) => button.textContent === "Deactivate")!);
+await settled();
+assert.equal(stats()[0], 2);
+members = members.map((row) => ({ ...row, active: true }));
+await act(async () => overlap.resolve());
+await settled();
+assert.equal(stats()[0], 3);
+assert.doesNotMatch(container.textContent, /Reactivate|can no longer open/);
+
+// The invitations snapshot still lists the recipient who joined before the roster read.
+const roster = Promise.withResolvers<void>();
+waitForMembers = roster.promise;
+mail = false;
+await address("tess@fixture-agency.example");
+await send();
+await settled();
+assert.equal(link().length, 1);
+invitations.at(-1)!.status = "accepted";
+members = [...members, member("tess", "Tess Fixture", "member")];
+await act(async () => roster.resolve());
+await settled();
+assert.match(container.textContent, /Tess Fixture/);
+assert.doesNotMatch(get(container, ".agency-team-invitations").textContent, /tess@/);
+assert.deepEqual(link(), []);
+await unmount();
 console.log("Team page checks passed for delayed reads, invitation links, roles and drafts.");
 process.exit(0);

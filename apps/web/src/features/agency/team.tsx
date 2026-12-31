@@ -3,7 +3,7 @@
 // and deactivate members through /api/identity. An invitation is emailed when the
 // deployment sends mail; otherwise the inviter is shown its link once, to send
 // themselves. Local evaluation has fixed test identities instead.
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -45,24 +45,23 @@ type ManualInvitation = { invite: IdentityInvitation; link: string; copied?: boo
 type TeamSession = Pick<AgencySession, "actor" | "members" | "workspaceName">;
 // Only managers receive authenticator details, when available.
 type TeamMember = AmsMember & { secondFactor?: boolean };
+type UpdateMembers = (update: (rows: AmsMember[]) => AmsMember[]) => void;
 
 /** Standalone controls for a workspace without the agency's Team page. */
 export function TeamManagement({ session }: { session: TeamSession }) {
-  const [members, setMembers] = useState<TeamMember[]>(session.members);
-  return <TeamControls session={session} members={members} setMembers={setMembers} />;
+  const [members, setMembers] = useState(session.members);
+  return <TeamControls session={{ ...session, members }} updateMembers={setMembers} />;
 }
 
 function TeamControls({
   session,
-  members,
-  setMembers,
-  changed,
+  updateMembers,
 }: {
   session: TeamSession;
-  members: TeamMember[];
-  setMembers: Dispatch<SetStateAction<TeamMember[]>>;
-  changed?: () => void;
+  updateMembers: UpdateMembers;
 }) {
+  const { members } = session;
+  const [factors, setFactors] = useState(() => new Map<string, boolean | undefined>());
   const actorRole = session.actor.role;
   const manager = actorRole === "admin" || actorRole === "manager";
   const [invitations, setInvitations] = useState<IdentityInvitation[]>([]);
@@ -74,11 +73,12 @@ function TeamControls({
   const [loadError, setLoadError] = useState("");
   const error = actionError || loadError;
   const [notice, setNotice] = useState("");
+  const [noticeMember, setNoticeMember] = useState<AmsMember>();
   // Only the hash is stored on the server. Keep each unemailed link in memory until
   // the inviter is done with it or that invitation changes.
   const [fresh, setFresh] = useState<ManualInvitation[]>([]);
   const loading = useRef<AbortController | null>(null);
-  const load = useCallback(async () => {
+  const load = useCallback(async (memberChanged = false) => {
     // A save can finish before the initial read. Only the latest read may update either list.
     loading.current?.abort();
     const controller = new AbortController();
@@ -89,10 +89,14 @@ function TeamControls({
     const failed = (failure: unknown) => {
       if (!signal.aborted) setLoadError(failure instanceof Error ? failure.message : "The request failed.");
     };
-    const team = identityRequest<{ members: TeamMember[] }>("members", undefined, signal).then(({ members }) => {
-      if (!signal.aborted) setMembers(members);
+    const readMembers = () => identityRequest<{ members: TeamMember[] }>("members", undefined, signal).then(({ members }) => {
+      if (signal.aborted) return;
+      // Only Team needs authenticator details. All pages use the same roster.
+      setFactors(new Map(members.map((row) => [row.id, row.secondFactor])));
+      const rows = members.map(({ secondFactor, ...member }) => member);
+      updateMembers(() => rows);
     }, failed);
-    if (!manager) return team;
+    if (!manager) return readMembers();
     const invites = identityRequest<{ invitations: IdentityInvitation[] }>("invitations", undefined, signal).then(({ invitations }) => {
       if (signal.aborted) return;
       setInvitations(invitations);
@@ -107,22 +111,26 @@ function TeamControls({
         return row.expiresAt === item.invite.expiresAt ? [item] : [{ invite: row, link: item.link }];
       }));
     }, failed);
-    await Promise.all([team, invites]);
-  }, [manager, setMembers]);
+    // A member change already updated the roster from the save response.
+    // Reconcile it last in case another manager changed it in the meantime.
+    if (memberChanged) {
+      await invites;
+      if (!signal.aborted) await readMembers();
+    } else await Promise.all([readMembers(), invites]);
+  }, [manager, updateMembers]);
   useEffect(() => {
     void load();
     return () => loading.current?.abort();
   }, [load]);
-  /** `team`: who is on the team changed, which the rest of the app shows too. */
-  async function run(action: () => Promise<string | void>, team = false) {
+  async function run(action: () => Promise<string | void>, memberChanged = false) {
     setBusy(true);
     setActionError("");
     setNotice("");
+    setNoticeMember(undefined);
     try {
       const done = await action();
       if (done) setNotice(done);
-      await load();
-      if (team) changed?.();
+      if (!loading.current?.signal.aborted) await load(memberChanged);
     } catch (failure) {
       setActionError(failure instanceof Error ? failure.message : "The request failed.");
     } finally {
@@ -132,9 +140,9 @@ function TeamControls({
   async function changeMember(path: string, body: { role?: IdentityRole } = {}) {
     const result = await identityRequest<{ member: AmsMember; sessionsRevoked?: boolean }>(path, body);
     // A confirmed save is usable even when the next list request fails.
-    setMembers((rows) => rows.map((row) =>
-      row.id === result.member.id ? { ...row, ...result.member } : row,
-    ));
+    if (loading.current?.signal.aborted) return result;
+    setNoticeMember(result.member);
+    updateMembers((rows) => rows.map((row) => row.id === result.member.id ? result.member : row));
     return result;
   }
   function dismiss(id: string) {
@@ -157,7 +165,7 @@ function TeamControls({
       } catch (failure) {
         if (unconfirmed(failure)) {
           dismiss(id);
-          await load();
+          if (!loading.current?.signal.aborted) await load();
           throw new Error(`The invitation change for ${invite.email} could not be confirmed. Don't use the earlier link. Check the invitation before trying again.`);
         }
         if (failure instanceof AgencyRequestError && (failure.code === "invitation_not_pending" || failure.code === "not_found"))
@@ -201,7 +209,13 @@ function TeamControls({
     manager &&
     member.id !== session.actor.userId &&
     (member.role !== "admin" || actorRole === "admin");
-  const pending = manager ? invitations.filter((invite) => invite.status === "pending") : [];
+  // Someone may join between the two reads. Existing members cannot be invited again.
+  const joined = new Set(members.map((member) => member.email.toLowerCase()));
+  const waiting = (invite: IdentityInvitation) => invite.status === "pending" && !joined.has(invite.email.toLowerCase());
+  const pending = manager ? invitations.filter(waiting) : [];
+  const confirmed = !noticeMember || members.some((row) =>
+    row.id === noticeMember.id && row.active === noticeMember.active && row.role === noticeMember.role,
+  );
   return (
     <div className="agency-team-manage">
       {manager && (
@@ -254,7 +268,7 @@ function TeamControls({
           </p>
         </form>
       )}
-      {manager && fresh.filter(({ invite }) => invite.id !== changing).map((item) => (
+      {manager && fresh.filter(({ invite }) => invite.id !== changing && waiting(invite)).map((item) => (
         <section
           key={item.invite.id}
           className="agency-team-link"
@@ -346,8 +360,8 @@ function TeamControls({
                   {member.assignmentStatus === "removed" ? " · Assignment removed"
                     : member.assignmentStatus === "unavailable" ? " · Office access unverified"
                     : member.active ? "" : " · Deactivated"}
-                  {member.secondFactor === true && " · Two-step sign-in on"}
-                  {member.secondFactor === false && " · No authenticator yet"}
+                  {factors.get(member.id) === true && " · Two-step sign-in on"}
+                  {factors.get(member.id) === false && " · No authenticator yet"}
                 </small>
               </span>
               {!member.assignmentStatus && canManage(member) ? (
@@ -393,7 +407,7 @@ function TeamControls({
                     {member.active ? <UserMinus size={15} /> : <UserPlus size={15} />}
                     {member.active ? "Deactivate" : "Reactivate"}
                   </button>
-                  {actorRole === "admin" && member.secondFactor && (
+                  {actorRole === "admin" && factors.get(member.id) && (
                     <button
                       className="agency-button quiet"
                       disabled={busy}
@@ -419,7 +433,7 @@ function TeamControls({
           ))}
         </div>
       </section>
-      {notice && (
+      {notice && confirmed && (
         <p className="agency-team-notice" role="status">
           {notice}
         </p>
@@ -482,17 +496,16 @@ export function TeamPage({
   session,
   local,
   hosted,
-  refresh,
+  updateMembers,
   signIn,
 }: {
   session: AgencySession;
   local: boolean;
   hosted: boolean;
-  refresh: () => void;
+  updateMembers: UpdateMembers;
   signIn: (role: string) => Promise<void>;
 }) {
-  const [roster, setRoster] = useState<TeamMember[]>(session.members);
-  const members = hosted ? roster : session.members;
+  const { members } = session;
   const active = members.filter((member) => member.active);
   const manager = ["admin", "manager"].includes(session.actor.role);
   return (
@@ -524,7 +537,7 @@ export function TeamPage({
         <section className="agency-panel agency-team-panel">
           <h2>{manager && hosted ? "Invite and manage" : "Your team"}</h2>
           {hosted ? (
-            <TeamControls session={session} members={members} setMembers={setRoster} changed={refresh} />
+            <TeamControls session={session} updateMembers={updateMembers} />
           ) : local ? (
             <LocalTeam session={session} signIn={signIn} />
           ) : (
