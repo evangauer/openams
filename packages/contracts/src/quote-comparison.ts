@@ -1,5 +1,4 @@
 import type {
-  AmsData,
   AmsRecord,
   AmsSubmissionPreview,
   RenewalOffer,
@@ -33,6 +32,8 @@ export const MATCHING_COVERAGE = "Same coverage as your current policy.";
 export type RenewalPrice = {
   source: Pick<AmsRecord<"renewals" | "policies">, "kind" | "id" | "version">;
   document?: RenewalOffer["document"];
+  /** An offer from a quoted market remains selectable in Proposal to bind. */
+  quote?: { marketId: string } & Pick<RenewalOffer, "effectiveDate" | "expirationDate">;
   carrier: string;
   premiumCents: number;
   coverage: RenewalOffer["coverage"];
@@ -48,7 +49,7 @@ export type RenewalPrice = {
  * the expiring policy and the others on its account.
  */
 export function renewalPrice(
-  { renewal: source }: Pick<AmsData<"opportunities">, "renewal">,
+  { data: { renewal: source, markets }, version }: AmsRecord<"opportunities">,
   renewals: readonly AmsRecord<"renewals">[],
   onFile: readonly AmsRecord<"policies">[],
   carriers?: readonly AmsRecord<"carriers">[],
@@ -75,18 +76,23 @@ export function renewalPrice(
   const renewal = renewals.find((r) => r.id === source.caseId && !r.archivedAt);
   if (!renewal) return null;
   const offer = renewal.data.premiumReview?.offers.find((o) => o.policyId === policy.id);
-  // One taken from a market's quote is already in the list of quotes.
-  return !offer?.premiumCents || offer.quote
-    ? null
-    : {
-        source: { kind: "renewals", id: renewal.id, version: renewal.version },
-        document: offer.document,
-        carrier,
-        premiumCents: offer.premiumCents,
-        coverage: offer.coverage,
-        covers: termLength(offer.effectiveDate, offer.expirationDate),
-        stale: offer.policyVersion !== policy.version,
-      };
+  if (!offer?.premiumCents) return null;
+  const market = offer.quote && markets.find((m) => m.id === offer.quote?.marketId);
+  if (offer.quote && (!market || !sameCarrier(carrierIndex(carriers), market.carrier, carrier)))
+    return null;
+  const { effectiveDate, expirationDate } = offer;
+  return {
+    source: { kind: "renewals", id: renewal.id, version: renewal.version },
+    document: offer.document,
+    quote: market && { marketId: market.id, effectiveDate, expirationDate },
+    carrier,
+    premiumCents: offer.premiumCents,
+    coverage: offer.coverage,
+    covers: termLength(effectiveDate, expirationDate),
+    stale: offer.policyVersion !== policy.version ||
+      !!offer.quote && (offer.quote.version !== version || market?.status !== "quoted" ||
+        market.premiumCents !== offer.premiumCents),
+  };
 }
 
 type Option = AmsSubmissionPreview["options"][number];

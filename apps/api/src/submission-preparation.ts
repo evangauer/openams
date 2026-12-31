@@ -1,5 +1,5 @@
 import { checkReviewedSource } from "./renewal-marketing.js";
-import { carriersOf } from "./change-matching.js";
+import { selectionPrice } from "./binding.js";
 import { HEIC, jpegName } from "./heic.js";
 import {
   activeApplication,
@@ -11,7 +11,6 @@ import {
   amsSubmissionAnswers,
   AMS_INTEREST_TYPES,
   applicationTitle,
-  carrierIndex,
   formDate,
   interestLine,
   itemDetails,
@@ -20,9 +19,7 @@ import {
   monthsLong,
   outstandingRequirements,
   priceBasis,
-  renewalPrice,
   requestedContents,
-  sameCarrier,
   termLength,
   withoutItems,
   type AmsItemKind,
@@ -35,7 +32,6 @@ import {
   AmsError,
   accountScope,
   digest,
-  onAccounts,
   type AmsRepository,
 } from "./repository.js";
 
@@ -191,6 +187,7 @@ export async function reviewSubmission(
   };
   const files: Document[] = [];
   let staySource: StaySource | undefined;
+  let linkedQuote;
   const prep = d.preparation;
   const sources = formSources(deal, account, workspace, preview.agency, {
     contents,
@@ -357,20 +354,13 @@ export async function reviewSubmission(
         terms: option.terms,
       };
     });
-    const carriers = expiring ? await carriersOf(repository, tenant) : [];
+    const current = await selectionPrice(repository, tenant, deal, scope);
+    const price = current?.price;
+    const own = options.filter((o) => current?.incumbent(o.carrier));
+    // A quote copied to a renewal is now reviewed once, with the offer's dates and wording.
+    if (price?.quote && selection.options.some((o) => o.marketId === price.quote?.marketId))
+      throw new AmsError(409, "review_changed", "Review this quote as the current carrier's renewal offer.");
     if (selection.stay) {
-      // A newly issued term can supersede an offer without editing the renewal.
-      // Cover the policy lookup through filing, not unrelated work between reviews.
-      const accountEpoch = await repository.transact(tenant, (tx) =>
-        tx.accountEpoch(account.id),
-      );
-      const renewal = d.renewal && (await get("renewals", d.renewal.caseId));
-      const price = renewalPrice(
-        d,
-        renewal ? [renewal] : [],
-        await onAccounts(repository, tenant, "policies", scope),
-        carriers,
-      );
       if (!price || price.stale)
         invalid(
           "Record the current carrier's renewal price again before you include it.",
@@ -401,7 +391,17 @@ export async function reviewSubmission(
       }
       if (price.coverage === "changed" && !selection.stay.terms)
         invalid("Say what changes if the client stays with the current carrier.");
-      staySource = { ...price.source, accountEpoch };
+      if (price.quote) {
+        if (!selection.stay.terms) invalid("Enter the terms of the quoted renewal.");
+        const { marketId, effectiveDate, expirationDate } = price.quote;
+        linkedQuote = {
+          marketId,
+          terms: selection.stay.terms,
+          offer: { version: price.source.version, effectiveDate, expirationDate },
+          ...(!price.covers && selection.stay.months && { months: selection.stay.months }),
+        };
+      }
+      staySource = { ...price.source, accountEpoch: current!.accountEpoch };
       preview.options = [
         {
           carrier: price.carrier.replace(/\s+/g, " "),
@@ -413,20 +413,17 @@ export async function reviewSubmission(
         ...options,
       ];
     } else {
-      // On a renewal, a quote from the current carrier is the price of staying with it.
-      const index = carrierIndex(carriers);
-      const own = options.filter(
-        (option) =>
-          expiring && sameCarrier(index, option.carrier, expiring.data.carrier),
-      );
-      preview.options =
-        own.length === 1
-          ? [
-              { ...own[0], stay: true },
-              ...options.filter((option) => option !== own[0]),
-            ]
-          : options;
+      // Only use a quote as the fallback when no recorded renewal price exists.
+      const fallback = !price && own.length === 1 && current?.renewal;
+      if (fallback) {
+        staySource = { kind: "renewals", id: fallback.id, version: fallback.version, accountEpoch: current.accountEpoch };
+        preview.options = [
+          { ...own[0], stay: true },
+          ...options.filter((option) => option !== own[0]),
+        ];
+      } else preview.options = options;
     }
+    if (!linkedQuote && !options.length) invalid("Choose a quote to compare.");
     preview.notice = `${priceBasis(preview)} ${preview.notice}`;
   }
   if (Buffer.byteLength(JSON.stringify(preview)) > 90000)
@@ -450,6 +447,7 @@ export async function reviewSubmission(
   return {
     form,
     staySource,
+    linkedQuote,
     preview,
     reviewHash,
     files,

@@ -109,6 +109,7 @@ export function mountSubmissionRoutes(
           files,
           accountId,
           staySource,
+          linkedQuote,
           accountVersion,
           workspaceVersion,
           deal,
@@ -175,7 +176,7 @@ export function mountSubmissionRoutes(
         const name = `${label} - ${suffix} - ${preview.year} - r${deal.revision}-${reviewHash.slice(0, 8)}.${files.length ? "zip" : "pdf"}`;
         const marketIds =
           selection.type === "comparison"
-            ? selection.options.map((o) => o.marketId)
+            ? [...(linkedQuote ? [linkedQuote.marketId] : []), ...selection.options.map((o) => o.marketId)]
             : selection.type === "application" && selection.marketId
               ? [selection.marketId]
               : [];
@@ -211,13 +212,16 @@ export function mountSubmissionRoutes(
                 ...(selection.type === "comparison" && {
                   comparison: {
                     applicant: preview.applicant,
-                    options: selection.options.map(
+                    options: [
+                      ...(linkedQuote ? [linkedQuote] : []),
+                      ...selection.options.map(
                       ({ marketId, terms, months }) => ({
                         marketId,
                         terms,
                         ...(months !== null && { months }),
                       }),
                     ),
+                    ],
                   },
                 }),
                 type: selection.type,

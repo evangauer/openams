@@ -30,7 +30,7 @@ import {
   type changeReservation,
 } from "./carrier-reconciliation.js";
 import { assignCarrierWork, respondCarrierWork, syncCarrierWork } from "./carrier-work.js";
-import { applyBinding, guardBinding } from "./binding.js";
+import { applyBinding, guardBinding, selectionPrice } from "./binding.js";
 import {
   amsBasisPoints,
   copiesRenewalStep,
@@ -778,6 +778,10 @@ export class AmsService {
       !amsCanWrite(actor.role, "renewals")
     ))
       throw new AmsError(403, "permission_denied", "A renewal action can only accompany a sheet for that case.");
+    const selectedPrice =
+      command.action === "opportunity.binding" && command.recordId && command.data.type === "select"
+        ? await selectionPrice(this.deps.repository, actor.tenantId, command.recordId)
+        : undefined;
     const approvedTemplates = command.action.startsWith("certificate.")
       ? ((await this.deps.certificateTemplates?.(actor.tenantId)) ?? [])
       : [];
@@ -3293,6 +3297,7 @@ export class AmsService {
         }
         const next = await applyBinding(deal, input, {
           tx,
+          selectedPrice,
           today: businessDate,
           timeZone: workspace?.data.timeZone ?? timeZone,
           canonicalAccount,

@@ -788,10 +788,11 @@ export const AmsSubmissionReviewSchema = z
                 })
                 .strict(),
             )
-            .min(1)
             .max(30),
         })
-        .strict(),
+        .strict()
+        // A stay linked to a market is itself a selectable quote.
+        .refine((choice) => !!choice.stay || choice.options.length > 0),
     ]),
   })
   .strict();
@@ -1817,6 +1818,12 @@ export const AmsDocumentSchema = z
                   .object({
                     marketId: AmsId,
                     terms: bindingText,
+                    /** A quote used as the renewal offer keeps its reviewed wording and dates. */
+                    offer: z.object({
+                      version: submissionVersion,
+                      effectiveDate: AmsDate.nullable(),
+                      expirationDate: AmsDate.nullable(),
+                    }).strict().optional(),
                     /** Absent on older comparisons and quotes with no stated length. */
                     months: z.number().int().min(1).max(60).optional(),
                   })
