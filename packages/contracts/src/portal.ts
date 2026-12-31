@@ -99,9 +99,34 @@ export type PortalGrantRow = PortalGrant & {
     | "revoked";
   inviteExpiresAt: string;
 };
+/** Private to the agency. Null follows the whole team, including future members. */
+export const PortalNotificationSettings = z
+  .object({
+    version: z.number().int().nonnegative(),
+    unassignedMemberIds: z
+      .array(id)
+      .min(1)
+      .max(100)
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        "Choose each person once.",
+      )
+      .nullable(),
+  })
+  .strict();
+export type PortalNotificationSettings = z.infer<
+  typeof PortalNotificationSettings
+>;
+export type PortalNotificationOptions = {
+  settings: PortalNotificationSettings;
+  members: (PortalMember & { email: string })[];
+  mailEnabled: boolean;
+  readOnly: boolean;
+};
 export type PortalStaffPage = Omit<PortalSnapshot, "grants"> & {
   nextCursor: string | null;
   grants: PortalGrantRow[];
+  notifications?: PortalNotificationOptions;
 };
 export type PortalDocument = {
   id: string;

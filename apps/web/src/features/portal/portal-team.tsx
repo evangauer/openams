@@ -12,6 +12,7 @@ import { requestedHolder } from "./certificate-request";
 import { AccessPage, DocumentsPage, RequestsPage } from "./service-pages";
 import { RequestConversation } from "./request-panels";
 import { BrandSettings } from "./brand-settings";
+import { NotificationSettings } from "./notification-settings";
 import { DeliveryPage } from "./delivery-page";
 import { SelfServicePage } from "./self-service";
 import { PortalAccent } from "./portal-theme";
@@ -45,7 +46,8 @@ export function PortalTeam({
   role: string;
 }) {
   const section: Section =
-    Object.hasOwn(sections, route) && (route !== "settings" || hosted)
+    Object.hasOwn(sections, route) &&
+    (route !== "settings" || (hosted && role === "admin"))
       ? (route as Section)
       : "inbox";
   const [data, setData] = useState<PortalStaffPage | null>(null);
@@ -145,7 +147,7 @@ export function PortalTeam({
             selfservice:
               "Choose what each account's clients see, and what they can get on their own.",
             access: "Manage invitations and see who can open each account.",
-            settings: "Make the client experience your own.",
+            settings: "Manage team notifications and how clients see your agency.",
             delivery: "Know which notifications need attention.",
           }[section]
         }
@@ -237,7 +239,12 @@ export function PortalTeam({
               }}
             />
           ) : section === "settings" ? (
-            <BrandSettings changed={changed} />
+            <>
+              {data.notifications && (
+                <NotificationSettings options={data.notifications} changed={changed} />
+              )}
+              <BrandSettings changed={changed} />
+            </>
           ) : (
             <DeliveryPage data={data} />
           )}

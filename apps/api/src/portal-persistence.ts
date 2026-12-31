@@ -3,10 +3,16 @@ import type {
   PortalBrand,
   PortalGrant,
   PortalGrantRow,
+  PortalNotificationSettings,
   PortalRequest,
 } from "@openams/contracts";
 
 import { AmsError } from "./repository.js";
+
+export const portalServiceMember = (member: {
+  active: boolean;
+  role: string;
+}) => member.active && ["admin", "manager", "member"].includes(member.role);
 
 /** Application-facing storage contract. Hosting and local evaluation supply adapters. */
 export type PortalAccess = PortalGrant & { tenantId: string };
@@ -205,4 +211,10 @@ export interface PortalSites {
   ): Promise<{ tenantId: string; brand: PortalBrand } | null>;
   get(tenant: string): Promise<PortalBrand | null>;
   save(tenant: string, actor: string, brand: PortalBrand): Promise<PortalBrand>;
+  notifications(tenant: string): Promise<PortalNotificationSettings>;
+  saveNotifications(
+    tenant: string,
+    actor: string,
+    settings: PortalNotificationSettings,
+  ): Promise<PortalNotificationSettings>;
 }
