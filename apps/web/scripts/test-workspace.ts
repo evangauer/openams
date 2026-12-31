@@ -402,6 +402,27 @@ for (const leave of [goBack, shut]) {
 }
 await goBack();
 assert.equal(location.hash, "#claims");
+// A window with its own URL follows the chosen destination past its opener.
+await menu("My day");
+await click(starting("button", "Fixture West · Fixture Bakery"));
+await settle();
+await choose(get(container, "form").querySelector("select")!, "schedule");
+await act(async () => (get(container, "[name='followUpOn']") as unknown as Typed).enter(day(3)));
+await jumpBack(3);
+assert.equal(question(), "Discard the details entered for this activity?");
+await reply("Discard");
+await settle(5);
+assert.deepEqual([windows(), location.hash], [[], "#claims"]);
+// A history destination chosen while editing stays pending through the discard question.
+await menu("Opportunities");
+await click(starting("button", "New oven"));
+await click(get(container, "[name='title']"));
+await type(" draft");
+await jumpBack(2);
+assert.deepEqual([question(), location.hash], ["Discard unsaved opportunity changes?", "#opportunities"]);
+await reply("Discard");
+await settle(5);
+assert.deepEqual([windows(), location.hash], [[], "#claims"]);
 // One opened inside another goes back to that one first.
 await menu("Opportunities");
 await click(search("opportunities"));
@@ -478,7 +499,10 @@ await click(get(container, "button", "6 months"));
 await goForward();
 assert.deepEqual([question(), windows(), location.hash], ["Discard unsaved opportunity changes?", ["Record sale"], "#opportunities"]);
 await reply("Discard");
-assert.deepEqual(windows(), ["New oven"]);
+await settle(5);
+assert.deepEqual([windows(), location.hash], [[], `#accounts/${bakery.id}`]);
+await goBack();
+await click(starting("button", "New oven"));
 await click(get(container, "button", "Record sale"));
 await goForward();
 assert.deepEqual([windows(), location.hash], [[], `#accounts/${bakery.id}`]);

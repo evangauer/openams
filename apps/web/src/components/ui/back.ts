@@ -182,7 +182,19 @@ function repeatMove() {
 }
 
 /** Only a jump to another page should continue after Discard. A single Back just closes. */
-export const afterDiscard = () => closing?.leave ? repeatMove() : undefined;
+export function afterDiscard(close?: () => void) {
+  const jump = closing;
+  if (!jump?.leave) return close;
+  const go = repeatMove();
+  return () => {
+    // Let backOr close an addressed window along with its page. Otherwise the jump
+    // still needs to close any layers underneath.
+    closing = jump;
+    close?.();
+    if (!jump.gone) closing = null;
+    go();
+  };
+}
 
 /** Undoes the move to another address that was just made. Returns what makes it after all. */
 export function undoMove() {

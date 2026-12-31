@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useId, useRef, useState } from "react";
+import { afterDiscard } from "./back";
 
 /** What follows each answer, besides closing the dialog or staying in it. */
 export type Answers = { discard?: () => void; keep?: () => void };
@@ -83,7 +84,7 @@ export function useUnsaved(
   const { ask, question } = useQuestion(words, () => {}, labels);
   const leave = (then: () => void) => {
     if (locked) return;
-    if (unsaved) ask({ discard: then });
+    if (unsaved) ask({ discard: afterDiscard(then) });
     else then();
   };
   return { ask, leave, question };
