@@ -818,6 +818,8 @@ export function JoinOrSetUp({
           <>
             It was created with another address for this inbox. Sign in with that address, or ask
             the agency&apos;s administrator to invite {me.email}.
+            Using a different email signs you out of OpenAMS on all devices.
+            {entry && " Open the app link again after signing in."}
           </>
         ) : (
           <>

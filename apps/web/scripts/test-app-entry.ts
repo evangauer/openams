@@ -689,8 +689,12 @@ test("another address of an inbox that has an agency gets a way on, not a form",
   const card = render(taken, null);
   assert.match(card, /<h1>This inbox already has an agency<\/h1>/);
   assert.match(card, /administrator to invite owner@example\.test\./);
+  assert.match(card, /Using a different email signs you out of OpenAMS on all devices\./);
   assert.match(card, /<button class="agency-button primary">Use a different email<svg/);
   assert.doesNotMatch(card, /<form|Sign out|Waiting for an invitation/);
+  assert.doesNotMatch(card, /Open the app link/);
+  capture(fragment);
+  assert.match(render(taken, null), /Open the app link again after signing in\./);
   // An invitation to this address comes first.
   const invitation = {
     id: "fixture", agencyName, agencyCreatedAt: null, invitedByEmail: null, role: "member" as const,
