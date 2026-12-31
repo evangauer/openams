@@ -254,6 +254,30 @@ assert.match(
   screen(listed, chosen, quoted),
   /checked=""[^>]*>?<strong>Stay with FIXTURE MUT\. CO<\/strong>/,
 );
+// A linked renewal quote must use the offer's dates and a reviewed explanation of changes.
+const linked = {
+  ...listed,
+  ...bookWith({
+    coverage: "changed", premiumCents: own.premiumCents, expirationDate: "2027-08-01",
+    quote: { marketId: own.id, version: quoted.version },
+  }),
+};
+const renewal = startingComparison(linked, quoted);
+assert.deepEqual(renewal.options, []);
+assert.equal(renewal.stay?.terms, "");
+assert.equal(comparisonReady(linked, quoted, renewal), false);
+assert.equal(comparisonReady(linked, quoted, {
+  ...renewal, stay: { ...renewal.stay!, terms: "Higher deductible" },
+}), true);
+const linkedScreen = screen(linked, renewal, quoted);
+assert.match(linkedScreen, /What changes in the coverage/);
+assert.match(linkedScreen, /for 6 months/);
+assert.doesNotMatch(linkedScreen, /Same limits as today|Months covered/);
+const oldChoice = { ...chosen, options: [{ ...chosen.options[0], months: 12 }] };
+assert.equal(comparisonReady(linked, quoted, oldChoice), false);
+assert.match(screen(linked, oldChoice, quoted), /The renewal offer changed/);
+assert.match(screen(linked, renewal, { ...quoted, version: "deal-2" }), /Record the offer again/);
+
 // Two of its quotes can't both be the price to stay. Staff are told to choose one.
 const again = { ...own, id: "again", premiumCents: 230000 };
 const twice = withData(deal, { markets: [...deal.data.markets, own, again] });

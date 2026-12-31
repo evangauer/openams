@@ -229,19 +229,22 @@ export function PacketSelection({
 }
 
 /** What a submission would replace, and what the current carrier charges to renew it. */
-function staying(book: Book, { data }: Opportunity) {
+function staying(book: Book, record: Opportunity) {
+  const { data } = record;
   const policies = (book.policies || []) as AmsRecord<"policies">[];
   const carriers = (book.carriers || []) as AmsRecord<"carriers">[];
   const policy = policies.find((p) => p.id === data.renewal?.policyId);
   const index = carrierIndex(carriers);
-  const own = quotedMarkets(data.markets).filter(
-    (m) => policy && sameCarrier(index, m.carrier, policy.data.carrier),
-  );
   const price = renewalPrice(
-    data,
+    record,
     (book.renewals || []) as AmsRecord<"renewals">[],
     policies,
     carriers,
+  );
+  const incumbent = (m: Opportunity["data"]["markets"][number]) =>
+    policy && sameCarrier(index, m.carrier, policy.data.carrier);
+  const quotes = quotedMarkets(data.markets).filter(
+    (m) => m.id !== price?.quote?.marketId && !(price?.source.kind === "policies" && incumbent(m)),
   );
   const evidence = price?.document;
   const outdated =
@@ -254,8 +257,8 @@ function staying(book: Book, { data }: Opportunity) {
     policy,
     price: outdated ? null : price,
     outdated: outdated ? price : null,
-    /** Its quotes, when its price came as one of those. */
-    own,
+    quotes,
+    own: price ? [] : quotes.filter(incumbent),
   };
 }
 /**
@@ -288,14 +291,14 @@ export function comparisonReady(
   record: Opportunity,
   { options, stay, includeCurrentPremium, currentMonths }: ComparisonChoice,
 ) {
-  const { policy, price } = staying(book, record);
+  const { policy, price, quotes } = staying(book, record);
   return (
-    options.length > 0 &&
-    options.every((o) => o.terms.trim() && o.months) &&
+    (options.length > 0 || !!(stay && price?.quote)) &&
+    options.every((o) => o.terms.trim() && o.months && quotes.some((m) => m.id === o.marketId)) &&
     (!stay ||
       (!!price &&
         stay.sourceVersion === price.source.version &&
-        (!!stay.terms.trim() || price.coverage !== "changed") &&
+        (!!stay.terms.trim() || (!price.quote && price.coverage !== "changed")) &&
         (price.coverage === "matches" || stay.terms.trim() !== MATCHING_COVERAGE) &&
         !!(price.covers || stay.months))) &&
     (!includeCurrentPremium || !!policy || !!currentMonths)
@@ -336,10 +339,11 @@ export function ComparisonSelection({
   selection: ComparisonChoice;
   update: (value: ComparisonChoice) => void;
 }) {
-  const quotes = quotedMarkets(record.data.markets);
   const current = record.data.currentPremiumCents;
-  const { policy, price, outdated, own } = staying(book, record);
-  const changed = selection.stay && (!price || selection.stay.sourceVersion !== price.source.version);
+  const { policy, price, outdated, own, quotes } = staying(book, record);
+  const available = selection.options.filter((o) => quotes.some((m) => m.id === o.marketId));
+  const changed = available.length !== selection.options.length ||
+    (selection.stay && selection.stay.sourceVersion !== price?.source.version);
   const stay = changed ? null : selection.stay;
   // One quote from the current carrier is what it costs to stay. The page can't tell which of two is.
   const chosen = stay ? [] : own.filter((m) => selection.options.some((o) => o.marketId === m.id));
@@ -364,7 +368,7 @@ export function ComparisonSelection({
           <button
             type="button"
             className="agency-button quiet"
-            onClick={() => update({ ...selection, stay: null })}
+            onClick={() => update({ ...selection, options: available, stay: null })}
           >
             Leave it out
           </button>
@@ -379,12 +383,13 @@ export function ComparisonSelection({
               onChange={() =>
                 update({
                   ...selection,
+                  options: available,
                   stay: stay ? null : startingComparison(book, record).stay,
                 })
               }
             />
             <strong>Stay with {price.carrier}</strong>
-            <span>{money(price.premiumCents)}</span>
+            <span>{money(price.premiumCents)}{price.covers && ` for ${price.covers}`}</span>
           </label>
           {stay && (
             <div className="sp-terms">
@@ -392,10 +397,10 @@ export function ComparisonSelection({
                 <span>
                   {price.coverage === "changed"
                     ? "What changes in the coverage"
-                    : "Client-facing terms (optional)"}
+                    : price.quote ? "Client-facing terms" : "Client-facing terms (optional)"}
                 </span>
                 <textarea
-                  required={price.coverage === "changed"}
+                  required={!!price.quote || price.coverage === "changed"}
                   rows={2}
                   maxLength={2000}
                   value={stay.terms}
@@ -419,7 +424,7 @@ export function ComparisonSelection({
           )}
         </div>
       )}
-      {!quotes.length && (
+      {!quotes.length && !price?.quote && (
         <div className="sp-warning">
           Record a quote with a premium on the opportunity first.
         </div>

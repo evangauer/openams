@@ -254,8 +254,10 @@ assert.deepEqual(
 
 // The quoted length follows the chosen market and proposal, even on a six-month renewal.
 const quote = data.markets[0]!;
-const option = (marketId: string, months?: number) => ({
-  marketId, terms: "Equipment only", months,
+const option = (marketId: string, months?: number, offer?: {
+  effectiveDate: string; expirationDate: string; version: string;
+}) => ({
+  marketId, terms: "Equipment only", months, offer,
 });
 const saved = (id: string, ...options: ReturnType<typeof option>[]) =>
   ({
@@ -279,6 +281,15 @@ const submitted = (container: DomElement) =>
   new FormData(container as unknown as HTMLFormElement);
 assert.equal(submitted(single.container).get("expirationDate"), "2028-01-01");
 await single.unmount();
+
+// A renewal offer supplies exact dates, including a partial month.
+const dates = { effectiveDate: "2027-02-01", expirationDate: "2027-08-15" };
+const linked = await choice([saved("renewal", option(quote.id, undefined, { ...dates, version: "v1" }))]);
+for (const [field, date] of Object.entries(dates)) {
+  assert.equal(submitted(linked.container).get(field), date);
+  assert.ok(get(linked.container, `[name='${field}']`).hasAttribute("readOnly"));
+}
+await linked.unmount();
 
 const { container, unmount } = await choice(
   [annual, saved("older", option(quote.id))],

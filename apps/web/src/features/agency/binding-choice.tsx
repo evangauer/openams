@@ -64,9 +64,9 @@ export function Choice({
   const wording = file?.data.submissionOutput?.comparison?.options.find(
     (o) => o.marketId === marketId,
   );
-  const expiration = wording?.months
-    ? term.from && addMonths(term.from, wording.months)
-    : term.to;
+  const effective = wording?.offer?.effectiveDate ?? term.from;
+  const expiration = wording?.offer?.expirationDate ??
+    (wording?.months ? effective && addMonths(effective, wording.months) : term.to);
   const earliest = market?.tracking?.lastContactOn || market?.submittedOn || "";
   const prepared = file
     ? amsCalendarDate(new Date(file.createdAt), timeZone)
@@ -209,7 +209,8 @@ export function Choice({
                   ? record.data.expirationDate || undefined
                   : undefined
               }
-              value={term.from}
+              readOnly={!!wording?.offer?.effectiveDate}
+              value={effective}
               onChange={(e) =>
                 setTerm({
                   from: e.target.value,
@@ -232,13 +233,13 @@ export function Choice({
               type="date"
               name="expirationDate"
               required
-              readOnly={!!wording?.months}
+              readOnly={!!wording?.months || !!wording?.offer?.expirationDate}
               value={expiration}
               onChange={(e) => setTerm({ ...term, to: e.target.value })}
             />
           </label>
           <div className="agency-span">
-            <Check key={`${proposal}:${term.from}:${expiration}`}>
+            <Check key={`${proposal}:${effective}:${expiration}`}>
               I verified the client’s authorization, selected quote, dates and
               agreed terms.
             </Check>

@@ -109,8 +109,7 @@ export function SubmissionPreparation({
   // A refreshed book can invalidate even a preview that arrived after the change.
   const review =
     reviewed?.selection.type === "comparison" &&
-    reviewed.selection.stay &&
-    reviewed.selection.stay.sourceVersion !== starting.stay?.sourceVersion
+    !comparisonReady(book, record, reviewed.selection)
       ? undefined
       : reviewed;
   const [approved, setApproved] = useState(false);
