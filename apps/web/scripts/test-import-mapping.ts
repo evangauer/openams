@@ -437,24 +437,18 @@ for (const separator of [";", "\t"])
     headers: ["Name", "City"], rows: [["Example, Dana", "One; two"]],
   });
 assert.deepEqual(readImportTable("Name\nExample; Dana").rows, [["Example; Dana"]]);
-// Excel leaves out empty last cells for 16 lines at a time. Any other short row stays short.
-const excel = (cut: (line: number) => number, end = "") => {
-  const lines = Array.from({ length: 40 }, (_, line) => ["Name", "City", "DBA", "Notes"].map((name) => (line ? "x" : name)).slice(0, cut(line)));
-  return readImportTable(lines.map((line) => line.join(",")).join("\n") + end).rows.map((row) => row.length);
-};
-assert.deepEqual(new Set(excel((line) => (line < 16 ? 4 : line < 32 ? 2 : 3))), new Set([4]));
-assert.deepEqual(excel((line) => (line === 20 ? 2 : 4)).filter((length) => length < 4), [2]);
-assert.equal(excel((line) => (line > 0 && line < 16 ? 3 : 4)).filter((length) => length < 4).length, 15);
-// A single short row is not evidence of a block of omitted trailing cells.
-// Client ID 10 and fee 0 could have lost the comma between them.
-for (const line of [16, 17, 18, 33]) {
-  const full = Array(line - 2).fill("400,10,0");
-  const csv = ["Premium,Client ID,Fee", ...full, "400,100"].join("\n");
-  assert.deepEqual(readImportTable(csv).rows.at(-1), ["400", "100"]);
-  assert.deepEqual(readImportTable(csv + "\n,\n").rows.at(-1), ["400", "100"]);
+// A missing comma can turn client ID 10 and fee 0 into a real client ID 100.
+// The same incomplete rows must stay incomplete everywhere in the file.
+for (const before of [0, 14, 15, 16, 31]) {
+  const file = [
+    "Premium,Client ID,Fee", ...Array(before).fill("400,10,0"),
+    "400,100", "400,10", ",,", "",
+  ];
+  assert.deepEqual(readImportTable(file.join("\n")).rows.slice(-2), [
+    ["400", "100"], ["400", "10"],
+  ]);
 }
-// A blank line counts as one of the 16, and the file can end with some.
-assert.deepEqual(new Set(excel((line) => (line === 3 || line === 20 ? 0 : line < 16 ? 4 : line < 32 ? 2 : 3), "\n\n\n")), new Set([4]));
+assert.deepEqual(readImportTable("Name,City\nFixture,").rows, [["Fixture", ""]]);
 assert.throws(() => readImportTable("\n,,\n"), /has no header row/);
 assert.throws(() => readImportTable("Name,City\n\n,\n"), /headers but no data rows/);
 

@@ -14,7 +14,7 @@ The source name is case-insensitive. Account and related record IDs are case-sen
 
 ## Bring in a whole file
 
-Choose the full list for each record type, up to 50,000 rows and 50 MB. It can have commas, semicolons or tabs between its columns. Your browser reads it, and nothing is saved before you choose **Import**.
+Choose the full list for each record type, up to 50,000 rows and 50 MB. It can have commas, semicolons or tabs between its columns. Each row needs as many columns as the header. Keep the final separator when the last cell is empty. Your browser reads it, and nothing is saved before you choose **Import**.
 
 - **A plain client list** is enough. It needs a column with each client's name, or one for the first name and one for the last. If it has no ID column, each client gets an ID made from their name and ZIP, such as `example bakery 43215`, so importing the list again adds nobody twice.
 - **The same client twice in one list** is listed with the rows that need attention. In a list without IDs, two rows with one name are the same client when they share a ZIP, a phone number or an email address, or when one of them has no ZIP. If they are two clients after all, add the second by hand before you import policies, or theirs go to the first. If one ID names different clients in the same list, correct every row with that ID before importing them.

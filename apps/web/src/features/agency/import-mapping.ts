@@ -259,18 +259,9 @@ export function readImportTable(text: string): ImportTable {
   // Some systems put semicolons or tabs between the columns.
   const [first] = text.split("\n", 1);
   const separator = [",", ";", "\t"].find((each) => first.includes(each));
-  const all = readCsvRows(text, { maxBytes: OFFLINE_IMPORT_MAX_BYTES, separator, blankRows: true });
-  const written = all.filter((row) => row.some(Boolean));
-  const [headers] = written;
+  // Preserve row widths. Only the source can tell where a field was omitted.
+  const [headers, ...rows] = readCsvRows(text, { maxBytes: OFFLINE_IMPORT_MAX_BYTES, separator });
   if (!headers) throw new Error("The CSV has no header row.");
-  // Excel leaves out the empty cells at the end of 16 lines together, if all of them are.
-  for (let from = 16; from < all.length; from += 16) {
-    const lines = all.slice(from, from + 16).filter((line) => line.length > 1 && line.some(Boolean));
-    // A lone short row can also mean a missing delimiter between two fields.
-    if (lines.length > 1 && lines.every((line) => line.length === lines[0].length))
-      for (const line of lines) while (line.length < headers.length) line.push("");
-  }
-  const rows = written.slice(1);
   if (!rows.length) throw new Error("The CSV has headers but no data rows.");
   if (rows.length > OFFLINE_IMPORT_MAX_ROWS)
     throw new Error(`Use a file with at most ${OFFLINE_IMPORT_MAX_ROWS.toLocaleString("en-US")} rows.`);
