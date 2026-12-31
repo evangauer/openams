@@ -174,12 +174,21 @@ export function mountSubmissionRoutes(
           .replace(/[^a-zA-Z0-9 ._-]/g, "_")
           .slice(0, 100);
         const name = `${label} - ${suffix} - ${preview.year} - r${deal.revision}-${reviewHash.slice(0, 8)}.${files.length ? "zip" : "pdf"}`;
-        const marketIds =
-          selection.type === "comparison"
-            ? [...(linkedQuote ? [linkedQuote.marketId] : []), ...selection.options.map((o) => o.marketId)]
-            : selection.type === "application" && selection.marketId
-              ? [selection.marketId]
-              : [];
+        const compared = selection.type === "comparison"
+          ? [
+              ...(linkedQuote ? [linkedQuote] : []),
+              ...selection.options.map(({ marketId, terms, months }) => ({
+                marketId,
+                terms,
+                ...(months !== null && { months }),
+              })),
+            ]
+          : undefined;
+        const marketIds = compared
+          ? compared.map((o) => o.marketId)
+          : selection.type === "application" && selection.marketId
+            ? [selection.marketId]
+            : [];
         // As with uploaded documents, the immutable object becomes accessible
         // only after the transaction confirms the source versions and files.
         await deps.files.put(storageKey, bytes, mediaType);
@@ -209,20 +218,8 @@ export function mountSubmissionRoutes(
                 opportunityId: id,
                 sourceRevision: deal.revision,
                 ...(form && { form: form.origin }),
-                ...(selection.type === "comparison" && {
-                  comparison: {
-                    applicant: preview.applicant,
-                    options: [
-                      ...(linkedQuote ? [linkedQuote] : []),
-                      ...selection.options.map(
-                      ({ marketId, terms, months }) => ({
-                        marketId,
-                        terms,
-                        ...(months !== null && { months }),
-                      }),
-                    ),
-                    ],
-                  },
+                ...(compared && {
+                  comparison: { applicant: preview.applicant, options: compared },
                 }),
                 type: selection.type,
                 marketIds,

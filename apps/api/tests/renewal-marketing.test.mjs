@@ -645,6 +645,76 @@ test("the client's comparison starts with what it costs to stay", async (t) => {
   ]);
 });
 
+test("a linked quote keeps the recorded offer's dates and coverage through the client's choice", async (t) => {
+  const f = await fixture(t);
+  let [r, d] = await f.ready();
+  d = await f.write(d, "update", f.quote(d));
+  const [own, other] = d.data.markets;
+  const path = `opportunities/${d.id}/`;
+  const input = (selection) => ({ expectedVersion: d.version, selection });
+  const approve = async (selection) => ({
+    ...input(selection), reviewed: true, commandId: randomUUID(),
+    reviewHash: (await f.post(path + "review", input(selection))).reviewHash,
+  });
+  const old = await approve(compared(d, null, own.id, other.id));
+  const expirationDate = next.slice(0, 4) + "-07-01";
+  const change = offered(f.p, {
+    premiumCents: own.premiumCents, coverage: "changed", expirationDate,
+    quote: { marketId: own.id, version: d.version },
+  });
+  r = saved(await f.send(r, "renewal.review", change), "renewals");
+  await f.post(path + "prepare", old, 409);
+  await f.post(path + "review", input(old.selection), 409);
+  const stay = { terms: "Higher deductible", sourceVersion: r.version };
+  await f.post(path + "review", input(compared(d, {
+    ...stay, terms: "Same coverage as your current policy.",
+  }, other.id)), 409);
+  // This is still a selectable quote, even as the only market on the proposal.
+  await f.post(path + "review", input(compared(d, stay)));
+  const approval = await approve(compared(d, stay, other.id));
+  const [file] = (await f.post(path + "prepare", approval, 201)).records;
+  const pdf = (await readPdfText(await f.download(file))).text.replace(/\s+/g, " ");
+  assert.match(pdf, /Covers 6 months/);
+  assert.match(pdf, /Higher deductible/);
+  assert.doesNotMatch(pdf, /less than staying|Each price is for|Same coverage/);
+  assert.deepEqual(file.data.submissionOutput.marketIds, [own.id, other.id]);
+  const choice = {
+    ...select(d), marketId: own.id, expirationDate,
+    proposal: { source: "comparison", documentId: file.id },
+  };
+  await f.send(d, "opportunity.binding", { ...choice, expirationDate: january(4) }, 422);
+  await f.send(d, "opportunity.binding", { ...choice, effectiveDate: next.slice(0, 4) + "-01-02" }, 422);
+  const selected = await f.write(d, "opportunity.binding", choice);
+  assert.equal(selected.data.binding.terms, stay.terms);
+  assert.equal(selected.data.binding.expirationDate, expirationDate);
+});
+
+test("newer issuance invalidates an incumbent quote at filing and at selection", async (t) => {
+  const f = await fixture(t);
+  let [, d] = await f.ready();
+  d = await f.write(d, "update", f.quote(d));
+  const path = `opportunities/${d.id}/`;
+  const marketId = d.data.markets[0].id;
+  const input = { expectedVersion: d.version, selection: compared(d, null, marketId) };
+  const { reviewHash } = await f.post(path + "review", input);
+  const file = (status) => f.post(path + "prepare", {
+    ...input, reviewHash, commandId: randomUUID(), reviewed: true,
+  }, status);
+  const [proposal] = (await file(201)).records;
+  const draft = await f.command("policies", {
+    number: randomUUID(), accountId: f.account.id, previousPolicyId: f.p.id,
+    line: f.p.data.line, carrier: f.p.data.carrier, effectiveDate: next,
+    expirationDate: january(3), premiumCents: 130000,
+  });
+  await f.write(draft, "policy.issue", issue);
+  await file(409);
+  await f.post(path + "review", input, 409);
+  await f.send(d, "opportunity.binding", {
+    ...select(d), marketId, expirationDate: january(4),
+    proposal: { source: "comparison", documentId: proposal.id },
+  }, 409);
+});
+
 async function stayComparison(t, evidence = false) {
   const f = await fixture(t);
   let [r, d] = await f.ready();

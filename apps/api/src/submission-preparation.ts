@@ -358,10 +358,17 @@ export async function reviewSubmission(
     const price = current?.price;
     const own = options.filter((o) => current?.incumbent(o.carrier));
     // A quote copied to a renewal is now reviewed once, with the offer's dates and wording.
-    if (price?.quote && selection.options.some((o) => o.marketId === price.quote?.marketId))
-      throw new AmsError(409, "review_changed", "Review this quote as the current carrier's renewal offer.");
+    if (
+      (price?.source.kind === "policies" && own.length) ||
+      (price?.quote && selection.options.some((o) => o.marketId === price.quote?.marketId))
+    )
+      throw new AmsError(
+        409,
+        "review_changed",
+        "Review the current carrier's recorded renewal price instead of the earlier quote.",
+      );
     if (selection.stay) {
-      if (!price || price.stale)
+      if (!current || !price || price.stale)
         invalid(
           "Record the current carrier's renewal price again before you include it.",
         );
@@ -392,7 +399,8 @@ export async function reviewSubmission(
       if (price.coverage === "changed" && !selection.stay.terms)
         invalid("Say what changes if the client stays with the current carrier.");
       if (price.quote) {
-        if (!selection.stay.terms) invalid("Enter the terms of the quoted renewal.");
+        if (!selection.stay.terms || (!price.covers && !selection.stay.months))
+          invalid("Enter the terms and length of the quoted renewal.");
         const { marketId, effectiveDate, expirationDate } = price.quote;
         linkedQuote = {
           marketId,
@@ -401,7 +409,7 @@ export async function reviewSubmission(
           ...(!price.covers && selection.stay.months && { months: selection.stay.months }),
         };
       }
-      staySource = { ...price.source, accountEpoch: current!.accountEpoch };
+      staySource = { ...price.source, accountEpoch: current.accountEpoch };
       preview.options = [
         {
           carrier: price.carrier.replace(/\s+/g, " "),
@@ -414,9 +422,15 @@ export async function reviewSubmission(
       ];
     } else {
       // Only use a quote as the fallback when no recorded renewal price exists.
-      const fallback = !price && own.length === 1 && current?.renewal;
-      if (fallback) {
-        staySource = { kind: "renewals", id: fallback.id, version: fallback.version, accountEpoch: current.accountEpoch };
+      if (current?.renewal && own.length) {
+        staySource = {
+          kind: "renewals",
+          id: current.renewal.id,
+          version: current.renewal.version,
+          accountEpoch: current.accountEpoch,
+        };
+      }
+      if (!price && own.length === 1 && current?.renewal) {
         preview.options = [
           { ...own[0], stay: true },
           ...options.filter((option) => option !== own[0]),

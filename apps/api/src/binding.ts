@@ -17,7 +17,14 @@ import {
 } from "@openams/contracts";
 import { requireDownloadClearance } from "./download-reconciliation.js";
 import { carriersOf } from "./change-matching.js";
-import { accountScope, AmsError, digest, onAccounts, type AmsRepository, type AmsTransaction } from "./repository.js";
+import {
+  accountScope,
+  AmsError,
+  digest,
+  onAccounts,
+  type AmsRepository,
+  type AmsTransaction,
+} from "./repository.js";
 
 type Deal = AmsRecord<"opportunities">;
 type Data = Deal["data"];
@@ -168,15 +175,19 @@ async function select(
     const current = ctx.selectedPrice;
     if (option.offer || current?.incumbent(market.carrier)) {
       const price = current?.price;
-      if (!current || (await ctx.tx.accountEpoch(current.accountId)) !== current.accountEpoch ||
-          price?.source.kind === "policies" ||
-          (option.offer || price?.quote?.marketId === market.id) &&
-            (price?.stale || price?.quote?.marketId !== market.id ||
-             price.source.version !== option.offer?.version))
+      const linked = price?.quote?.marketId === market.id ? price : undefined;
+      if (
+        !current ||
+        (await ctx.tx.accountEpoch(current.accountId)) !== current.accountEpoch ||
+        price?.source.kind === "policies" ||
+        linked?.stale ||
+        linked?.source.version !== option.offer?.version
+      )
         blocked("The renewal changed. Review a current comparison with the client.");
-      if (option.offer?.effectiveDate &&
-          (option.offer.effectiveDate !== input.effectiveDate ||
-           option.offer.expirationDate !== input.expirationDate))
+      if (
+        (option.offer?.effectiveDate && option.offer.effectiveDate !== input.effectiveDate) ||
+        (option.offer?.expirationDate && option.offer.expirationDate !== input.expirationDate)
+      )
         invalid("Check the requested dates against the renewal offer in the comparison.");
     }
     if (
