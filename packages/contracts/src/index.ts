@@ -256,6 +256,54 @@ export const AmsContactSchema = z
     notes: note,
   })
   .strict();
+// Unit occupants belong to the account, outside the facts shared with policy items.
+export const MAX_RENT_UNITS = 250;
+export const AmsRentUnitSchema = z
+  .object({
+    unit: z.string().trim().min(1, "Enter a unit number or name.").max(60),
+    use: z.enum(["residential", "commercial", "vacant", "other"]),
+    tenant: z.string().trim().max(150).default(""),
+    squareFeet: z.number().int().positive().max(1_000_000_000).optional(),
+    monthlyRentCents: AmsCents.optional(),
+    leaseStart: AmsDate.optional(),
+    leaseEnd: AmsDate.optional(),
+  })
+  .strict()
+  .refine(
+    (row) => !row.leaseStart || !row.leaseEnd || row.leaseStart <= row.leaseEnd,
+    "Lease end must be on or after lease start.",
+  )
+  .refine(
+    (row) => row.use !== "vacant" ||
+      !(row.tenant || row.monthlyRentCents || row.leaseStart || row.leaseEnd),
+    "Clear the tenant, rent and lease dates for a vacant unit.",
+  );
+export type AmsRentUnit = z.infer<typeof AmsRentUnitSchema>;
+const updateYear = z.number().int().min(1000).max(9999).optional();
+export const AmsBuildingScheduleSchema = z
+  .object({
+    stories: z.number().int().min(1).max(1000).optional(),
+    units: z.number().int().min(1).max(1_000_000).optional(),
+    annualRentCents: AmsCents.optional(),
+    wiringYear: updateYear,
+    plumbingYear: updateYear,
+    heatingYear: updateYear,
+    rentRoll: z.array(AmsRentUnitSchema).max(MAX_RENT_UNITS).default([]),
+  })
+  .strict()
+  .superRefine(({ rentRoll }, ctx) => {
+    const seen = new Set<string>();
+    rentRoll.forEach(({ unit }, index) => {
+      const key = unit.toLowerCase();
+      if (seen.has(key)) ctx.addIssue({
+        code: "custom",
+        path: ["rentRoll", index, "unit"],
+        message: "Use each unit number or name only once per building.",
+      });
+      seen.add(key);
+    });
+  });
+export type AmsBuildingSchedule = z.infer<typeof AmsBuildingScheduleSchema>;
 export const AmsExposureSchema = z
   .object({
     importOrigin,
@@ -272,6 +320,7 @@ export const AmsExposureSchema = z
     name: AmsText,
     address: AmsAddressSchema.prefault({}),
     description: note,
+    buildingSchedule: AmsBuildingScheduleSchema.nullish(),
     values: z
       .record(
         z.string().max(100),
@@ -283,6 +332,10 @@ export const AmsExposureSchema = z
   .refine(
     (value) => Object.keys(value.values).length <= 50,
     "At most 50 exposure facts.",
+  )
+  .refine(
+    (record) => !record.buildingSchedule || record.kind === "building",
+    "Only buildings can have a property schedule or rent roll.",
   );
 /** The policy's items a coverage or interest is for. Missing: the whole policy. */
 const appliesTo = z.array(AmsId).min(1).max(200).optional();

@@ -47,6 +47,23 @@ async function office(t) {
   return { repository, service, run, account, issue, correct, read, list };
 }
 
+test("moving a policy copies its building facts without another account's rent roll", async (t) => {
+  const f = await office(t);
+  const from = await f.account("Example Property");
+  const to = await f.account("Example Portfolio");
+  const [building] = await f.run("exposures", "create", {
+    accountId: from.id, kind: "building", name: "Annex", values: { yearBuilt: 1990 },
+    buildingSchedule: { rentRoll: [{ unit: "A", use: "commercial", tenant: "Fictional Shop", monthlyRentCents: 80000 }] },
+  });
+  const policy = await f.issue(from.id, "BUILD-1", { exposureIds: [building.id] });
+  const corrected = await f.correct(policy, { accountId: to.id });
+  const copy = await f.repository.get(tenant, "exposures", corrected.data.exposureIds[0]);
+  assert.equal(copy.data.accountId, to.id);
+  assert.equal(copy.data.values.yearBuilt, 1990);
+  assert.equal(copy.data.buildingSchedule, undefined);
+  assert.deepEqual((await f.repository.get(tenant, "exposures", building.id)).data, building.data);
+});
+
 test("a policy on the wrong account moves with its expected commission and the next download matches", async (t) => {
   const f = await office(t);
   const [wrong, right] = [await f.account("Fictional Annex"), await f.account("Fictional Workshop")];

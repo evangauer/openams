@@ -1055,6 +1055,7 @@
   }
   .account-section-actions {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: space-between;
   }
   .account-attention-list,

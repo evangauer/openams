@@ -47,6 +47,7 @@ import {
 } from "./account-model";
 import { AccountWorkflowLauncher } from "./account-workflows";
 import { AccountProfile } from "./account-profile";
+import { PropertyDialog } from "./property-dialog";
 import { AccountHistory, useAccountHistory } from "./history";
 import { historyFilters, readSome } from "./history-list";
 import { Parts } from "./history-results";
@@ -725,6 +726,9 @@ export function AccountWorkspace({
               {session.readableKinds.includes("exposures") && (
                 <Exposures
                   records={(scoped.exposures || []) as AmsRecord<"exposures">[]}
+                  account={account}
+                  edit={session.writableKinds.includes("exposures") ? edit : undefined}
+                  saved={saved}
                   open={open}
                   add={
                     session.writableKinds.includes("exposures")
@@ -1354,10 +1358,16 @@ function Files({
 }
 function Exposures({
   records,
+  account,
+  edit,
+  saved,
   open,
   add,
 }: {
   records: AmsRecord<"exposures">[];
+  account: Props["account"];
+  edit?: Props["edit"];
+  saved: Props["saved"];
   open: Props["open"];
   add?: () => void;
 }) {
@@ -1368,6 +1378,7 @@ function Exposures({
       count={records.length}
       action={add && <AddButton label="Add exposure" onClick={add} />}
     >
+      <PropertyDialog account={account} records={records} edit={edit} saved={saved} />
       {records.length ? (
         <ul className="account-exposure-list">
           {records.slice(0, visible).map((record) => (
