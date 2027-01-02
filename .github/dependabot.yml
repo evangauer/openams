@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
+    groups:
+      # CodeQL refuses to run when its init and analyze steps are on different versions.
+      codeql-action:
+        patterns: ["github/codeql-action/*"]
   - package-ecosystem: npm
     directory: /
     schedule:
